@@ -174,6 +174,7 @@ export function Messages({
                 <button
                   key={i.chatId}
                   className={"inbox-item " + (active === c.id ? "active" : "")}
+                  title={`${displayName(c)} · ${i.kind === "mention" ? "提及我" : "发给我"}${s.bindings.some((b) => b.chatId === c.id) ? " · 已关联项目" : ""}\n${i.kind === "mention" ? i.senderName + "：" : ""}${i.preview || "新消息"}`}
                   onClick={() => open(c.id, i.seq)}
                 >
                   <span className={"avatar " + c.kind}>
@@ -189,12 +190,6 @@ export function Messages({
                       {i.kind === "mention" ? i.senderName + "：" : ""}
                       {i.preview || "新消息"}
                     </span>
-                    <small>
-                      {i.kind === "mention" ? "提及我" : "发给我"}
-                      {s.bindings.some((b) => b.chatId === c.id)
-                        ? " · 已关联项目"
-                        : ""}
-                    </small>
                   </span>
                   <time>{time(i.time)}</time>
                 </button>
