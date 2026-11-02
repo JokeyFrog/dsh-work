@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import type {
   State,
+  WorkProject,
   Target,
   Chat,
   Message,
@@ -60,7 +61,8 @@ type View =
   | "documents"
   | "settings"
   | "bots"
-  | "project-settings";
+  | "project-settings"
+  | "project-assistant";
 const labels = {
   answer: "答复问题",
   summarize: "整理摘要",
@@ -293,74 +295,6 @@ function Login({
     </main>
   );
 }
-function Setup({
-  catalog,
-  onSave,
-}: {
-  catalog: Catalog;
-  onSave: (v: { name: string; provider: string; model: string }) => void;
-}) {
-  const [name, setName] = useState("测试助理");
-  const [selection, setSelection] = useState("");
-  return (
-    <div className="setup">
-      <div className="setup-card">
-        <Mark />
-        <span className="eyebrow">首次登录 / 助理配置</span>
-        <h1>配置你的助理</h1>
-        <p className="muted">
-          在 DSH 用户数据目录创建助理项目，并加入左侧项目列表。
-        </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const m = catalog.models[Number(selection)];
-            if (m) onSave({ name, provider: m.provider, model: m.id });
-          }}
-        >
-          <label>
-            助理名称
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              maxLength={50}
-            />
-          </label>
-          <label>
-            使用 DSH 已配置模型
-            <select
-              value={selection}
-              onChange={(e) => setSelection(e.target.value)}
-              required
-            >
-              <option value="">选择模型</option>
-              {catalog.models.map((m, i) => (
-                <option key={m.provider + m.id} value={i}>
-                  {m.name} · {m.provider}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="notice">
-            <ShieldCheck size={18} />
-            <span>
-              消息整理禁止工具执行。待办默认由你确认；自动处理范围可在设置中单独配置。
-            </span>
-          </div>
-          <button
-            className="primary wide"
-            disabled={!selection && selection !== "0"}
-          >
-            创建助理并进入工作台
-            <ChevronRight size={16} />
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
 function App() {
   const [s, setS] = useState<Snapshot>();
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
@@ -450,16 +384,6 @@ function App() {
           cloudBase={reauth}
           onDone={() => setReauth(undefined)}
         />
-      ) : !s.assistant ? (
-        <Setup
-          catalog={catalog}
-          onSave={(v) =>
-            void run(async () => {
-              await api("setup", v);
-              setCatalog(await api("catalog"));
-            })
-          }
-        />
       ) : (
         <div className="shell">
           <aside className="nav">
@@ -501,8 +425,15 @@ function App() {
                 </button>
               </div>
               {s.projects.map((p) => (
-                <details key={p.id} open={projectId === p.id || undefined}>
-                  <summary onClick={() => setProjectId(p.id)}>
+                <details key={p.id} open={projectId === p.id}>
+                  <summary
+                    onClick={(event) => {
+                      event.preventDefault();
+                      const closing = projectId === p.id;
+                      setProjectId(closing ? undefined : p.id);
+                      setView(closing ? "messages" : "project-settings");
+                    }}
+                  >
                     <FolderOpen size={14} />
                     <span>{p.name}</span>
                     <i
@@ -516,6 +447,7 @@ function App() {
                       ["todos", "待办事项"],
                       ["runs", "执行记录"],
                       ["project-settings", "项目设置"],
+                      ["project-assistant", "助理与自动处理"],
                     ] as [View, string][]
                   ).map(([v, label]) => (
                     <button
@@ -545,24 +477,6 @@ function App() {
               ))}
             </div>
             <div className="nav-bottom">
-              <div className="assistant">
-                <span className="pixel-mini">▦</span>
-                <div>
-                  <b>{s.assistant.name}</b>
-                  <small>{s.paused ? "同步已暂停" : "每 10 秒同步"}</small>
-                </div>
-                <button
-                  className="icon"
-                  aria-label={s.paused ? "恢复同步" : "暂停同步"}
-                  onClick={() =>
-                    void run(async () => {
-                      await api("pause", { paused: !s.paused });
-                    })
-                  }
-                >
-                  {s.paused ? <Play size={15} /> : <Pause size={15} />}
-                </button>
-              </div>
               <div className="profile">
                 <span>{s.account.username.slice(0, 1).toUpperCase()}</span>
                 <div>
@@ -583,7 +497,9 @@ function App() {
                   {project ? project.name + " / " : ""}
                   {view === "project-settings"
                     ? "项目设置"
-                    : nav.find((n) => n[0] === view)?.[1]}
+                    : view === "project-assistant"
+                      ? "助理与自动处理"
+                      : nav.find((n) => n[0] === view)?.[1]}
                 </b>
               </div>
               <div className="top-actions">
@@ -651,6 +567,15 @@ function App() {
               {view === "bots" && <Bots s={s} run={(fn) => void run(fn)} />}
               {view === "project-settings" && project && (
                 <ProjectSettings s={s} p={project} run={(fn) => void run(fn)} />
+              )}
+              {view === "project-assistant" && project && (
+                <ProjectAssistantSettings
+                  key={project.id}
+                  s={s}
+                  p={project}
+                  catalog={catalog}
+                  run={(fn) => void run(fn)}
+                />
               )}
               {view === "settings" && (
                 <Preferences
@@ -1490,19 +1415,6 @@ function Preferences({
 }) {
   const [base, setBase] = useState(s.cloudUrl || "http://10.43.104.178:32083");
 
-  const [rule, setRule] = useState<Policy>();
-  const [name, setName] = useState(s.assistant?.name ?? "测试助理");
-  const [selection, setSelection] = useState(
-    String(
-      Math.max(
-        0,
-        catalog.models.findIndex(
-          (m) =>
-            m.id === s.assistant?.model && m.provider === s.assistant?.provider,
-        ),
-      ),
-    ),
-  );
   const [logout, setLogout] = useState(false);
   return (
     <>
@@ -1510,7 +1422,7 @@ function Preferences({
         <div>
           <span className="eyebrow">PREFERENCES</span>
           <h1>设置</h1>
-          <p>管理账号、助理模型、云端连接和自动处理范围。</p>
+          <p>管理账号、消息同步和云端连接。</p>
         </div>
       </div>
       <div className="settings-grid">
@@ -1551,50 +1463,6 @@ function Preferences({
             </button>
           </div>
         </section>
-        <section className="settings-card">
-          <h2>
-            <Workflow size={18} />
-            助理配置
-          </h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const m = catalog.models[Number(selection)];
-              if (m)
-                run(async () => {
-                  await api("setup", {
-                    name,
-                    provider: m.provider,
-                    model: m.id,
-                  });
-                });
-            }}
-          >
-            <label>
-              助理名称
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </label>
-            <label>
-              模型
-              <select
-                value={selection}
-                onChange={(e) => setSelection(e.target.value)}
-              >
-                {catalog.models.map((m, i) => (
-                  <option key={m.provider + m.id} value={i}>
-                    {m.name} · {m.provider}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="path-label">{s.assistant?.path}</p>
-            <button className="secondary">保存助理配置</button>
-          </form>
-        </section>
         <section className="settings-card wide-card">
           <h2>
             <Cloud size={18} />
@@ -1617,6 +1485,110 @@ function Preferences({
               />
             </label>
             <button className="secondary">登录云端平台</button>
+          </form>
+        </section>
+      </div>
+      {logout && (
+        <Modal title="退出 HikLink" onClose={() => setLogout(false)}>
+          <div className="modal-body">
+            <p>
+              将清除工作台登录态并暂停同步；公司认证程序的钥匙串凭据保留。执行中的任务结束后才能退出。
+            </p>
+            <div className="modal-actions">
+              <button onClick={() => setLogout(false)}>取消</button>
+              <button
+                className="primary"
+                onClick={() =>
+                  run(async () => {
+                    await api("logout", {});
+                    setLogout(false);
+                  })
+                }
+              >
+                确认退出
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+function ProjectAssistantSettings({
+  s,
+  p,
+  catalog,
+  run,
+}: {
+  s: Snapshot;
+  p: WorkProject;
+  catalog: Catalog;
+  run: (fn: () => Promise<void>) => void;
+}) {
+  const projectId = p.id,
+    policies = p.policies;
+  const [rule, setRule] = useState<Policy>();
+  const [name, setName] = useState(p.assistant.name);
+  const [selection, setSelection] = useState(
+    String(
+      catalog.models.findIndex(
+        (m) =>
+          m.id === p.assistant.model && m.provider === p.assistant.provider,
+      ),
+    ),
+  );
+  return (
+    <>
+      <div className="page-heading">
+        <h1>{p.name} · 助理与自动处理</h1>
+      </div>
+      <div className="settings-grid">
+        <section className="settings-card">
+          <h2>
+            <Workflow size={18} />
+            助理配置
+          </h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const m = catalog.models[Number(selection)];
+              if (m)
+                run(async () => {
+                  await api("projects/assistant", {
+                    id: p.id,
+                    name,
+                    provider: m.provider,
+                    model: m.id,
+                  });
+                });
+            }}
+          >
+            <label>
+              助理名称
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              模型
+              <select
+                value={selection}
+                onChange={(e) => setSelection(e.target.value)}
+              >
+                <option value="-1" disabled>
+                  请选择可用模型
+                </option>
+                {catalog.models.map((m, i) => (
+                  <option key={m.provider + m.id} value={i}>
+                    {m.name} · {m.provider}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="path-label">{p.assistant.path}</p>
+            <button className="secondary">保存助理配置</button>
           </form>
         </section>
         <section className="settings-card wide-card">
@@ -1648,12 +1620,12 @@ function Preferences({
           <p className="muted">
             规则同时匹配会话、发起人、关键词和事项类型。自动执行仅允许无工具的答复和摘要；发送反馈单独授权。
           </p>
-          {!s.policies.length ? (
+          {!p.policies.length ? (
             <div className="settings-empty">
               尚未配置规则。所有事项默认需要确认。
             </div>
           ) : (
-            s.policies.map((p) => (
+            p.policies.map((p) => (
               <div className="policy" key={p.id}>
                 <div>
                   <b>{p.name}</b>
@@ -1674,10 +1646,10 @@ function Preferences({
                 <button
                   onClick={() =>
                     run(async () => {
-                      await api(
-                        "policies",
-                        s.policies.filter((x) => x.id !== p.id),
-                      );
+                      await api("projects/policies", {
+                        id: projectId,
+                        policies: policies.filter((x) => x.id !== p.id),
+                      });
                     })
                   }
                 >
@@ -1695,10 +1667,13 @@ function Preferences({
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
-                await api("policies", [
-                  ...s.policies.filter((p) => p.id !== rule.id),
-                  rule,
-                ]);
+                await api("projects/policies", {
+                  id: p.id,
+                  policies: [
+                    ...p.policies.filter((p) => p.id !== rule.id),
+                    rule,
+                  ],
+                });
                 setRule(undefined);
               });
             }}
@@ -1738,21 +1713,23 @@ function Preferences({
             </label>
             <fieldset>
               <legend>适用会话</legend>
-              {s.bindings.map((b) => (
-                <label className="check-label" key={b.chatId}>
-                  <input
-                    type="checkbox"
-                    checked={rule.chatIds.includes(b.chatId)}
-                    onChange={() =>
-                      setRule({
-                        ...rule,
-                        chatIds: toggle(rule.chatIds, b.chatId),
-                      })
-                    }
-                  />
-                  {s.chats.find((c) => c.id === b.chatId)?.name ?? b.chatId}
-                </label>
-              ))}
+              {s.bindings
+                .filter((b) => b.projectId === p.id)
+                .map((b) => (
+                  <label className="check-label" key={b.chatId}>
+                    <input
+                      type="checkbox"
+                      checked={rule.chatIds.includes(b.chatId)}
+                      onChange={() =>
+                        setRule({
+                          ...rule,
+                          chatIds: toggle(rule.chatIds, b.chatId),
+                        })
+                      }
+                    />
+                    {s.chats.find((c) => c.id === b.chatId)?.name ?? b.chatId}
+                  </label>
+                ))}
             </fieldset>
             <fieldset>
               <legend>事项类型</legend>
@@ -1829,30 +1806,8 @@ function Preferences({
           </form>
         </Modal>
       )}
-      {logout && (
-        <Modal title="退出 HikLink" onClose={() => setLogout(false)}>
-          <div className="modal-body">
-            <p>
-              将清除工作台登录态并暂停同步；公司认证程序的钥匙串凭据保留。执行中的任务结束后才能退出。
-            </p>
-            <div className="modal-actions">
-              <button onClick={() => setLogout(false)}>取消</button>
-              <button
-                className="primary"
-                onClick={() =>
-                  run(async () => {
-                    await api("logout", {});
-                    setLogout(false);
-                  })
-                }
-              >
-                确认退出
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </>
   );
 }
+
 createRoot(document.getElementById("root")!).render(<App />);

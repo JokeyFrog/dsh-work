@@ -56,8 +56,8 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
-  outline: 3px solid #8bb3ff;
-  outline-offset: 2px;
+  outline: 1px solid #8ba3c6;
+  outline-offset: 1px;
 }
 input,
 select,
@@ -264,9 +264,10 @@ small,
   white-space: nowrap;
 }
 .nav-label {
-  font-size: 10px;
-  letter-spacing: 1px;
-  color: #9aa4b4;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: #68788e;
   padding: 10px 15px;
 }
 .nav nav {
@@ -299,33 +300,6 @@ small,
 }
 .nav-bottom {
   margin-top: auto;
-}
-.assistant {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 13px 9px;
-  margin-bottom: 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fafbfd;
-}
-.assistant b {
-  font-size: 11px;
-  display: block;
-}
-.assistant small {
-  display: block;
-  color: #939eae;
-  font-size: 9px;
-  margin-top: 5px;
-}
-.assistant .icon {
-  margin-left: auto;
-}
-.pixel-mini {
-  font-size: 24px;
-  color: #597ad0;
 }
 .profile {
   border-top: 1px solid var(--line);
@@ -610,7 +584,8 @@ small,
 .search input {
   border: 0;
   background: transparent;
-  padding: 9px 0;
+  padding: 5px 0;
+  height: 30px;
   width: 100%;
   outline-offset: 0;
   font-size: 11px;
@@ -1120,35 +1095,13 @@ small,
   font-size: 10px;
   margin-top: 12px;
 }
-.loading,
-.setup {
+.loading {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 20px;
-}
-.setup {
-  padding: 40px;
-}
-.setup-card {
-  width: 480px;
-  max-width: 100%;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 36px;
-}
-.setup-card .mark {
-  margin-bottom: 25px;
-}
-.setup-card h1 {
-  font-size: 25px;
-  margin: 12px 0;
-}
-.setup-card > p {
-  font-size: 12px;
 }
 .toolbar,
 .office-toolbar {
@@ -1914,12 +1867,6 @@ dialog::backdrop {
   .form-grid {
     grid-template-columns: 1fr;
   }
-  .setup {
-    padding: 20px;
-  }
-  .setup-card {
-    padding: 25px;
-  }
   .todo-card {
     padding: 14px;
     gap: 10px;
@@ -2399,9 +2346,9 @@ dialog::backdrop {
   gap: 10px;
   background: white;
   border: 1px solid var(--line);
-  padding: 8px 12px;
-  border-radius: 7px;
-  margin-bottom: 14px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  margin-bottom: 10px;
   color: #8b9cb3;
 }
 .document-search input {
@@ -2862,8 +2809,7 @@ dialog::backdrop {
   height: 30px;
 }
 .message.focused > div > p {
-  border-color: #91ace2;
-  box-shadow: 0 0 0 2px #ebf1ff;
+  background: #f5f8fd;
 }
 .mention-label {
   font-size: 9px;
@@ -2987,4 +2933,18 @@ dialog::backdrop {
 .upload-button.disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.search:focus-within,
+.document-search:focus-within {
+  border-color: #94a8c4;
+}
+.search input:focus-visible,
+.document-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.document-search button {
+  padding: 5px 10px;
+  min-height: 28px;
 }

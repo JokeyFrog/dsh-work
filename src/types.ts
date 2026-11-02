@@ -87,6 +87,7 @@ export interface WorkProject {
   name: string;
   target: Target;
   assistant: Assistant;
+  policies: Policy[];
   createdAt: number;
   bot?: ProjectBot;
   chatSessionId?: string;
@@ -177,14 +178,13 @@ export interface State {
   >;
   inboxPending?: number;
   inboxError?: string;
-  version: 1;
+  version: 2;
   owner?: string;
   account?: {
     username: string;
     network: string;
     status?: "verified" | "expired";
   };
-  assistant?: Assistant;
   projects: WorkProject[];
   bots: BotChannel[];
   botsUpdatedAt?: number;
@@ -198,7 +198,6 @@ export interface State {
   todos: Todo[];
   runs: Run[];
   replies: Reply[];
-  policies: Policy[];
   events: Event[];
   paused: boolean;
   cloudUrl: string;

@@ -18,7 +18,8 @@ window.__ModuleLoader__.load({
             "data-amr-inline-tabs": inline ? "true" : undefined,
             style: {
               position: inline ? "relative" : "fixed",
-              right: inline ? undefined : 16,
+              left: inline ? undefined : "50%",
+              transform: inline ? undefined : "translateX(-50%)",
               top: inline ? undefined : 8,
               zIndex: 70,
               display: "flex",
@@ -75,7 +76,7 @@ window.__ModuleLoader__.load({
                 flexShrink: 0,
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "flex-end",
+                justifyContent: "center",
                 padding: "0 16px",
                 borderBottom: "1px solid #e1e5ec",
                 background: "#f7f9fc",
@@ -102,46 +103,15 @@ window.__ModuleLoader__.load({
           ctx.layout.panelInfo.subscribe,
           ctx.layout.panelInfo.getSnapshot,
         );
-        return state.activePanelId === "amr-test-work"
-          ? null
-          : h(Tabs, { inline: true });
+        return state.activePanelId === "amr-test-work" ? null : h(Tabs);
       }
-      function FallbackTabs() {
-        const state = React.useSyncExternalStore(
-          ctx.layout.panelInfo.subscribe,
-          ctx.layout.panelInfo.getSnapshot,
-        );
-        const [inline, setInline] = React.useState(false);
-        React.useEffect(() => {
-          const check = () =>
-            setInline(
-              !!document.querySelector('[data-amr-inline-tabs="true"]'),
-            );
-          const observer = new MutationObserver(check);
-          observer.observe(document.body, { childList: true, subtree: true });
-          check();
-          return () => observer.disconnect();
-        }, []);
-        return state.activePanelId === "amr-test-work" || inline
-          ? null
-          : h(Tabs);
-      }
-      ctx.slots.inject("conversation.session.header.utilities", () =>
-        ctx.slots.register(
-          {
-            name: "conversation.session.header.utilities",
-            id: "amr-test-work-mode",
-          },
-          SessionTabs,
-        ),
-      );
       ctx.slots.inject("main", () =>
         ctx.slots.register({ name: "main", key: "amr-test-work" }, Panel),
       );
       ctx.slots.inject("shell.overlay", () =>
         ctx.slots.register(
           { name: "shell.overlay", id: "amr-test-work-switch" },
-          FallbackTabs,
+          SessionTabs,
         ),
       );
       ctx.inject(["uiWorkspace"], (workspaceCtx) =>

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { Workbench } from "./workbench.js";
-import { policySchema, targetSchema, text, cloudBase } from "./validation.js";
+import { text, cloudBase } from "./validation.js";
 import { IntegrationError, rows } from "./hiklink.js";
 import { emptyState } from "./store.js";
 
@@ -152,7 +152,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
         };
       else if (read && route === "catalog")
         result = {
-          projects: await workbench.host.projects(),
+          projects: await workbench.localProjects(),
           models: await workbench.host.models(),
         };
       else if (!read && route === "login") {
@@ -183,14 +183,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
         workbench.requireLogin();
         const advanced = await projectRoute(workbench, route, read, input);
         if (advanced !== undefined) result = advanced;
-        else if (!read && route === "setup") {
-          const v = z
-            .object({ name: text, provider: text, model: text })
-            .strict()
-            .parse(input);
-          await workbench.setup(v.name, v.provider, v.model);
-          result = { ok: true };
-        } else if (!read && route === "sync") {
+        else if (!read && route === "sync") {
           void workbench.sync();
           result = { ok: true };
         } else if (!read && route === "pause") {
@@ -199,13 +192,6 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             workbench.s.paused = v.paused;
             await workbench.store.save();
           });
-          result = { ok: true };
-        } else if (!read && route === "bind") {
-          const v = z
-            .object({ chatIds: ids, target: targetSchema })
-            .strict()
-            .parse(input);
-          await workbench.bind(v.chatIds, v.target);
           result = { ok: true };
         } else if (!read && route === "unbind") {
           await workbench.unbind(
@@ -247,23 +233,6 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             .strict()
             .parse(input);
           await workbench.send(v.id, v.text);
-          result = { ok: true };
-        } else if (!read && route === "policies") {
-          const v = z.array(policySchema).max(30).parse(input);
-          if (
-            v.some(
-              (p) =>
-                p.autoExecute &&
-                p.actions.some((a) => !["answer", "summarize"].includes(a)),
-            )
-          )
-            throw new Error(
-              "自动执行仅支持无工具的答复和摘要，其他事项需逐次确认",
-            );
-          await workbench.serial(async () => {
-            workbench.s.policies = v;
-            await workbench.store.save();
-          });
           result = { ok: true };
         } else if (!read && route === "cloud/connect") {
           const v = z

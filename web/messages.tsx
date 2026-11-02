@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Chat, Message, InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
+import { chatDisplayName } from "../src/chat-display.js";
 import { AttachmentCard } from "./attachments.js";
 const time = (n: number) =>
   new Intl.DateTimeFormat("zh-CN", {
@@ -50,18 +51,26 @@ export function Messages({
   const chat = s.chats.find((c) => c.id === active),
     binding = s.bindings.find((b) => b.chatId === active),
     project = s.projects.find((p) => p.id === binding?.projectId);
+  const displayName = (c: Chat) =>
+    chatDisplayName(c, s.inbox, [...s.messages, ...history]);
   const inbox = [...(s.inbox ?? [])]
     .sort((a, b) => b.time - a.time)
     .filter(
       (i) =>
         (filter === "all" || i.kind === filter) &&
-        (s.chats.find((c) => c.id === i.chatId)?.name + " " + i.preview)
+        (
+          i.senderName +
+          " " +
+          (s.chats.find((c) => c.id === i.chatId)?.name ?? "") +
+          " " +
+          i.preview
+        )
           .toLowerCase()
           .includes(query.toLowerCase()),
     );
   const all = s.chats.filter(
     (c) =>
-      c.name.toLowerCase().includes(allQuery.toLowerCase()) &&
+      displayName(c).toLowerCase().includes(allQuery.toLowerCase()) &&
       (allFilter === "all" ||
         allFilter === c.kind ||
         (allFilter === "bound" && s.bindings.some((b) => b.chatId === c.id))),
@@ -175,9 +184,10 @@ export function Messages({
                     )}
                   </span>
                   <span className="inbox-info">
-                    <b>{c.name}</b>
+                    <b>{displayName(c)}</b>
                     <span>
-                      {i.senderName}：{i.preview || "新消息"}
+                      {i.kind === "mention" ? i.senderName + "：" : ""}
+                      {i.preview || "新消息"}
                     </span>
                     <small>
                       {i.kind === "mention" ? "提及我" : "发给我"}
@@ -210,7 +220,7 @@ export function Messages({
             <>
               <div className="chat-header">
                 <div>
-                  <h2>{chat.name}</h2>
+                  <h2>{displayName(chat)}</h2>
                   <p>
                     {project?.name ??
                       binding?.target.name ??
@@ -378,7 +388,7 @@ export function Messages({
               <div key={c.id} className="chat-row">
                 <input
                   type="checkbox"
-                  aria-label={"选择 " + c.name}
+                  aria-label={"选择 " + displayName(c)}
                   disabled={!["group", "direct"].includes(c.kind)}
                   checked={selected.includes(c.id)}
                   onChange={() => setSelected(flip(selected, c.id))}
@@ -394,7 +404,7 @@ export function Messages({
                     )}
                   </span>
                   <span className="chat-info">
-                    <b>{c.name}</b>
+                    <b>{displayName(c)}</b>
                     <span>{c.preview || "查看消息"}</span>
                     <small>
                       {s.projects.find((p) =>

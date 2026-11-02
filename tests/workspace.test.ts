@@ -82,13 +82,6 @@ async function fixture(t: any) {
   await w.init();
   w.s.owner = "owner";
   w.s.account = { username: "owner", network: "blue" };
-  w.s.assistant = {
-    workspaceId: "default",
-    path: root,
-    name: "测试助理",
-    provider: "test",
-    model: "model",
-  };
   w.s.chats = ["one", "two"].map((id) => ({
     id,
     name: id,
@@ -112,9 +105,18 @@ const inbound = (id: string, text: string) => ({
 });
 test("each project has isolated memory; aliases never rename the execution target; duplicate create is idempotent", async (t) => {
   const { w } = await fixture(t);
-  const input = { id: randomUUID(), name: "项目甲", target, chatIds: ["one"] };
+  const input = {
+    provider: "test",
+    model: "model",
+    id: randomUUID(),
+    name: "项目甲",
+    target,
+    chatIds: ["one"],
+  };
   const a = await w.createProject(input),
     b = await w.createProject({
+      provider: "test",
+      model: "model",
       id: randomUUID(),
       name: "项目乙",
       target,
@@ -135,12 +137,16 @@ test("each project has isolated memory; aliases never rename the execution targe
 test("same project batches once; projects sharing a target execute in independent sessions", async (t) => {
   const { w, sessions } = await fixture(t);
   const a = await w.createProject({
+      provider: "test",
+      model: "model",
       id: randomUUID(),
       name: "甲",
       target,
       chatIds: ["one"],
     }),
     b = await w.createProject({
+      provider: "test",
+      model: "model",
       id: randomUUID(),
       name: "乙",
       target,
@@ -157,12 +163,16 @@ test("same project batches once; projects sharing a target execute in independen
 test("bot commands only list and dispatch current project tasks", async (t) => {
   const { w, sessions } = await fixture(t);
   const a = await w.createProject({
+      provider: "test",
+      model: "model",
       id: randomUUID(),
       name: "甲",
       target,
       chatIds: [],
     }),
     b = await w.createProject({
+      provider: "test",
+      model: "model",
       id: randomUUID(),
       name: "乙",
       target,
@@ -178,6 +188,8 @@ test("bot commands only list and dispatch current project tasks", async (t) => {
 test("invalid bot model batch is atomic and results after unlink are discarded", async (t) => {
   const { w, host } = await fixture(t);
   const p = await w.createProject({
+    provider: "test",
+    model: "model",
     id: randomUUID(),
     name: "甲",
     target,
@@ -230,6 +242,8 @@ test("five-bot limit and unknown create receipts prohibit an accidental sixth bo
 test("personal notification and cloud-owned bots cannot start local gateways", async (t) => {
   const { w } = await fixture(t);
   const p = await w.createProject({
+    provider: "test",
+    model: "model",
     id: randomUUID(),
     name: "甲",
     target,
@@ -424,6 +438,8 @@ test("gateway authenticates before receiving, rejects other sessions and stops o
 test("cloud binding uses the established API and does not create another dialogue", async (t) => {
   const { w } = await fixture(t);
   const p = await w.createProject({
+    provider: "test",
+    model: "model",
     id: randomUUID(),
     name: "甲",
     target,
@@ -457,6 +473,8 @@ test("cloud binding uses the established API and does not create another dialogu
 test("duplicate bot messages are processed once and changing channels cannot collide on sequence", async (t) => {
   const { w } = await fixture(t);
   const p = await w.createProject({
+    provider: "test",
+    model: "model",
     id: randomUUID(),
     name: "甲",
     target,
@@ -550,4 +568,123 @@ test("inbox backfills older pages and does not rescan unchanged completed conver
   await scanner.sync(w.s);
   assert.equal(reads, 2);
   assert.equal(w.s.messages.length, 0);
+});
+
+test("project creation owns its assistant; invalid models cannot create a project", async (t) => {
+  const { w, host } = await fixture(t);
+  await assert.rejects(
+    w.createProject({
+      id: randomUUID(),
+      name: "无效",
+      target,
+      chatIds: [],
+      provider: "test",
+      model: "missing",
+    }),
+    /可用的模型/,
+  );
+  assert.equal(w.s.projects.length, 0);
+  const p = await w.createProject({
+    id: randomUUID(),
+    name: "独立",
+    target,
+    chatIds: [],
+    provider: "test",
+    model: "model",
+  });
+  assert.equal("assistant" in w.s, false);
+  assert.equal("policies" in w.s, false);
+  assert.equal(p.assistant.name, "独立助理");
+  const directory = p.assistant.path;
+  host.models = async () => [
+    { id: "second", provider: "test", name: "另一个模型" },
+  ];
+  await w.updateAssistant(p.id, "项目专用助理", "test", "second");
+  assert.equal(p.assistant.path, directory);
+  assert.equal(p.assistant.model, "second");
+});
+test("project policies cannot authorize another project or a reassigned conversation", async (t) => {
+  const { w, host, sessions } = await fixture(t);
+  const a = await w.createProject({
+    id: randomUUID(),
+    name: "甲",
+    target,
+    chatIds: ["one"],
+    provider: "test",
+    model: "model",
+  });
+  const b = await w.createProject({
+    id: randomUUID(),
+    name: "乙",
+    target,
+    chatIds: ["two"],
+    provider: "test",
+    model: "model",
+  });
+  const policy = {
+    id: "rule",
+    name: "摘要",
+    chatIds: ["one"],
+    senderIds: ["sender"],
+    actions: ["summarize" as const],
+    keyword: "摘要",
+    autoExecute: true,
+    autoReply: false,
+    expiresAt: Date.now() + 60000,
+    enabled: true,
+  };
+  await assert.rejects(w.updatePolicies(b.id, [policy]), /本项目/);
+  await w.updatePolicies(a.id, [policy]);
+  assert.equal(b.policies.length, 0);
+  await w.associateProject(b.id, ["one"]);
+  w.s.messages = [
+    {
+      id: "one:1",
+      chatId: "one",
+      seq: 1,
+      senderId: "sender",
+      senderName: "发送者",
+      text: "需要摘要",
+      time: Date.now() + 1,
+      own: false,
+    },
+  ];
+  let assistantPath = "";
+  host.triage = async (assistant) => {
+    assistantPath = assistant.path;
+    return [
+      {
+        title: "摘要",
+        detail: "摘要",
+        action: "summarize",
+        messageIds: ["one:1"],
+      },
+    ];
+  };
+  await w.triage();
+  assert.equal(assistantPath, b.assistant.path);
+  assert.equal(w.s.todos[0]!.projectId, b.id);
+  assert.equal(w.s.todos[0]!.policyId, undefined);
+  assert.equal(sessions.length, 0);
+});
+
+test("execution target catalog excludes internal assistant workspaces", async (t) => {
+  const { w, host, root } = await fixture(t);
+  host.projects = async () => [
+    {
+      id: "old-assistant",
+      name: "旧助理",
+      path: join(root, "agents", "owner"),
+    },
+    {
+      id: "project-assistant",
+      name: "项目助理",
+      path: join(root, "projects", "owner", "p"),
+    },
+    { id: "local", name: "真实项目", path: "/example/project" },
+  ];
+  assert.deepEqual(
+    (await w.localProjects()).map((p) => p.id),
+    ["local"],
+  );
 });

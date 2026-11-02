@@ -50,7 +50,7 @@ const seed = () => {
     },
     {
       id: "owner",
-      name: "测试负责人",
+      name: "当前用户,测试负责人",
       kind: "direct",
       lastTime: now - 3600000,
       latestSeq: 8,
@@ -210,34 +210,24 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "catalog") output = catalog;
-    else if (route === "login")
+    else if (route === "login") {
       state.account = { username: input.username, network: input.network };
-    else if (route === "setup") {
-      state.assistant = {
-        ...input,
-        path: "/example/hikwork/assistant",
-        workspaceId: "assistant",
-      };
       seed();
     } else if (route === "sync") state.lastSync = Date.now();
     else if (route === "pause") state.paused = input.paused;
-    else if (route === "bind")
-      for (const chatId of input.chatIds)
-        state.bindings.push({
-          chatId,
-          target: input.target,
-          since: Date.now(),
-        });
     else if (route === "projects/create") {
       const p = {
         id: input.id,
         name: input.name,
         target: input.target,
         assistant: {
-          ...state.assistant!,
+          name: input.name + "助理",
+          provider: input.provider,
+          model: input.model,
           path: "/example/projects/" + input.id,
           workspaceId: input.id,
         },
+        policies: [],
         createdAt: Date.now(),
         botMessages: [],
         memory: "# " + input.name,
@@ -379,7 +369,14 @@ const server = createServer(async (req, res) => {
       output = { id: "preview", summary: input };
     else if (route === "logout") {
       state = emptyState();
-    } else if (route === "policies") state.policies = input;
+    } else if (route === "projects/policies")
+      state.projects.find((p) => p.id === input.id)!.policies = input.policies;
+    else if (route === "projects/assistant")
+      Object.assign(state.projects.find((p) => p.id === input.id)!.assistant, {
+        name: input.name,
+        provider: input.provider,
+        model: input.model,
+      });
     else if (route === "cloud/catalog") {
       res.statusCode = 401;
       output = { error: "模拟环境未连接云端账号" };

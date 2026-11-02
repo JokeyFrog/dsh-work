@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { State } from "./types.js";
 export const emptyState = (): State => ({
-  version: 1,
+  version: 2,
   inbox: [],
   inboxScans: {},
   projects: [],
@@ -15,7 +15,6 @@ export const emptyState = (): State => ({
   todos: [],
   runs: [],
   replies: [],
-  policies: [],
   events: [],
   paused: false,
   cloudUrl: "",
@@ -32,9 +31,18 @@ export class Store {
       const value = JSON.parse(
         await readFile(join(this.root, "state.json"), "utf8"),
       );
-      if (value.version !== 1 || !Array.isArray(value.todos))
+      if (![1, 2].includes(value.version) || !Array.isArray(value.todos))
         throw new Error("工作台数据版本无效");
-      this.state = value;
+      if (value.version === 1) {
+        await writeFile(
+          join(this.root, "state-v1-backup.json"),
+          JSON.stringify(value),
+          { mode: 0o600, flag: "wx" },
+        ).catch((e) => {
+          if (e.code !== "EEXIST") throw e;
+        });
+      }
+      this.state = migrateState(value);
       this.state.inbox ??= [];
       this.state.inboxScans ??= {};
       this.state.projects ??= [];
@@ -72,4 +80,31 @@ export class Store {
     this.tail = next;
     return next;
   }
+}
+
+// Upgrade persisted data once; never retain a global execution or authorization fallback.
+export function migrateState(value: any): State {
+  if (![1, 2].includes(value.version) || !Array.isArray(value.todos))
+    throw new Error("工作台数据版本无效");
+  value.projects ??= [];
+  if (value.version === 1) {
+    for (const project of value.projects) {
+      const chats = new Set(
+        value.bindings
+          .filter((b: any) => b.projectId === project.id)
+          .map((b: any) => b.chatId),
+      );
+      project.policies ??= (value.policies ?? [])
+        .map((p: any) => ({
+          ...p,
+          chatIds: p.chatIds.filter((id: string) => chats.has(id)),
+        }))
+        .filter((p: any) => p.chatIds.length);
+    }
+    delete value.assistant;
+    delete value.policies;
+    value.version = 2;
+  }
+  for (const project of value.projects) project.policies ??= [];
+  return value;
 }

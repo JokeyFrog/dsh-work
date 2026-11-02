@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import type { Workbench } from "./workbench.js";
-import { targetSchema, text, cloudBase } from "./validation.js";
+import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
 import { rows } from "./hiklink.js";
 
 export async function projectRoute(
@@ -22,10 +22,33 @@ export async function projectRoute(
           name: text.max(120),
           target: targetSchema,
           chatIds: z.array(text).max(100),
+          provider: text,
+          model: text,
         })
         .strict()
         .parse(input),
     );
+  if (route === "projects/assistant") {
+    const v = z
+      .object({
+        id: z.uuid(),
+        name: text.max(120),
+        provider: text,
+        model: text,
+      })
+      .strict()
+      .parse(input);
+    await w.updateAssistant(v.id, v.name, v.provider, v.model);
+    return { ok: true };
+  }
+  if (route === "projects/policies") {
+    const v = z
+      .object({ id: z.uuid(), policies: z.array(policySchema).max(30) })
+      .strict()
+      .parse(input);
+    await w.updatePolicies(v.id, v.policies);
+    return { ok: true };
+  }
   if (route === "projects/associate") {
     const v = z
       .object({ id: z.uuid(), chatIds: z.array(text).min(1).max(100) })

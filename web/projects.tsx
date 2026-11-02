@@ -355,17 +355,23 @@ function BotSelect({
   projectId,
   value,
   onChange,
+  required = true,
 }: {
   s: Snapshot;
   projectId?: string;
   value: string;
   onChange: (s: string) => void;
+  required?: boolean;
 }) {
   return (
     <label>
       HikBot 通道
-      <select value={value} onChange={(e) => onChange(e.target.value)} required>
-        <option value="">选择个人 Bot</option>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required={required}
+      >
+        <option value="">{required ? "选择个人 Bot" : "暂不关联 Bot"}</option>
         {s.bots.map((b) => {
           const used = s.projects.find(
             (p) => p.id !== projectId && p.bot?.appId === b.appId,
@@ -413,6 +419,7 @@ export function ProjectBinding({
     [agent, setAgent] = useState(""),
     [name, setName] = useState(""),
     [channel, setChannel] = useState(""),
+    [model, setModel] = useState(""),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
     [created, setCreated] = useState(""),
@@ -450,12 +457,23 @@ export function ProjectBinding({
             name: cp.name + " / " + ca.name,
           };
         else throw new Error("请选择执行项目和功能 Agent");
-        await api("projects/create", { id, name, target, chatIds: ids });
+        const selectedModel = catalog.models[Number(model)];
+        if (model === "" || !selectedModel)
+          throw new Error("请选择项目助理模型");
+        await api("projects/create", {
+          id,
+          name,
+          target,
+          chatIds: ids,
+          provider: selectedModel.provider,
+          model: selectedModel.id,
+        });
         pid = id;
         setCreated(id);
-      } else if (!created)
+      } else if (!created && ids.length)
         await api("projects/associate", { id: pid, chatIds: ids });
-      await api("projects/bot", { id: pid, channelId: channel, rebind });
+      if (channel)
+        await api("projects/bot", { id: pid, channelId: channel, rebind });
       await onComplete(pid);
     } catch (e) {
       setError(e instanceof Error ? e.message : "关联失败");
@@ -511,6 +529,21 @@ export function ProjectBinding({
                 placeholder="仅用于插件内标识"
               />
             </label>
+            <label>
+              项目助理模型
+              <select
+                required
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              >
+                <option value="">选择 DSH 已配置模型</option>
+                {catalog.models.map((m, i) => (
+                  <option key={m.provider + m.id} value={i}>
+                    {m.name} · {m.provider}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="segmented">
               <button
                 type="button"
@@ -548,7 +581,6 @@ export function ProjectBinding({
                   {catalog.projects
                     .filter(
                       (p) =>
-                        p.id !== s.assistant?.workspaceId &&
                         !s.projects.some(
                           (x) => x.assistant.workspaceId === p.id,
                         ),
@@ -605,6 +637,7 @@ export function ProjectBinding({
         )}
       </fieldset>
       <BotSelect
+        required={false}
         s={s}
         projectId={existing || created}
         value={channel}
@@ -630,7 +663,7 @@ export function ProjectBinding({
         </label>
       )}
       {!s.bots.length && (
-        <p className="inline-error">请先在 HikBot 页面同步个人通道。</p>
+        <p className="inline-error">可在项目设置中关联 HikBot 通道。</p>
       )}
       <div className="modal-actions">
         <button type="button" disabled={saving} onClick={onClose}>
@@ -638,9 +671,15 @@ export function ProjectBinding({
         </button>
         <button
           className="primary"
-          disabled={saving || !channel || (bot?.bound && !rebind)}
+          disabled={saving || (bot?.bound && !rebind)}
         >
-          {saving ? "正在关联…" : created ? "重试通道关联" : "关联项目与 Bot"}
+          {saving
+            ? "正在关联…"
+            : created
+              ? "重试通道关联"
+              : existing
+                ? "保存关联"
+                : "创建项目"}
         </button>
       </div>
     </form>

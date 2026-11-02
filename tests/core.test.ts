@@ -33,6 +33,7 @@ const msg: Message = {
 };
 const todo: Todo = {
   id: "todo-1",
+  projectId: "work-project",
   title: "汇总测试进度",
   detail: "整理结果",
   action: "summarize",
@@ -130,13 +131,24 @@ async function fixture(t: any) {
   w.bots.list = async () => [];
   w.s.account = { username: "owner", network: "blue" };
   w.s.owner = "owner";
-  w.s.assistant = {
-    name: "测试助理",
-    workspaceId: "assistant-1",
-    provider: "test",
-    model: "test-model",
-    path: root,
-  };
+  w.s.projects = [
+    {
+      id: "work-project",
+      name: "项目",
+      target: local,
+      policies: [],
+      createdAt: Date.now(),
+      memory: "",
+      botMessages: [],
+      assistant: {
+        name: "测试助理",
+        workspaceId: "assistant-1",
+        provider: "test",
+        model: "test-model",
+        path: root,
+      },
+    },
+  ];
   w.s.chats = [
     {
       id: "chat-1",
@@ -149,7 +161,14 @@ async function fixture(t: any) {
     },
   ];
   w.s.messages = [structuredClone(msg)];
-  w.s.bindings = [{ chatId: "chat-1", target: local, since: msg.time - 1 }];
+  w.s.bindings = [
+    {
+      projectId: "work-project",
+      chatId: "chat-1",
+      target: local,
+      since: msg.time - 1,
+    },
+  ];
   return { w, root, host, cli, calls, starts: () => starts };
 }
 test("source identity, expiry and exact scope govern automatic rules", () => {
@@ -231,7 +250,7 @@ test("cloud automatic tasks stay pending for manual confirmation", async (t) => 
     agentId: "a",
     name: "云端",
   };
-  w.s.policies = [policy];
+  w.s.projects[0]!.policies = [policy];
   await w.triage();
   assert.equal(w.s.todos[0]!.state, "pending");
   assert.equal(w.s.runs.length, 0);
@@ -286,7 +305,7 @@ test("paused message sync still observes runs, without auto replies", async (t) 
   w.s.todos = [structuredClone(todo)];
   await w.execute(["todo-1"]);
   w.s.paused = true;
-  w.s.policies = [{ ...policy, autoReply: true }];
+  w.s.projects[0]!.policies = [{ ...policy, autoReply: true }];
   await w.sync();
   assert.equal(w.s.runs[0]!.state, "done");
   assert.equal(w.s.replies[0]!.state, "draft");
@@ -308,6 +327,18 @@ test("crash recovery preserves uncertain operations and private file modes", asy
   await restored.load();
   assert.equal(restored.state.replies[0]!.state, "unknown");
   assert.equal((await stat(join(root, "state.json"))).mode & 0o777, 0o600);
+});
+test("legacy running tasks can finish after project-scoped migration without automatic replies", async (t) => {
+  const { w } = await fixture(t);
+  w.s.todos = [structuredClone(todo)];
+  await w.execute(["todo-1"]);
+  delete w.s.runs[0]!.projectId;
+  delete w.s.todos[0]!.projectId;
+  w.s.projects = [];
+  await w.sync();
+  assert.equal(w.s.runs[0]!.state, "done");
+  assert.equal(w.s.todos[0]!.state, "done");
+  assert.equal(w.s.replies[0]!.state, "draft");
 });
 test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out content", async (t) => {
   const { w } = await fixture(t);
@@ -538,11 +569,11 @@ test("account changes isolate previous messages and revoke the previous cloud co
   assert.equal(w.s.owner, "new-user");
   assert.equal(w.s.messages.length, 0);
   assert.equal(w.s.bindings.length, 0);
-  assert.equal(w.s.assistant, undefined);
+  assert.equal(w.s.projects.length, 0);
   await w.logout();
   await w.login("owner", "synthetic-password", "blue");
   assert.equal(w.s.messages[0]!.id, msg.id);
-  assert.equal(w.s.assistant!.workspaceId, "assistant-1");
+  assert.equal(w.s.projects[0]!.assistant.workspaceId, "assistant-1");
 });
 test("network failure does not suppress a received execution completion", async (t) => {
   const { w, cli } = await fixture(t);
