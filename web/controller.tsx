@@ -8,10 +8,12 @@ export function ControllerPanel({
   s,
   catalog,
   run,
+  onChannelSettings,
 }: {
   s: Snapshot;
   catalog: Catalog;
   run: RunAction;
+  onChannelSettings: () => void;
 }) {
   const p = s.projects.find((p) => p.controller),
     c = p?.controller;
@@ -83,6 +85,7 @@ export function ControllerPanel({
             </button>
           ))}
         </div>
+        {p && <button onClick={onChannelSettings}>通道设置</button>}
         {p?.chatSessionId && (
           <button
             onClick={() =>
@@ -376,7 +379,7 @@ export function ControllerPanel({
             )}
             <p className="muted">
               编辑完成后点击“保存主控配置”生效。HikBot
-              通道在左侧“通道设置”中关联。
+              通道通过页面上方的“通道设置”关联。
             </p>
           </section>
         </div>

@@ -344,6 +344,7 @@ function App() {
       </div>
     );
   const nav: [View, string, typeof MessageSquare][] = [
+    ["controller", "主控 Agent", Bot],
     ["messages", "消息", MessageSquare],
     ["todos", "待办事项", CheckSquare],
     ["runs", "执行记录", Workflow],
@@ -401,7 +402,12 @@ function App() {
               {nav.map(([id, title, Icon]) => (
                 <button
                   key={id}
-                  className={view === id && !project ? "selected" : ""}
+                  className={
+                    (view === id && !project) ||
+                    (id === "controller" && !!project?.controller)
+                      ? "selected"
+                      : ""
+                  }
                   onClick={() => {
                     setProjectId(undefined);
                     setView(id);
@@ -426,35 +432,6 @@ function App() {
                   <Plus size={13} />
                 </button>
               </div>
-              <details open={view === "controller" || !!project?.controller}>
-                <summary
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setProjectId(s.projects.find((p) => p.controller)?.id);
-                    setView("controller");
-                  }}
-                >
-                  主控 Agent
-                </summary>
-                <button
-                  onClick={() => {
-                    setProjectId(s.projects.find((p) => p.controller)?.id);
-                    setView("controller");
-                  }}
-                >
-                  唯一对话与工作清单
-                </button>
-                {s.projects.some((p) => p.controller) && (
-                  <button
-                    onClick={() => {
-                      setProjectId(s.projects.find((p) => p.controller)!.id);
-                      setView("project-settings");
-                    }}
-                  >
-                    通道设置
-                  </button>
-                )}
-              </details>
               {s.projects
                 .filter((p) => !p.controller)
                 .map((p) => (
@@ -579,6 +556,10 @@ function App() {
                   s={s}
                   catalog={catalog}
                   run={run}
+                  onChannelSettings={() => {
+                    setProjectId(s.projects.find((p) => p.controller)?.id);
+                    setView("project-settings");
+                  }}
                 />
               )}
               {view === "messages" && (
