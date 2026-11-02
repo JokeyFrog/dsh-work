@@ -59,7 +59,12 @@ export function AttachmentCard({
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
   return (
-    <div className={"attachment-card " + a.kind}>
+    <div
+      className={
+        "attachment-card " + a.kind +
+        (a.kind === "file" || !downloaded ? " compact" : "")
+      }
+    >
       {downloaded && a.kind === "image" && (
         <BlobImage
           route={
@@ -75,7 +80,7 @@ export function AttachmentCard({
       <div className="attachment-info">
         {a.kind === "image" ? <ImageIcon size={22} /> : <File size={22} />}
         <div>
-          <b>{d?.name ?? a.name}</b>
+          <b title={d?.name ?? a.name}>{d?.name ?? a.name}</b>
           <small>
             {sizeText(d?.size || a.size)}
             {d?.state === "missing"

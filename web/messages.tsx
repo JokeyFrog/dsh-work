@@ -185,7 +185,7 @@ export function Messages({
                     )}
                   </span>
                   <span className="inbox-info">
-                    <b>{displayName(c)}</b>
+                    <b title={displayName(c)}>{displayName(c)}</b>
                     <span>
                       {i.kind === "mention" ? i.senderName + "：" : ""}
                       {i.preview || "新消息"}
@@ -399,8 +399,10 @@ export function Messages({
                     )}
                   </span>
                   <span className="chat-info">
-                    <b>{displayName(c)}</b>
-                    <span>{c.preview || "查看消息"}</span>
+                    <b title={displayName(c)}>{displayName(c)}</b>
+                    <span title={c.preview || "查看消息"}>
+                      {c.preview || "查看消息"}
+                    </span>
                     <small>
                       {s.projects.find((p) =>
                         s.bindings.some(

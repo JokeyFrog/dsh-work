@@ -1388,9 +1388,6 @@ pre {
 .settings-card .section-title h2 {
   margin: 0;
 }
-.wide-card {
-  grid-column: 1/-1;
-}
 dl {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
@@ -1719,9 +1716,6 @@ dialog::backdrop {
   }
   .settings-grid {
     grid-template-columns: 1fr;
-  }
-  .wide-card {
-    grid-column: auto;
   }
 }
 @media (max-width: 620px) {
@@ -2950,4 +2944,419 @@ dialog::backdrop {
 .document-search button {
   padding: 5px 10px;
   min-height: 28px;
+}
+
+/* Compact metadata stays inline; prose and expanded details retain natural wrapping. */
+.chat-header > div:first-child,
+.chat-info,
+.run-title > div,
+.reply-row > div,
+.office-item > div,
+.bot-card > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.chat-info {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.chat-info b {
+  max-width: 36%;
+  flex-shrink: 0;
+}
+.chat-info > span {
+  flex: 1;
+  min-width: 0;
+}
+.chat-info small {
+  margin: 0;
+  max-width: 22%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-chats .chat-row {
+  padding: 8px 12px;
+}
+.drawer-chats .avatar {
+  width: 24px;
+  height: 24px;
+}
+.chat-choice > svg {
+  flex-shrink: 0;
+}
+.chat-header h2, .chat-header p {
+  margin: 0;
+}
+.todo-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0;
+}
+.todo-context .todo-meta {
+  gap: 4px 12px;
+}
+.todo-context .target-line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  flex-wrap: wrap;
+}
+.todo-context .target-line span {
+  margin-left: 0;
+}
+.todo-title {
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.todo-main > p {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.todo-card, .run-card {
+  padding: 12px;
+}
+.todo-list, .run-list, .office-list {
+  gap: 6px;
+}
+.run-title p, .reply-row p, .office-item p, .office-item small {
+  margin: 0;
+}
+.run-title h3, .office-item h3 {
+  overflow-wrap: anywhere;
+}
+.run-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.run-tasks {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0;
+}
+.run-tasks span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-link {
+  margin: 8px 0;
+  padding: 6px 8px;
+}
+.reply-row {
+  padding-top: 8px;
+  margin-top: 8px;
+  gap: 6px 10px;
+}
+.office-item {
+  padding: 10px 12px;
+  gap: 10px;
+}
+.office-icon {
+  padding: 6px;
+  flex-shrink: 0;
+}
+.office-item details[open] {
+  max-width: 100%;
+}
+.office-item > div {
+  overflow-wrap: anywhere;
+}
+.bot-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.bot-card {
+  padding: 8px 12px;
+  align-items: center;
+  gap: 10px;
+}
+.bot-card > div {
+  flex: 1;
+}
+.bot-card b {
+  overflow-wrap: anywhere;
+}
+.bot-card small {
+  margin: 0;
+}
+.bot-card .badge {
+  margin-left: auto;
+}
+.bot-card .bot-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.document-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+}
+.document-items > .attachment-card {
+  width: 100%;
+}
+.attachment-card.compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px;
+}
+.attachment-card.compact .attachment-info {
+  flex: 1;
+  min-width: 0;
+}
+.attachment-card.compact .attachment-info > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+}
+.attachment-card.compact .attachment-info b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-card.compact .attachment-info small {
+  margin: 0;
+}
+.attachment-card.compact .attachment-actions {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.attachment-card > .inline-error {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.document-items > .attachment-card.image {
+  width: 100%;
+}
+.document-items .attachment-preview {
+  width: auto;
+  max-width: 100%;
+  max-height: 120px;
+}
+.folder-item {
+  min-width: 0;
+  padding: 0;
+}
+.folder-item > button:first-child {
+  min-width: 0;
+}
+.folder-item > button:first-child b {
+  overflow-wrap: anywhere;
+}
+.document-path {
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.toolbar, .office-toolbar {
+  margin: 10px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.toolbar .segmented {
+  min-width: 0;
+}
+.office-toolbar > input, .office-toolbar > .search {
+  min-width: 0;
+  max-width: 100%;
+}
+.settings-grid {
+  gap: 12px;
+  align-items: start;
+}
+.settings-card {
+  padding: 14px;
+  min-width: 0;
+}
+.settings-card h2 {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.settings-card label {
+  margin-bottom: 8px;
+}
+.settings-card dl {
+  gap: 8px 12px;
+}
+.settings-actions {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.project-facts {
+  margin-top: 12px;
+}
+.command-list {
+  margin: 10px 0;
+  gap: 5px 10px;
+}
+.settings-empty {
+  padding: 12px 0;
+}
+.policy {
+  margin-top: 10px;
+  padding-top: 10px;
+  flex-wrap: wrap;
+}
+.policy > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.path-label {
+  margin: 6px 0 10px;
+}
+.modal-body {
+  padding: 16px;
+}
+.modal-body fieldset label {
+  margin: 8px 0;
+}
+.event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding-bottom: 10px;
+}
+.event b, .event p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.event p, .event time {
+  margin: 0;
+}
+.event time {
+  white-space: nowrap;
+}
+@media (min-width: 621px) {
+  .settings-card form > label:not(.check-label),
+  .modal-body > label:not(.check-label),
+  .modal-body > form > label:not(.check-label),
+  .modal-body fieldset > label:not(.check-label) {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+}
+@media (max-width: 620px) {
+  .shell {
+    grid-template-rows: auto 1fr;
+  }
+  .documents-layout {
+    grid-template-rows: auto 1fr;
+  }
+  .nav {
+    min-height: 0;
+  }
+  .project-nav:has(> .nav-label:only-child) {
+    margin-top: 0;
+  }
+  .todo-card {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .todo-main {
+    flex-basis: calc(100% - 30px);
+  }
+  .todo-card > button {
+    margin-left: auto;
+  }
+  .office-item {
+    flex-wrap: wrap;
+  }
+  .office-item > div {
+    flex-basis: calc(100% - 48px);
+  }
+  .office-toolbar .inline-label {
+    flex: 1;
+    min-width: 160px;
+  }
+  .office-toolbar .inline-label input {
+    min-width: 0;
+    flex: 1;
+  }
+  .settings-card dl {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .session-link {
+    flex-wrap: wrap;
+  }
+  .run-title {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .bot-card > div {
+    gap: 3px 8px;
+  }
+
+}
+
+.modal-body fieldset:has(> .check-label) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.modal-body fieldset > .check-label {
+  margin: 0;
+}
+.modal-body > label, .modal-body > form > label {
+  margin-bottom: 10px;
+}
+.confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.confirm-row small {
+  margin: 0;
+}
+@media (min-width: 621px) {
+  .rule-form > label:not(.check-label) {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+}
+
+.breadcrumbs {
+  min-width: 0;
+  white-space: nowrap;
+}
+.breadcrumbs b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top-actions {
+  flex-shrink: 0;
+}
+.top-actions .status {
+  white-space: nowrap;
+}
+@media (max-width: 620px) {
+  .topbar {
+    gap: 10px;
+  }
+  .project-nav details {
+    min-width: 100%;
+  }
+  .project-nav details > button {
+    display: inline-flex;
+    width: auto;
+    padding: 6px 8px;
+    margin: 0;
+    gap: 6px;
+  }
 }

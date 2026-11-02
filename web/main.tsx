@@ -778,22 +778,24 @@ function Todos({
                   </Badge>
                 </div>
                 <p>{t.detail}</p>
-                <div className="todo-meta">
-                  <span>
-                    <MessageSquare size={13} />
-                    {s.chats.find((c) => c.id === t.chatId)?.name ?? t.chatId}
-                  </span>
-                  <span>@{t.senderName}</span>
-                  <span>{labels[t.action]}</span>
-                </div>
-                <div className="target-line">
-                  {t.target.kind === "local" ? (
-                    <FolderOpen size={14} />
-                  ) : (
-                    <Cloud size={14} />
-                  )}
-                  <b>{t.target.name}</b>
-                  <span>{t.policyId ? "匹配已配置规则" : "需要用户确认"}</span>
+                <div className="todo-context">
+                  <div className="todo-meta">
+                    <span>
+                      <MessageSquare size={13} />
+                      {s.chats.find((c) => c.id === t.chatId)?.name ?? t.chatId}
+                    </span>
+                    <span>@{t.senderName}</span>
+                    <span>{labels[t.action]}</span>
+                  </div>
+                  <div className="target-line">
+                    {t.target.kind === "local" ? (
+                      <FolderOpen size={14} />
+                    ) : (
+                      <Cloud size={14} />
+                    )}
+                    <b>{t.target.name}</b>
+                    <span>{t.policyId ? "匹配已配置规则" : "需要用户确认"}</span>
+                  </div>
                 </div>
                 <details>
                   <summary>查看来源消息</summary>
@@ -1463,7 +1465,7 @@ function Preferences({
             </button>
           </div>
         </section>
-        <section className="settings-card wide-card">
+        <section className="settings-card">
           <h2>
             <Cloud size={18} />
             云端测试平台
@@ -1591,7 +1593,7 @@ function ProjectAssistantSettings({
             <button className="secondary">保存助理配置</button>
           </form>
         </section>
-        <section className="settings-card wide-card">
+        <section className="settings-card">
           <div className="section-title">
             <h2>
               <ShieldCheck size={18} />
@@ -1663,7 +1665,7 @@ function ProjectAssistantSettings({
       {rule && (
         <Modal title="配置自动处理范围" onClose={() => setRule(undefined)}>
           <form
-            className="modal-body"
+            className="modal-body rule-form"
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
