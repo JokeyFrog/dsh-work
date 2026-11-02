@@ -1,3 +1,4 @@
+import { ControllerPanel } from "./controller.js";
 import React, {
   useEffect,
   useState,
@@ -54,6 +55,7 @@ import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
 type View =
+  | "controller"
   | "messages"
   | "todos"
   | "runs"
@@ -424,57 +426,88 @@ function App() {
                   <Plus size={13} />
                 </button>
               </div>
-              {s.projects.map((p) => (
-                <details key={p.id} open={projectId === p.id}>
-                  <summary
-                    onClick={(event) => {
-                      event.preventDefault();
-                      const closing = projectId === p.id;
-                      setProjectId(closing ? undefined : p.id);
-                      setView(closing ? "messages" : "project-settings");
+              <details open={view === "controller" || !!project?.controller}>
+                <summary
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setProjectId(s.projects.find((p) => p.controller)?.id);
+                    setView("controller");
+                  }}
+                >
+                  主控 Agent
+                </summary>
+                <button
+                  onClick={() => {
+                    setProjectId(s.projects.find((p) => p.controller)?.id);
+                    setView("controller");
+                  }}
+                >
+                  唯一对话与工作清单
+                </button>
+                {s.projects.some((p) => p.controller) && (
+                  <button
+                    onClick={() => {
+                      setProjectId(s.projects.find((p) => p.controller)!.id);
+                      setView("project-settings");
                     }}
                   >
-                    <FolderOpen size={14} />
-                    <span>{p.name}</span>
-                    <i
-                      className={
-                        "connection-dot " + (p.bot?.state ?? "offline")
-                      }
-                    />
-                  </summary>
-                  {(
-                    [
-                      ["todos", "待办事项"],
-                      ["runs", "执行记录"],
-                      ["project-settings", "项目设置"],
-                      ["project-assistant", "助理与自动处理"],
-                    ] as [View, string][]
-                  ).map(([v, label]) => (
-                    <button
-                      className={
-                        projectId === p.id && view === v ? "selected" : ""
-                      }
-                      key={v}
-                      onClick={() => {
-                        setProjectId(p.id);
-                        setView(v);
+                    通道设置
+                  </button>
+                )}
+              </details>
+              {s.projects
+                .filter((p) => !p.controller)
+                .map((p) => (
+                  <details key={p.id} open={projectId === p.id}>
+                    <summary
+                      onClick={(event) => {
+                        event.preventDefault();
+                        const closing = projectId === p.id;
+                        setProjectId(closing ? undefined : p.id);
+                        setView(closing ? "messages" : "project-settings");
                       }}
                     >
-                      {label}
-                      {v === "todos" && (
-                        <small>
-                          {
-                            s.todos.filter(
-                              (t) =>
-                                t.projectId === p.id && t.state === "pending",
-                            ).length
-                          }
-                        </small>
-                      )}
-                    </button>
-                  ))}
-                </details>
-              ))}
+                      <FolderOpen size={14} />
+                      <span>{p.name}</span>
+                      <i
+                        className={
+                          "connection-dot " + (p.bot?.state ?? "offline")
+                        }
+                      />
+                    </summary>
+                    {(
+                      [
+                        ["todos", "待办事项"],
+                        ["runs", "执行记录"],
+                        ["project-settings", "项目设置"],
+                        ["project-assistant", "助理与自动处理"],
+                      ] as [View, string][]
+                    ).map(([v, label]) => (
+                      <button
+                        className={
+                          projectId === p.id && view === v ? "selected" : ""
+                        }
+                        key={v}
+                        onClick={() => {
+                          setProjectId(p.id);
+                          setView(v);
+                        }}
+                      >
+                        {label}
+                        {v === "todos" && (
+                          <small>
+                            {
+                              s.todos.filter(
+                                (t) =>
+                                  t.projectId === p.id && t.state === "pending",
+                              ).length
+                            }
+                          </small>
+                        )}
+                      </button>
+                    ))}
+                  </details>
+                ))}
             </div>
             <div className="nav-bottom">
               <div className="profile">
@@ -494,12 +527,14 @@ function App() {
               <div className="breadcrumbs">
                 amr-test-work <ChevronRight size={13} />{" "}
                 <b>
-                  {project ? project.name + " / " : ""}
+                  {project && view !== "controller" ? project.name + " / " : ""}
                   {view === "project-settings"
                     ? "项目设置"
                     : view === "project-assistant"
                       ? "助理与自动处理"
-                      : nav.find((n) => n[0] === view)?.[1]}
+                      : view === "controller"
+                        ? "主控 Agent"
+                        : nav.find((n) => n[0] === view)?.[1]}
                 </b>
               </div>
               <div className="top-actions">
@@ -538,6 +573,14 @@ function App() {
               </div>
             )}
             <main className="content">
+              {view === "controller" && (
+                <ControllerPanel
+                  key={s.projects.find((p) => p.controller)?.id ?? "setup"}
+                  s={s}
+                  catalog={catalog}
+                  run={run}
+                />
+              )}
               {view === "messages" && (
                 <>
                   <Flow s={s} />
@@ -758,7 +801,10 @@ function Todos({
               <input
                 type="checkbox"
                 aria-label={"选择待办 " + t.title}
-                disabled={t.state !== "pending"}
+                disabled={
+                  t.state !== "pending" ||
+                  !!s.projects.find((p) => p.id === t.projectId)?.controller
+                }
                 checked={selected.includes(t.id)}
                 onChange={() => setSelected(toggle(selected, t.id))}
               />
@@ -778,6 +824,17 @@ function Todos({
                   </Badge>
                 </div>
                 <p>{t.detail}</p>
+                {t.steps?.length ? (
+                  <details>
+                    <summary>拆解与建议</summary>
+                    <ol>
+                      {t.steps.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                    <p>{t.suggestion}</p>
+                  </details>
+                ) : null}
                 <div className="todo-context">
                   <div className="todo-meta">
                     <span>
@@ -794,7 +851,9 @@ function Todos({
                       <Cloud size={14} />
                     )}
                     <b>{t.target.name}</b>
-                    <span>{t.policyId ? "匹配已配置规则" : "需要用户确认"}</span>
+                    <span>
+                      {t.policyId ? "匹配已配置规则" : "需要用户确认"}
+                    </span>
                   </div>
                 </div>
                 <details>
@@ -813,7 +872,10 @@ function Todos({
               </div>
               <button
                 className="secondary"
-                disabled={t.state !== "pending"}
+                disabled={
+                  t.state !== "pending" ||
+                  !!s.projects.find((p) => p.id === t.projectId)?.controller
+                }
                 onClick={() => onExecute([t.id])}
               >
                 执行

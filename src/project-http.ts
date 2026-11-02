@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import type { Workbench } from "./workbench.js";
 import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
+import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 
 export async function projectRoute(
@@ -13,6 +14,38 @@ export async function projectRoute(
   input: unknown,
 ) {
   if (read) return;
+  if (route === "controller/configure")
+    return w.controller.configure(
+      z
+        .object({
+          provider: text,
+          model: text,
+          enabled: z.boolean(),
+          intervalSeconds: z.number().int().min(30).max(3600),
+          maxWorkers: z.number().int().min(1).max(10).default(3),
+          preferences: z.string().max(10000),
+          rules: z.array(dispatchRuleSchema).max(30),
+        })
+        .strict()
+        .parse(input),
+    );
+  if (route === "controller/chat")
+    return {
+      answer: await w.controller.run(
+        z
+          .object({ text: z.string().trim().min(1).max(8000) })
+          .strict()
+          .parse(input).text,
+      ),
+    };
+  if (route === "controller/dispatch") {
+    const v = z
+      .object({ id: text, targetProjectId: z.uuid() })
+      .strict()
+      .parse(input);
+    await w.dispatchController(v.id, v.targetProjectId);
+    return { ok: true };
+  }
   const idSchema = z.object({ id: z.uuid() }).strict();
   if (route === "projects/create")
     return w.createProject(

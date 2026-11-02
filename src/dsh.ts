@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Assistant, Host, Message, Model, Run, Target } from "./types.js";
+import { controllerResultSchema } from "./controller-schema.js";
 import { draftSchema } from "./validation.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
 
@@ -151,8 +152,42 @@ export class DshHost implements Host {
     await this.prompt(id, prompt, requestId);
     return id;
   }
-  private async ask(assistant: Assistant, prompt: string, signal: AbortSignal) {
-    const id = await this.create(assistant.workspaceId, assistant, true);
+  private async ask(
+    assistant: Assistant,
+    prompt: string,
+    signal: AbortSignal,
+    sessionId?: string,
+    onSession?: (id: string) => Promise<void>,
+  ) {
+    signal.throwIfAborted();
+    if (sessionId && this.owned.has(sessionId))
+      throw new Error("主控对话上一轮尚未结束");
+    const id =
+      sessionId ?? (await this.create(assistant.workspaceId, assistant, true));
+    if (sessionId) {
+      const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+      if ("error" in resolved) throw resolved.error;
+      const agent = resolved.agent;
+      agent.ctx.tools.restrict({ allow: [] });
+      agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+      const model = await this.ctx.llm.resolveCallConfig({
+        provider: assistant.provider,
+        model: assistant.model,
+      });
+      this.ctx.sessionController.agents.selectForNextRequest(agent, {
+        provider: model.provider,
+        model: model.model,
+      });
+      this.owned.add(id);
+      this.results.set(id, { state: "running" });
+    }
+    try {
+      if (onSession) await onSession(id);
+    } catch (e) {
+      this.owned.delete(id);
+      this.results.delete(id);
+      throw e;
+    }
     const completion = new Promise<Result>((resolve, reject) => {
       const timeout = setTimeout(
         () => finish(new Error("助理处理超时，请在 DSH 核对")),
@@ -188,6 +223,33 @@ export class DshHost implements Host {
       this.watchers.get(id)?.({ state: "failed", error: "处理未完成" });
       throw e;
     }
+  }
+  async control(
+    assistant: Assistant,
+    prompt: string,
+    signal: AbortSignal,
+    sessionId: string | undefined,
+    onSession: (id: string) => Promise<void>,
+  ) {
+    const instruction = await readFile(
+      join(this.packageRoot, "agent/controller.md"),
+      "utf8",
+    );
+    const answer = await this.ask(
+      assistant,
+      instruction + "\n业务数据 JSON：\n" + prompt,
+      signal,
+      sessionId,
+      onSession,
+    );
+    return controllerResultSchema.parse(
+      JSON.parse(
+        answer
+          .trim()
+          .replace(/^```(?:json)?\s*/, "")
+          .replace(/\s*```$/, ""),
+      ),
+    );
   }
   async triage(assistant: Assistant, messages: Message[], signal: AbortSignal) {
     const instruction = await readFile(

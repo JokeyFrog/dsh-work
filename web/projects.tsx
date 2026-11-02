@@ -195,37 +195,53 @@ export function ProjectSettings({
             <FolderOpen size={17} />
             项目设置
           </h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                await api("projects/rename", { id: p.id, name });
-              });
-            }}
-          >
-            <label>
-              项目名称
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                maxLength={120}
-              />
-            </label>
-            <p className="small-text muted">
-              插件内名称；关联的 Bot 同步为“{name}助理”。
+          {!p.controller && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(async () => {
+                  await api("projects/rename", { id: p.id, name });
+                });
+              }}
+            >
+              <label>
+                项目名称
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  maxLength={120}
+                />
+              </label>
+              <p className="small-text muted">
+                插件内名称；关联的 Bot 同步为“{name}助理”。
+              </p>
+              <button>保存名称</button>
+            </form>
+          )}
+          {p.controller && (
+            <p>
+              主控对话与 HikBot
+              共用同一份待办和记忆，模型及派发规则在“记忆与派发”中设置。
             </p>
-            <button>保存名称</button>
-          </form>
+          )}
           <dl className="project-facts">
-            <dt>执行目标</dt>
-            <dd>{p.target.name}</dd>
+            {!p.controller && (
+              <>
+                <dt>执行目标</dt>
+                <dd>{p.target.name}</dd>
+              </>
+            )}
             <dt>助理模型</dt>
             <dd>
               {p.assistant.provider} / {p.assistant.model}
             </dd>
-            <dt>独立目录</dt>
-            <dd>{p.assistant.path}</dd>
+            {!p.controller && (
+              <>
+                <dt>独立目录</dt>
+                <dd>{p.assistant.path}</dd>
+              </>
+            )}
           </dl>
         </section>
         <section className="settings-card">
@@ -301,51 +317,61 @@ export function ProjectSettings({
               )}
             </div>
           </form>
-          <div className="command-list">
-            <code>/todos</code>
-            <span>查看待办</span>
-            <code>/task 事项</code>
-            <span>新增待办</span>
-            <code>/run 编号</code>
-            <span>确认执行</span>
-            <code>/status</code>
-            <span>查看进度</span>
-          </div>
+          {p.controller ? (
+            <p>
+              直接发送文字给主控，可补充待办、查询进展和说明工作习惯。自动派发按主控规则执行，未匹配事项在工作清单中确认。
+            </p>
+          ) : (
+            <div className="command-list">
+              <code>/todos</code>
+              <span>查看待办</span>
+              <code>/task 事项</code>
+              <span>新增待办</span>
+              <code>/run 编号</code>
+              <span>确认执行</span>
+              <code>/status</code>
+              <span>查看进度</span>
+            </div>
+          )}
           {p.target.kind === "local" && (
             <small className="muted">本地通道在 DSH 运行时接收本人消息。</small>
           )}
         </section>
-        <section className="settings-card">
-          <h2>
-            <Link2 size={17} />
-            关联会话
-          </h2>
-          {s.bindings
-            .filter((b) => b.projectId === p.id)
-            .map((b) => (
-              <div className="linked-chat" key={b.chatId}>
-                <span>
-                  {s.chats.find((c) => c.id === b.chatId)?.name ?? b.chatId}
-                </span>
-                <button
-                  onClick={() =>
-                    run(async () => {
-                      await api("unbind", { chatId: b.chatId });
-                    })
-                  }
-                >
-                  解除
-                </button>
-              </div>
-            ))}
-          {!s.bindings.some((b) => b.projectId === p.id) && (
-            <p className="muted">在消息页批量选择会话后关联此项目。</p>
-          )}
-        </section>
-        <section className="settings-card">
-          <h2>项目记忆</h2>
-          <pre>{p.memory}</pre>
-        </section>
+        {!p.controller && (
+          <>
+            <section className="settings-card">
+              <h2>
+                <Link2 size={17} />
+                关联会话
+              </h2>
+              {s.bindings
+                .filter((b) => b.projectId === p.id)
+                .map((b) => (
+                  <div className="linked-chat" key={b.chatId}>
+                    <span>
+                      {s.chats.find((c) => c.id === b.chatId)?.name ?? b.chatId}
+                    </span>
+                    <button
+                      onClick={() =>
+                        run(async () => {
+                          await api("unbind", { chatId: b.chatId });
+                        })
+                      }
+                    >
+                      解除
+                    </button>
+                  </div>
+                ))}
+              {!s.bindings.some((b) => b.projectId === p.id) && (
+                <p className="muted">在消息页批量选择会话后关联此项目。</p>
+              )}
+            </section>
+            <section className="settings-card">
+              <h2>项目记忆</h2>
+              <pre>{p.memory}</pre>
+            </section>
+          </>
+        )}
       </div>
     </>
   );
@@ -510,11 +536,13 @@ export function ProjectBinding({
             }}
           >
             <option value="">新建项目</option>
-            {s.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {s.projects
+              .filter((p) => !p.controller)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
           </select>
         </label>
         {!existing && (

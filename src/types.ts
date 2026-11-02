@@ -1,3 +1,4 @@
+import type { ControllerResult, DispatchRule } from "./controller-schema.js";
 export type Target =
   | { kind: "local"; workspaceId: string; name: string; path: string }
   | {
@@ -82,7 +83,21 @@ export interface ProjectBot {
   error?: string;
   nameSynced?: boolean;
 }
+export interface ControllerState {
+  enabled: boolean;
+  since: number;
+  intervalSeconds: number;
+  maxWorkers: number;
+  lastRun?: number;
+  error?: string;
+  phase: "idle" | "running" | "error";
+  rules: DispatchRule[];
+  preferences: string;
+  memories: { fact: string; messageIds: string[] }[];
+  conversation: { role: "user" | "assistant"; text: string; time: number }[];
+}
 export interface WorkProject {
+  controller?: ControllerState;
   id: string;
   name: string;
   target: Target;
@@ -112,6 +127,12 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  controllerId?: string;
+  topic?: string;
+  steps?: string[];
+  suggestion?: string;
+  needsClarification?: boolean;
+  dispatchRuleId?: string;
   id: string;
   title: string;
   detail: string;
@@ -128,6 +149,7 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
+  dispatch?: { controllerId: string; rule: DispatchRule };
   id: string;
   todoIds: string[];
   target: Target;
@@ -245,5 +267,12 @@ export interface Host {
     context: string,
     signal: AbortSignal,
   ): Promise<string>;
+  control?(
+    assistant: Assistant,
+    prompt: string,
+    signal: AbortSignal,
+    sessionId: string | undefined,
+    onSession: (id: string) => Promise<void>,
+  ): Promise<ControllerResult>;
   cloudSignIn?(base: string): Promise<string>;
 }

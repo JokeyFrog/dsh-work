@@ -2988,7 +2988,8 @@ dialog::backdrop {
 .chat-choice > svg {
   flex-shrink: 0;
 }
-.chat-header h2, .chat-header p {
+.chat-header h2,
+.chat-header p {
   margin: 0;
 }
 .todo-context {
@@ -3019,16 +3020,23 @@ dialog::backdrop {
   margin-bottom: 0;
   overflow-wrap: anywhere;
 }
-.todo-card, .run-card {
+.todo-card,
+.run-card {
   padding: 12px;
 }
-.todo-list, .run-list, .office-list {
+.todo-list,
+.run-list,
+.office-list {
   gap: 6px;
 }
-.run-title p, .reply-row p, .office-item p, .office-item small {
+.run-title p,
+.reply-row p,
+.office-item p,
+.office-item small {
   margin: 0;
 }
-.run-title h3, .office-item h3 {
+.run-title h3,
+.office-item h3 {
   overflow-wrap: anywhere;
 }
 .run-icon {
@@ -3160,7 +3168,8 @@ dialog::backdrop {
   min-height: 40px;
   padding: 6px 10px;
 }
-.toolbar, .office-toolbar {
+.toolbar,
+.office-toolbar {
   margin: 10px 0;
   gap: 8px;
   flex-wrap: wrap;
@@ -3168,7 +3177,8 @@ dialog::backdrop {
 .toolbar .segmented {
   min-width: 0;
 }
-.office-toolbar > input, .office-toolbar > .search {
+.office-toolbar > input,
+.office-toolbar > .search {
   min-width: 0;
   max-width: 100%;
 }
@@ -3229,11 +3239,13 @@ dialog::backdrop {
   gap: 3px 6px;
   padding-bottom: 10px;
 }
-.event b, .event p {
+.event b,
+.event p {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.event p, .event time {
+.event p,
+.event time {
   margin: 0;
 }
 .event time {
@@ -3301,7 +3313,6 @@ dialog::backdrop {
   .bot-card > div {
     gap: 3px 8px;
   }
-
 }
 
 .modal-body fieldset:has(> .check-label) {
@@ -3312,7 +3323,8 @@ dialog::backdrop {
 .modal-body fieldset > .check-label {
   margin: 0;
 }
-.modal-body > label, .modal-body > form > label {
+.modal-body > label,
+.modal-body > form > label {
   margin-bottom: 10px;
 }
 .confirm-row {
@@ -3359,4 +3371,36 @@ dialog::backdrop {
     margin: 0;
     gap: 6px;
   }
+}
+
+.controller-chat,
+.controller-todos {
+  margin-top: 12px;
+}
+.controller-turn {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.controller-turn time,
+.controller-turn > .badge {
+  margin-left: 10px;
+  font-size: 10px;
+  color: #8192a9;
+}
+.controller-turn p {
+  white-space: pre-wrap;
+  margin: 6px 0;
+}
+.controller-turn ol {
+  padding-left: 20px;
+  font-size: 12px;
+}
+.controller-chat form {
+  margin-top: 12px;
+}
+
+.controller-history {
+  max-height: 360px;
+  overflow-y: auto;
 }

@@ -1,0 +1,398 @@
+import { randomUUID, createHash } from "node:crypto";
+import { mkdir, copyFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Workbench } from "./workbench.js";
+import type { Message, Todo } from "./types.js";
+import {
+  controllerResultSchema,
+  type DispatchRule,
+} from "./controller-schema.js";
+
+export class Controller {
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(private w: Workbench) {}
+  get project() {
+    return this.w.s.projects.find((p) => p.controller);
+  }
+  async configure(input: {
+    provider: string;
+    model: string;
+    enabled: boolean;
+    intervalSeconds: number;
+    maxWorkers: number;
+    preferences: string;
+    rules: DispatchRule[];
+  }) {
+    return this.w.serial(async () => {
+      const w = this.w;
+      w.requireLogin();
+      if (
+        !(await w.host.models()).some(
+          (m) => m.provider === input.provider && m.id === input.model,
+        )
+      )
+        throw new Error("请选择可用模型");
+      let p = this.project;
+      if (p?.controller?.phase === "running")
+        throw new Error("主控正在整理，请稍后保存设置");
+      if (new Set(input.rules.map((r) => r.id)).size !== input.rules.length)
+        throw new Error("派发规则编号重复");
+      for (const rule of input.rules) {
+        const target = w.s.projects.find(
+          (x) => x.id === rule.targetProjectId && !x.controller,
+        );
+        if (!target) throw new Error("派发规则需选择业务项目");
+        if (
+          !rule.allowTools &&
+          (target.target.kind === "cloud" ||
+            rule.actions.some((a) => !["answer", "summarize"].includes(a)))
+        )
+          throw new Error("云端或非文本任务需要明确允许目标执行能力");
+      }
+      if (!p) {
+        const id = randomUUID(),
+          account = createHash("sha256")
+            .update(w.s.account!.username)
+            .digest("hex")
+            .slice(0, 16);
+        const path = join(w.store.root, "projects", account, id);
+        await mkdir(path, { recursive: true, mode: 0o700 });
+        await copyFile(
+          join(w.packageRoot, "agent/controller.md"),
+          join(path, "AGENTS.md"),
+        );
+        const workspaceId = await w.host.openWorkspace(path, "主控 Agent");
+        p = {
+          id,
+          name: "主控 Agent",
+          target: { kind: "local", workspaceId, path, name: "主控 Agent" },
+          assistant: {
+            name: "主控 Agent",
+            path,
+            workspaceId,
+            provider: input.provider,
+            model: input.model,
+          },
+          createdAt: Date.now(),
+          policies: [],
+          botMessages: [],
+          memory: "",
+          controller: {
+            enabled: false,
+            since: Date.now(),
+            intervalSeconds: 60,
+            maxWorkers: 3,
+            phase: "idle",
+            rules: [],
+            preferences: "",
+            memories: [],
+            conversation: [],
+          },
+        };
+        w.s.projects.unshift(p);
+      }
+      p.assistant.provider = input.provider;
+      p.assistant.model = input.model;
+      Object.assign(p.controller!, {
+        enabled: input.enabled,
+        intervalSeconds: input.intervalSeconds,
+        maxWorkers: input.maxWorkers,
+        preferences: input.preferences,
+        rules: input.rules,
+      });
+      await w.store.save();
+      return p;
+    });
+  }
+  run(text?: string, channel?: { projectId: string; appId: string }) {
+    const owner = this.w.s.account?.username;
+    const next = this.tail
+      .catch(() => {})
+      .then(() => {
+        if (this.w.s.account?.username !== owner)
+          throw new Error("账号已变化，请重新发送");
+        return this.turn(text, channel);
+      });
+    this.tail = next;
+    return next;
+  }
+  private async turn(
+    text?: string,
+    channel?: { projectId: string; appId: string },
+  ) {
+    const w = this.w,
+      p = this.project,
+      c = p?.controller;
+    w.requireLogin();
+    if (!p || !c) throw new Error("请先配置主控 Agent");
+    const sameChannel = () =>
+      !channel ||
+      (p.id === channel.projectId && p.bot?.appId === channel.appId);
+    if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
+    if (w.s.paused) throw new Error("工作台已暂停");
+    const owner = w.s.account!.username;
+    if (
+      !text &&
+      (!c.enabled ||
+        c.phase === "error" ||
+        Date.now() - (c.lastRun ?? 0) < c.intervalSeconds * 1000)
+    )
+      return;
+    const signal = w.controllerSignal;
+    const source: Message | undefined = text
+      ? {
+          id: randomUUID(),
+          chatId: `bot:${p.id}`,
+          seq: Date.now(),
+          senderId: owner,
+          senderName: owner,
+          text,
+          time: Date.now(),
+          own: false,
+        }
+      : undefined;
+    const newMessages = source
+      ? [source]
+      : w.s.messages
+          .filter(
+            (m) =>
+              (m.chatId === `bot:${p.id}` ||
+                w.s.chats.some(
+                  (chat) =>
+                    chat.id === m.chatId &&
+                    ["direct", "group"].includes(chat.kind),
+                )) &&
+              m.time >= c.since &&
+              !w.s.triaged.includes(m.id) &&
+              (m.text || m.attachment) &&
+              !m.text.includes("[amr-test-work ·") &&
+              !m.text.includes("[HikWork ·"),
+          )
+          .sort((a, b) => a.time - b.time)
+          .slice(0, 40);
+    if (!newMessages.length) {
+      await this.dispatchPending();
+      return;
+    }
+    if (!w.host.control) throw new Error("当前宿主不支持主控会话");
+    c.phase = "running";
+    c.error = undefined;
+    if (source) {
+      w.s.messages.push(source);
+      c.conversation.push({ role: "user", text: text!, time: Date.now() });
+    }
+    await w.store.save();
+    try {
+      const chats = new Set(newMessages.map((m) => m.chatId));
+      const history = w.s.messages
+        .filter((m) => chats.has(m.chatId))
+        .slice(-200);
+      const existing = w.s.todos.map(({ target, ...todo }) => todo);
+      const input = {
+        owner,
+        newMessages,
+        history,
+        existingTodos: existing,
+        preferences: c.preferences,
+        memories: c.memories,
+        workHistory: w.s.runs.slice(0, 30).map((r) => ({
+          projectId: r.projectId,
+          state: r.state,
+          result: r.result?.slice(0, 2000),
+        })),
+        projects: w.s.projects
+          .filter((x) => !x.controller)
+          .map((x) => ({ id: x.id, name: x.name, target: x.target })),
+      };
+      const result = controllerResultSchema.parse(
+        await w.host.control(
+          p.assistant,
+          JSON.stringify(input),
+          signal,
+          p.chatSessionId,
+          async (id) => {
+            p.chatSessionId = id;
+            await w.store.save();
+          },
+        ),
+      );
+      signal.throwIfAborted();
+      await w.serial(async () => {
+        if (
+          w.s.account?.username !== owner ||
+          w.s.paused ||
+          p.controller !== c ||
+          !sameChannel()
+        )
+          throw new Error("主控状态已变化，结果未写入");
+        const evidence = new Map(
+          [...history, ...newMessages].map((m) => [m.id, m]),
+        );
+        const validated = result.items.map((d) => {
+          const sources = d.messageIds.map((id) => evidence.get(id));
+          if (
+            sources.some((m) => !m) ||
+            new Set(d.messageIds).size !== d.messageIds.length ||
+            !sources.some((m) => newMessages.some((n) => n.id === m!.id)) ||
+            new Set(sources.map((m) => m!.chatId)).size !== 1 ||
+            new Set(sources.map((m) => m!.senderId)).size !== 1
+          )
+            throw new Error("主控待办来源无效");
+          const first = sources[0]!;
+          const old = d.todoId
+            ? w.s.todos.find((t) => t.id === d.todoId)
+            : w.s.todos.find(
+                (t) =>
+                  t.chatId === first.chatId &&
+                  t.senderId === first.senderId &&
+                  (t.topic === d.topic || t.title === d.title),
+              );
+          if (d.todoId && !old) throw new Error("主控更新引用无效");
+          return { d, first, old };
+        });
+        for (const memory of result.memories)
+          if (
+            memory.messageIds.some((id) => {
+              const m = evidence.get(id);
+              return !m || (!m.own && m.senderId !== owner);
+            })
+          )
+            throw new Error("工作习惯缺少用户本人证据");
+        for (const { d, first, old } of validated) {
+          if (old) {
+            if (old.state === "pending")
+              Object.assign(old, {
+                title: d.title,
+                detail: d.detail,
+                action: d.action,
+                steps: d.steps,
+                suggestion: d.suggestion,
+                needsClarification: d.needsClarification,
+                messageIds: [...new Set([...old.messageIds, ...d.messageIds])],
+                controllerId: p.id,
+                topic: old.topic ?? d.topic,
+              });
+            continue;
+          }
+          const id = createHash("sha256")
+            .update(JSON.stringify([first.chatId, first.senderId, d.topic]))
+            .digest("hex")
+            .slice(0, 24);
+          if (
+            w.s.todos.some(
+              (t) =>
+                t.id === id ||
+                (t.chatId === first.chatId &&
+                  t.senderId === first.senderId &&
+                  t.title === d.title),
+            )
+          )
+            continue;
+          w.s.todos.push({
+            ...d,
+            id,
+            chatId: first.chatId,
+            senderId: first.senderId,
+            senderName: first.senderName,
+            target: structuredClone(p.target),
+            projectId: p.id,
+            controllerId: p.id,
+            state: "pending",
+            createdAt: Date.now(),
+          });
+        }
+        for (const memory of result.memories)
+          if (!c.memories.some((m) => m.fact === memory.fact))
+            c.memories.push(memory);
+        c.memories = c.memories.slice(-200);
+        c.conversation.push({
+          role: "assistant",
+          text: result.answer,
+          time: Date.now(),
+        });
+        c.conversation = c.conversation.slice(-100);
+        w.s.triaged = [
+          ...new Set([...w.s.triaged, ...newMessages.map((m) => m.id)]),
+        ];
+        c.lastRun = Date.now();
+        c.phase = "idle";
+        p.memory = JSON.stringify(
+          { preferences: c.preferences, memories: c.memories },
+          null,
+          2,
+        );
+        await writeFile(join(p.assistant.path, "MEMORY.md"), p.memory, {
+          mode: 0o600,
+        });
+        w.event("triage", "主控已整理消息", result.answer.slice(0, 300), p.id);
+        await w.store.save();
+      });
+      await this.dispatchPending();
+      return result.answer;
+    } catch (e) {
+      c.phase = "error";
+      c.error = e instanceof Error ? e.message : "主控整理失败";
+      await w.store.save();
+      throw e;
+    }
+  }
+  private async dispatchPending() {
+    const p = this.project;
+    if (!p?.controller?.enabled || this.w.s.paused) return;
+    for (const todo of this.w.s.todos.filter(
+      (t) => t.controllerId === p.id && t.state === "pending",
+    )) {
+      const active = this.w.s.runs.filter((r) =>
+        ["running", "queued", "unknown"].includes(r.state),
+      );
+      if (
+        active.filter((r) =>
+          r.todoIds.some((id) =>
+            this.w.s.todos.some((t) => t.id === id && t.controllerId === p.id),
+          ),
+        ).length >= p.controller.maxWorkers
+      )
+        break;
+      const rule = p.controller.rules.find((r) =>
+        matchesRule(r, todo, this.w.s.messages),
+      );
+      if (rule && !active.some((r) => r.projectId === rule.targetProjectId)) {
+        try {
+          await this.w.dispatchController(
+            todo.id,
+            rule.targetProjectId,
+            rule.id,
+          );
+        } catch (e) {
+          this.w.event(
+            "execute",
+            "主控派发待处理",
+            e instanceof Error ? e.message : "派发失败",
+            p.id,
+          );
+        }
+      }
+    }
+    await this.w.store.save();
+  }
+}
+export function matchesRule(r: DispatchRule, t: Todo, messages: Message[]) {
+  const sources = t.messageIds.map((id) => messages.find((m) => m.id === id));
+  return (
+    r.enabled &&
+    t.needsClarification === false &&
+    r.expiresAt > Date.now() &&
+    r.chatIds.includes(t.chatId) &&
+    r.actions.includes(t.action) &&
+    sources.length > 0 &&
+    sources.every(
+      (m) =>
+        m &&
+        !m.own &&
+        m.chatId === t.chatId &&
+        m.senderId === t.senderId &&
+        r.senderIds.includes(m.senderId) &&
+        m.text.includes(r.keyword),
+    )
+  );
+}

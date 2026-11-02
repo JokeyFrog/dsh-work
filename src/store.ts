@@ -54,6 +54,10 @@ export class Store {
     this.state.triageActive = false;
     for (const project of this.state.projects) {
       project.botMessages ??= [];
+      if (project.controller?.phase === "running") {
+        project.controller.phase = "error";
+        project.controller.error = "上次整理中断，请在主控对话核对后重试";
+      }
       if (project.bot?.mode === "local") project.bot.state = "offline";
       for (const message of project.botMessages)
         if (message.state === "received") message.state = "unknown";

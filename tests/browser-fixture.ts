@@ -1,9 +1,12 @@
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { emptyState } from "../src/store.js";
-import type { Target, State } from "../src/types.js";
+import { emptyState, Store } from "../src/store.js";
+import { Workbench } from "../src/workbench.js";
+import { Cloud } from "../src/cloud.js";
+import { projectRoute } from "../src/project-http.js";
+import type { Target, State, Host } from "../src/types.js";
 const target: Target = {
   kind: "local",
   workspaceId: "demo-project",
@@ -16,6 +19,60 @@ const catalog = {
   projects: [{ id: "demo-project", name: target.name, path: target.path }],
   models: [{ id: "fixture-model", provider: "fixture", name: "回归测试模型" }],
 };
+await mkdir(resolve(".runtime"), { recursive: true });
+const controllerRoot = await mkdtemp(resolve(".runtime/browser-controller-"));
+const fixtureHost: Host = {
+  available: true,
+  projects: async () => catalog.projects,
+  models: async () => catalog.models,
+  openWorkspace: async () => "fixture-controller-workspace",
+  triage: async () => [],
+  control: async (_a, prompt, _signal, id, save) => {
+    await save(id ?? "fixture-controller-session");
+    const data = JSON.parse(prompt),
+      source = data.newMessages[0];
+    return {
+      answer:
+        "已整理为一项待办，建议先核对报告，再汇总失败用例；等待选择执行项目。",
+      items: [
+        {
+          topic: "device-report",
+          title: "汇总设备接入回归结果",
+          detail: source.text,
+          action: "summarize",
+          messageIds: [source.id],
+          steps: ["读取已有回归报告", "核对失败用例及原因"],
+          suggestion: "建议派发到设备接入回归项目。",
+          needsClarification: false,
+        },
+      ],
+      memories: source.text.includes("习惯")
+        ? [{ fact: "先核对报告再汇总结果", messageIds: [source.id] }]
+        : [],
+    };
+  },
+  start: async (_t, _a, _p, _r, created) => {
+    await created("fixture-worker-session");
+    return "fixture-worker-session";
+  },
+  observe: async () => ({
+    state: "done",
+    result: "模拟执行结果：回归报告已核对。",
+  }),
+};
+const controllerWorkbench = new Workbench(
+  new Store(controllerRoot),
+  {
+    call: async () => ({ data: [] }),
+    login: async () => {},
+    logout: async () => {},
+    importToken: async () => {},
+  },
+  fixtureHost,
+  new Cloud(controllerRoot),
+  resolve("."),
+);
+await controllerWorkbench.init();
 const seed = () => {
   const now = Date.now();
   state.documentRoot = { token: "fixture-root", name: "我的空间" };
@@ -209,6 +266,15 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
+    else if (route?.startsWith("controller/")) {
+      controllerWorkbench.store.state = state;
+      output = await projectRoute(controllerWorkbench, route, false, input);
+    } else if (route === "dismiss")
+      state.todos
+        .filter((t) => input.ids.includes(t.id))
+        .forEach((t) => {
+          t.state = "dismissed";
+        });
     else if (route === "catalog") output = catalog;
     else if (route === "login") {
       state.account = { username: input.username, network: input.network };
@@ -224,7 +290,7 @@ const server = createServer(async (req, res) => {
           name: input.name + "助理",
           provider: input.provider,
           model: input.model,
-          path: "/example/projects/" + input.id,
+          path: controllerRoot,
           workspaceId: input.id,
         },
         policies: [],
@@ -240,7 +306,9 @@ const server = createServer(async (req, res) => {
           target: p.target,
           since: Date.now(),
         });
-      state.todos.forEach((t) => (t.projectId = p.id));
+      state.todos
+        .filter((t) => !t.projectId)
+        .forEach((t) => (t.projectId = p.id));
       output = p;
     } else if (route === "projects/associate") {
       const p = state.projects.find((p) => p.id === input.id)!;

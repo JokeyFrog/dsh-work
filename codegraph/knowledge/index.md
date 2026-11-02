@@ -7,6 +7,7 @@ updated: 2026-11-02
 - 权威来源：[项目源映射](sources/project-source-map.md)。
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
+- 主控：[当前契约](../../docs/controller.md)、[开发记录](history/20261103-controller.md)。
 - 写入规则：[知识治理](knowledge-policy.md)。
 - 变更记录：[GitLab 与 CodeGraph 初始化](history/20261102-gitlab-codegraph.md)。
 
