@@ -1,0 +1,44 @@
+{
+  "upstream_repository": "https://github.com/colbymchenry/codegraph",
+  "npm_package": "@colbymchenry/codegraph",
+  "npm_version": "1.6.0",
+  "minimum_node": "22.16.0",
+  "license": "MIT",
+  "telemetry": false,
+  "document_evidence_extension": "scripts/codegraph/knowledge.mjs",
+  "adapter_origin": {
+    "project": "amr-intellitest-platform-github",
+    "commit": "76751ec9e0d9490de2f41dde2aa52b0828c21744",
+    "files": [
+      {
+        "path": "scripts/codegraph/knowledge.mjs",
+        "source_sha256": "de4c9be44f28470179d734b094cf4ba2a7599eef0edbeb5ee5096eaefa34e7e9"
+      },
+      {
+        "path": "scripts/codegraph/references.mjs",
+        "source_sha256": "68921db0af02ac5fdadff731eec92d96db24a445733495be927cf26063bb9309"
+      },
+      {
+        "path": "scripts/codegraph/closure.mjs",
+        "source_sha256": "3e7a6cff54d386eb957a7b70c2622caedb3a7b9027e75a961d77e99ca03cc2c8"
+      },
+      {
+        "path": "scripts/codegraph/test_knowledge.mjs",
+        "source_sha256": "11846cf51dfaee70b1f0661ceca8aa0990e91834a0c3ac352c57102fe408ecf8"
+      },
+      {
+        "path": "scripts/codegraph/test_references.mjs",
+        "source_sha256": "d0eee5a548de79dacb110e997f1813159c3e86feea87667eed71dffa85d28e9b"
+      },
+      {
+        "path": "scripts/codegraph/test_closure.mjs",
+        "source_sha256": "d16773bbb1ac350fa9ad6f2ab5e1e237fc603c162be9e572133a05615244b7a7"
+      }
+    ]
+  },
+  "adaptations": [
+    "Project source roots and documentation corpus",
+    "Portable manifest paths",
+    "Neutral external-reference fixture names"
+  ]
+}

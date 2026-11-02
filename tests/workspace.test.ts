@@ -1,0 +1,553 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  rm,
+  readFile,
+  writeFile,
+  readdir,
+  symlink,
+  mkdir,
+} from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { Workbench } from "../src/workbench.js";
+import { Store } from "../src/store.js";
+import { Cloud } from "../src/cloud.js";
+import { BotClient } from "../src/bots.js";
+import { BotGateway, decodeInbound, streamFrames } from "../src/gateway.js";
+import { FileTransfers, safeFilename } from "../src/files.js";
+import { normalizeMessages } from "../src/hiklink.js";
+import type { Host, Target, BotChannel, Attachment } from "../src/types.js";
+const target: Target = {
+  kind: "local",
+  workspaceId: "local",
+  path: "/example/project",
+  name: "真实目录名称",
+};
+const bot: BotChannel = {
+  id: "moa:robot1",
+  appId: "robot1",
+  name: "原通道",
+  environment: "production",
+  source: "moa",
+  purpose: "agent",
+  bound: false,
+};
+async function fixture(t: any) {
+  const root = await mkdtemp(join(tmpdir(), "amr-work-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const calls: string[][] = [],
+    sessions: any[] = [];
+  const host: Host = {
+    available: true,
+    projects: async () => [
+      { id: "local", path: "/example/project", name: "真实目录名称" },
+    ],
+    models: async () => [{ id: "model", provider: "test", name: "测试模型" }],
+    openWorkspace: async () => randomUUID(),
+    triage: async (_a, m) => [
+      {
+        title: "摘要",
+        detail: "分析",
+        action: "summarize",
+        messageIds: [m[0]!.id],
+      },
+    ],
+    start: async (t, a, p, k, created) => {
+      const id = randomUUID();
+      sessions.push({ t, a, p, k, id });
+      await created(id);
+      return id;
+    },
+    observe: async () => ({ state: "done", result: "测试回执" }),
+  };
+  const cli = {
+    call: async (args: string[]) => {
+      calls.push(args);
+      return { errcode: 0, data: [] };
+    },
+    login: async () => {},
+    logout: async () => {},
+    importToken: async () => {},
+  };
+  const w = new Workbench(
+    new Store(root),
+    cli,
+    host,
+    new Cloud(root),
+    resolve("."),
+  );
+  await w.init();
+  w.s.owner = "owner";
+  w.s.account = { username: "owner", network: "blue" };
+  w.s.assistant = {
+    workspaceId: "default",
+    path: root,
+    name: "测试助理",
+    provider: "test",
+    model: "model",
+  };
+  w.s.chats = ["one", "two"].map((id) => ({
+    id,
+    name: id,
+    kind: "group",
+    lastTime: Date.now(),
+    latestSeq: 1,
+    preview: "",
+    unread: 0,
+  }));
+  w.bots.login = async () => {};
+  w.bots.list = async () => [];
+  t.after(() => w.stop());
+  return { w, root, cli, host, calls, sessions };
+}
+const inbound = (id: string, text: string) => ({
+  id,
+  text,
+  session: "owner",
+  sender: "owner",
+  unsupported: false,
+});
+test("each project has isolated memory; aliases never rename the execution target; duplicate create is idempotent", async (t) => {
+  const { w } = await fixture(t);
+  const input = { id: randomUUID(), name: "项目甲", target, chatIds: ["one"] };
+  const a = await w.createProject(input),
+    b = await w.createProject({
+      id: randomUUID(),
+      name: "项目乙",
+      target,
+      chatIds: ["two"],
+    });
+  assert.notEqual(a.assistant.path, b.assistant.path);
+  assert.match(
+    await readFile(join(a.assistant.path, "MEMORY.md"), "utf8"),
+    /项目甲/,
+  );
+  assert.equal((await w.createProject(input)).id, a.id);
+  assert.equal(w.s.projects.length, 2);
+  await w.renameProject(a.id, "新别名");
+  assert.equal(a.target.name, "真实目录名称");
+  assert.equal(w.s.bindings[0]!.projectId, a.id);
+  assert.equal(b.name, "项目乙");
+});
+test("same project batches once; projects sharing a target execute in independent sessions", async (t) => {
+  const { w, sessions } = await fixture(t);
+  const a = await w.createProject({
+      id: randomUUID(),
+      name: "甲",
+      target,
+      chatIds: ["one"],
+    }),
+    b = await w.createProject({
+      id: randomUUID(),
+      name: "乙",
+      target,
+      chatIds: ["two"],
+    });
+  await w.botCommand(a, inbound("1", "/task 第一个"));
+  await w.botCommand(a, inbound("2", "/task 第二个"));
+  await w.botCommand(b, inbound("3", "/task 第三个"));
+  await w.execute(w.s.todos.map((t) => t.id));
+  assert.equal(sessions.length, 2);
+  assert.notEqual(sessions[0].a.path, sessions[1].a.path);
+  assert.deepEqual(w.s.runs.map((r) => r.todoIds.length).sort(), [1, 2]);
+});
+test("bot commands only list and dispatch current project tasks", async (t) => {
+  const { w, sessions } = await fixture(t);
+  const a = await w.createProject({
+      id: randomUUID(),
+      name: "甲",
+      target,
+      chatIds: [],
+    }),
+    b = await w.createProject({
+      id: randomUUID(),
+      name: "乙",
+      target,
+      chatIds: [],
+    });
+  await w.botCommand(a, inbound("1", "/task 甲任务"));
+  await w.botCommand(b, inbound("2", "/task 乙任务"));
+  assert.doesNotMatch(await w.botCommand(a, inbound("3", "/todos")), /乙任务/);
+  const foreign = w.s.todos.find((t) => t.projectId === b.id)!;
+  await w.botCommand(a, inbound("4", "/run " + foreign.id.slice(0, 8)));
+  assert.equal(sessions.length, 0);
+});
+test("invalid bot model batch is atomic and results after unlink are discarded", async (t) => {
+  const { w, host } = await fixture(t);
+  const p = await w.createProject({
+    id: randomUUID(),
+    name: "甲",
+    target,
+    chatIds: [],
+  });
+  host.triage = async (_a, m) => [
+    { title: "一", detail: "", action: "answer", messageIds: [m[0]!.id] },
+    { title: "二", detail: "", action: "answer", messageIds: ["fabricated"] },
+  ];
+  await assert.rejects(w.botCommand(p, inbound("1", "整理事项")), /来源/);
+  assert.equal(w.s.todos.length, 0);
+  host.triage = async (_a, m) => {
+    p.bot = { channelId: "new", appId: "new", mode: "local", state: "online" };
+    return [
+      { title: "一", detail: "", action: "answer", messageIds: [m[0]!.id] },
+    ];
+  };
+  await assert.rejects(w.botCommand(p, inbound("2", "整理事项")), /状态已变化/);
+  assert.equal(w.s.todos.length, 0);
+});
+test("unified login uses the same password for both services and does not expose it in state", async (t) => {
+  const { w, cli } = await fixture(t);
+  const auth: any[] = [];
+  cli.login = async (...args: any[]) => {
+    auth.push(["im", ...args]);
+  };
+  w.bots.login = async (...args: any[]) => {
+    auth.push(["moa", ...args]);
+  };
+  await w.login("owner", "synthetic-only", "blue");
+  assert.equal(auth.length, 2);
+  assert.equal(auth[0][2], auth[1][2]);
+  assert.doesNotMatch(JSON.stringify(w.s), /synthetic-only/);
+});
+test("five-bot limit and unknown create receipts prohibit an accidental sixth bot", async (t) => {
+  const { w } = await fixture(t);
+  let creates = 0;
+  w.bots.create = async () => {
+    creates++;
+    throw new Error("timeout");
+  };
+  w.s.bots = Array.from({ length: 5 }, (_, i) => ({ ...bot, id: "" + i }));
+  await assert.rejects(w.createBot("new"), /5/);
+  assert.equal(creates, 0);
+  w.s.bots = [];
+  await assert.rejects(w.createBot("new"), /timeout/);
+  await assert.rejects(w.createBot("new"), /未确认/);
+  assert.equal(creates, 1);
+});
+test("personal notification and cloud-owned bots cannot start local gateways", async (t) => {
+  const { w } = await fixture(t);
+  const p = await w.createProject({
+    id: randomUUID(),
+    name: "甲",
+    target,
+    chatIds: [],
+  });
+  w.s.bots = [{ ...bot, purpose: "personal_notification" }];
+  await assert.rejects(w.bindBot(p.id, bot.id), /Agent/);
+  w.s.bots = [{ ...bot, bound: true, dialogueId: "cloud" }];
+  await assert.rejects(w.bindBot(p.id, bot.id, true), /云端接管/);
+  assert.equal(p.bot, undefined);
+});
+test("file and image metadata decode the observed IM payload fields", () => {
+  const messages = normalizeMessages(
+    {
+      data: [
+        {
+          seqId: 1,
+          msgType: "file",
+          senderUid: "owner",
+          content: JSON.stringify({
+            name: "报告.md",
+            fileid: "f1",
+            size: 10,
+            flag: "BLUE",
+          }),
+          gmtCreated: Date.now(),
+        },
+        {
+          seqId: 2,
+          msgType: "image",
+          senderUid: "owner",
+          content: JSON.stringify({
+            name: "截图.png",
+            fileId: "f2",
+            imageSize: 20,
+          }),
+          gmtCreated: Date.now(),
+        },
+      ],
+    },
+    "helper",
+    "owner",
+  );
+  assert.equal(messages[0]!.attachment?.fileId, "f1");
+  assert.equal(messages[1]!.attachment?.kind, "image");
+});
+test("download deduplicates, detects deleted files, redownloads and isolates owners", async (t) => {
+  const { root, cli } = await fixture(t);
+  let count = 0;
+  cli.call = async (args: string[]) => {
+    count++;
+    await writeFile(args.at(-1)!, "test-file");
+    return { errcode: 0, data: [] };
+  };
+  const f = new FileTransfers(root, cli);
+  const a: Attachment = {
+    key: "im:a",
+    source: "im",
+    fileId: "id",
+    kind: "file",
+    size: 9,
+    name: "../../report.md",
+  };
+  f.register("owner", a);
+  await Promise.all([f.download("owner", a.key), f.download("owner", a.key)]);
+  assert.equal(count, 1);
+  assert.equal((await f.list("owner"))[0]!.state, "downloaded");
+  assert.deepEqual(await f.list("other"), []);
+  await assert.rejects(f.download("other", a.key), /重新加载/);
+  const records = JSON.parse(
+    await readFile(join(root, "downloads.json"), "utf8"),
+  );
+  await rm(records[0].path);
+  assert.equal((await f.list("owner"))[0]!.state, "missing");
+  await f.download("owner", a.key);
+  assert.equal(count, 2);
+  assert.equal(safeFilename("../../report.md"), "report.md");
+});
+test("download refuses a symlink escape and oversized declared files", async (t) => {
+  const { root, cli } = await fixture(t);
+  const outside = await mkdtemp(join(tmpdir(), "amr-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(outside, join(root, "downloads"));
+  const f = new FileTransfers(root, cli);
+  f.register("owner", {
+    key: "a",
+    source: "im",
+    kind: "file",
+    fileId: "id",
+    size: 1,
+    name: "a",
+  });
+  await assert.rejects(f.download("owner", "a"), /目录不可用/);
+  assert.deepEqual(
+    (await readdir(outside)).filter((n) => n === "a"),
+    [],
+  );
+  f.register("owner", {
+    key: "b",
+    source: "im",
+    kind: "file",
+    fileId: "id",
+    size: 101 * 1024 * 1024,
+    name: "b",
+  });
+  await assert.rejects(f.download("owner", "b"), /100 MB/);
+});
+test("MOA listing preserves portrait URLs and does not invoke platform sync on read", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(
+    join(root, "moa-credential.json"),
+    JSON.stringify({ username: "owner", token: "fake" }),
+  );
+  const c = new Cloud(root);
+  let urls: string[] = [];
+  const b = new BotClient(root, resolve("."), c, async (url) => {
+    urls.push(String(url));
+    return Response.json({
+      errcode: 0,
+      data: [
+        {
+          robotNum: "robot1",
+          name: "个人消息",
+          portrait: "https://moa.hikvision.com/icon.png",
+        },
+      ],
+    });
+  });
+  await b.load();
+  const list = await b.list("owner");
+  assert.equal(list[0]!.avatarUrl, "https://moa.hikvision.com/icon.png");
+  assert.equal(list[0]!.purpose, "personal_notification");
+  assert.equal(urls.length, 1);
+});
+class FakeSocket extends EventTarget {
+  readyState = 1;
+  sent: string[] = [];
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = 3;
+    this.dispatchEvent(new Event("close"));
+  }
+  message(frame: unknown) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify(frame) }),
+    );
+  }
+}
+test("gateway authenticates before receiving, rejects other sessions and stops on disposal", async () => {
+  const socket = new FakeSocket(),
+    received: string[] = [],
+    states: string[] = [];
+  const g = new BotGateway(
+    "bot",
+    "secret",
+    "production",
+    async (m) => {
+      received.push(m.id);
+    },
+    (s) => states.push(s),
+    () => socket as any,
+  );
+  g.start();
+  socket.dispatchEvent(new Event("open"));
+  assert.equal(JSON.parse(socket.sent[0]!).cmd, "CLIENT_AUTH");
+  const msg = (id: string, session: string) => ({
+    cmd: "SERVER_MSG_PUSH",
+    transId: id,
+    session,
+    msgJson: JSON.stringify({ msgType: "text", asrText: "/todos" }),
+  });
+  socket.message(msg("before", "owner"));
+  socket.message({ cmd: "SERVER_AUTH_REPLY", result: true, uid: "owner" });
+  socket.message(msg("foreign", "other"));
+  socket.message(msg("valid", "owner"));
+  await new Promise((r) => setImmediate(r));
+  g.stop();
+  socket.message(msg("stopped", "owner"));
+  assert.deepEqual(received, ["valid"]);
+  assert.ok(states.includes("online"));
+  assert.deepEqual(
+    streamFrames("bot", "owner", "reply").map((f) => f.finished),
+    [false, false, true],
+  );
+  assert.equal(
+    decodeInbound({ cmd: "SERVER_MSG_PUSH", session: "owner", msgJson: "{" }),
+    undefined,
+  );
+});
+test("cloud binding uses the established API and does not create another dialogue", async (t) => {
+  const { w } = await fixture(t);
+  const p = await w.createProject({
+    id: randomUUID(),
+    name: "甲",
+    target,
+    chatIds: [],
+  });
+  p.target = {
+    kind: "cloud",
+    projectId: randomUUID(),
+    agentId: randomUUID(),
+    name: "云端",
+  };
+  p.cloudDialogueId = randomUUID();
+  w.s.bots = [{ ...bot, id: randomUUID(), source: "cloud" }];
+  const calls: string[] = [];
+  w.bots.rename = async () => {
+    calls.push("rename");
+  };
+  w.cloud.bindBot = async (id) => {
+    assert.equal(id, p.cloudDialogueId);
+    calls.push("bind");
+    return { state: "active" };
+  };
+  w.cloud.start = async () => {
+    throw new Error("must not create again");
+  };
+  await w.bindBot(p.id, w.s.bots[0]!.id);
+  assert.deepEqual(calls, ["rename", "bind"]);
+  assert.equal(p.bot!.state, "online");
+});
+
+test("duplicate bot messages are processed once and changing channels cannot collide on sequence", async (t) => {
+  const { w } = await fixture(t);
+  const p = await w.createProject({
+    id: randomUUID(),
+    name: "甲",
+    target,
+    chatIds: [],
+  });
+  p.bot = {
+    channelId: bot.id,
+    appId: bot.appId,
+    mode: "local",
+    state: "online",
+  };
+  let sends = 0;
+  (w as any).gateways.set(p.id, {
+    send: async () => {
+      sends++;
+    },
+    stop: () => {},
+  });
+  await w.onBotMessage(p.id, inbound("1", "/task first"));
+  await w.onBotMessage(p.id, inbound("1", "/task first"));
+  assert.equal(w.s.todos.length, 1);
+  assert.equal(sends, 1);
+  p.bot.appId = "robot2";
+  await w.onBotMessage(p.id, inbound("1", "/task second"));
+  assert.equal(w.s.todos.length, 2);
+});
+
+import { attention, InboxScanner } from "../src/inbox.js";
+test("inbox uses exact atWho identities, excludes own messages and file-helper conversations", () => {
+  const raw = {
+    seqId: 2,
+    senderUid: "alice",
+    senderName: "Alice",
+    content: "mention text",
+    atWho: "owner,other",
+    gmtCreated: Date.now(),
+  };
+  const m = normalizeMessages({ data: [raw] }, "group", "owner")[0]!;
+  const chat = {
+    id: "group",
+    name: "群",
+    kind: "group" as const,
+    lastTime: Date.now(),
+    latestSeq: 2,
+    preview: "",
+    unread: 0,
+  };
+  assert.equal(attention(chat, m, "owner")?.kind, "mention");
+  assert.equal(attention(chat, m, "own"), undefined);
+  assert.equal(attention(chat, { ...m, own: true }, "owner"), undefined);
+  assert.equal(
+    attention({ ...chat, kind: "direct" }, { ...m, mentions: [] }, "owner")
+      ?.kind,
+    "direct",
+  );
+  assert.equal(
+    attention({ ...chat, kind: "file-helper" }, m, "owner"),
+    undefined,
+  );
+});
+test("inbox backfills older pages and does not rescan unchanged completed conversations", async (t) => {
+  const { w, cli } = await fixture(t);
+  w.s.chats = w.s.chats.slice(0, 1);
+  const now = Date.now();
+  let reads = 0;
+  cli.call = async (args) => {
+    if (args[1] === "detail")
+      return { errcode: 0, data: { msgCurrSeq: 150 } } as any;
+    reads++;
+    const end = Number(args.at(-1));
+    return {
+      errcode: 0,
+      data: [
+        {
+          seqId: end === 150 ? 140 : 40,
+          senderUid: "alice",
+          content: "message",
+          atWho: end === 150 ? "other" : "owner",
+          gmtCreated: now,
+        },
+      ],
+    };
+  };
+  const scanner = new InboxScanner(cli);
+  await scanner.sync(w.s);
+  assert.equal(w.s.inbox.length, 0);
+  assert.equal(w.s.inboxPending, 1);
+  await scanner.sync(w.s);
+  assert.equal(w.s.inbox[0]!.seq, 40);
+  assert.equal(w.s.inboxPending, 0);
+  await scanner.sync(w.s);
+  assert.equal(reads, 2);
+  assert.equal(w.s.messages.length, 0);
+});

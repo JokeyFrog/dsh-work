@@ -1,0 +1,41 @@
+---
+description: MyBatis TypeHandler 配置治理，避免全局副作用
+globs: ['application*.yml', 'application*.yaml', '**/application*.yml', '**/application*.yaml', '*TypeHandler*.java', '**/*TypeHandler*.java']
+alwaysApply: false
+stage_scope: ['P3', 'P5', 'P5b', 'P6']
+---
+
+# TypeHandler 配置治理
+
+## 禁止全局扫描 TypeHandler
+
+**禁止** 在 `application*.yml` 中使用大范围 `type-handlers-package`：
+
+```yaml
+# ❌ 禁止：会扫描 com.amr 下所有 TypeHandler，导致 BaseTypeHandler<String> 误绑普通 String 为 JSONB
+mybatis-plus:
+  type-handlers-package: com.amr
+
+# ❌ 禁止：即使限定包，若包内包含 BaseTypeHandler<String> 仍会污染全局
+type-handlers-package: com.amr.solution.infrastructure.persistence.handler
+```
+
+**正确做法**：
+- 在 `@Configuration` 中**显式注册**仅需的 TypeHandler（如 `PostgresUuidTypeHandler`），见 `MybatisTypeHandlerConfig`
+- JSONB 列：在 Mapper XML 中**显式指定** `typeHandler=...JsonbTypeHandler`，不通过全局扫描
+
+## BaseTypeHandler<String> 高风险约定
+
+`BaseTypeHandler<String>` 会接管所有 String 类型，极易误绑普通 VARCHAR 为 JSONB。
+
+| 要求 | 说明 |
+|------|------|
+| 命名规范 | 必须命名为 `*JsonbTypeHandler`，便于 grep 与 code review 识别 |
+| 使用范围 | 仅用于明确的 JSONB 列，在 Mapper XML 中显式声明 `typeHandler=...JsonbTypeHandler` |
+| 禁止全局注册 | 不得通过 `type-handlers-package` 或 `TypeHandlerRegistry.register(String.class, ...)` 全局注册 |
+
+## PR 评审检查点
+
+涉及 `application*.yml` 或 `*TypeHandler*.java` 的 PR，需确认：
+- [ ] 未新增/扩大 `type-handlers-package` 范围
+- [ ] 新增 `BaseTypeHandler<String>` 时，类名以 `JsonbTypeHandler` 结尾，且仅在 Mapper 显式引用

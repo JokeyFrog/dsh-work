@@ -1,0 +1,38 @@
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store } from "./store.js";
+import { Hiklink } from "./hiklink.js";
+import { Cloud } from "./cloud.js";
+import { DshHost } from "./dsh.js";
+import { Workbench } from "./workbench.js";
+import { createHandler } from "./http.js";
+export const name = "amr-test-work";
+export const inject = [
+  "webServer",
+  "workspaceRegistry",
+  "sessionController",
+  "agents",
+  "llm",
+  "tools",
+];
+export async function apply(ctx: any, config: { dataDir?: string } = {}) {
+  const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
+  const store = new Store(root);
+  const host = new DshHost(ctx, root, packageRoot);
+  const workbench = new Workbench(
+    store,
+    new Hiklink(join(root, "hiklink"), packageRoot),
+    host,
+    new Cloud(root),
+    packageRoot,
+  );
+  await workbench.init();
+  const handler = createHandler(workbench, packageRoot);
+  ctx.effect(() =>
+    ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
+  );
+  ctx.on("dispose", () => workbench.stop());
+  workbench.start();
+}

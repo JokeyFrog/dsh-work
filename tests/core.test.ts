@@ -1,0 +1,568 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createServer } from "node:http";
+import { Store } from "../src/store.js";
+import { Workbench, matchingPolicy } from "../src/workbench.js";
+import { Cloud } from "../src/cloud.js";
+import { createHandler } from "../src/http.js";
+import {
+  normalizeChats,
+  normalizeMessages,
+  literalArgs,
+} from "../src/hiklink.js";
+import { DshHost } from "../src/dsh.js";
+import type { Host, Target, Todo, Message, Policy } from "../src/types.js";
+const local: Target = {
+  kind: "local",
+  workspaceId: "project-1",
+  name: "测试项目",
+  path: "/project",
+};
+const msg: Message = {
+  id: "chat-1:1",
+  chatId: "chat-1",
+  seq: 1,
+  senderId: "alice",
+  senderName: "测试用户",
+  text: "请汇总测试进度",
+  time: Date.now(),
+  own: false,
+};
+const todo: Todo = {
+  id: "todo-1",
+  title: "汇总测试进度",
+  detail: "整理结果",
+  action: "summarize",
+  messageIds: [msg.id],
+  chatId: "chat-1",
+  senderId: "alice",
+  senderName: "测试用户",
+  target: local,
+  state: "pending",
+  createdAt: Date.now(),
+};
+const policy: Policy = {
+  id: "policy-1",
+  name: "测试规则",
+  chatIds: ["chat-1"],
+  senderIds: ["alice"],
+  actions: ["summarize"],
+  keyword: "测试进度",
+  autoExecute: true,
+  autoReply: false,
+  expiresAt: Date.now() + 60000,
+  enabled: true,
+};
+async function fixture(t: any) {
+  const root = await mkdtemp(join(tmpdir(), "hikwork-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let starts = 0;
+  const calls: string[][] = [];
+  const host: Host = {
+    available: true,
+    projects: async () => [
+      { id: "project-1", name: "测试项目", path: "/project" },
+    ],
+    models: async () => [
+      { id: "test-model", provider: "test", name: "测试模型" },
+    ],
+    openWorkspace: async () => "assistant-1",
+    triage: async () => [
+      {
+        title: todo.title,
+        detail: todo.detail,
+        action: todo.action,
+        messageIds: [msg.id],
+      },
+    ],
+    start: async (_t, _a, _p, _r, created) => {
+      const id = "session-" + ++starts;
+      await created(id);
+      return id;
+    },
+    observe: async () => ({ state: "done", result: "测试回执" }),
+  };
+  const cli = {
+    call: async (args: string[]) => {
+      calls.push(args);
+      if (args[1] === "chat-list")
+        return {
+          data: [
+            {
+              chatNo: "chat-1",
+              chatName: "测试群",
+              chatType: "GROUP",
+              lastChatTime: Date.now(),
+            },
+          ],
+        };
+      if (args[1] === "detail") return { data: { msgCurrSeq: 1 } };
+      if (args[1] === "messages")
+        return {
+          data: [
+            {
+              seqId: 1,
+              senderUid: "alice",
+              senderName: "测试用户",
+              content: msg.text,
+              gmtCreated: msg.time,
+            },
+          ],
+        };
+      return { errcode: 0, data: [] };
+    },
+    login: async () => {},
+    importToken: async () => {},
+    logout: async () => {},
+  };
+  const w = new Workbench(
+    new Store(root),
+    cli,
+    host,
+    new Cloud(root),
+    resolve("."),
+  );
+  await w.init();
+  w.bots.login = async () => {};
+  w.bots.list = async () => [];
+  w.s.account = { username: "owner", network: "blue" };
+  w.s.owner = "owner";
+  w.s.assistant = {
+    name: "测试助理",
+    workspaceId: "assistant-1",
+    provider: "test",
+    model: "test-model",
+    path: root,
+  };
+  w.s.chats = [
+    {
+      id: "chat-1",
+      name: "测试群",
+      kind: "group",
+      lastTime: Date.now(),
+      latestSeq: 1,
+      preview: "",
+      unread: 0,
+    },
+  ];
+  w.s.messages = [structuredClone(msg)];
+  w.s.bindings = [{ chatId: "chat-1", target: local, since: msg.time - 1 }];
+  return { w, root, host, cli, calls, starts: () => starts };
+}
+test("source identity, expiry and exact scope govern automatic rules", () => {
+  assert.equal(matchingPolicy(todo, [msg], [policy])?.id, policy.id);
+  for (const changed of [
+    { senderId: "mallory" },
+    { own: true },
+    { text: "其他消息" },
+  ])
+    assert.equal(
+      matchingPolicy(todo, [{ ...msg, ...changed }], [policy]),
+      undefined,
+    );
+  assert.equal(
+    matchingPolicy(todo, [msg], [{ ...policy, expiresAt: 1 }]),
+    undefined,
+  );
+  assert.equal(
+    matchingPolicy({ ...todo, messageIds: ["missing"] }, [msg], [policy]),
+    undefined,
+  );
+});
+test("untrusted CLI values remain literal arguments", () =>
+  assert.deepEqual(
+    literalArgs([
+      "im",
+      "send",
+      "--content",
+      "--base-url=https://evil.invalid",
+      "--at",
+      "alice",
+    ]),
+    ["im", "send", "--content=--base-url=https://evil.invalid", "--at=alice"],
+  ));
+test("invalid message sequences fail instead of silently losing messages", () =>
+  assert.throws(() =>
+    normalizeMessages({ data: [{ seqId: "invalid" }] }, "c", "u"),
+  ));
+test("chat timestamps support seconds, milliseconds and Shanghai date strings", () => {
+  for (const time of [1762041600, 1762041600000, "2025-11-02 08:00:00"])
+    assert.ok(
+      normalizeChats({ data: [{ chatNo: "c", lastChatTime: time }] })[0]!
+        .lastTime > 0,
+    );
+});
+test("same-target selected tasks execute once in a single new session", async (t) => {
+  const { w, starts } = await fixture(t);
+  w.s.todos = [
+    structuredClone(todo),
+    { ...structuredClone(todo), id: "todo-2" },
+  ];
+  await w.execute(["todo-1", "todo-2", "todo-1"]);
+  assert.equal(starts(), 1);
+  assert.equal(w.s.runs[0]!.todoIds.length, 2);
+  await assert.rejects(w.execute(["todo-1"]));
+  assert.equal(starts(), 1);
+});
+test("changed or closed project is rejected before dispatch", async (t) => {
+  const { w, host, starts } = await fixture(t);
+  w.s.todos = [structuredClone(todo)];
+  host.projects = async () => [];
+  await assert.rejects(w.execute(["todo-1"]));
+  assert.equal(starts(), 0);
+});
+test("triage rejects fabricated message provenance", async (t) => {
+  const { w, host } = await fixture(t);
+  host.triage = async () => [
+    { title: "任务", detail: "", action: "test", messageIds: ["forged"] },
+  ];
+  await assert.rejects(w.triage());
+  assert.equal(w.s.todos.length, 0);
+  assert.equal(w.s.triaged.length, 0);
+});
+test("cloud automatic tasks stay pending for manual confirmation", async (t) => {
+  const { w } = await fixture(t);
+  w.s.bindings[0]!.target = {
+    kind: "cloud",
+    projectId: "p",
+    agentId: "a",
+    name: "云端",
+  };
+  w.s.policies = [policy];
+  await w.triage();
+  assert.equal(w.s.todos[0]!.state, "pending");
+  assert.equal(w.s.runs.length, 0);
+});
+test("removing binding during model inference discards its result", async (t) => {
+  const { w, host } = await fixture(t);
+  host.triage = async () => {
+    await w.unbind("chat-1");
+    return [
+      { title: todo.title, detail: "", action: "test", messageIds: [msg.id] },
+    ];
+  };
+  await w.triage();
+  assert.equal(w.s.todos.length, 0);
+});
+test("completed batch drafts one feedback per origin with all mention identities", async (t) => {
+  const { w, calls } = await fixture(t);
+  w.s.todos = [
+    structuredClone(todo),
+    { ...structuredClone(todo), id: "todo-2", senderId: "bob" },
+  ];
+  await w.execute(["todo-1", "todo-2"]);
+  await w.monitor();
+  assert.equal(w.s.replies.length, 1);
+  assert.deepEqual(w.s.replies[0]!.at, ["alice", "bob"]);
+  assert.equal(calls.length, 0);
+});
+test("an ambiguous send is not retried", async (t) => {
+  const { w, cli } = await fixture(t);
+  w.s.replies = [
+    {
+      id: "reply-1",
+      runId: "r",
+      chatId: "chat-1",
+      at: ["alice"],
+      text: "反馈",
+      state: "draft",
+    },
+  ];
+  let sent = 0;
+  cli.call = async () => {
+    sent++;
+    throw new Error("connection reset after dispatch");
+  };
+  await assert.rejects(w.send("reply-1", "反馈"));
+  assert.equal(w.s.replies[0]!.state, "unknown");
+  await assert.rejects(w.send("reply-1", "反馈"));
+  assert.equal(sent, 1);
+});
+test("paused message sync still observes runs, without auto replies", async (t) => {
+  const { w } = await fixture(t);
+  w.s.todos = [structuredClone(todo)];
+  await w.execute(["todo-1"]);
+  w.s.paused = true;
+  w.s.policies = [{ ...policy, autoReply: true }];
+  await w.sync();
+  assert.equal(w.s.runs[0]!.state, "done");
+  assert.equal(w.s.replies[0]!.state, "draft");
+});
+test("crash recovery preserves uncertain operations and private file modes", async (t) => {
+  const { w, root } = await fixture(t);
+  w.s.replies = [
+    {
+      id: "r",
+      runId: "r",
+      chatId: "c",
+      at: ["alice"],
+      text: "x",
+      state: "sending",
+    },
+  ];
+  await w.store.save();
+  const restored = new Store(root);
+  await restored.load();
+  assert.equal(restored.state.replies[0]!.state, "unknown");
+  assert.equal((await stat(join(root, "state.json"))).mode & 0o777, 0o600);
+});
+test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out content", async (t) => {
+  const { w } = await fixture(t);
+  const server = createServer(createHandler(w, resolve(".")));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const port = (server.address() as any).port;
+  const url = `http://127.0.0.1:${port}/hikwork/api/`;
+  assert.equal((await fetch(url + "state")).status, 403);
+  assert.equal(
+    (
+      await fetch(url + "state", {
+        headers: { "X-Hikwork-Client": "1", Origin: "https://evil.invalid" },
+      })
+    ).status,
+    403,
+  );
+  w.s.account = undefined;
+  const state = await (
+    await fetch(url + "state", { headers: { "X-Hikwork-Client": "1" } })
+  ).json();
+  assert.deepEqual(state.messages, []);
+  assert.equal(state.owner, undefined);
+  assert.equal(
+    (
+      await fetch(url + "execute", {
+        method: "POST",
+        headers: { "X-Hikwork-Client": "1" },
+        body: JSON.stringify({ ids: ["todo-1"] }),
+      })
+    ).status,
+    401,
+  );
+});
+test("document roots need MOA authentication; unknown spaces never reach the service", async (t) => {
+  const { w } = await fixture(t);
+  let called = 0;
+  w.cli.call = async () => {
+    called++;
+    return {
+      data: {
+        nodes: [{ type: "FOLDER", token: "fixture-folder", name: "测试目录" }],
+        total: 1,
+      },
+    };
+  };
+  const server = createServer(createHandler(w, resolve(".")));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/office/list`;
+  const post = (body: unknown) =>
+    fetch(url, {
+      method: "POST",
+      headers: { "X-Hikwork-Client": "1" },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await post({ kind: "documents" })).status, 401);
+  assert.equal(called, 0);
+  w.bots.documentCommand = async (_owner, cli, args) => cli.call(args);
+  assert.equal(
+    (await post({ kind: "documents", space: "invalid" })).status,
+    400,
+  );
+  assert.equal(called, 0);
+  assert.equal((await post({ kind: "documents" })).status, 200);
+  assert.equal(called, 2);
+  const response = await post({ kind: "documents", query: "测试" });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.total, 1);
+  assert.equal(data.items[0].folderToken, "fixture-folder");
+  assert.equal(called, 3);
+});
+test("calendar confirmation is single-use", async (t) => {
+  const { w, calls } = await fixture(t);
+  const server = createServer(createHandler(w, resolve(".")));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/`;
+  const post = (route: string, data: unknown) =>
+    fetch(url + route, {
+      method: "POST",
+      headers: { "X-Hikwork-Client": "1" },
+      body: JSON.stringify(data),
+    });
+  const preview = await (
+    await post("office/preview", {
+      title: "测试预约",
+      calendarNo: "cal",
+      start: "2026-11-03 09:00:00",
+      end: "2026-11-03 10:00:00",
+      attendees: "",
+      location: "",
+      description: "",
+    })
+  ).json();
+  assert.equal(calls.length, 0);
+  assert.equal((await post("office/commit", { id: preview.id })).status, 200);
+  assert.equal((await post("office/commit", { id: preview.id })).status, 409);
+  assert.equal(calls.length, 1);
+});
+test("DSH text-only execution applies actual tool restrictions before prompt", async (t) => {
+  const { root } = await fixture(t);
+  const order: string[] = [];
+  let handler: any;
+  const agent = {
+    ctx: {
+      tools: {
+        restrict: (v: any) => {
+          assert.deepEqual(v, { allow: [] });
+          order.push("restrict");
+        },
+        guard: (f: any) => {
+          assert.ok(f());
+          order.push("guard");
+        },
+      },
+    },
+  };
+  const ctx = {
+    on: (_name: string, fn: any) => (handler = fn),
+    agents: { get: () => agent },
+    llm: { resolveCallConfig: async () => ({ provider: "p", model: "m" }) },
+    sessionController: {
+      create: async () => ({ sessionId: "s1" }),
+      agents: { selectForNextRequest: () => {} },
+      prompt: async () => {
+        order.push("prompt");
+        handler(
+          { id: "s1" },
+          {
+            type: "assistant/message",
+            data: { message: { content: [{ type: "text", text: "完成" }] } },
+          },
+        );
+        handler(
+          { id: "s1" },
+          { type: "turn/end", data: { reason: { kind: "completed" } } },
+        );
+      },
+    },
+  };
+  const host = new DshHost(ctx, root, resolve("."));
+  await host.start(
+    local,
+    { name: "助理", path: root, workspaceId: "w", provider: "p", model: "m" },
+    "合成测试",
+    "req",
+    async () => {},
+    true,
+  );
+  assert.deepEqual(order, ["restrict", "guard", "prompt"]);
+  assert.equal((await host.observe("s1")).state, "done");
+  // Let the asynchronous receipt writer finish before temporary-directory cleanup.
+  for (let i = 0; i < 30; i++) {
+    try {
+      await readFile(join(root, "receipts/s1.json"));
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+});
+test("cloud integration sends the verified contract and treats uncertain completion separately", async (t) => {
+  const { root } = await fixture(t);
+  const seen: { path: string; body: any; key: string | undefined }[] = [];
+  let phase = "running";
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const b of req) raw += b;
+    seen.push({
+      path: req.url!,
+      body: raw ? JSON.parse(raw) : undefined,
+      key: req.headers["idempotency-key"] as string | undefined,
+    });
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify(
+        req.url?.endsWith("/draft")
+          ? {
+              admitted_projects: [{ project_id: "p", project_name: "项目" }],
+              admitted_targets: [
+                { id: "a", name: "功能 Agent", llm_profile_id: "m" },
+              ],
+            }
+          : req.url?.endsWith("/canvas-projection")
+            ? { states: { turn: phase } }
+            : { data: { id: "cloud-session" } },
+      ),
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const cloud = new Cloud(root);
+  await cloud.connect(
+    `http://127.0.0.1:${(server.address() as any).port}`,
+    "synthetic-token",
+  );
+  assert.equal(
+    await cloud.start(
+      {
+        kind: "cloud",
+        projectId: "p",
+        agentId: "a",
+        modelId: "m",
+        name: "项目",
+      },
+      "合成任务",
+      "same-key",
+    ),
+    "cloud-session",
+  );
+  assert.equal(seen[1]!.key, "same-key");
+  assert.deepEqual(seen[1]!.body.scope, { kind: "project", project_id: "p" });
+  assert.equal(seen[1]!.body.target.llm_profile_id, "m");
+  assert.equal((await cloud.observe("cloud-session")).state, "running");
+  phase = "completion_unknown";
+  assert.equal((await cloud.observe("cloud-session")).state, "unknown");
+  phase = "completed";
+  const r = await cloud.observe("cloud-session");
+  assert.equal(r.state, "done");
+  assert.match(r.result!, /\/projects\/ai-dialogues\/cloud-session/);
+});
+test("account changes isolate previous messages and revoke the previous cloud connection", async (t) => {
+  const { w } = await fixture(t);
+  await w.logout();
+  await w.login("new-user", "synthetic-password", "blue");
+  assert.equal(w.s.owner, "new-user");
+  assert.equal(w.s.messages.length, 0);
+  assert.equal(w.s.bindings.length, 0);
+  assert.equal(w.s.assistant, undefined);
+  await w.logout();
+  await w.login("owner", "synthetic-password", "blue");
+  assert.equal(w.s.messages[0]!.id, msg.id);
+  assert.equal(w.s.assistant!.workspaceId, "assistant-1");
+});
+test("network failure does not suppress a received execution completion", async (t) => {
+  const { w, cli } = await fixture(t);
+  w.s.todos = [structuredClone(todo)];
+  await w.execute(["todo-1"]);
+  cli.call = async () => {
+    throw new Error("network unavailable");
+  };
+  await w.sync();
+  assert.equal(w.s.runs[0]!.state, "done");
+  assert.equal(w.s.replies[0]!.state, "draft");
+  assert.equal(w.s.syncStatus, "error");
+});
+test("a mixed valid and invalid model batch is committed atomically", async (t) => {
+  const { w, host } = await fixture(t);
+  host.triage = async () => [
+    { title: "有效任务", detail: "", action: "test", messageIds: [msg.id] },
+    { title: "无效任务", detail: "", action: "test", messageIds: ["forged"] },
+  ];
+  await assert.rejects(w.triage());
+  assert.equal(w.s.todos.length, 0);
+  assert.equal(w.s.triaged.length, 0);
+});

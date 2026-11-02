@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "updated": "2026-10-13",
+  "project_skill_count": 51,
+  "maintenance_policy": "Resolve upstream updates through this layout: update retained project entries in place; personal archives are not active skills and must not be reinstalled or linked during updates. Merge upstream changes for consolidated entries into their target. Never restore duplicate entrypoints. Archived capabilities require a separate user request to reactivate.",
+  "merged": {
+    "claude-handoff": {
+      "target": "handoff",
+      "scope": "project"
+    },
+    "writing-beats": {
+      "target": "writing-shape",
+      "scope": "personal-archive"
+    }
+  },
+  "personal_archive_root": "~/.codex/skill-archive/20261013 (outside discovery directories)",
+  "discovery_entries_created": false,
+  "personal_archives": [
+    {
+      "name": "algorithmic-art",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/algorithmic-art",
+      "archived_files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "5f791a30f15acedee1601c3f3ee73ba996c27e1eec4c39a1bda0e9726b4ef31a",
+        "templates/generator_template.js": "9ee0f1da52ef8f7bbfde1917123654880890d43f2d388642d71eab6dd78f94c4",
+        "templates/viewer.html": "86c79d7ce97d2599ebe4bd9b97fdeb7295c9d3ed61ceeb513cbe1b2bb5d1ce29"
+      }
+    },
+    {
+      "name": "brand-guidelines",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/brand-guidelines",
+      "archived_files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "1120b3769e2985cefb3d25be981b1f914abeba57ae079b83c20c666c164fa9fe"
+      }
+    },
+    {
+      "name": "scaffold-exercises",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/scaffold-exercises",
+      "archived_files": {
+        "SKILL.md": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
+        "agents/openai.yaml": "525b33913340bea7947ad2de17f2a7c5fb94be543345fe80ae753b9a44ba601d",
+        "references/LICENSE.mattpocock.txt": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+      }
+    },
+    {
+      "name": "teach",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/teach",
+      "archived_files": {
+        "GLOSSARY-FORMAT.md": "9b99859ec28437668130d8f2ce5a342938970f8a1ed4fd38c3eab4f4b5fff210",
+        "LEARNING-RECORD-FORMAT.md": "701fa34b6748aa89e6c960ffb815257f481a7d77fb2900f9028f7edf3fdd6052",
+        "MISSION-FORMAT.md": "8cacbb3c0644d3ae0ea4965564797099401a6930a23f7cf462918576587f2418",
+        "RESOURCES-FORMAT.md": "e9cacf34026e11a8d1c8f9de88abe5bcbf654f4ebdb25cae8c0de0d5f48f44ec",
+        "SKILL.md": "a32df9dcdfc0c4fdc1c98e1ed3940c5f56b84c1aa90ff60346f32b8b53915b43",
+        "agents/openai.yaml": "5856f3ae8aec742f1499c640aecdd5f1d6af5fa210a7c6ec794de8263a6f733f",
+        "references/LICENSE.mattpocock.txt": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+      }
+    },
+    {
+      "name": "writing-fragments",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/writing-fragments",
+      "archived_files": {
+        "SKILL.md": "298b0edd23df229183630de592ed8aa4289233560f2040691f6eb77caeaad4ea",
+        "agents/openai.yaml": "81167f25ee8ea1bb4b4958f12b6702ea972ad31b05e03ec91e39fa4bae0c2641",
+        "references/LICENSE.mattpocock.txt": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+      }
+    },
+    {
+      "name": "writing-shape",
+      "previous_project_commit": "466fc4db2ba902ab780d4f269793f758e8727b13",
+      "previous_project_path": ".agents/skills/writing-shape",
+      "archived_files": {
+        "SKILL.md": "2653e47e533ec9a60451192e26a17a3657d20e0766e3bc422b1bfd7409c07227",
+        "agents/openai.yaml": "9be2a181cf5d81c7f69574989ec8b8258006bccc078a984574956f3809318543",
+        "references/LICENSE.mattpocock.txt": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+      }
+    }
+  ]
+}

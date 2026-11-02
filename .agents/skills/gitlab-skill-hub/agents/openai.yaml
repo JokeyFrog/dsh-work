@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitLab 技能中心"
+  short_description: "发布当前项目智能体资料到 GitLab"
+  default_prompt: "使用 $gitlab-skill-hub 同步当前项目 .agents、AGENTS.md 和安装脚本到 GitLab skill-hub 仓库。"

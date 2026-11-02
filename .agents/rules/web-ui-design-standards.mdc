@@ -1,0 +1,100 @@
+---
+description: AMR 前端 Web UI 设计规范 - 代码规范检查
+globs: ['*.tsx', '*.ts', '*.jsx', '*.js', '*.css', '*.scss', '**/*.tsx', '**/*.ts', '**/*.jsx', '**/*.js', '**/*.css', '**/*.scss']
+alwaysApply: false
+stage_scope: ['P3', 'P5', 'P5b', 'P6']
+---
+
+# AMR 前端 Web UI 设计规范
+
+## 概述
+
+本规则基于 Vercel Web Interface Guidelines，用于确保 AMR 项目的 Web 界面符合无障碍、可用性和性能最佳实践。
+
+## 必检规则
+
+### 1. 无障碍 (Accessibility)
+
+- 所有 **icon-only 按钮** 必须添加 `aria-label`
+- 所有 **装饰性 SVG** 必须添加 `aria-hidden="true"`
+- 表单 **输入框** 必须有 `<label>` 或 `aria-label`
+
+### 2. 焦点管理 (Focus)
+
+- **禁止** `outline: none` 而无替代样式
+- 所有交互元素必须添加 `:focus-visible` 样式
+
+```css
+/* 正确示例 */
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+```
+
+### 3. 动画 (Animation)
+
+- **禁止** `transition: all`，必须列出具体属性
+- 加载动画必须支持 `prefers-reduced-motion`
+
+```css
+/* 错误 */
+transition: all 0.2s;
+
+/* 正确 */
+transition: background-color 0.2s, border-color 0.2s;
+```
+
+### 4. 表单 (Forms)
+
+- 所有输入框添加有意义的 `autocomplete` 值
+- 占位符必须以 `…` (省略号) 结尾
+- 禁止阻止粘贴 (`onPaste` + `preventDefault`)
+
+### 5. 图片 (Images)
+
+- 所有图片必须显式设置 `width` 和 `height`
+- 非首屏图片使用 `loading="lazy"`
+- 首屏图片使用 `priority` 或 `fetchpriority="high"`
+
+### 6. 暗色模式 (Dark Mode)
+
+- 在 `<html>` 或 `<body>` 添加 `color-scheme: dark`
+
+### 7. 触摸交互 (Touch)
+
+- 按钮添加 `touch-action: manipulation`
+
+## 新代码检查清单
+
+在提交代码前，确认：
+
+- [ ] 所有 icon-only 按钮有 `aria-label`
+- [ ] 所有 `:focus-visible` 样式已添加
+- [ ] 无 `transition: all`
+- [ ] 所有图片有 `width`/`height`
+- [ ] 表单输入有 `autocomplete`
+- [ ] 占位符以 `…` 结尾
+- [ ] 装饰性 SVG 有 `aria-hidden="true"`
+- [ ] 支持 `prefers-reduced-motion`
+
+## 文件头注释规范
+
+新增组件文件必须包含设计规范说明：
+
+```tsx
+/**
+ * 模块名称 - 功能描述
+ *
+ * Web UI 设计规范遵循:
+ * - 无障碍: icon 按钮添加 aria-label
+ * - 焦点: 所有交互元素添加 focus-visible 样式
+ * - 动画: 使用具体属性而非 transition: all
+ * - 减弱: 支持 prefers-reduced-motion
+ */
+```
+
+## 参考资料
+
+- [Vercel Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines)
+- 详细规范见: `docs/frontend/Web-UI-Design-Standards.md`

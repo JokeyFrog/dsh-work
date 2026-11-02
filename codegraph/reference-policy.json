@@ -1,0 +1,30 @@
+{
+  "schema_version": "codegraph-reference-policy/v1",
+  "reviewed_at": "2026-11-02",
+  "documents": {
+    "README.md": {
+      "status": "current",
+      "reason": "Current project usage and stated verification boundaries"
+    },
+    "docs/agents/issue-tracker.md": {
+      "status": "accepted",
+      "reason": "User approved GitLab and configuration draft"
+    },
+    "docs/agents/domain.md": {
+      "status": "accepted",
+      "reason": "User approved single-context consumer rules"
+    },
+    "docs/agents/triage-labels.md": {
+      "status": "accepted",
+      "reason": "User confirmed default labels"
+    }
+  },
+  "reference_dispositions": [
+    {
+      "source": "docs/agents/domain.md",
+      "target": "docs/adr/",
+      "resolution": "template",
+      "reason": "Optional domain documentation layout; created lazily when an architectural decision is resolved, per setup skill."
+    }
+  ]
+}

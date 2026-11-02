@@ -1,0 +1,61 @@
+{
+  "name": "dsh-amr-test-work",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "amr-test-work 智能测试工作台 · DSH 本地插件",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "dist",
+    "agent",
+    "vendor",
+    "docs",
+    "README.md",
+    "scripts/install.mjs",
+    "scripts/uninstall.mjs",
+    "assets"
+  ],
+  "dsh": {
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ],
+      "platform": "web",
+      "external": [
+        "react"
+      ]
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
+    "start": "node --import tsx src/standalone.ts",
+    "install:dsh": "node scripts/install.mjs",
+    "test:browser": "node --import tsx tests/browser-fixture.ts",
+    "test:copy": "python3 tests/portal_copy.py",
+    "uninstall:dsh": "node scripts/uninstall.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "1.14.0",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3"
+  }
+}

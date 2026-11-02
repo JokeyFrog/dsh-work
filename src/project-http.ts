@@ -1,0 +1,184 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
+import type { Workbench } from "./workbench.js";
+import { targetSchema, text, cloudBase } from "./validation.js";
+import { rows } from "./hiklink.js";
+
+export async function projectRoute(
+  w: Workbench,
+  route: string,
+  read: boolean,
+  input: unknown,
+) {
+  if (read) return;
+  const idSchema = z.object({ id: z.uuid() }).strict();
+  if (route === "projects/create")
+    return w.createProject(
+      z
+        .object({
+          id: z.uuid(),
+          name: text.max(120),
+          target: targetSchema,
+          chatIds: z.array(text).max(100),
+        })
+        .strict()
+        .parse(input),
+    );
+  if (route === "projects/associate") {
+    const v = z
+      .object({ id: z.uuid(), chatIds: z.array(text).min(1).max(100) })
+      .strict()
+      .parse(input);
+    await w.associateProject(v.id, v.chatIds);
+    return { ok: true };
+  }
+  if (route === "projects/rename") {
+    const v = z
+      .object({ id: z.uuid(), name: text.max(120) })
+      .strict()
+      .parse(input);
+    await w.renameProject(v.id, v.name);
+    return { ok: true };
+  }
+  if (route === "projects/bot") {
+    const v = z
+      .object({
+        id: z.uuid(),
+        channelId: text,
+        rebind: z.boolean().default(false),
+      })
+      .strict()
+      .parse(input);
+    return w.bindBot(v.id, v.channelId, v.rebind);
+  }
+  if (route === "projects/unbind-bot") {
+    await w.unbindBot(idSchema.parse(input).id);
+    return { ok: true };
+  }
+  if (route === "bots/sync") return { items: await w.syncBots() };
+  if (route === "bots/create")
+    return {
+      item: await w.createBot(
+        z
+          .object({ name: text.max(128) })
+          .strict()
+          .parse(input).name,
+      ),
+    };
+  if (route === "bots/cloud-sync") {
+    // MOA authentication for the platform is session-scoped. The local client never sends its MOA token to the platform.
+    z.object({}).strict().parse(input);
+    const result = await w.bots.cloudSync();
+    await w.syncBots();
+    return result;
+  }
+  if (route === "files/download")
+    return w.files.download(
+      w.s.account!.username,
+      z.object({ key: text }).strict().parse(input).key,
+    );
+  if (route === "files/open") {
+    const v = z
+      .object({ key: text, folder: z.boolean().default(false) })
+      .strict()
+      .parse(input);
+    return w.files.reveal(w.s.account!.username, v.key, v.folder);
+  }
+  if (route === "office/root") {
+    const v = z
+      .object({ token: text.max(200), name: text.max(100) })
+      .strict()
+      .parse(input);
+    rows(
+      await w.bots.documentCommand(w.s.account!.username, w.cli, [
+        "doc",
+        "list",
+        "--folder-token",
+        v.token,
+      ]),
+    );
+    w.s.documentRoot = v;
+    await w.store.save();
+    return { ok: true };
+  }
+}
+export async function binaryRoute(
+  w: Workbench,
+  route: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  root: string,
+  url: URL,
+) {
+  if (route === "files/upload" && req.method === "POST") {
+    w.requireLogin();
+    const folder = text.max(200).parse(url.searchParams.get("folder"));
+    const name = text.max(200).parse(url.searchParams.get("name"));
+    res.end(
+      JSON.stringify(
+        await w.files.upload(req, w.s.account!.username, folder, name),
+      ),
+    );
+    return true;
+  }
+  if (route === "files/preview" && req.method === "GET") {
+    w.requireLogin();
+    const result = await w.files.preview(
+      w.s.account!.username,
+      text.parse(url.searchParams.get("key")),
+    );
+    res.setHeader("Content-Type", result.mime);
+    res.end(result.bytes);
+    return true;
+  }
+  if (route === "bots/avatar" && req.method === "GET") {
+    w.requireLogin();
+    const bot = w.s.bots.find(
+      (b) => b.id === text.parse(url.searchParams.get("id")),
+    );
+    if (!bot) throw new Error("Bot 不存在");
+    if (bot.avatarUrl) {
+      const u = new URL(bot.avatarUrl);
+      if (
+        u.protocol !== "https:" ||
+        !/(^|\.)hikvision\.com(?:\.cn)?$/.test(u.hostname)
+      )
+        throw new Error("头像地址不受支持");
+      const response = await fetch(u, {
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error("头像读取失败");
+      const mime = response.headers.get("content-type")?.split(";")[0];
+      if (
+        !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(
+          mime ?? "",
+        )
+      )
+        throw new Error("头像格式不受支持");
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of response.body as any) {
+        size += part.length;
+        if (size > 2 * 1024 * 1024) throw new Error("头像过大");
+        chunks.push(part);
+      }
+      const bytes = Buffer.concat(chunks);
+      res.setHeader("Content-Type", mime!);
+      res.end(bytes);
+      return true;
+    }
+    if (!bot.avatarId || bot.avatarId < 1 || bot.avatarId > 20) {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "接口未提供头像" }));
+      return true;
+    }
+    const avatar = bot.avatarId;
+    res.setHeader("Content-Type", "image/png");
+    res.end(await readFile(join(root, "assets/bot-avatars", avatar + ".png")));
+    return true;
+  }
+  return false;
+}

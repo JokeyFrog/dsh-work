@@ -1,0 +1,14 @@
+node_modules/
+.runtime/
+.codegraph/
+lib/
+dist/
+*.tgz
+.DS_Store
+.github/
+__pycache__/
+*.pyc
+.env
+.env.local
+.env.*.local
+vendor/hiklink-cli/bin/vendor/*

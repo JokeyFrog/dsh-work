@@ -1,0 +1,4 @@
+interface:
+  display_name: "PR"
+  short_description: "Write and submit repository-aware pull requests"
+  default_prompt: "Use $pr to prepare or update this pull request with the repository template and verified checks."

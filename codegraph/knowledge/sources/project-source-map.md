@@ -1,0 +1,19 @@
+---
+status: current
+updated: 2026-11-02
+---
+# 项目源映射
+
+本映射适用于 amr-test-work 0.2.0。源码和测试是当前实现证据，文档描述与源码不一致时明确报告差异。
+
+| 范围 | 来源 | 状态与边界 |
+|---|---|---|
+| 功能、安装、现有限制 | [README](../../../README.md) | current；真实联调边界按其中说明 |
+| 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
+| 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
+| 文件和云文档 | [文件](../../../src/files.ts)、[文档](../../../src/documents.ts) | current 实现 |
+| GitLab、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
+| 工具使用 | [CodeGraph](../../README.md) | current |
+| 服务验证 | [0.2.0 记录](../../../docs/verification/2026-11-02-v2.md) | evidence；按报告区分真实与模拟 |
+
+当前项目没有 Agent Guardian、SDK Session、Direct Cutover 或 Qualification 实现契约；根指引中这些条件路由不能用其他项目历史替代当前授权。

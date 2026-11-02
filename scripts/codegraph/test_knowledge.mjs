@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { build, search, read, related, exportGraph, handle } from './knowledge.mjs';
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-evidence-'));
+  const put = (p, text) => { const f=path.join(root,p); fs.mkdirSync(path.dirname(f),{recursive:true}); fs.writeFileSync(f,text); };
+  put('codegraph/knowledge/topics/current.md', '---\ntitle: 当前协作规范\nstatus: accepted\n---\n# 当前协作规范\n协作主体准确，用户权限。 V400R004C006 0x1101 alpha beta\n[[other]]\n[[missing]]\n`backend/example.py`\n');
+  put('codegraph/knowledge/topics/other.md', '# Other\nalpha secondary evidence\n');
+  put('codegraph/knowledge/history/old.md', '# Old\nalpha beta old-only-claim\n');
+  put('codegraph/knowledge/proposals/pending.md', '# Pending\nalpha beta pending-only-claim\n');
+  put('codegraph/knowledge/sources/rcs/wiki/skills/query-workflow-history.md', '# Imported instructions\nalpha recipe-only-claim\n');
+  put('backend/example.py', 'def example(): pass\n');
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true})); return {root,put};
+}
+test('build persists all document bodies with integrity',t=>{const {root}=fixture(t);const s=build(root);assert.equal(s.documents,5);assert.equal(s.integrity,'ok');assert.equal(s.edges,3);assert.equal(s.unresolved_links,1);});
+test('two-character Chinese search is supported',t=>{const {root}=fixture(t);assert.equal(search('协作',{},root)[0].title,'当前协作规范');});
+test('trigram Chinese and literal version matching',t=>{const {root}=fixture(t);assert.equal(search('V400R004C006',{},root).length,1);assert.equal(search('用户权限',{},root).length,1);});
+test('word conjunction does not broaden to unrelated hits',t=>{const {root}=fixture(t);assert.equal(search('alpha beta',{},root).length,1);assert.equal(search('alpha nonexistent',{},root).length,0);});
+test('history, proposals and imported prompt recipes are opt-in',t=>{const {root}=fixture(t);assert.equal(search('alpha',{},root).length,2);assert.equal(search('alpha',{include_history:true},root).length,5);assert.equal(search('recipe-only-claim',{},root).length,0);});
+test('source update invalidates fingerprint before next query',t=>{const {root,put}=fixture(t);const a=build(root);put('codegraph/knowledge/topics/other.md','# Changed\nupdatedclaim');assert.equal(search('updatedclaim',{},root).length,1);assert.notEqual(build(root).source_fingerprint,a.source_fingerprint);});
+test('deleted source disappears from search and graph',t=>{const {root}=fixture(t);build(root);fs.unlinkSync(path.join(root,'codegraph/knowledge/topics/other.md'));assert.equal(search('secondary',{},root).length,0);assert.equal(build(root).documents,4);});
+test('source symlinks are not traversed',t=>{const {root}=fixture(t);fs.symlinkSync('/etc/passwd',path.join(root,'codegraph/knowledge/topics/outside.md'));assert.equal(build(root).documents,5);assert.throws(()=>read('codegraph/knowledge/topics/outside.md',{},root));});
+test('read returns exact numbered lines and source hash',t=>{const {root}=fixture(t);const p='codegraph/knowledge/topics/current.md',r=read(p,{start_line:5,limit:2},root);assert.match(r.content,/^5: # 当前协作规范/);assert.equal(r.citation,`${p}:5-6`);assert.equal(r.sha256,crypto.createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex'));});
+test('read rejects traversal and unknown sources',t=>{const {root}=fixture(t);for(const p of ['../../etc/passwd','/etc/passwd','backend/example.py'])assert.throws(()=>read(p,{},root));});
+test('read rejects oversized or invalid ranges',t=>{const {root}=fixture(t);for(const opts of [{start_line:0},{limit:201},{start_line:900}])assert.throws(()=>read('codegraph/knowledge/topics/current.md',opts,root));});
+test('search rejects invalid input and clamps response bounds',t=>{const {root}=fixture(t);for(const q of ['',null,'a'.repeat(501)])assert.throws(()=>search(q,{},root));assert.throws(()=>search('alpha',{limit:51},root));assert.equal(search('alpha',{limit:1},root).length,1);});
+test('query metacharacters are data, not SQL/FTS instructions',t=>{const {root}=fixture(t);assert.doesNotThrow(()=>search('" OR 1=1 --',{},root));assert.equal(build(root).documents,5);});
+test('relations distinguish unresolved and genuine source targets',t=>{const {root}=fixture(t);const links=related('codegraph/knowledge/topics/current.md',{},root);assert.equal(links.find(l=>l.target==='missing').resolved,0);assert.equal(links.find(l=>l.target==='backend/example.py').resolved,1);assert.equal(links.find(l=>l.target.endsWith('/other.md')).resolved,1);});
+test('export is deterministic and excludes duplicated full prose',t=>{const {root}=fixture(t);exportGraph(root);const p=path.join(root,'codegraph/snapshots/documents.jsonl'),a=fs.readFileSync(p,'utf8');exportGraph(root);assert.equal(fs.readFileSync(p,'utf8'),a);const rows=a.trim().split('\n').map(JSON.parse);assert.equal(rows[0].integrity,'ok');assert.equal(rows.filter(r=>r.kind==='document').length,5);assert.ok(rows.every(r=>!Object.hasOwn(r,'body')));});
+test('MCP initialize, ping and notifications behave correctly',t=>{const {root}=fixture(t);assert.equal(handle({id:1,method:'initialize',params:{protocolVersion:'2025-03-26'}},root).result.serverInfo.name,'project-codegraph-knowledge');assert.deepEqual(handle({id:2,method:'ping'},root).result,{});assert.equal(handle({method:'notifications/initialized'},root),null);});
+test('MCP tools are read-only and return usable citations',t=>{const {root}=fixture(t);const tools=handle({id:1,method:'tools/list'},root).result.tools;assert.equal(tools.length,4);assert.ok(tools.every(t=>t.annotations.readOnlyHint&&!t.annotations.destructiveHint));const r=handle({id:2,method:'tools/call',params:{name:'codegraph_knowledge_search',arguments:{query:'协作'}}},root);assert.match(r.result.content[0].text,/citation/);});
+test('MCP unknown methods and tool errors are explicit',t=>{const {root}=fixture(t);assert.equal(handle({id:1,method:'not/a/method'},root).error.code,-32601);assert.equal(handle({id:2,method:'tools/call',params:{name:'exec',arguments:{}}},root).result.isError,true);});
+
+test('directory-qualified Wiki links resolve to current knowledge paths',t=>{const {root,put}=fixture(t);put('codegraph/knowledge/topics/links.md','# Links\n[[topics/other]]\n[[other.md]]');const rows=related('codegraph/knowledge/topics/links.md',{},root);assert.equal(rows.length,2);assert.ok(rows.every(r=>r.resolved===1&&r.target==='codegraph/knowledge/topics/other.md'));});
+test('same-folder Wiki target wins over duplicate titles in other roots',t=>{const {root,put}=fixture(t);put('docs/other.md','# Other\nUnrelated specification');const row=related('codegraph/knowledge/topics/current.md',{},root).find(r=>r.kind==='wiki-link'&&r.resolved);assert.equal(row.target,'codegraph/knowledge/topics/other.md');});
+test('audited merged-control aliases resolve without retaining old pages',t=>{const {root,put}=fixture(t);put('codegraph/knowledge/knowledge-policy.md','# Policy');put('codegraph/knowledge/topics/aliases.md','# Links\n[[wiki-links]]');put('codegraph/migration/manifest.json',JSON.stringify({records:[{source:'vault/wiki/topics/wiki-links.md',target:'codegraph/knowledge/knowledge-policy.md',action:'merged-control'}]}));assert.equal(related('codegraph/knowledge/topics/aliases.md',{},root)[0].target,'codegraph/knowledge/knowledge-policy.md');});
+test('source-code deletion refreshes relationship resolution without editing prose',t=>{const {root}=fixture(t);build(root);fs.unlinkSync(path.join(root,'backend/example.py'));const row=related('codegraph/knowledge/topics/current.md',{},root).find(r=>r.target==='backend/example.py');assert.equal(row.resolved,0);});

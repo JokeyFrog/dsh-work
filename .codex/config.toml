@@ -1,0 +1,13 @@
+# Start Codex with this repository as its working directory.
+[mcp_servers.codegraph]
+command = "npx"
+args = ["--yes", "@colbymchenry/codegraph@1.6.0", "serve", "--mcp", "--path", "."]
+startup_timeout_sec = 120
+[mcp_servers.codegraph.env]
+CODEGRAPH_TELEMETRY = "0"
+DO_NOT_TRACK = "1"
+
+[mcp_servers.codegraph-knowledge]
+command = "node"
+args = ["scripts/codegraph/knowledge.mjs", "serve"]
+startup_timeout_sec = 120

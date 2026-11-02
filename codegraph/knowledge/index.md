@@ -1,0 +1,12 @@
+---
+status: current
+updated: 2026-11-02
+---
+# 项目知识入口
+
+- 权威来源：[项目源映射](sources/project-source-map.md)。
+- 当前摘要：[开发工具与仓库](current/development-tooling.md)。
+- 写入规则：[知识治理](knowledge-policy.md)。
+- 变更记录：[GitLab 与 CodeGraph 初始化](history/20261102-gitlab-codegraph.md)。
+
+代码符号和调用关系使用上游 CodeGraph；文档事实使用文档证据层，按返回路径和行号核对原文。

@@ -1,0 +1,9 @@
+# AMR 任务队列（基于 pipeline-state.json）
+# P3: T1-01 Drools 9 规则引擎 POC
+# P3: T1-02 DeepSeek 私有化部署方案验证
+# P4: T1-04 H5 + IndexedDB + Service Worker 离线方案 Demo
+# ✅ V23-T01: P3→P7 completed ✅ (2026-04-07)
+# - DS快照: docs/sprint-15/V23-T01/V23-T01_DS快照_V2.3.0本体层建表.md
+# - 详细设计: docs/sprint-15/V23-T01/V23-T01_详细设计_V40本体层迁移脚本.md
+# - 测试记录: docs/sprint-15/V23-T01/V23-T01_测试执行记录_V40迁移.md
+# - 迁移脚本: se-workflow-master/amr-parent/amr-solution/src/main/resources/db/migration/V40__create_ontology_tables.sql

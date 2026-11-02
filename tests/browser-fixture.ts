@@ -1,0 +1,397 @@
+// Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { emptyState } from "../src/store.js";
+import type { Target, State } from "../src/types.js";
+const target: Target = {
+  kind: "local",
+  workspaceId: "demo-project",
+  name: "设备接入回归",
+  path: "/example/device-tests",
+};
+let state: State = emptyState();
+const downloads: any[] = [];
+const catalog = {
+  projects: [{ id: "demo-project", name: target.name, path: target.path }],
+  models: [{ id: "fixture-model", provider: "fixture", name: "回归测试模型" }],
+};
+const seed = () => {
+  const now = Date.now();
+  state.documentRoot = { token: "fixture-root", name: "我的空间" };
+  state.bots = [1, 2, 3, 4, 5].map((i) => ({
+    id: "fixture-bot-" + i,
+    appId: "fixture-app-" + i,
+    name: i === 5 ? "个人消息" : "测试 Bot " + i,
+    environment: "production",
+    source: "moa",
+    purpose: i === 5 ? "personal_notification" : "agent",
+    bound: false,
+    avatarId: i,
+  }));
+  state.chats = [
+    {
+      id: "file-helper",
+      name: "文件传输助手",
+      kind: "file-helper",
+      lastTime: now,
+      latestSeq: 2,
+      preview: "[文件] 回归记录.md",
+      unread: 0,
+    },
+    {
+      id: "qa",
+      name: "设备测试协作群",
+      kind: "group",
+      lastTime: now,
+      latestSeq: 42,
+      preview: "请汇总本轮设备接入回归结果。",
+      unread: 2,
+    },
+    {
+      id: "owner",
+      name: "测试负责人",
+      kind: "direct",
+      lastTime: now - 3600000,
+      latestSeq: 8,
+      preview: "确认预约时间后再发送日程。",
+      unread: 0,
+    },
+    {
+      id: "triage",
+      name: "问题排查讨论组",
+      kind: "group",
+      lastTime: now - 7200000,
+      latestSeq: 21,
+      preview: "日志已上传到项目目录。",
+      unread: 0,
+    },
+  ];
+  state.messages = [
+    ...(["file", "image"] as const).map((kind, i) => ({
+      id: "attachment-" + i,
+      chatId: "file-helper",
+      seq: i + 1,
+      senderId: "fixture",
+      senderName: "测试用户",
+      text: "",
+      time: now,
+      own: true,
+      attachment: {
+        key: "im:fixture-" + i,
+        source: "im" as const,
+        kind,
+        name: kind === "file" ? "回归记录.md" : "测试截图.png",
+        size: 2048,
+        fileId: "fixture-" + i,
+      },
+    })),
+    {
+      id: "qa:42",
+      chatId: "qa",
+      seq: 42,
+      senderId: "test-user",
+      senderName: "测试用户",
+      text: "请汇总本轮设备接入回归结果，并说明未通过的用例。",
+      time: now,
+      own: false,
+    },
+  ];
+  state.todos = [
+    {
+      id: "task-a",
+      title: "汇总设备接入回归结果",
+      detail: "读取项目测试报告，整理通过情况与失败用例，输出给负责人确认。",
+      action: "summarize",
+      messageIds: ["qa:42"],
+      chatId: "qa",
+      senderId: "test-user",
+      senderName: "测试用户",
+      target,
+      state: "pending",
+      createdAt: now,
+    },
+    {
+      id: "task-b",
+      title: "核对失败用例日志",
+      detail: "核对重连超时用例的日志与环境版本，记录可复现条件。",
+      action: "investigate",
+      messageIds: ["qa:42"],
+      chatId: "qa",
+      senderId: "test-user",
+      senderName: "测试用户",
+      target,
+      state: "pending",
+      createdAt: now,
+    },
+  ];
+  state.events = [
+    {
+      id: "evt",
+      time: now,
+      stage: "confirm",
+      title: "整理出 2 项待办",
+      detail: "设备测试协作群",
+    },
+  ];
+  state.inbox = [
+    {
+      chatId: "qa",
+      messageId: "qa:42",
+      seq: 42,
+      time: now,
+      senderName: "测试用户",
+      preview: "请汇总本轮设备接入回归结果。",
+      kind: "mention",
+    },
+    {
+      chatId: "owner",
+      messageId: "owner:8",
+      seq: 8,
+      time: now - 3600000,
+      senderName: "测试负责人",
+      preview: "确认预约时间后再发送日程。",
+      kind: "direct",
+    },
+  ];
+  state.messages.find((m) => m.id === "qa:42")!.mentions = [
+    state.account!.username,
+  ];
+  state.coverage = "已按最近 30 天筛选";
+  state.lastSync = now;
+};
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url!, "http://localhost");
+    const path = url.pathname.replace("/amr-test-work/", "/hikwork/");
+    if (!path.startsWith("/hikwork/api/")) {
+      const file = path.endsWith("/") ? "index.html" : path.split("/").at(-1)!;
+      if (!["index.html", "app.js", "app.css"].includes(file)) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.setHeader(
+        "Content-Type",
+        file.endsWith("js")
+          ? "text/javascript"
+          : file.endsWith("css")
+            ? "text/css"
+            : "text/html",
+      );
+      res.end(await readFile(resolve("dist", file)));
+      return;
+    }
+    if (path.endsWith("/bots/avatar") || path.endsWith("/files/preview")) {
+      res.setHeader("Content-Type", "image/png");
+      res.end(await readFile(resolve("assets/bot-avatars/2.png")));
+      return;
+    }
+    if (path.endsWith("/files/upload")) {
+      for await (const b of req) {
+      }
+      res.setHeader("Content-Type", "application/json");
+      res.end('{"ok":true}');
+      return;
+    }
+    let raw = "";
+    for await (const b of req) raw += b;
+    const input = raw ? JSON.parse(raw) : {};
+    const route = path.split("/api/")[1];
+    let output: any = { ok: true };
+    if (route === "state")
+      output = {
+        ...state,
+        botAuthenticated: !!state.account,
+        downloads,
+        hostAvailable: true,
+        cloudConnected: false,
+        mode: "fixture",
+        platform: "darwin",
+        arch: "arm64",
+      };
+    else if (route === "catalog") output = catalog;
+    else if (route === "login")
+      state.account = { username: input.username, network: input.network };
+    else if (route === "setup") {
+      state.assistant = {
+        ...input,
+        path: "/example/hikwork/assistant",
+        workspaceId: "assistant",
+      };
+      seed();
+    } else if (route === "sync") state.lastSync = Date.now();
+    else if (route === "pause") state.paused = input.paused;
+    else if (route === "bind")
+      for (const chatId of input.chatIds)
+        state.bindings.push({
+          chatId,
+          target: input.target,
+          since: Date.now(),
+        });
+    else if (route === "projects/create") {
+      const p = {
+        id: input.id,
+        name: input.name,
+        target: input.target,
+        assistant: {
+          ...state.assistant!,
+          path: "/example/projects/" + input.id,
+          workspaceId: input.id,
+        },
+        createdAt: Date.now(),
+        botMessages: [],
+        memory: "# " + input.name,
+      };
+      state.projects.push(p);
+      for (const chatId of input.chatIds)
+        state.bindings.push({
+          chatId,
+          projectId: p.id,
+          target: p.target,
+          since: Date.now(),
+        });
+      state.todos.forEach((t) => (t.projectId = p.id));
+      output = p;
+    } else if (route === "projects/associate") {
+      const p = state.projects.find((p) => p.id === input.id)!;
+      for (const chatId of input.chatIds) {
+        state.bindings = state.bindings.filter((b) => b.chatId !== chatId);
+        state.bindings.push({
+          chatId,
+          projectId: p.id,
+          target: p.target,
+          since: Date.now(),
+        });
+      }
+    } else if (route === "projects/bot") {
+      const p = state.projects.find((p) => p.id === input.id)!,
+        b = state.bots.find((b) => b.id === input.channelId)!;
+      p.bot = {
+        channelId: b.id,
+        appId: b.appId,
+        mode: "local",
+        state: "online",
+        nameSynced: true,
+      };
+      b.name = p.name + "助理";
+    } else if (route === "projects/unbind-bot")
+      state.projects.find((p) => p.id === input.id)!.bot = undefined;
+    else if (route === "projects/rename") {
+      const p = state.projects.find((p) => p.id === input.id)!;
+      p.name = input.name;
+      const b = state.bots.find((b) => b.id === p.bot?.channelId);
+      if (b) b.name = p.name + "助理";
+    } else if (route === "bots/sync") output = { items: state.bots };
+    else if (route === "files/download") {
+      downloads.push({
+        key: input.key,
+        state: "downloaded",
+        size: 2048,
+        downloadedAt: Date.now(),
+      });
+    } else if (route === "office/root") state.documentRoot = input;
+    else if (route === "unbind")
+      state.bindings = state.bindings.filter((b) => b.chatId !== input.chatId);
+    else if (route === "history")
+      output = state.messages.filter((m) => m.chatId === input.chatId);
+    else if (route === "execute") {
+      const id = "fixture-run";
+      state.runs.unshift({
+        id,
+        todoIds: input.ids,
+        projectId: state.todos.find((t) => input.ids.includes(t.id))?.projectId,
+        target,
+        state: "done",
+        sessionId: "fixture-session",
+        requestId: "fixture-request",
+        createdAt: Date.now(),
+        result: "模拟结果：8 项通过，2 项失败。此结果仅用于界面回归。",
+      });
+      state.todos
+        .filter((t) => input.ids.includes(t.id))
+        .forEach((t) => {
+          t.state = "done";
+          t.runId = id;
+        });
+      state.replies.push({
+        id: "fixture-reply",
+        runId: id,
+        chatId: "qa",
+        at: ["test-user"],
+        state: "draft",
+        text: "[HikWork · 模拟] 回归检查结束，结果等待人工核对。",
+      });
+    } else if (route === "reply")
+      state.replies.find((r) => r.id === input.id)!.state = "sent";
+    else if (route === "office/list")
+      output = {
+        items:
+          input.kind === "calendars"
+            ? [{ calendarNo: "demo-calendar", title: "测试日历" }]
+            : input.kind === "documents"
+              ? !input.folder || input.folder === "fixture-root"
+                ? [
+                    {
+                      type: "FOLDER",
+                      token: "fixture-child",
+                      folderToken: "fixture-child",
+                      name: "回归测试",
+                    },
+                    {
+                      type: "FILE",
+                      token: "fixture-doc",
+                      name: "测试说明.md",
+                      attachment: {
+                        key: "doc:fixture-doc",
+                        source: "doc",
+                        kind: "file",
+                        name: "测试说明.md",
+                        size: 1024,
+                        fileId: "fixture-doc",
+                      },
+                    },
+                  ]
+                : [
+                    {
+                      type: "FILE",
+                      name: "回归报告.md",
+                      token: "fixture-report",
+                      attachment: {
+                        key: "doc:fixture-report",
+                        source: "doc",
+                        kind: "file",
+                        name: "回归报告.md",
+                        size: 3072,
+                        fileId: "fixture-report",
+                      },
+                    },
+                  ]
+              : [
+                  {
+                    title: "设备回归评审",
+                    startTime: Date.now(),
+                    address: "测试会议室",
+                    calendarTitle: "测试日历",
+                  },
+                ],
+      };
+    else if (route === "office/preview")
+      output = { id: "preview", summary: input };
+    else if (route === "logout") {
+      state = emptyState();
+    } else if (route === "policies") state.policies = input;
+    else if (route === "cloud/catalog") {
+      res.statusCode = 401;
+      output = { error: "模拟环境未连接云端账号" };
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(output));
+  } catch {
+    res.writeHead(500).end('{"error":"Fixture failure"}');
+  }
+});
+server.listen(4318, "127.0.0.1", () =>
+  console.log(
+    "Fixture browser regression: http://127.0.0.1:4318/amr-test-work/ (synthetic data only)",
+  ),
+);

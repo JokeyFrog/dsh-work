@@ -1,0 +1,250 @@
+export type Target =
+  | { kind: "local"; workspaceId: string; name: string; path: string }
+  | {
+      kind: "cloud";
+      projectId: string;
+      agentId: string;
+      modelId?: string;
+      name: string;
+    };
+export type Action = "answer" | "summarize" | "investigate" | "test" | "change";
+export interface Message {
+  id: string;
+  chatId: string;
+  seq: number;
+  senderId: string;
+  senderName: string;
+  text: string;
+  time: number;
+  own: boolean;
+  attachment?: Attachment;
+  mentions?: string[];
+}
+export interface Attachment {
+  key: string;
+  source: "im" | "doc";
+  kind: "file" | "image";
+  name: string;
+  size: number;
+  fileId: string;
+  flag?: string;
+}
+export interface DownloadRecord {
+  key: string;
+  owner: string;
+  attachment: Attachment;
+  path: string;
+  state: "downloading" | "downloaded" | "missing" | "failed";
+  downloadedAt?: number;
+  error?: string;
+}
+export interface Chat {
+  id: string;
+  name: string;
+  kind: "direct" | "group" | "file-helper" | "service";
+  lastTime: number;
+  latestSeq: number;
+  preview: string;
+  unread: number;
+}
+export interface Binding {
+  chatId: string;
+  target: Target;
+  since: number;
+  projectId?: string;
+}
+export interface Assistant {
+  name: string;
+  provider: string;
+  model: string;
+  workspaceId: string;
+  path: string;
+}
+export interface BotChannel {
+  id: string;
+  appId: string;
+  name: string;
+  avatarId?: number;
+  avatarUrl?: string;
+  avatarAvailable?: boolean;
+  environment: "production" | "test";
+  source: "moa" | "cloud";
+  purpose: "agent" | "personal_notification";
+  bound: boolean;
+  dialogueId?: string;
+}
+export interface ProjectBot {
+  channelId: string;
+  appId: string;
+  mode: "local" | "cloud";
+  state: "connecting" | "online" | "offline" | "failed" | "unknown";
+  dialogueId?: string;
+  error?: string;
+  nameSynced?: boolean;
+}
+export interface WorkProject {
+  id: string;
+  name: string;
+  target: Target;
+  assistant: Assistant;
+  createdAt: number;
+  bot?: ProjectBot;
+  chatSessionId?: string;
+  cloudDialogueId?: string;
+  botMessages: {
+    id: string;
+    state: "received" | "processed" | "unknown";
+    receivedAt: number;
+  }[];
+  memory: string;
+}
+export interface Policy {
+  id: string;
+  name: string;
+  chatIds: string[];
+  senderIds: string[];
+  actions: Action[];
+  keyword: string;
+  autoExecute: boolean;
+  autoReply: boolean;
+  expiresAt: number;
+  enabled: boolean;
+}
+export interface Todo {
+  id: string;
+  title: string;
+  detail: string;
+  action: Action;
+  messageIds: string[];
+  chatId: string;
+  senderId: string;
+  senderName: string;
+  target: Target;
+  state: "pending" | "running" | "done" | "failed" | "dismissed";
+  createdAt: number;
+  runId?: string;
+  policyId?: string;
+  projectId?: string;
+}
+export interface Run {
+  id: string;
+  todoIds: string[];
+  target: Target;
+  sessionId?: string;
+  state: "queued" | "running" | "done" | "failed" | "unknown";
+  createdAt: number;
+  result?: string;
+  error?: string;
+  requestId: string;
+  projectId?: string;
+}
+export interface Reply {
+  id: string;
+  runId: string;
+  chatId: string;
+  at: string[];
+  text: string;
+  state: "draft" | "sending" | "sent" | "unknown";
+  sentAt?: number;
+}
+export interface Event {
+  id: string;
+  time: number;
+  stage: "sync" | "triage" | "confirm" | "execute" | "reply";
+  title: string;
+  detail?: string;
+  projectId?: string;
+}
+export interface InboxItem {
+  chatId: string;
+  messageId: string;
+  seq: number;
+  time: number;
+  senderName: string;
+  preview: string;
+  kind: "mention" | "direct";
+}
+export interface State {
+  inbox: InboxItem[];
+  inboxScans: Record<
+    string,
+    {
+      observedTime: number;
+      beforeSeq: number;
+      complete: boolean;
+      scannedAt: number;
+    }
+  >;
+  inboxPending?: number;
+  inboxError?: string;
+  version: 1;
+  owner?: string;
+  account?: {
+    username: string;
+    network: string;
+    status?: "verified" | "expired";
+  };
+  assistant?: Assistant;
+  projects: WorkProject[];
+  bots: BotChannel[];
+  botsUpdatedAt?: number;
+  documentRoot?: { token: string; name: string };
+  botCreateUnknown?: boolean;
+  bindings: Binding[];
+  chats: Chat[];
+  messages: Message[];
+  cursors: Record<string, number>;
+  triaged: string[];
+  todos: Todo[];
+  runs: Run[];
+  replies: Reply[];
+  policies: Policy[];
+  events: Event[];
+  paused: boolean;
+  cloudUrl: string;
+  lastSync?: number;
+  lastError?: string;
+  triageActive?: boolean;
+  syncStatus: "idle" | "syncing" | "error";
+  coverage?: string;
+}
+export interface Model {
+  provider: string;
+  id: string;
+  name: string;
+}
+export interface Draft {
+  title: string;
+  detail: string;
+  action: Action;
+  messageIds: string[];
+}
+export interface Host {
+  available: boolean;
+  projects(): Promise<{ id: string; name: string; path: string }[]>;
+  models(): Promise<Model[]>;
+  openWorkspace(path: string, name: string): Promise<string>;
+  triage(
+    assistant: Assistant,
+    messages: Message[],
+    signal: AbortSignal,
+  ): Promise<Draft[]>;
+  start(
+    target: Target,
+    assistant: Assistant,
+    prompt: string,
+    requestId: string,
+    onCreated: (id: string) => Promise<void>,
+    textOnly?: boolean,
+  ): Promise<string>;
+  observe(
+    sessionId: string,
+  ): Promise<{ state: Run["state"]; result?: string; error?: string }>;
+  chat?(
+    assistant: Assistant,
+    text: string,
+    context: string,
+    signal: AbortSignal,
+  ): Promise<string>;
+  cloudSignIn?(base: string): Promise<string>;
+}

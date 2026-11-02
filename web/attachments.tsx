@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import {
+  Download,
+  FolderOpen,
+  File,
+  Image as ImageIcon,
+  ExternalLink,
+} from "lucide-react";
+import type { Attachment } from "../src/types.js";
+import { api, binary, type Snapshot, type RunAction } from "./ui.js";
+export function BlobImage({
+  route,
+  alt,
+  className,
+}: {
+  route?: string;
+  alt: string;
+  className?: string;
+}) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let cancelled = false,
+      url = "";
+    setSrc("");
+    if (route)
+      void binary(route)
+        .then((r) => r.blob())
+        .then((b) => {
+          url = URL.createObjectURL(b);
+          if (cancelled) URL.revokeObjectURL(url);
+          else setSrc(url);
+        })
+        .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [route]);
+  return src ? <img src={src} alt={alt} className={className} /> : null;
+}
+export const sizeText = (n: number) =>
+  n >= 1048576
+    ? (n / 1048576).toFixed(1) + " MB"
+    : n >= 1024
+      ? (n / 1024).toFixed(1) + " KB"
+      : n > 0
+        ? n + " B"
+        : "大小未知";
+export function AttachmentCard({
+  a,
+  s,
+  run,
+}: {
+  a: Attachment;
+  s: Snapshot;
+  run: RunAction;
+}) {
+  const [pending, setPending] = useState(false);
+  const d = s.downloads?.find((x) => x.key === a.key);
+  const downloaded = d?.state === "downloaded";
+  return (
+    <div className={"attachment-card " + a.kind}>
+      {downloaded && a.kind === "image" && (
+        <BlobImage
+          route={
+            "files/preview?key=" +
+            encodeURIComponent(a.key) +
+            "&v=" +
+            d.downloadedAt
+          }
+          alt={a.name}
+          className="attachment-preview"
+        />
+      )}
+      <div className="attachment-info">
+        {a.kind === "image" ? <ImageIcon size={22} /> : <File size={22} />}
+        <div>
+          <b>{d?.name ?? a.name}</b>
+          <small>
+            {sizeText(d?.size || a.size)}
+            {d?.state === "missing"
+              ? " · 本地文件已删除"
+              : downloaded
+                ? " · 已下载"
+                : ""}
+          </small>
+        </div>
+      </div>
+      <div className="attachment-actions">
+        {downloaded ? (
+          <>
+            <button
+              onClick={() =>
+                run(async () => {
+                  await api("files/open", { key: a.key });
+                })
+              }
+            >
+              <ExternalLink size={13} />
+              打开
+            </button>
+            <button
+              onClick={() =>
+                run(async () => {
+                  await api("files/open", { key: a.key, folder: true });
+                })
+              }
+            >
+              <FolderOpen size={13} />
+              所在目录
+            </button>
+          </>
+        ) : (
+          <button
+            disabled={pending || d?.state === "downloading"}
+            onClick={() =>
+              run(async () => {
+                setPending(true);
+                try {
+                  await api("files/download", { key: a.key });
+                } finally {
+                  setPending(false);
+                }
+              })
+            }
+          >
+            <Download size={13} />
+            {pending || d?.state === "downloading"
+              ? "下载中…"
+              : d?.state === "missing" || d?.state === "failed"
+                ? "重新下载"
+                : "下载"}
+          </button>
+        )}
+      </div>
+      {d?.state === "failed" && (
+        <small className="inline-error">{d.error}</small>
+      )}
+    </div>
+  );
+}

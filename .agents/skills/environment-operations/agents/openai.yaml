@@ -1,0 +1,4 @@
+interface:
+  display_name: "Environment Operations"
+  short_description: "Manage environments and authorized release operations"
+  default_prompt: "Use $environment-operations to plan and verify this environment change."
