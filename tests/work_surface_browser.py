@@ -43,6 +43,16 @@ with sync_playwright() as p:
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
 
+    def todo_alignment(label):
+        for card in page.locator('.todo-card').all():
+            checkbox = card.locator(':scope > input').bounding_box()
+            title = card.locator('.todo-caption strong')
+            box = title.bounding_box()
+            line_height = title.evaluate('(el) => parseFloat(getComputedStyle(el).lineHeight)')
+            delta = abs(checkbox['y'] + checkbox['height'] / 2 - box['y'] - line_height / 2)
+            assert delta <= 1, (label, delta, checkbox, box)
+        checks.append(label + ': checkbox aligned with first title line')
+
     def message_alignment():
         expect(page.locator('.message.own')).to_have_count(2)
         incoming = page.locator('.message:not(.own) .message-avatar').first.bounding_box()
@@ -172,9 +182,21 @@ with sync_playwright() as p:
         assert details.nth(i).get_attribute('open') is None
         expect(details.nth(i).locator('summary time')).to_contain_text('创建于')
     shot('todos-collapsed-desktop')
+    todo_alignment('collapsed todos')
+    rows = [card.bounding_box() for card in page.locator('.todo-card').all()]
+    assert all(row['height'] <= 50 and row['width'] <= 1120 for row in rows), rows
+    assert rows[1]['y'] - rows[0]['y'] - rows[0]['height'] <= 6, rows
+    checks.append('compact desktop todos: rows <= 50px, gap <= 6px, width <= 1120px')
     for i in range(2):
         details.nth(i).locator(':scope > summary').click()
         expect(details.nth(i)).to_have_attribute('open', '')
+    # Nested details retain their open state when the parent is collapsed.
+    page.locator('.todo-guidance > summary').click()
+    page.locator('.controller-turn > summary').click()
+    shot('todos-nested-collapsed-desktop')
+    todo_alignment('collapsed parent with open nested guidance')
+    page.locator('.controller-turn > summary').click()
+    todo_alignment('expanded todos')
     page.wait_for_timeout(3200)  # One production polling interval must preserve expansion.
     for i in range(2):
         expect(details.nth(i)).to_have_attribute('open', '')
@@ -185,6 +207,30 @@ with sync_playwright() as p:
     assert len(state['runs']) == 0
     checks.append('both todo types collapsed, creation time visible, expansion survives polling, association does not execute')
     shot('todos-expanded-desktop')
+
+    def long_todos(route):
+        response = route.fetch()
+        data = response.json()
+        for todo in data['todos']:
+            todo['title'] = '核对设备回归报告中出现的长标题与工作区文件更新情况，保留完整事项描述和处理结果。' * 3
+        route.fulfill(response=response, json=data)
+
+    page.route('**/api/state', long_todos)
+    for width, height in [(1920, 1080), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        goto('todos')
+        todo_alignment(str(width) + ' long titles')
+        fits(str(width) + ' long titles'); shot('todos-long-' + str(width))
+        checkbox = page.locator('.todo-card > input').first
+        checkbox.focus(); checkbox.press('Space')
+        expect(checkbox).to_be_checked()
+        summary = page.locator('.todo-card > details > summary').first
+        summary.focus(); summary.press('Enter')
+        expect(page.locator('.todo-card > details').first).to_have_attribute('open', '')
+        todo_alignment(str(width) + ' expanded long titles')
+    checks.append('long titles wrap fully; keyboard selection and expansion work on desktop and mobile')
+    page.unroute('**/api/state', long_todos)
+    page.set_viewport_size({'width': 1920, 'height': 1080})
 
     goto('messages')
     expect(page.locator('.work-metrics > div')).to_have_count(6)
@@ -207,6 +253,8 @@ with sync_playwright() as p:
             goto(view)
             if view == 'messages':
                 message_alignment()
+            if view == 'todos':
+                todo_alignment(str(width) + ' todos')
             fits(str(width) + ' ' + view)
             if view in ['messages', 'todos', 'controller']:
                 shot(view + '-' + str(width))

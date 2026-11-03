@@ -1065,9 +1065,6 @@ small,
   gap: 15px;
   align-items: flex-start;
 }
-.todo-card > input {
-  margin-top: 4px;
-}
 .todo-main {
   flex: 1;
   min-width: 0;
@@ -3165,13 +3162,6 @@ dialog::backdrop {
 .shell.embedded { grid-template-columns: minmax(0, 1fr); }
 .shell.embedded > .nav, .shell.embedded > .activity { display: none; }
 
-.todo-list > .controller-turn {
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 14px 16px;
-}
-
 
 /* Shared action groups keep related controls together across work pages. */
 .action-group {
@@ -3203,9 +3193,6 @@ dialog::backdrop {
 .rules-empty { background: #f7f9fc; border: 1px dashed #dfe5ef; border-radius: 6px; padding: 20px 16px; margin: 16px 0; }
 .rules-empty b { display: block; font-weight: 550; font-size: 13px; margin-bottom: 6px; }
 .rules-empty p { color: #758196; line-height: 1.7; }
-.todo-list > .controller-turn { padding: 16px; }
-.controller-turn > summary { cursor: pointer; font-size: 14px; line-height: 1.8; }
-.controller-turn > summary .badge { margin: 0 6px; }
 .controller-turn > p { margin: 10px 0; color: #667389; font-size: 12px; max-width: 90ch; }
 .todo-guidance, .todo-evidence { margin-top: 8px; font-size: 12px; color: #667389; }
 .todo-guidance summary, .todo-evidence summary { cursor: pointer; padding: 3px 0; }
@@ -3249,7 +3236,7 @@ dialog::backdrop {
 @media(max-width:850px) { .composer-hint { display:none; } .message-composer { padding:10px; } }
 
 /* Shared card rhythm. Same-row panels stretch; content never uses fixed heights. */
-.settings-card, .todo-card, .run-card, .todo-list > .controller-turn,
+.settings-card, .todo-card, .run-card,
 .bot-card, .office-item, .work-overview, .attachment-card, .message-panel, .documents-layout {
   border: 1px solid var(--line);
   border-radius: var(--card-radius);
@@ -3262,19 +3249,22 @@ dialog::backdrop {
 .settings-card > form { margin: 0; }
 .settings-card p { line-height: 1.75; font-size: 12px; color: #68778d; }
 .settings-card > .button-row, .settings-card > .settings-actions { margin-top: auto; }
-.todo-list, .run-list, .office-list, .bot-grid { gap: 12px; }
-.todo-card, .run-card, .office-item, .bot-card { padding: 16px; }
-.todo-card { align-items: center; }
-.todo-card:has(details[open]) { align-items: flex-start; }
-.todo-card > input { margin: 0; }
-.todo-summary { display: flex; align-items: center; gap: 12px; min-height: 36px; list-style: none; color: var(--ink); }
+.run-list, .office-list, .bot-grid { gap: 12px; }
+.run-card, .office-item, .bot-card { padding: 16px; }
+.todo-page { width: 100%; max-width: 1120px; }
+.todo-list { gap: 6px; }
+.todo-card { padding: 8px 12px; gap: 10px; align-items: flex-start; }
+/* Anchor selection to the first 28px title line, including wrapped and open details. */
+.todo-card > input { margin: 6.5px 0 0; }
+.todo-card > button { min-height: 28px; padding: 4px 10px; }
+.todo-summary { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: start; gap: 8px; min-height: 28px; list-style: none; color: var(--ink); }
 .todo-summary::-webkit-details-marker { display: none; }
-.todo-summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid #8590a1; border-bottom: 1.5px solid #8590a1; transform: rotate(-45deg); flex-shrink: 0; }
+.todo-summary::before { content: ""; width: 6px; height: 6px; margin-top: 10px; border-right: 1.5px solid #8590a1; border-bottom: 1.5px solid #8590a1; transform: rotate(-45deg); }
 [open] > .todo-summary::before { transform: rotate(45deg); }
-.todo-caption { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.todo-caption strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.todo-summary time { color: #7b8798; font-size: 11px; white-space: nowrap; margin: 0; }
-.todo-summary .badge { margin: 0; }
+.todo-caption { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 2px 8px; line-height: 28px; }
+.todo-caption strong { font-size: 14px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
+.todo-summary time { color: #7b8798; font-size: 11px; line-height: 28px; white-space: nowrap; margin: 0; }
+.todo-summary .badge { margin: 0; padding: 2px 6px; line-height: 18px; }
 .todo-body { padding: 12px 0 0 18px; font-size: 12px; color: #68778d; }
 .todo-body > p { margin-bottom: 12px; }
 summary:focus-visible { outline: 2px solid #8ba3c6; outline-offset: 3px; border-radius: 4px; }
@@ -3312,8 +3302,8 @@ summary:focus-visible { outline: 2px solid #8ba3c6; outline-offset: 3px; border-
   .work-stages { gap: 16px; }
   .work-stage { flex-direction: column; text-align: center; gap: 6px; }
   .work-stage:not(:last-child)::after { right: -9px; }
-  .todo-summary { flex-wrap: wrap; gap: 8px; }
-  .todo-summary time { flex-basis: 100%; margin-left: 18px; }
+  .todo-summary { grid-template-columns: 6px minmax(0, 1fr); row-gap: 2px; }
+  .todo-summary time { grid-column: 2; line-height: 20px; }
 }
 @media (max-width: 620px) {
   :root { --card-padding: 16px; --card-gap: 12px; }

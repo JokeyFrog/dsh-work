@@ -595,7 +595,7 @@ function Todos({
   const selectable = items.filter(t => t.state === "pending");
   const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
-    <>
+    <div className="todo-page">
       <div className="page-heading">
         <div>
           <span className="eyebrow">ACTION ITEMS</span>
@@ -740,7 +740,7 @@ function Todos({
           ))
         )}
       </div>
-    </>
+    </div>
   );
 }
 function Runs({
