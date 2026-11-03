@@ -3263,7 +3263,7 @@ dialog::backdrop {
 [open] > .todo-summary::before { transform: rotate(45deg); }
 .todo-caption { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 2px 8px; line-height: 28px; }
 .todo-caption strong { font-size: 14px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
-.todo-summary time { color: #7b8798; font-size: 11px; line-height: 28px; white-space: nowrap; margin: 0; }
+.todo-summary .todo-time { color: #7b8798; font-size: 11px; line-height: 28px; white-space: nowrap; margin: 0; }
 .todo-summary .badge { margin: 0; padding: 2px 6px; line-height: 18px; }
 .todo-body { padding: 12px 0 0 18px; font-size: 12px; color: #68778d; }
 .todo-body > p { margin-bottom: 12px; }
@@ -3303,7 +3303,7 @@ summary:focus-visible { outline: 2px solid #8ba3c6; outline-offset: 3px; border-
   .work-stage { flex-direction: column; text-align: center; gap: 6px; }
   .work-stage:not(:last-child)::after { right: -9px; }
   .todo-summary { grid-template-columns: 6px minmax(0, 1fr); row-gap: 2px; }
-  .todo-summary time { grid-column: 2; line-height: 20px; }
+  .todo-summary .todo-time { grid-column: 2; line-height: 20px; }
 }
 @media (max-width: 620px) {
   :root { --card-padding: 16px; --card-gap: 12px; }

@@ -684,7 +684,7 @@ function Todos({
                 onChange={() => setSelected(toggle(selected, t.id))}
               />
               <details className="todo-main todo-details">
-                <TodoSummary todo={t} />
+                <TodoSummary todo={t} messages={s.messages} />
                 <div className="todo-body">
                 <p>{t.detail}</p>
                 {t.steps?.length ? (

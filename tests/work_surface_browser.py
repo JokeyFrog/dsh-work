@@ -16,6 +16,7 @@ parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
+parser.add_argument('--todo-time-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -46,6 +47,54 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.todo_time_only:
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        snapshot['seenTodoIds'] = [todo['id'] for todo in snapshot['todos']]
+        original = 1790985600000  # 2026-10-03T00:00:00Z, deliberately older than intake window
+        later = original + 86400000
+        source = dict(snapshot['messages'][-1], id='time-origin', chatId='qa', time=original)
+        update = dict(source, id='time-update', time=later)
+        snapshot['messages'] = [update, dict(source, id='unrelated', time=original-86400000), source]
+        for todo in snapshot['todos']:
+            todo.update(chatId='qa', messageIds=['time-update', 'time-origin'], createdAt=later+86400000)
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        goto('todos')
+        summaries = page.locator('.todo-summary')
+        expect(summaries).to_have_count(2)
+        assert page.locator('.controller-turn').count() == 1
+        assert page.locator('.todo-details').count() == 1
+        for summary in summaries.all():
+            expect(summary.locator('time')).to_have_attribute('datetime', '2026-10-03T00:00:00.000Z')
+            expect(summary).to_contain_text('事项时间')
+            expect(summary).not_to_contain_text('创建于')
+        fits('source timestamps desktop'); shot('todo-source-time-desktop')
+        # Later evidence and a changed bookkeeping time must not move the origin.
+        snapshot['messages'].append(dict(source, id='time-new', time=later+1000))
+        for todo in snapshot['todos']:
+            todo['messageIds'].append('time-new')
+            todo['createdAt'] += 86400000
+        goto('todos')
+        for summary in summaries.all():
+            expect(summary.locator('time')).to_have_attribute('datetime', '2026-10-03T00:00:00.000Z')
+        # Missing, invalid and wrong-conversation evidence must not use creation time.
+        snapshot['messages'] = [dict(source, time=0), dict(update, time=-1),
+                                dict(source, id='time-new', chatId='other')]
+        goto('todos')
+        expect(summaries.locator('time')).to_have_count(0)
+        for summary in summaries.all():
+            expect(summary).to_contain_text('来源时间未知')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('unknown source timestamps mobile'); shot('todo-source-time-unknown-mobile')
+        snapshot['messages'] = []
+        goto('todos')
+        expect(summaries.locator('time')).to_have_count(0)
+        for summary in summaries.all():
+            expect(summary).to_contain_text('来源时间未知')
+        assert not errors, errors
+        print('PASS: ordinary/controller source time, oldest evidence, later updates, legacy missing/invalid evidence, console and layout')
+        browser.close()
+        sys.exit(0)
 
     if args.mentions_only:
         goto('messages')
@@ -317,7 +366,7 @@ with sync_playwright() as p:
     expect(details).to_have_count(2)
     for i in range(2):
         assert details.nth(i).get_attribute('open') is None
-        expect(details.nth(i).locator('summary time')).to_contain_text('创建于')
+        expect(details.nth(i).locator('summary time')).to_contain_text('事项时间')
     shot('todos-collapsed-desktop')
     todo_alignment('collapsed todos')
     rows = [card.bounding_box() for card in page.locator('.todo-card').all()]
@@ -342,7 +391,7 @@ with sync_playwright() as p:
     expect(page.locator('.controller-turn > summary')).to_contain_text('待确认')
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert len(state['runs']) == 0
-    checks.append('both todo types collapsed, creation time visible, expansion survives polling, association does not execute')
+    checks.append('both todo types collapsed, source time visible, expansion survives polling, association does not execute')
     shot('todos-expanded-desktop')
 
     def long_todos(route):

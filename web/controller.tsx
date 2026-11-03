@@ -372,7 +372,7 @@ export function ControllerTodo({
     result = s.runs.find((r) => r.id === t.runId);
   return (
     <details className="controller-turn">
-      <TodoSummary todo={t}>
+      <TodoSummary todo={t} messages={s.messages}>
         {s.projects.find((p) => p.id === t.projectId && !p.controller)?.name}
       </TodoSummary>
       <p>{t.detail}</p>
