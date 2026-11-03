@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { join, dirname, sep } from "node:path";
+import { createRequire } from "node:module";
 import type { Assistant, Host, Message, Model, Run, Target } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
 import { draftSchema } from "./validation.js";
@@ -254,6 +255,19 @@ export class DshHost implements Host {
     const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model, signal);
     if (!info.inputModalities?.includes("image"))
       throw new Error("当前主控模型未声明读图能力，请选择支持图片的模型");
+    if (process.platform === "darwin" && process.versions.electron) {
+      // DSH 0.2.1-rc.5 packs sharp's binary into asar despite also shipping an
+      // unpacked copy. Load that copy so its sibling libvips can resolve via rpath.
+      const hostRequire = createRequire(join(dirname(process.execPath), "../Resources/app.asar/dsh/package.json"));
+      const packageRoot = dirname(hostRequire.resolve(`@img/sharp-darwin-${process.arch}/sharp.node`));
+      const { version } = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
+      const native = join(packageRoot, "lib", `sharp-darwin-${process.arch}-${version}.node`);
+      const unpacked = native.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
+      if (unpacked !== native && !hostRequire.cache[native]) {
+        hostRequire(unpacked);
+        hostRequire.cache[native] = hostRequire.cache[unpacked];
+      }
+    }
     const [attachment] = await this.ctx.attachments.saveImages([
       { data: image.bytes, mediaType: image.mime, name: image.name },
     ]);

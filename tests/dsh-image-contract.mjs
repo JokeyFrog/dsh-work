@@ -4,19 +4,8 @@ import { readFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { createRequire } from "node:module";
 
 const sdk = process.argv[2] ?? "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules";
-// Electron Node mode extracts packed .node files to a temporary directory, away
-// from their sibling dylibs. Use the application's existing unpacked binary for
-// this isolated contract harness; never modify the installation or live profile.
-if (process.env.DSH_TEST_UNPACKED_NATIVE === "1") {
-  const require = createRequire(import.meta.url);
-  const relative = "@img/sharp-darwin-arm64/lib/sharp-darwin-arm64-0.35.5.node";
-  const logical = join(sdk, relative);
-  const native = join(sdk.replace("app.asar/", "app.asar.unpacked/"), relative);
-  require.cache[logical] = { exports: require(native) };
-}
 const load = name => import(pathToFileURL(join(sdk, name, "lib/index.js")));
 const { Context } = await load("@deepseek-ai/cordis");
 const { LocalAttachmentStore } = await load("@deepseek-ai/dsh-attachment-local");

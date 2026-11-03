@@ -30,3 +30,5 @@
 首次浏览器命令使用系统 Python，因未安装 Playwright 失败；改用已有 `.runtime/ui-venv` 并使用 fixture 实际端口后通过。首次 SDK 独立执行因 Electron Node 模式把 asar 中的 sharp 原生库解到临时目录，找不到相邻 libvips 而失败；测试入口支持 `DSH_TEST_UNPACKED_NATIVE=1`，仅在该测试进程内使用应用现有的已解压原生库，未修改应用安装或生产配置。此结果验证 SDK 图片契约，不能当作正在运行的 DSH 图片能力或真实视觉模型准确率验收。
 
 知识审计、文档图导出及代码索引重建结果记录在同目录 `controller-images-knowledge-*.log`。仓库引用的集成标准和本地检查说明当前缺失；本次依据现行[主控契约](../controller.md)、已安装宿主源码及本地测试，不推断其他项目的约束。
+
+后续用户授权本机加载时发现并修复了真实运行进程同样存在的原生库加载问题；已正常重启并观察到真实图片读取成功。见[本机生效与运行修复记录](2026-11-03-controller-images-activation.md)。上表 DSH_TEST_UNPACKED_NATIVE 命令保留为本报告当时的测试证据，当前测试入口已经删除该开关，由生产适配负责正确加载宿主原生库。
