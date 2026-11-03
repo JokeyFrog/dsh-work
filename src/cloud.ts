@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { cloudBase } from "./validation.js";
@@ -16,8 +17,22 @@ export class Cloud {
   private token = "";
   private auth: "bearer" | "cookie" = "bearer";
   base = "";
+  connectorId = "";
+  readonly instanceId = randomUUID();
+  get pluginCredential() { return this.auth === "bearer" && this.token.startsWith("hkplug_"); }
   constructor(private root: string) {}
   async load() {
+    const connectorFile = join(this.root, "connector-id");
+    try { this.connectorId = (await readFile(connectorFile, "utf8")).trim(); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      this.connectorId = randomUUID();
+      try { await writeFile(connectorFile, this.connectorId, { mode: 0o600, flag: "wx" }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        this.connectorId = (await readFile(connectorFile, "utf8")).trim();
+      }
+    }
     try {
       const c = JSON.parse(
         await readFile(join(this.root, "cloud-credential.json"), "utf8"),
@@ -38,12 +53,15 @@ export class Cloud {
     base: string,
     token: string,
     auth: "bearer" | "cookie" = "bearer",
+    expectedOwner?: string,
   ) {
     const prior = { base: this.base, token: this.token, auth: this.auth };
     this.base = cloudBase(base);
     this.token = token;
     this.auth = auth;
     try {
+      if (expectedOwner && (await this.request("/auth/me")).username !== expectedOwner)
+        throw new Error("平台凭证必须属于当前 HikLink 账号");
       const catalog = await this.catalog();
       await writeFile(
         join(this.root, "cloud-credential.json"),
@@ -79,7 +97,7 @@ export class Cloud {
     });
     if (!r.ok) {
       const problem = await r.json().catch(() => ({}));
-      throw new IntegrationError(
+      throw Object.assign(new IntegrationError(
         r.status === 401
           ? "云端登录已失效"
           : r.status === 403
@@ -88,7 +106,7 @@ export class Cloud {
               ? problem.detail
               : `云端请求失败（${r.status}）`,
         r.status === 401 ? "auth" : r.status === 403 ? "permission" : "network",
-      );
+      ), { status: r.status, code: problem.code });
     }
     return r.json();
   }

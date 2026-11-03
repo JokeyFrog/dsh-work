@@ -172,6 +172,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             network,
             token: z.string().max(10000).optional(),
             cloudBase: z.string().max(500).optional(),
+            dshCredential: z.string().min(1).max(10000).optional(),
           })
           .strict()
           .parse(input);
@@ -182,6 +183,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
           v.network,
           v.token,
           v.cloudBase ? cloudBase(v.cloudBase) : undefined,
+          v.dshCredential,
         );
         result = { ok: true };
       } else if (!read && route === "logout") {
@@ -250,7 +252,9 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
               v.base,
               v.token,
               v.auth,
+              workbench.s.account!.username,
             );
+            await workbench.reconnectGateways();
             workbench.s.cloudUrl = workbench.cloud.base;
             await workbench.store.save();
             return catalog;

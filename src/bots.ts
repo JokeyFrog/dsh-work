@@ -1,4 +1,4 @@
-import { constants, createHash, publicEncrypt, randomInt } from "node:crypto";
+import { constants, createHash, publicEncrypt } from "node:crypto";
 import { hostname, arch, platform } from "node:os";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,11 +16,9 @@ BlWKFHs+e++5GU9/WTv0Oe+hHJfXWf7b0Q/sNUsB2nSYgdVfFDcE8aUDQ8/ACsjI
 UQ5ND2N0SMJT2xo+rJrFiG4DUUrolKQqOLvFHOq9IwwejFVoNiCpyFIxBkIoLC6J
 qwIDAQAB
 -----END PUBLIC KEY-----`;
-const PATH = "/moarestapi/robot/openclaw";
 type Identity = { username: string; token: string };
 export class BotClient {
   private identity?: Identity;
-  private credentials: Record<string, { appId: string; secret: string }> = {};
   constructor(
     private root: string,
     private packageRoot: string,
@@ -35,20 +33,13 @@ export class BotClient {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
-    try {
-      this.credentials = JSON.parse(
-        await readFile(join(this.root, "bot-credentials.json"), "utf8"),
-      );
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+    await rm(join(this.root, "bot-credentials.json"), { force: true });
   }
   authenticated(owner: string) {
     return this.identity?.username === owner;
   }
   async logout() {
     this.identity = undefined;
-    this.credentials = {};
     await rm(join(this.root, "moa-credential.json"), {force:true});
     await rm(join(this.root, "bot-credentials.json"), {force:true});
   }
@@ -149,7 +140,6 @@ export class BotClient {
     if (typeof d?.token !== "string" || !d.token)
       throw new Error("HikBot 认证未返回登录态");
     const identity = { username: owner, token: d.token };
-    await this.robots(identity);
     await writeFile(
       join(this.root, "moa-credential.json"),
       JSON.stringify(identity),
@@ -157,116 +147,22 @@ export class BotClient {
     );
     this.identity = identity;
   }
-  private async robots(identity: Identity) {
-    const robots = await this.request("GET", PATH, identity);
-    if (
-      !Array.isArray(robots) ||
-      robots.some(
-        (r) => typeof r.robotNum !== "string" || typeof r.name !== "string",
-      )
-    )
-      throw new Error("HikBot 列表返回不完整，保留上次列表");
-    return robots;
+  async list(_owner: string): Promise<BotChannel[]> {
+    const response = await this.cloud.request("/hikbot-channels");
+    if (!Array.isArray(response.data?.items)) throw new Error("平台通道列表不完整");
+    return response.data.items.map((c: any) => ({
+      id: c.id, appId: c.app_id, name: c.name, avatarId: c.avatar_synced ? c.avatar_id : undefined,
+      environment: c.environment, source: "cloud", purpose: c.purpose, bound: c.bound,
+      dialogueId: c.dialogue_id ?? undefined, localTarget: c.local_target ?? undefined,
+    }));
   }
-  async list(owner: string): Promise<BotChannel[]> {
-    const robots = await this.robots(this.owner(owner));
-    let registered: any[] = [];
-    if (this.cloud.base) {
-      const r = await this.cloud.request("/hikbot-channels");
-      registered = r.data?.items ?? [];
-    }
-    return robots.map((r) => {
-      const cloud = registered.find((c) => c.app_id === r.robotNum);
-      const url = r.portrait ?? r.avatarUrl ?? r.iconUrl ?? r.avatar ?? r.icon;
-      return {
-        id: cloud?.id ?? "moa:" + r.robotNum,
-        appId: r.robotNum,
-        name: r.name,
-        avatarId: cloud?.avatar_synced ? cloud.avatar_id : undefined,
-        avatarUrl:
-          typeof url === "string" && url.startsWith("https://")
-            ? url
-            : undefined,
-        environment: cloud?.environment ?? "production",
-        source: cloud ? "cloud" : "moa",
-        purpose:
-          cloud?.purpose ??
-          (r.name === "个人消息" ? "personal_notification" : "agent"),
-        bound: Boolean(cloud?.bound),
-        dialogueId: cloud?.dialogue_id ?? undefined,
-      };
-    });
+  async create(_owner: string, name: string) {
+    const r = await this.cloud.request("/hikbot-channels", { name });
+    return { appId: r.data.app_id, avatarId: r.data.avatar_id };
   }
-  async create(owner: string, name: string) {
-    const identity = this.owner(owner);
-    if ((await this.robots(identity)).length >= 5)
-      throw new Error("已达到 5 个 HikBot 上限，请选择已有通道");
-    const avatarId = randomInt(1, 21);
-    const form = new FormData();
-    form.set("name", name);
-    form.set("slogan", "项目助理");
-    form.set(
-      "file",
-      new Blob(
-        [
-          await readFile(
-            join(this.packageRoot, "assets/bot-avatars", avatarId + ".png"),
-          ),
-        ],
-        { type: "image/png" },
-      ),
-      "icon.png",
-    );
-    const appId = await this.request("POST", PATH + "/create", identity, form);
-    if (typeof appId !== "string" || !appId)
-      throw new Error("机器人创建结果未确认，请同步核对，不要重复创建");
-    return { appId, avatarId };
-  }
-  async rename(owner: string, bot: BotChannel, name: string) {
-    if (bot.purpose !== "agent")
-      throw new Error("个人消息通道不能用作项目助理");
-    if (bot.bound) throw new Error("通道已在云端绑定，请先解除原绑定");
-    if (bot.source === "cloud")
-      await this.cloud.request(
-        "/hikbot-channels/" + encodeURIComponent(bot.id),
-        { name },
-        undefined,
-        "PATCH",
-      );
-    else {
-      const robots = await this.robots(this.owner(owner));
-      if (!robots.some((r) => r.robotNum === bot.appId))
-        throw new Error("当前账号下未找到该 HikBot");
-      await this.request(
-        "POST",
-        PATH + "/modify",
-        this.owner(owner),
-        new URLSearchParams({ robotNum: bot.appId, name }),
-      );
-    }
-  }
-  async secret(owner: string, bot: BotChannel, refresh = false) {
-    const key = owner + ":" + bot.appId;
-    if (!refresh && this.credentials[key]) return this.credentials[key]!;
-    // Verify ownership before requesting credentials; never return these through HTTP/UI state.
-    const robots = await this.robots(this.owner(owner));
-    if (!robots.some((r) => r.robotNum === bot.appId))
-      throw new Error("当前账号下未找到该 HikBot");
-    const secret = await this.request(
-      "GET",
-      PATH + "/credential?robotNum=" + encodeURIComponent(bot.appId),
-      this.owner(owner),
-    );
-    if (typeof secret !== "string" || !secret)
-      throw new Error("HikBot 凭据不可用");
-    const value = { appId: bot.appId, secret };
-    this.credentials[key] = value;
-    await writeFile(
-      join(this.root, "bot-credentials.json"),
-      JSON.stringify(this.credentials),
-      { mode: 0o600 },
-    );
-    return value;
+  async rename(_owner: string, bot: BotChannel, name: string) {
+    if (bot.purpose !== "agent") throw new Error("个人消息通道不能用作项目助理");
+    await this.cloud.request("/hikbot-channels/" + encodeURIComponent(bot.id), { name }, undefined, "PATCH");
   }
   async cloudLogin(owner: string, password: string) {
     await this.cloud.request("/hikbot-channels/moa/login", {

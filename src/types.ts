@@ -79,6 +79,7 @@ export interface BotChannel {
   purpose: "agent" | "personal_notification";
   bound: boolean;
   dialogueId?: string;
+  localTarget?: { project_name: string; online: boolean; last_seen: string | null };
 }
 export interface ProjectBot {
   channelId: string;
@@ -88,6 +89,7 @@ export interface ProjectBot {
   dialogueId?: string;
   error?: string;
   nameSynced?: boolean;
+  generation?: string;
 }
 export interface ControllerState {
   enabled: boolean;
@@ -116,11 +118,14 @@ export interface WorkProject {
   createdAt: number;
   bot?: ProjectBot;
   chatSessionId?: string;
+  controllerSync?: { generation: string; sessionId: string; afterSeq: number };
   cloudDialogueId?: string;
   botMessages: {
     id: string;
     state: "received" | "processed" | "unknown";
     receivedAt: number;
+    answer?: string;
+    replyQueued?: boolean;
   }[];
   memory: string;
 }
@@ -205,7 +210,18 @@ export interface MessageReceipt {
   state: "sending" | "sent" | "unknown";
   createdAt: number;
 }
+export interface ChannelNotice {
+  native?: boolean;
+  id: string;
+  projectId: string;
+  appId: string;
+  generation: string;
+  text: string;
+  state: "pending" | "queued" | "unknown" | "cancelled";
+  createdAt: number;
+}
 export interface State {
+  channelNotices?: ChannelNotice[];
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];
   inboxScanVersion?: number;
@@ -296,6 +312,10 @@ export interface Host {
   ): Promise<string>;
   ensureControllerSession?(assistant: Assistant, sessionId: string | undefined, onSession: (id: string) => Promise<void>): Promise<string>;
   controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
+  controllerChat?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal, generation?: string): Promise<void>;
+  controllerRecords?(sessionId: string, afterSeq: number, generation?: string): Promise<{ afterSeq: number; records: { seq: number; role: "user" | "assistant" | "record"; text: string; source?: "hiklink" }[] }>;
+  controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
+  onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string) => void): void;
   control?(
     assistant: Assistant,

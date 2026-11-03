@@ -102,6 +102,12 @@ export class Workbench {
       this.bots.documentCommand(owner, cli, args),
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
+    host.onControllerRecord?.(id => {
+      if (this.controller.project?.chatSessionId !== id) return;
+      void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
+        if (this.controller.project?.controller) this.controller.project.controller.noticeError = e.message;
+      });
+    });
     host.onControllerMessage?.((id, text) => {
       if (this.controller.project?.chatSessionId !== id) return;
       void this.controller.run(text).catch(e => {
@@ -197,12 +203,80 @@ export class Workbench {
     });
     this.s.events = this.s.events.slice(0, 200);
   }
+  private flushingNotices = false;
+  private conversationSync = Promise.resolve();
+  syncControllerConversation() {
+    const next = this.conversationSync.catch(() => {}).then(async () => {
+      const p = this.controller.project, b = p?.bot, sessionId = p?.chatSessionId;
+      if (!this.s.account || this.s.paused || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
+      const owner = this.s.account.username;
+      const cursor = p.controllerSync;
+      const afterSeq = cursor?.generation === b.generation && cursor.sessionId === sessionId ? cursor.afterSeq : -1;
+      const result = await this.host.controllerRecords(sessionId, afterSeq, b.generation);
+      if (p.bot !== b || this.s.account?.username !== owner || this.s.paused) return;
+      for (const record of result.records) {
+        const label = record.role === "user" ? record.source === "hiklink" ? "我 · HikLink" : "我 · DSH" : record.role === "assistant" ? "主控" : "主控记录";
+        this.queueControllerNotice(`conversation:${sessionId}:${record.seq}`, `${label}\n${record.text}`, false);
+      }
+      p.controllerSync = { generation: b.generation, sessionId, afterSeq: result.afterSeq };
+      await this.store.save();
+    });
+    this.conversationSync = next;
+    return next;
+  }
+  queueControllerNotice(id: string, text: string, native = true) {
+    const p = this.controller.project, b = p?.bot;
+    if (!p || b?.mode !== "local" || !b.generation) return;
+    const notices = this.s.channelNotices ??= [];
+    // Split, never truncate, long conversation messages at the transport boundary.
+    for (let offset = 0; offset < text.length; offset += 16000) {
+      const key = `${b.generation}:${id}:${offset}`;
+      if (notices.some(n => n.id === key)) continue;
+      notices.push({ id: key, projectId: p.id, appId: b.appId, generation: b.generation,
+        native, text: text.slice(offset, offset + 16000), state: "pending", createdAt: Date.now() });
+    }
+  }
+  async flushControllerNotices() {
+    if (this.flushingNotices || !this.s.account || this.s.paused) return;
+    this.flushingNotices = true;
+    const state = this.s;
+    try {
+      for (const notice of (state.channelNotices ?? []).filter(n => n.state === "pending").slice(0, 20)) {
+        if (this.s !== state) return;
+        const p = state.projects.find(p => p.id === notice.projectId), b = p?.bot;
+        if (b?.appId !== notice.appId || b.generation !== notice.generation || Date.now()-notice.createdAt > 7*86400000) {
+          notice.state = "cancelled";
+          continue;
+        }
+        const gateway = this.gateways.get(notice.projectId);
+        try {
+          if (notice.native && p?.chatSessionId && this.host.controllerRecord && this.host.controllerRecords) {
+            await this.host.controllerRecord(p.chatSessionId, notice.text, notice.id);
+            await this.syncControllerConversation();
+          } else {
+            if (!gateway) continue;
+            await gateway.send(notice.text, "notice:" + createHash("sha256").update(notice.id).digest("hex"));
+          }
+          notice.state = "queued";
+          if (p?.controller) p.controller.noticeError = undefined;
+        } catch (e: any) {
+          if (e.code === "HIKBOT_OUTCOME_UNKNOWN") notice.state = "unknown";
+          if (p?.controller) p.controller.noticeError = e.message;
+          break;
+        }
+        await this.store.save();
+      }
+      for (const n of state.channelNotices ?? []) if (n.state !== "pending" && Date.now()-n.createdAt >= 7*86400000) n.text = "";
+      if (this.s === state) await this.store.save();
+    } finally { this.flushingNotices = false; }
+  }
   async login(
     username: string,
     password: string,
     network: string,
     token?: string,
     cloudBase?: string,
+    dshCredential?: string,
   ) {
     return this.serial(async () => {
       if (this.s.account && this.s.account.username !== username)
@@ -214,7 +288,11 @@ export class Workbench {
       if (token) await this.cli.importToken(username, token, network);
       else await this.cli.login(username, password, network);
       if (password) await this.bots.login(username, password);
-      if (cloudBase) {
+      if (dshCredential) {
+        if (!cloudBase) throw new Error("请填写平台地址");
+        await this.cloud.connect(cloudBase, dshCredential, "bearer", username);
+        this.s.cloudUrl = this.cloud.base;
+      } else if (cloudBase && !(this.cloud.pluginCredential && this.cloud.base === cloudBase)) {
         if (!this.host.cloudSignIn) throw new Error("请在 DSH 内登录云端平台");
         const session = await this.host.cloudSignIn(cloudBase);
         await this.cloud.connect(cloudBase, session, "cookie");
@@ -258,7 +336,7 @@ export class Workbench {
       this.s.account = { username, network, status: "verified" };
       await this.syncAssistantNames();
       this.s.lastError = undefined;
-      this.s.bots = await this.bots.list(username);
+      this.s.bots = this.cloud.base ? await this.bots.list(username) : [];
       this.s.botsUpdatedAt = Date.now();
       this.s.paused = false;
       this.s.authRecovery = undefined;
@@ -495,6 +573,16 @@ export class Workbench {
         const bot = this.s.bots.find((b) => b.id === p.bot!.channelId);
         if (bot) {
           try {
+            if (p.bot.mode === "local") {
+              await this.cloud.request(`/hikbot-channels/${encodeURIComponent(p.bot.channelId)}/local-binding`, {
+                connector_id: this.cloud.connectorId, generation: p.bot.generation,
+                instance_id: this.cloud.instanceId, project_name: name,
+              }, undefined, "PATCH");
+              p.bot.nameSynced = true;
+              p.bot.error = undefined;
+              await this.store.save();
+              return;
+            }
             if (p.bot.mode === "cloud" && p.cloudDialogueId) {
               await this.cloud.unbindBot(p.cloudDialogueId);
               bot.bound = false;
@@ -575,6 +663,8 @@ export class Workbench {
   async bindBot(projectId: string, channelId: string, rebind = false) {
     return this.serial(async () => {
       const p = this.project(projectId);
+      if (p.bot?.mode === "cloud" && p.bot.state === "unknown" && !p.cloudDialogueId)
+        throw new Error("上次云端对话创建结果未确认，请先在平台核对，避免重复创建");
       const bot = this.s.bots.find((b) => b.id === channelId);
       if (!bot || bot.purpose !== "agent")
         throw new Error("请选择本人可用的 Agent 通道");
@@ -584,17 +674,19 @@ export class Workbench {
         )
       )
         throw new Error("该 Bot 已关联另一个本地项目，请先解除关联");
-      if (bot.bound && bot.dialogueId !== p.cloudDialogueId && !rebind)
-        throw new Error("该 Bot 已在云端关联，请确认切换关联");
-      if (p.bot?.state === "unknown" && !p.cloudDialogueId)
-        throw new Error("上次云端对话创建结果未确认，请先核对平台对话");
-      if (p.target.kind === "cloud" && bot.source !== "cloud")
-        throw new Error("请先将 HikBot 同步到云端平台，再关联云端功能 Agent");
-      if (p.target.kind === "local" && bot.bound)
-        throw new Error("该 Bot 仍由云端接管，请先在平台解除绑定");
-      if (p.target.kind === "local")
-        await this.bots.secret(this.s.account!.username, bot, true);
-      // Prepare credentials first; only then release the previous transport.
+      if (bot.source !== "cloud") throw new Error("请先连接平台并同步 HikBot 通道");
+      if (bot.bound && !rebind && bot.dialogueId !== p.cloudDialogueId)
+        throw new Error("通道已被占用，请确认切换关联");
+      let generation: string | undefined;
+      if (p.target.kind === "local") {
+        const bound = await this.cloud.request(`/hikbot-channels/${encodeURIComponent(bot.id)}/local-binding`, {
+          connector_id: this.cloud.connectorId, project_id: p.id, project_name: p.name, rebind,
+        }, undefined, "PUT");
+        generation = bound.data.generation;
+      }
+      if (p.bot?.mode === "local" && p.bot.generation && p.bot.channelId !== bot.id)
+        await this.releaseLocalBinding(p);
+      // Acquire the new destination before releasing the previous transport.
       if (p.bot?.mode === "cloud" && p.bot.dialogueId)
         await this.cloud.unbindBot(p.bot.dialogueId);
       this.gateways.get(p.id)?.stop();
@@ -605,20 +697,19 @@ export class Workbench {
         mode: p.target.kind,
         state: "connecting",
         nameSynced: false,
+        generation,
       };
       await this.store.save();
       try {
-        if (bot.bound && bot.dialogueId && rebind) {
+        if (p.target.kind === "cloud" && bot.bound && bot.dialogueId && rebind) {
           await this.cloud.unbindBot(bot.dialogueId);
           bot.bound = false;
         }
-        await this.bots.rename(
-          this.s.account!.username,
-          { ...bot, bound: false },
-          defaultAssistantName(p.name),
-        );
-        p.bot.nameSynced = true;
-        bot.name = defaultAssistantName(p.name);
+        if (p.target.kind === "cloud" && !bot.bound) {
+          await this.bots.rename(this.s.account!.username, bot, defaultAssistantName(p.name));
+          bot.name = defaultAssistantName(p.name);
+          p.bot.nameSynced = true;
+        }
         if (p.target.kind === "cloud") {
           if (!p.cloudDialogueId) {
             p.bot.state = "unknown";
@@ -656,6 +747,7 @@ export class Workbench {
       const p = this.project(id);
       if (p.bot?.mode === "cloud" && p.bot.dialogueId)
         await this.cloud.unbindBot(p.bot.dialogueId);
+      if (p.bot?.mode === "local" && p.bot.generation) await this.releaseLocalBinding(p);
       this.gateways.get(id)?.stop();
       this.gateways.delete(id);
       const bot = this.s.bots.find((b) => b.id === p.bot?.channelId);
@@ -667,25 +759,29 @@ export class Workbench {
       await this.store.save();
     });
   }
+  private async releaseLocalBinding(p: WorkProject) {
+    const b = p.bot!;
+    await this.cloud.request(`/hikbot-channels/${encodeURIComponent(b.channelId)}/local-binding?connector_id=${this.cloud.connectorId}&generation=${b.generation}`, undefined, undefined, "DELETE");
+  }
+  async reconnectGateways() {
+    for (const p of this.s.projects) if (p.bot?.mode === "local" && p.bot.generation) await this.startGateway(p);
+  }
   private async startGateway(p: WorkProject) {
     if (!this.s.account || p.bot?.mode !== "local" || this.stopped) return;
-    const bot = this.s.bots.find((b) => b.appId === p.bot!.appId);
-    if (!bot) throw new Error("请同步 HikBot 列表");
-    const credentials = await this.bots.secret(this.s.account.username, bot);
-    this.gateways.get(p.id)?.stop();
     const binding = p.bot;
-    const gateway = new BotGateway(
-      credentials.appId,
-      credentials.secret,
-      bot.environment,
+    if (!binding.generation) throw new Error("此通道仍是旧直连配置，请连接平台后重新关联；已停止直连");
+    this.gateways.get(p.id)?.stop();
+    const gateway = new BotGateway(this.cloud, binding.channelId,
+      { connector_id: this.cloud.connectorId, generation: binding.generation, instance_id: this.cloud.instanceId },
       (message) => this.onBotMessage(p.id, message),
       (state, error) => {
         if (p.bot !== binding) return;
-        binding.state = state;
-        binding.error = error;
+        binding.state = state; binding.error = error;
         void this.store.save();
-      },
-    );
+        if (state === "online") void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
+          if (p.controller) p.controller.noticeError = e.message;
+        });
+      });
     this.gateways.set(p.id, gateway);
     gateway.start();
   }
@@ -697,22 +793,37 @@ export class Workbench {
       owner = this.s.account!.username;
     message = { ...message, id: p.bot.appId + ":" + message.id };
     const prior = p.botMessages.find((m) => m.id === message.id);
-    if (prior) return;
+    if (prior) {
+      if (prior.replyQueued) return;
+      await gateway.send(prior.answer ?? "上次处理已中断，结果未确认，请在本地对话核对；不会重复执行。", message.id);
+      prior.replyQueued = true;
+      await this.store.save();
+      return;
+    }
     const receipt = {
       id: message.id,
       state: "received" as "received" | "processed" | "unknown",
       receivedAt: Date.now(),
+      answer: undefined as string | undefined,
+      replyQueued: false,
     };
     p.botMessages.push(receipt);
-    p.botMessages = p.botMessages.slice(-2000);
     await this.store.save();
     try {
       const answer = await this.botCommand(p, message);
       if (p.bot !== binding || this.s.account?.username !== owner)
         throw new Error("通道关联已变化，已停止回复");
+      receipt.answer = answer;
       receipt.state = "processed";
       await this.store.save();
-      await gateway.send(answer, message.transId);
+      if (p.controller && p.chatSessionId && this.host.controllerRecords && this.host.controllerChat && !message.unsupported && !this.s.paused) {
+        receipt.replyQueued = true;
+        await this.store.save();
+        await this.syncControllerConversation();
+        await this.flushControllerNotices();
+      } else await gateway.send(answer, message.id);
+      receipt.replyQueued = true;
+      await this.store.save();
     } catch (e) {
       receipt.state = "unknown";
       await this.store.save();
@@ -1372,10 +1483,15 @@ export class Workbench {
         run.error = e instanceof Error ? e.message : "启动失败";
         for (const t of group) t.state = "failed";
       }
+      if (group.some(t => t.controllerId === this.controller.project?.id))
+        this.queueControllerNotice(`run:${run.id}:start`, `主控执行记录 · ${run.id.slice(0, 8)}\n${group.map(t => t.title).join("；")}\n${run.state === "running" ? "已派发执行" : "启动未完成"} · ${project?.name ?? run.target.name}${run.error ? "\n" + run.error : ""}`);
       await this.store.save();
     }
+    await this.flushControllerNotices();
   }
   async monitor() {
+    await this.syncControllerConversation();
+    await this.flushControllerNotices();
     for (const p of this.s.projects)
       if (
         p.bot?.mode === "cloud" &&
@@ -1424,6 +1540,11 @@ export class Workbench {
       }
       for (const todo of this.s.todos.filter((t) => t.runId === run.id))
         todo.state = result.state === "done" ? "done" : "failed";
+      if (this.s.todos.some(t => t.runId === run.id && t.controllerId === this.controller.project?.id)) {
+        this.queueControllerNotice(`run:${run.id}:${result.state}`, `主控执行记录 · ${run.id.slice(0, 8)}\n${result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败"}\n${(result.result ?? result.error ?? "请查看执行对话").slice(0, 6000)}`);
+        await this.store.save();
+        await this.flushControllerNotices();
+      }
       if (result.state === "unknown") continue;
       const todoGroups = new Map<string, Todo[]>();
       for (const t of this.s.todos.filter((t) => t.runId === run.id))

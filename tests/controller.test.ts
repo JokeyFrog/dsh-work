@@ -1243,3 +1243,108 @@ test('incomplete image evidence does not become memory or stop valid text proces
   await w.controller.run();
   assert.equal(p.controller!.memories.length,0); assert.ok(w.s.triaged.includes(text.id));
 });
+
+test('controller proactively queues todo, dispatch and completion records with durable deduplication', async t => {
+  const { w, host, p, local } = await fixture(t);
+  p.bot = { channelId:'channel', appId:'bot', mode:'local', state:'online', generation:randomUUID() };
+  const sent: {text:string; key:string}[] = [];
+  let offline=true;
+  (w as any).gateways.set(p.id,{stop(){},async send(text:string,key:string){if(offline)throw new Error('offline');sent.push({text,key});}});
+  const m=message('proactive'); w.s.messages=[m];
+  host.control=async()=>({...empty(),items:[draft(m)]});
+  await w.controller.run();
+  assert.equal(w.s.channelNotices?.length,1);
+  assert.equal(w.s.channelNotices?.[0]?.state,'pending');
+  assert.equal(w.s.todos.length,1);
+  offline=false;
+  await w.flushControllerNotices(); await w.flushControllerNotices();
+  assert.equal(sent.length,1);
+  assert.match(sent[0]!.text,/新增待办.*reconnect/);
+  await w.dispatchController(w.s.todos[0]!.id,local.id);
+  assert.ok(sent.some(s=>s.text.includes('已派发执行')));
+  host.observe=async()=>({state:'done',result:'finished'});
+  await w.monitor(); await w.monitor();
+  assert.equal(sent.filter(s=>s.text.includes('执行完成')).length,1);
+  assert.equal(new Set(sent.map(s=>s.key)).size,sent.length);
+});
+
+test('controller channel input includes todo records in its reply; old notices cannot cross a rebind', async t => {
+  const { w, host, p } = await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
+  host.control=async(_a,input)=>({...empty(),items:[draft(JSON.parse(input).newMessages[0])]});
+  const answer=await w.controller.run('new work',{projectId:p.id,appId:'bot'});
+  assert.match(answer!,/新增待办/);
+  assert.equal(w.s.channelNotices?.length ?? 0,0);
+  w.queueControllerNotice('stale','old target only');
+  p.bot.generation=randomUUID();
+  (w as any).gateways.set(p.id,{stop(){},async send(){assert.fail('stale notice delivered');}});
+  await w.flushControllerNotices();
+  assert.equal(w.s.channelNotices?.[0]?.state,'cancelled');
+});
+
+test('full controller conversation mirrors user and assistant text, survives restart, and fences transfers', async t => {
+  const {w,host,p,root}=await fixture(t);
+  p.chatSessionId='native';
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
+  const records: {seq:number; role:'user'|'assistant'|'record';text:string}[]=[
+    {seq:1,role:'user',text:'只聊一下设计，不新增待办'},
+    {seq:3,role:'assistant',text:'完整回答\n'+'long reply '.repeat(4000)},
+  ];
+  host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)!.seq,records:records.filter(r=>r.seq>afterSeq)});
+  const sent:{text:string;key:string}[]=[];
+  let online=false;
+  const gateway={stop(){},async send(text:string,key:string){if(!online)throw Error('offline');sent.push({text,key});}};
+  (w as any).gateways.set(p.id,gateway);
+  await w.syncControllerConversation(); await w.flushControllerNotices();
+  assert.equal(sent.length,0);
+  const disk=new Store(root);await disk.load();
+  assert.equal(disk.state.projects.find(x=>x.id===p.id)!.controllerSync!.afterSeq,3);
+  w.store.state=disk.state;
+  online=true;
+  await w.syncControllerConversation();await w.flushControllerNotices();await w.flushControllerNotices();
+  assert.equal(sent.length,4);
+  assert.equal(sent.map(s=>s.text).join(''), '我 · DSH\n'+records[0]!.text+'主控\n'+records[1]!.text);
+  assert.equal(new Set(sent.map(s=>s.key)).size,4);
+  records.push({seq:4,role:'assistant',text:'重启之后的新回复'});
+  await w.syncControllerConversation();await w.flushControllerNotices();
+  assert.equal(sent.at(-1)!.text,'主控\n重启之后的新回复');
+  const rebound=w.controller.project!;
+  online=false;records.push({seq:5,role:'user',text:'转移前尚未发送'});
+  await w.syncControllerConversation();
+  rebound.bot={...rebound.bot!,generation:randomUUID()};
+  await w.flushControllerNotices();
+  assert.equal(w.s.channelNotices!.at(-1)!.state,'cancelled');
+});
+
+test('DSH transcript projection hides transport prompts and HikLink echoes but preserves complete replies', async t => {
+  const {root}=await fixture(t);
+  const event=(seq:number,type:string,data:any)=>({seq,type,data,surfaceOp:'append'});
+  const user=(text:string,rpcId:string)=>({role:'user',source:{kind:'user',rpcId},content:[{type:'text',text}]});
+  const events=[event(0,'user/message',user('DSH提问','native')),
+    event(1,'assistant/message',{message:{content:[{type:'text',text:'DSH实际回答'}]}}),
+    event(2,'user/message',user('HikLink提问','amr-hikbot:1')),
+    event(3,'assistant/message',{message:{content:[{type:'text',text:'通道实际回答'}]}}),
+    event(4,'user/message',user('工作进展：\n新增待办\n请简短说明当前进展和需要我确认的内容。','amr-notice:1')),
+    event(5,'assistant/message',{message:{content:[{type:'text',text:'待办建议'}]}}),
+    {...event(6,'user/message',user('压缩后的隐藏提示','compaction')),surfaceOp:'replace'},
+  ];
+  const host=new DshHost({on(){},sessionController:{agents:{resolveAgent:async()=>({agent:{session:{snapshotEvents:(from:number)=>events.filter(e=>e.seq>=from)}}})}}},root,resolve('.'));
+  const result=await host.controllerRecords('native',-1);
+  assert.deepEqual(result.records.map(r=>[r.role,r.text]),[['user','DSH提问'],['assistant','DSH实际回答'],['assistant','通道实际回答'],['record','新增待办'],['assistant','待办建议']]);
+  assert.equal(result.afterSeq,6);
+  assert.equal((await host.controllerRecords('native',6)).records.length,0);
+});
+
+test('HikLink controller replies use the same native transcript without a second synthetic reply', async t => {
+  const {w,host,p}=await fixture(t);
+  p.chatSessionId='native';p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
+  const records:{seq:number;role:'assistant'|'record';text:string}[]=[];
+  host.controllerChat=async(_a,_id,text)=>{records.push({seq:records.length,role:'assistant',text:'实际回答：'+text});};
+  host.controllerNotice=async(_a,_id,text)=>{records.push({seq:records.length,role:'record',text});};
+  host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)?.seq ?? afterSeq,records:records.filter(r=>r.seq>afterSeq)});
+  const sent:string[]=[];
+  (w as any).gateways.set(p.id,{stop(){},async send(text:string){sent.push(text);}});
+  const msg={id:'stable-id',session:'owner',sender:'owner',text:'早上好',unsupported:false};
+  await w.onBotMessage(p.id,msg);await w.onBotMessage(p.id,msg);await w.monitor();
+  assert.deepEqual(sent,['主控\n实际回答：早上好','主控记录\n已整理']);
+});

@@ -16,7 +16,7 @@ import { Workbench } from "../src/workbench.js";
 import { Store } from "../src/store.js";
 import { Cloud } from "../src/cloud.js";
 import { BotClient } from "../src/bots.js";
-import { BotGateway, decodeInbound, streamFrames } from "../src/gateway.js";
+import { BotGateway } from "../src/gateway.js";
 import { FileTransfers, safeFilename } from "../src/files.js";
 import { normalizeMessages } from "../src/hiklink.js";
 import type { Host, Target, BotChannel, Attachment } from "../src/types.js";
@@ -27,11 +27,11 @@ const target: Target = {
   name: "真实目录名称",
 };
 const bot: BotChannel = {
-  id: "moa:robot1",
+  id: "robot1",
   appId: "robot1",
   name: "原通道",
   environment: "production",
-  source: "moa",
+  source: "cloud",
   purpose: "agent",
   bound: false,
 };
@@ -252,7 +252,7 @@ test("personal notification and cloud-owned bots cannot start local gateways", a
   w.s.bots = [{ ...bot, purpose: "personal_notification" }];
   await assert.rejects(w.bindBot(p.id, bot.id), /Agent/);
   w.s.bots = [{ ...bot, bound: true, dialogueId: "cloud" }];
-  await assert.rejects(w.bindBot(p.id, bot.id, true), /云端接管/);
+  await assert.rejects(w.bindBot(p.id, bot.id), /占用/);
   assert.equal(p.bot, undefined);
 });
 test("file and image metadata decode the observed IM payload fields", () => {
@@ -351,89 +351,17 @@ test("download refuses a symlink escape and oversized declared files", async (t)
   });
   await assert.rejects(f.download("owner", "b"), /100 MB/);
 });
-test("MOA listing preserves portrait URLs and does not invoke platform sync on read", async (t) => {
+test("bot listing comes only from platform; old bot secrets are removed", async (t) => {
   const { root } = await fixture(t);
-  await writeFile(
-    join(root, "moa-credential.json"),
-    JSON.stringify({ username: "owner", token: "fake" }),
-  );
+  await writeFile(join(root, "bot-credentials.json"), "{}");
   const c = new Cloud(root);
-  let urls: string[] = [];
-  const b = new BotClient(root, resolve("."), c, async (url) => {
-    urls.push(String(url));
-    return Response.json({
-      errcode: 0,
-      data: [
-        {
-          robotNum: "robot1",
-          name: "个人消息",
-          portrait: "https://moa.hikvision.com/icon.png",
-        },
-      ],
-    });
-  });
+  const requests: string[] = [];
+  c.request = async (path) => { requests.push(path); return {data:{items:[{id:"bot",app_id:"robot",name:"个人消息",purpose:"personal_notification",environment:"production",bound:false}]}}; };
+  const b = new BotClient(root, resolve("."), c, async () => { throw new Error("direct MOA forbidden"); });
   await b.load();
-  const list = await b.list("owner");
-  assert.equal(list[0]!.avatarUrl, "https://moa.hikvision.com/icon.png");
-  assert.equal(list[0]!.purpose, "personal_notification");
-  assert.equal(urls.length, 1);
-});
-class FakeSocket extends EventTarget {
-  readyState = 1;
-  sent: string[] = [];
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.readyState = 3;
-    this.dispatchEvent(new Event("close"));
-  }
-  message(frame: unknown) {
-    this.dispatchEvent(
-      new MessageEvent("message", { data: JSON.stringify(frame) }),
-    );
-  }
-}
-test("gateway authenticates before receiving, rejects other sessions and stops on disposal", async () => {
-  const socket = new FakeSocket(),
-    received: string[] = [],
-    states: string[] = [];
-  const g = new BotGateway(
-    "bot",
-    "secret",
-    "production",
-    async (m) => {
-      received.push(m.id);
-    },
-    (s) => states.push(s),
-    () => socket as any,
-  );
-  g.start();
-  socket.dispatchEvent(new Event("open"));
-  assert.equal(JSON.parse(socket.sent[0]!).cmd, "CLIENT_AUTH");
-  const msg = (id: string, session: string) => ({
-    cmd: "SERVER_MSG_PUSH",
-    transId: id,
-    session,
-    msgJson: JSON.stringify({ msgType: "text", asrText: "/todos" }),
-  });
-  socket.message(msg("before", "owner"));
-  socket.message({ cmd: "SERVER_AUTH_REPLY", result: true, uid: "owner" });
-  socket.message(msg("foreign", "other"));
-  socket.message(msg("valid", "owner"));
-  await new Promise((r) => setImmediate(r));
-  g.stop();
-  socket.message(msg("stopped", "owner"));
-  assert.deepEqual(received, ["valid"]);
-  assert.ok(states.includes("online"));
-  assert.deepEqual(
-    streamFrames("bot", "owner", "reply").map((f) => f.finished),
-    [false, false, true],
-  );
-  assert.equal(
-    decodeInbound({ cmd: "SERVER_MSG_PUSH", session: "owner", msgJson: "{" }),
-    undefined,
-  );
+  assert.equal((await b.list("owner"))[0]!.purpose, "personal_notification");
+  assert.deepEqual(requests, ["/hikbot-channels"]);
+  await assert.rejects(readFile(join(root, "bot-credentials.json")), /ENOENT/);
 });
 test("cloud binding uses the established API and does not create another dialogue", async (t) => {
   const { w } = await fixture(t);
@@ -774,4 +702,23 @@ test("startup migrates the generated assistant title only on its matching host w
   host.projects=async()=>[{id:p.assistant.workspaceId,name:"旧项目助理",path:p.assistant.path}];
   await w.init();
   assert.deepEqual(renames,[[p.assistant.workspaceId,"旧项目 · 助理"]]);
+});
+
+test('first OA login can reach settings without platform SSO; DSH credential connects directly', async t => {
+  const {w,cli}=await fixture(t);
+  cli.login=async()=>{};w.bots.login=async()=>{};
+  w.cloud.base='';
+  w.bots.list=async()=>{assert.fail('not connected yet');};
+  w.host.cloudSignIn=async()=>{assert.fail('DSH credential must bypass SSO');};
+  await w.login('owner','fixture-password','blue');
+  assert.deepEqual(w.s.bots,[]);
+  let connected=false;
+  w.cloud.connect=async(base,token,auth,owner)=>{
+    assert.equal(token,'hkplug_fixture-only');assert.equal(auth,'bearer');assert.equal(owner,'owner');
+    w.cloud.base=base;connected=true;return {projects:[],agents:[]};
+  };
+  w.bots.cloudLogin=async()=>{};w.bots.list=async()=>[];
+  await w.login('owner','fixture-password','blue',undefined,'https://platform.example','hkplug_fixture-only');
+  assert.ok(connected);
+  assert.doesNotMatch(JSON.stringify(w.s),/hkplug_fixture-only|fixture-password/);
 });

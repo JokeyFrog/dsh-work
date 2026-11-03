@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--composer-only', action='store_true')
+parser.add_argument('--platform-relay-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
@@ -65,6 +66,47 @@ with sync_playwright() as p:
             assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
             assert incoming['x'] < bubble['x'], (incoming, bubble)
         checks.append('own text and attachment aligned right; incoming avatar left')
+
+    if args.platform_relay_only:
+        posted = []
+        def connected(route):
+            posted.append(route.request.post_data_json)
+            route.fulfill(json={'projects': [], 'agents': []})
+        page.route('**/amr-test-work/api/cloud/connect', connected)
+        goto('settings')
+        field = page.get_by_label('DSH 专用凭证')
+        expect(field).to_have_attribute('type', 'password')
+        field.fill('hkplug_fixture-only')
+        page.get_by_role('button', name='使用凭证连接平台').click()
+        expect(field).to_have_value('')
+        assert posted[0]['auth'] == 'bearer'
+        assert posted[0]['token'] == 'hkplug_fixture-only'
+        shot('platform-plugin-credential'); fits('1920 plugin credential')
+        def logged_out(route):
+            data = route.fetch().json()
+            data['account'] = None
+            data['botAuthenticated'] = False
+            route.fulfill(json=data)
+        page.route('**/amr-test-work/api/state', logged_out)
+        logins = []
+        def login(route):
+            logins.append(route.request.post_data_json)
+            route.fulfill(json={'ok': True})
+        page.route('**/amr-test-work/api/login', login)
+        goto('settings')
+        page.get_by_text('使用 DSH 专用凭证连接平台', exact=True).click()
+        page.get_by_label('OA 用户名').fill('fixture')
+        page.get_by_label('OA 密码').fill('fixture-password')
+        page.get_by_label('DSH 专用凭证', exact=True).fill('hkplug_fixture-only')
+        page.get_by_role('button', name='登录', exact=True).click()
+        expect(page.get_by_label('DSH 专用凭证', exact=True)).to_have_value('')
+        assert logins[0]['dshCredential'] == 'hkplug_fixture-only'
+        assert logins[0]['cloudBase'].startswith('http://')
+        shot('platform-credential-first-login'); fits('1920 first login credential')
+        assert not errors, errors
+        browser.close()
+        print('PASS plugin credential entry: direct bearer connection and cleared secret')
+        sys.exit(0)
 
     if args.sidebar_init_only:
         for restart in range(3):

@@ -165,6 +165,8 @@ function Login({
 }) {
   const [username, setUsername] = useState(s.account?.username ?? ""),
     [password, setPassword] = useState(""),
+    [dshCredential, setDshCredential] = useState(""),
+    [platformBase, setPlatformBase] = useState(cloudBase || s.cloudUrl || "http://10.43.104.178:32083"),
     [network, setNetwork] = useState(s.account?.network ?? "blue");
   return (
     <main className="login">
@@ -186,11 +188,13 @@ function Login({
                   username,
                   password,
                   network,
-                  ...(cloudBase ? { cloudBase } : {}),
+                  ...((cloudBase || dshCredential.trim()) ? { cloudBase: platformBase } : {}),
+                  ...(dshCredential.trim() ? { dshCredential: dshCredential.trim() } : {}),
                 });
                 onDone?.();
               } finally {
                 setPassword("");
+                setDshCredential("");
               }
             });
           }}
@@ -226,6 +230,11 @@ function Login({
               <option value="test-red">红网测试环境</option>
             </select>
           </label>
+          <details>
+            <summary>使用 DSH 专用凭证连接平台</summary>
+            <label>平台地址<input value={platformBase} onChange={e => setPlatformBase(e.target.value)} /></label>
+            <label>DSH 专用凭证<input type="password" autoComplete="off" value={dshCredential} onChange={e => setDshCredential(e.target.value)} placeholder="在平台 HikBot 页面查看，无需 SSO" /></label>
+          </details>
           <button className="primary wide">
             登录
             <ChevronRight size={16} />
@@ -1334,6 +1343,7 @@ function Preferences({
 }) {
   const [base, setBase] = useState(s.cloudUrl || "http://10.43.104.178:32083");
 
+  const [pluginToken, setPluginToken] = useState("");
   const [logout, setLogout] = useState(false);
   return (
     <>
@@ -1401,7 +1411,11 @@ function Preferences({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onSignIn(base);
+              if (pluginToken) run(async () => {
+                await api("cloud/connect", { base, token: pluginToken, auth: "bearer" });
+                setPluginToken("");
+              });
+              else onSignIn(base);
             }}
           >
             <label>
@@ -1413,7 +1427,8 @@ function Preferences({
                 required
               />
             </label>
-            <button className="secondary">登录云端平台</button>
+            <label>DSH 专用凭证<input type="password" autoComplete="off" value={pluginToken} onChange={(e) => setPluginToken(e.target.value)} placeholder="在平台 HikBot 页面生成，填写后无需 SSO" /></label>
+            <button className="secondary">{pluginToken ? "使用凭证连接平台" : "登录云端平台"}</button>
           </form>
         </section>
       </div>

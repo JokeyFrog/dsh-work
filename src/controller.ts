@@ -232,8 +232,10 @@ export class Controller {
     }
     try {
       await w.store.save();
-      if (channel && source && p.chatSessionId && w.host.controllerNotice)
-        await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
+      if (channel && source && p.chatSessionId) {
+        if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, p.bot?.generation);
+        else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
+      }
       const chats = new Set(newMessages.map((m) => m.chatId));
       const history = conversationHistory(w.s.messages, newMessages);
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
@@ -315,9 +317,11 @@ export class Controller {
             })
           )
             throw new Error("工作习惯缺少用户本人证据");
+        const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {
-            if (old.state === "pending")
+            if (old.state === "pending") {
+              const before = JSON.stringify(old);
               Object.assign(old, {
                 title: d.title,
                 detail: d.detail,
@@ -330,6 +334,8 @@ export class Controller {
                 controllerId: p.id,
                 topic: old.topic ?? d.topic,
               });
+              if (before !== JSON.stringify(old)) changes.push(`更新待办 ${old.id.slice(0, 8)} · ${old.title}`);
+            }
             continue;
           }
           const id = createHash("sha256")
@@ -346,6 +352,7 @@ export class Controller {
             )
           )
             continue;
+          changes.push(`新增待办 ${id.slice(0, 8)} · ${d.title}\n建议：${d.suggestion}\n步骤：${d.steps.join("；")}`);
           w.s.todos.push({
             ...d,
             id,
@@ -358,6 +365,10 @@ export class Controller {
             state: "pending",
             createdAt: Date.now(),
           });
+        }
+        if (changes.length) {
+          const notice = "主控待办记录\n" + changes.join("\n\n");
+          result.answer += "\n\n" + notice;
         }
         result.memories = result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)!.chatId)));
         for (const memory of result.memories)
@@ -377,6 +388,8 @@ export class Controller {
           mode: 0o600,
         });
         if (unread.length) result.answer += `\n图片读取未完成（${unread.length} 张）：` + unread.slice(0, 8).map(m => `${m.id}（${m.attachment!.reading?.detail ?? "尚未读取"}）`).join("；") + (unread.length > 8 ? "；其余见原消息图片标记。" : "");
+        if (!channel && !w.host.controllerRecords && result.answer)
+          w.queueControllerNotice("turn:" + createHash("sha256").update(JSON.stringify(newMessages.map(m => m.id))).digest("hex"), result.answer);
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
@@ -391,6 +404,8 @@ export class Controller {
       }
       signal.throwIfAborted();
       await this.dispatchPending();
+      await w.syncControllerConversation();
+      await w.flushControllerNotices();
       c.phase = "idle";
       return result.answer;
     } catch (e) {

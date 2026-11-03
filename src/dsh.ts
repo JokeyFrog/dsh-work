@@ -19,6 +19,7 @@ export class DshHost implements Host {
   private nativeInputs = new Map<string, string[]>();
   private internalPrompts = new Set<string>();
   private controllerListener?: (id: string, text: string) => void;
+  private recordListener?: (id: string) => void;
   constructor(
     private ctx: any,
     private root: string,
@@ -26,7 +27,9 @@ export class DshHost implements Host {
   ) {
     ctx.on("session/event", (session: any, event: any) => {
         if (this.controllerSessions.has(session.id)) {
-          if (event.type === "user/message" && event.data.source?.kind === "user" && !this.internalPrompts.delete(event.data.source.rpcId)) {
+          if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
+          const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^amr-(notice|hikbot|record):/.test(event.data.source?.rpcId ?? "");
+          if (event.type === "user/message" && event.data.source?.kind === "user" && !internal) {
             const text = (event.data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
             if (text) this.nativeInputs.set(session.id, [...(this.nativeInputs.get(session.id) ?? []), text]);
           }
@@ -181,6 +184,7 @@ export class DshHost implements Host {
     prompt: string,
     signal: AbortSignal,
     sessionId?: string,
+    requestId = randomUUID() as string,
   ) {
     signal.throwIfAborted();
     if (sessionId && this.owned.has(sessionId))
@@ -230,7 +234,7 @@ export class DshHost implements Host {
     void completion.catch(() => {});
     try {
       signal.throwIfAborted();
-      const request = this.prompt(id, prompt, randomUUID());
+      const request = this.prompt(id, prompt, requestId);
       const result = await Promise.race([completion, request.then(() => completion)]);
       if (result.state !== "done")
         throw new Error(result.error ?? "助理处理失败");
@@ -314,6 +318,34 @@ export class DshHost implements Host {
     }
   }
   onControllerMessage(listener: (id: string, text: string) => void) { this.controllerListener = listener; }
+  onControllerRecord(listener: (id: string) => void) { this.recordListener = listener; }
+  async controllerRecords(id: string, afterSeq: number, generation?: string) {
+    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    if ("error" in resolved) throw resolved.error;
+    const events = resolved.agent.session.snapshotEvents(afterSeq + 1);
+    const records: { seq: number; role: "user" | "assistant" | "record"; text: string; source?: "hiklink" }[] = [];
+    for (const event of events) {
+      if (event.surfaceOp !== "append" || !["user/message", "assistant/message"].includes(event.type)) continue;
+      const user = event.type === "user/message", message = user ? event.data : event.data.message;
+      const rpc = message.source?.rpcId ?? "";
+      // The original HikLink user message is already visible in that channel.
+      const hiklink = user && rpc.startsWith("amr-hikbot:");
+      if (hiklink && (!generation || rpc.startsWith(`amr-hikbot:${generation}:`))) continue;
+      let text = (message.content ?? []).map((b: any) => b.type === "text" ? b.text : b.type === "image" ? "[图片，请在 DSH 查看附件]" : "").filter(Boolean).join("\n");
+      const record = user && /^amr-(notice|record):/.test(rpc);
+      if (record) text = text.replace(/^工作进展：\n/, "").replace(/\n请简短说明当前进展和需要我确认的内容。$/, "");
+      if (text) records.push({ seq: event.seq, role: user ? record ? "record" : "user" : "assistant", text, ...(hiklink ? { source: "hiklink" as const } : {}) });
+    }
+    return { records, afterSeq: events.at(-1)?.seq ?? afterSeq };
+  }
+  async controllerRecord(id: string, text: string, key: string) {
+    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    if ("error" in resolved) throw resolved.error;
+    const session = resolved.agent.session, rpcId = "amr-record:" + key;
+    if (!session.snapshotEvents().some((e: any) => e.type === "user/message" && e.data.source?.rpcId === rpcId))
+      session.append("user/message", { id: rpcId, role: "user", source: { kind: "user", rpcId }, content: [{ type: "text", text }] }, { surfaceOp: "append" });
+    await this.ctx.sessions.flush(session);
+  }
   async ensureControllerSession(assistant: Assistant, id: string | undefined, save: (id: string) => Promise<void>) {
     if (!id) {
       id = await this.create(assistant.workspaceId, assistant, true);
@@ -334,7 +366,10 @@ export class DshHost implements Host {
     return id;
   }
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
-    await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明当前进展和需要我确认的内容。", signal, id);
+    await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明当前进展和需要我确认的内容。", signal, id, "amr-notice:" + randomUUID());
+  }
+  async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string) {
+    await this.ask(assistant, text, signal, id, `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`);
   }
   async triage(assistant: Assistant, messages: Message[], signal: AbortSignal, history: Message[] = []) {
     const instruction = await readFile(
