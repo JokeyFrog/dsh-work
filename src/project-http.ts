@@ -14,6 +14,10 @@ export async function projectRoute(
   input: unknown,
 ) {
   if (read) return;
+  if (route === "messages/send") {
+    const v = z.object({chatId:text, requestId:z.uuid(), content:z.string().trim().min(1).max(8000)}).strict().parse(input);
+    return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content});
+  }
   if (route === "controller/configure") {
     const project = await w.controller.configure(
       z
@@ -166,6 +170,18 @@ export async function binaryRoute(
   root: string,
   url: URL,
 ) {
+  if (route === "messages/send-file" && req.method === "POST") {
+    w.requireLogin();
+    const owner = w.s.account!.username;
+    const chatId = text.parse(url.searchParams.get("chatId"));
+    const requestId = z.uuid().parse(url.searchParams.get("requestId"));
+    const name = text.max(200).parse(url.searchParams.get("name"));
+    if (!w.s.chats.some(c=>c.id===chatId && ["direct","group"].includes(c.kind))) throw new Error("请选择当前账号的私聊或群聊");
+    const result = await w.files.withLocalCopy(req, owner, name,
+      (path,digest) => w.sendMessage(owner,chatId,requestId,{path,digest}));
+    res.end(JSON.stringify(result));
+    return true;
+  }
   if (route === "files/upload" && req.method === "POST") {
     w.requireLogin();
     const folder = text.max(200).parse(url.searchParams.get("folder"));

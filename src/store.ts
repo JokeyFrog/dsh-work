@@ -62,6 +62,8 @@ export class Store {
       for (const message of project.botMessages)
         if (message.state === "received") message.state = "unknown";
     }
+    for (const message of this.state.outgoingMessages ?? [])
+      if (message.state === "sending") message.state = "unknown";
     // Delivery and dispatch can have succeeded before a crash. Never blindly retry a write.
     for (const reply of this.state.replies)
       if (reply.state === "sending") reply.state = "unknown";

@@ -189,7 +189,15 @@ export interface InboxItem {
   preview: string;
   kind: "mention" | "direct";
 }
+export interface MessageReceipt {
+  id: string;
+  chatId: string;
+  fingerprint: string;
+  state: "sending" | "sent" | "unknown";
+  createdAt: number;
+}
 export interface State {
+  outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];
   inboxScans: Record<
     string,

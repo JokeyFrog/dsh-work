@@ -1,11 +1,11 @@
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
 import { readFile, mkdtemp, mkdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { resolve, basename } from "node:path";
 import { emptyState, Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
-import { projectRoute } from "../src/project-http.js";
+import { projectRoute, binaryRoute } from "../src/project-http.js";
 import type { Target, State, Host } from "../src/types.js";
 const target: Target = {
   kind: "local",
@@ -72,6 +72,20 @@ const controllerWorkbench = new Workbench(
   resolve("."),
 );
 await controllerWorkbench.init();
+controllerWorkbench.cli.call=async args=>{
+  if(args[0]==="im" && args[1]==="send") {
+    const chatId=args[args.indexOf("--chat-no")+1]!;
+    const file=args.includes("--file") ? args[args.indexOf("--file")+1] : undefined;
+    if(file && process.env.FIXTURE_SEND_FAIL === "1") throw Error("fixture timeout");
+    const seq=Math.max(0,...state.messages.filter(m=>m.chatId===chatId).map(m=>m.seq))+1;
+    const bytes=file ? await readFile(file) : undefined;
+    state.messages.push({id:chatId+":"+seq,chatId,seq,senderId:state.account!.username,senderName:"当前用户",own:true,time:Date.now(),
+      text:file ? "" : args[args.indexOf("--content")+1]!,
+      ...(file ? {attachment:{key:"im:sent-"+seq,source:"im" as const,kind:"file" as const,name:basename(file),size:bytes!.length,fileId:"sent-"+seq}} : {})});
+    return {errcode:0};
+  }
+  return {data:[]};
+};
 const seed = () => {
   const now = Date.now();
   if (process.env.FIXTURE_AUTH_EXPIRED === "1") {
@@ -259,6 +273,12 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(resolve("assets/bot-avatars/2.png")));
       return;
     }
+    if (path.endsWith("/messages/send-file")) {
+      controllerWorkbench.store.state=state;
+      res.setHeader("Content-Type","application/json");
+      await binaryRoute(controllerWorkbench,"messages/send-file",req,res,resolve("."),url);
+      return;
+    }
     if (path.endsWith("/files/upload")) {
       for await (const b of req) {
       }
@@ -282,7 +302,7 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
-    else if (route?.startsWith("controller/")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);
     } else if (route === "dismiss")

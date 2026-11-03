@@ -1,7 +1,7 @@
 import { Controller, matchesRule } from "./controller.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
-import { join, relative, isAbsolute } from "node:path";
+import { join, relative, isAbsolute, basename } from "node:path";
 import { Store, emptyState, migrateState } from "./store.js";
 import {
   normalizeChats,
@@ -16,6 +16,7 @@ import type {
   Todo,
   Host,
   Message,
+  MessageReceipt,
   Run,
   Reply,
   Event,
@@ -1364,6 +1365,39 @@ export class Workbench {
           await this.sendInternal(reply.id, reply.text);
       }
     }
+  }
+  async sendMessage(owner: string, chatId: string, requestId: string,
+    content: {text: string} | {path: string; digest: string}) {
+    return this.serial(async () => {
+      this.requireLogin();
+      if (this.s.account!.username !== owner) throw new Error("账号已变化，请重新发送");
+      const chat = this.s.chats.find(c => c.id === chatId);
+      if (!chat || !["direct", "group"].includes(chat.kind)) throw new Error("请选择当前账号的私聊或群聊");
+      const fingerprint = createHash("sha256").update(JSON.stringify([chatId,
+        "text" in content ? ["text",content.text] : ["file",basename(content.path),content.digest]])).digest("hex");
+      const receipts = this.s.outgoingMessages ??= [];
+      const old = receipts.find(r => r.id === requestId);
+      if (old) {
+        if (old.fingerprint !== fingerprint) throw new Error("发送标识已用于其他内容");
+        return {state:old.state};
+      }
+      const receipt: MessageReceipt = {
+        id:requestId,chatId,fingerprint,state:"sending",createdAt:Date.now(),
+      };
+      receipts.push(receipt);
+      await this.store.save();
+      try {
+        const result = await this.cli.call(["im","send","--chat-no",chatId,
+          ...("text" in content ? ["--content",content.text] : ["--file",content.path])]);
+        if (!result || ![0,"0"].includes(result.errcode)) throw new Error("发送回执不完整");
+        receipt.state = "sent";
+      } catch {
+        // A timeout may follow delivery. A repeated request must never send twice.
+        receipt.state = "unknown";
+      }
+      await this.store.save();
+      return {state:receipt.state};
+    });
   }
   async send(id: string, text: string) {
     return this.serial(() => this.sendInternal(id, text));

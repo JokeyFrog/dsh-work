@@ -670,3 +670,58 @@ test("manual pause during a failed auth probe takes precedence", async (t) => {
   await Promise.all([syncing, pausing]);
   assert.equal(w.s.authRecovery, undefined);
 });
+
+test('manual chat text delivery is literal, account scoped, and deduplicated across reloads', async t => {
+  const {w,calls,root}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const id=randomUUID();
+  const content='你好\n`$(echo unsafe)` --flag';
+  await Promise.all([w.sendMessage('owner','chat-1',id,{text:content}),w.sendMessage('owner','chat-1',id,{text:content})]);
+  assert.equal(calls.filter(a=>a[1]==='send').length,1);
+  assert.deepEqual(calls.find(a=>a[1]==='send'),['im','send','--chat-no','chat-1','--content',content]);
+  await w.store.load();
+  await w.sendMessage('owner','chat-1',id,{text:content});
+  assert.equal(calls.filter(a=>a[1]==='send').length,1);
+  await assert.rejects(w.sendMessage('other','chat-1',randomUUID(),{text:'bad'}),/账号已变化/);
+  await assert.rejects(w.sendMessage('owner','unknown',randomUUID(),{text:'bad'}),/私聊或群聊/);
+  await assert.rejects(w.sendMessage('owner','chat-1',id,{text:'different'}),/其他内容/);
+});
+
+test('uncertain manual delivery is not retried and unfinished receipts recover as unknown', async t => {
+  const {w}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  let sent=0;
+  w.cli.call=async()=>{sent++;throw Error('timeout');};
+  const id=randomUUID();
+  assert.equal((await w.sendMessage('owner','chat-1',id,{text:'test'})).state,'unknown');
+  await w.sendMessage('owner','chat-1',id,{text:'test'});
+  assert.equal(sent,1);
+  w.s.outgoingMessages![0]!.state='sending';await w.store.save();await w.store.load();
+  assert.equal(w.s.outgoingMessages![0]!.state,'unknown');
+});
+
+test('HTTP chat composer sends file copies with original safe names and cleans temporary bytes',async t=>{
+  const {w,root}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const {basename}=await import('node:path');
+  let copied='',count=0;
+  w.cli.call=async args=>{
+    assert.equal(args[1],'send');assert.equal(args[3],'chat-1');
+    copied=args[5]!;count++;
+    assert.equal(basename(copied),'报告.txt');
+    assert.equal(await readFile(copied,'utf8'),'fixture bytes');
+    return {errcode:0};
+  };
+  const server=createServer(createHandler(w,resolve('.')));
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
+  const base=`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/`;
+  const query=new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'../报告.txt'});
+  const send=()=>fetch(base+'messages/send-file?'+query,{method:'POST',headers:{'X-Hikwork-Client':'1'},body:'fixture bytes'});
+  assert.equal((await (await send()).json()).state,'sent');
+  await assert.rejects(stat(copied),{code:'ENOENT'});
+  await send();assert.equal(count,1);
+  const bad=await fetch(base+'messages/send',{method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'application/json'},body:JSON.stringify({chatId:'chat-1',requestId:randomUUID(),content:'   '})});
+  assert.ok(bad.status>=400);
+  const empty=await fetch(base+'messages/send-file?'+new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'empty.txt'}),{method:'POST',headers:{'X-Hikwork-Client':'1'},body:''});
+  assert.ok(empty.status>=400);assert.equal(count,1);
+});

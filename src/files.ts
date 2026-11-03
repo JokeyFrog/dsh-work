@@ -245,45 +245,46 @@ export class FileTransfers {
     name: string,
   ) {
     if (!folder) throw new Error("请先选择上传目录");
+    return this.withLocalCopy(req, owner, name, async path => {
+      await (this.documents
+        ? (args: string[]) => this.documents!(owner, args)
+        : (args: string[]) => this.cli.call(args))([
+          "doc", "upload", "--location", path, "--file-name", safeFilename(name),
+          "--parent-folder-token", folder,
+        ]);
+      return {ok: true};
+    });
+  }
+  async withLocalCopy<T>(req: IncomingMessage, owner: string, name: string,
+    consume: (path: string, digest: string) => Promise<T>) {
     const directory = join(
       this.root,
       "uploads",
       this.key(owner, "account").slice(0, 16),
+      randomUUID(),
     );
     await mkdir(directory, { recursive: true, mode: 0o700 });
     if (
       !(await realpath(directory)).startsWith((await realpath(this.root)) + sep)
     )
       throw new Error("上传目录不可用");
-    const path = join(directory, randomUUID() + "-" + safeFilename(name));
+    const path = join(directory, safeFilename(name));
+    const digest = createHash("sha256");
     const file = await open(path, "wx", 0o600);
     let size = 0;
     try {
       for await (const chunk of req) {
         size += chunk.length;
         if (size > LIMIT) throw new Error("上传文件不能超过 100 MB");
-        await file.write(chunk);
+        digest.update(chunk);
+        await file.writeFile(chunk);
       }
       await file.close();
       if (!size) throw new Error("文件为空");
-      await (
-        this.documents
-          ? (args: string[]) => this.documents!(owner, args)
-          : (args: string[]) => this.cli.call(args)
-      )([
-        "doc",
-        "upload",
-        "--location",
-        path,
-        "--file-name",
-        safeFilename(name),
-        "--parent-folder-token",
-        folder,
-      ]);
-      return { ok: true };
+      return await consume(path, digest.digest("hex"));
     } finally {
       await file.close().catch(() => {});
-      await rm(path, { force: true });
+      await rm(directory, { recursive: true, force: true });
     }
   }
 }

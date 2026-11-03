@@ -1,3 +1,4 @@
+import { MessageComposer, type MessageDraft } from "./composer.js";
 import { useEffect, useRef, useState } from "react";
 import {
   Inbox,
@@ -46,6 +47,10 @@ export function Messages({
     [allFilter, setAllFilter] = useState("all"),
     [allQuery, setAllQuery] = useState(""),
     [selected, setSelected] = useState<string[]>([]);
+  const [drafts,setDrafts] = useState<Record<string,MessageDraft>>({});
+  const [sentVersion,setSentVersion] = useState(0);
+  const activeChat = useRef(active);
+  activeChat.current = active;
   const dialog = useRef<HTMLDialogElement>(null),
     historyNode = useRef<HTMLDivElement>(null);
   const chat = s.chats.find((c) => c.id === active),
@@ -109,7 +114,7 @@ export function Messages({
     return () => {
       cancelled = true;
     };
-  }, [active, focus, s.lastSync]);
+  }, [active, focus, s.lastSync, sentVersion]);
   useEffect(() => {
     if (!loading) {
       const node = historyNode.current?.querySelector('[data-focused="true"]');
@@ -281,6 +286,10 @@ export function Messages({
                   </article>
                 ))}
               </div>
+              {["direct","group"].includes(chat.kind) && <MessageComposer
+                key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)}
+                draft={drafts[chat.id] ?? {text:""}} onChange={value=>setDrafts(old=>({...old,[chat.id]:value}))} disabled={s.account?.status === "expired"}
+                onSent={()=>{if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}
               {binding && (
                 <div className="chat-footer">
                   <FolderOpen size={13} />
