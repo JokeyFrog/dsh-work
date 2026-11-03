@@ -24,4 +24,16 @@ updated: 2026-11-03
 
 用户明确要求本机重装，执行 `pnpm run install:dsh`，目标为现有 desktop profile 链接，保留账号数据；配置备份在 `.runtime/install-backups/2026-11-02T23-59-15.983Z/`。重启 DeepSeek Harness 后进入 OA 登录页；安装链接与构建 SHA-256 记录于 `.runtime/verification/auth-recovery/install.json`。旧版暂停状态不自动开启恢复检查，当前仍需完成一次正常登录。仓库无环境 profile 和集成标准文件，使用 README 中现有安装契约与脚本，未创建远端环境或传输。
 
-未完成：真实账号重新登录及随后恢复验收；当前需要用户在 DSH 登录页输入 OA 密码。
+重装阶段待完成项：真实账号重新登录及随后恢复验收；结果见下方补验。
+
+
+## 用户重新登录后的真实补验（北京时间 08:14）
+
+结论：PASS（插件重装、菜单位置、正常登录后恢复同步）。用户已在 DSH 自行完成 OA 登录。
+
+- `node .runtime/verification/auth-recovery/probe.mjs`：插件与同账号钥匙串持有相同的新 JWT，未过期；只读会话请求均为 HTTP 200 / errcode 0。新令牌有效期截至北京时间 2026-11-03 13:27:52。原失效探针保留为 `.runtime/verification/auth-recovery/expired-probe.json`，新结果为 `probe.json`。
+- 脱敏状态读取：account.status=verified、paused=false、无 lastError、无待恢复标记；最近成功同步时间为北京时间 08:13:36，观察时下一轮正在同步。MOA 凭据存在且账号匹配，界面已通过登录门禁。没有执行中的 worker。
+- 真实 DSH 界面：账号显示已登录；主控 Agent 与消息同级且位于其上方，项目分组无旧主控导航。截图 `.runtime/verification/auth-recovery/live-logged-in.png`。
+- 本次仅追加只读验收与文档，不重复运行未改动的代码测试。知识检查与导出通过。
+
+该结果证明用户正常登录后的服务恢复；未人为使真实账号再次失效，自动等待新凭据并恢复的路径仍以先前本地回归为证，不宣称无密码续期已真实验证。
