@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: "dsh-amr-test-work",
   factory: (require) => {
     const React = require("react"), h = React.createElement;
+    const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, IconFolderOpenRegular, IconFolderCloseRegular,
+      IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "controller", projects: [], account: undefined }, previous;
@@ -88,15 +90,17 @@ window.__ModuleLoader__.load({
         function Sidebar(props) {
           const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
-          const entries = [["controller","主控 Agent"],["messages","消息"],["todos","待办事项"],["runs","执行记录"],["projects","项目管理"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
+          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控 Agent"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
             usePanels: selector=>selector(mode==="amr"?entries:panels),
-            useEntryPins: selector=>selector(mode==="amr"?[]:pins),
-            useEntryActions: selector=>selector(mode==="amr"?false:actions),
+            useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>e.id):pins),
+            useEntryActions: selector=>selector(mode==="amr"?true:actions),
             usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
             startSession: mode==="amr"?()=>void openController():props.startSession,
             selectPanel: mode==="amr"?showPage:props.selectPanel,
-            renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist"
+            renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist.actions"
+              ? options.entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
+              : mode==="amr" && name==="sidebar.panellist"
               ? (selection?.only === "todos" && newTodos > 0
                 ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},
                     h("style",null,`button:has(.amr-todo-marker){position:relative;${props.collapsed ? "" : "padding-right:48px!important"}}`),
@@ -111,6 +115,30 @@ window.__ModuleLoader__.load({
         }
         return Sidebar;
       });
+      // ProjectRowItem is private to DSH 0.2.1-rc.5. Keep its row geometry and
+      // use the host's public interaction primitives and native conversation list.
+      function ProjectRow({project:p, expanded, active, toggle, show, start, count, path}) {
+        const [menuOpen, setMenuOpen] = React.useState(false);
+        const todo = p.todos;
+        const anchor = h("div",{className:"amr-project-heading", "data-active":active || undefined},
+          h("button",{className:"amr-project-toggle", "aria-label":(expanded?"收起":"展开")+p.name,"aria-expanded":expanded,onClick:toggle},
+            h(expanded ? IconFolderOpenRegular : IconFolderCloseRegular,{className:"amr-project-folder"}),
+            h(IconTriangleRightFillRegular,{className:"amr-project-chevron",style:{transform:expanded?"rotate(90deg)":undefined}})),
+          h("button",{className:"amr-project-name","aria-expanded":expanded,"aria-current":active?"page":undefined,onClick:()=>{toggle();show();}},p.name),
+          h("span",{className:"amr-project-actions", "data-open":menuOpen || undefined},
+            h(Menu,{open:menuOpen,onClose:()=>setMenuOpen(false),portal:true,closeOnPointerLeave:true,
+              items:[{id:"todos",label:"待办事项"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
+              onSelect:id=>{setMenuOpen(false);show(id);},
+              anchor:h("button",{className:"amr-project-icon", "aria-label":p.name+"项目菜单",onClick:()=>setMenuOpen(v=>!v)},h(IconEllipsisOutlineRegular))}),
+            h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
+              h("button",{className:"amr-project-icon","aria-label":"新建"+p.name+"工作对话",onClick:start},h(IconNewChatOutlineRegular)))));
+        return h(HoverCard,{anchor,openDelayMs:800,grouped:true,disabled:menuOpen,
+          content:h("div",{className:"amr-project-summary","aria-label":p.name+"项目概览"},
+            h("strong",null,p.name),
+            h("span",null,count+" 次对话 · "+(p.target.kind==="local"?"本地项目":"云端项目")),
+            h("span",{className:"amr-project-path"},path || p.target.name),
+            h("div",{className:"amr-project-stats"},...(todo ? [["pending","待确认"],["running","执行中"],["failed","需处理"],["done","已完成"]].map(([key,label])=>h("span",{key},label+" "+todo[key])) : [h("span",{key:"loading"},"待办数据加载中")])))});
+      }
       function ProjectTree(props) {
         const [query, setQuery] = React.useState("");
         const [collapsed, setCollapsed] = React.useState({});
@@ -121,30 +149,46 @@ window.__ModuleLoader__.load({
         const matches = text => String(text ?? "").toLowerCase().includes(query.trim().toLowerCase());
         return h("section",{className:"amr-project-tree","aria-label":"项目工作区"},
           h("style",null,`
-            .amr-project-tree{padding:8px;min-height:0;overflow:auto;color:var(--dsw-alias-label-primary,#263246);font:13px system-ui}
+            .amr-project-tree{padding:8px;flex:1;min-height:0;overflow:auto;color:var(--dsw-alias-label-primary,#263246);font:13px system-ui}
             .amr-project-tree *{box-sizing:border-box}.amr-project-tree header{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#7d8795);margin-bottom:8px}
-            .amr-project-heading>button,.amr-project-tree>header>button,.amr-controller{font:inherit;color:inherit;background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer;text-align:left;max-width:100%}
-            .amr-project-heading>button:hover,.amr-project-tree>header>button:hover,.amr-controller:hover,.amr-project-heading>button[aria-current=page]{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
+            .amr-project-heading button,.amr-project-tree>header>button,.amr-controller{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;text-align:left}
+            .amr-project-tree>header>button,.amr-controller{border-radius:var(--dsw-radius-md,8px);padding:6px 8px;max-width:100%}
+            .amr-project-tree>header>button:hover,.amr-controller:hover{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
             .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
-            .amr-project-heading{display:flex;align-items:center;margin-top:8px}.amr-project-heading .amr-project-name{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            .amr-project-heading{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,8px)}
+            .amr-project-heading:hover,.amr-project-heading:focus-within,.amr-project-heading[data-active]{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
+            .amr-project-heading .amr-project-name{flex:1;min-width:0;font-size:14px;font-weight:400;line-height:20px;padding:7px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            .amr-project-heading .amr-project-toggle,.amr-project-heading .amr-project-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:20px;padding:0;color:var(--dsw-alias-label-tertiary,#7d8795)}
+            .amr-project-heading svg{width:16px;height:16px}.amr-project-heading .amr-project-chevron{display:none;transition:transform .15s var(--ds-ease-in-out,ease-in-out)}
+            .amr-project-heading:hover .amr-project-folder,.amr-project-heading:focus-within .amr-project-folder{display:none}
+            .amr-project-heading:hover .amr-project-chevron,.amr-project-heading:focus-within .amr-project-chevron{display:block}
+            .amr-project-actions{display:inline-flex;align-items:center;gap:15px;visibility:hidden}
+            .amr-project-heading:hover .amr-project-actions,.amr-project-heading:focus-within .amr-project-actions,.amr-project-actions[data-open]{visibility:visible}
+            .amr-project-heading button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:2px;border-radius:3px}
+            .amr-project-summary{display:flex;flex-direction:column;gap:8px;max-width:320px;font:12px/1.5 system-ui;color:#cfd3d6}
+            .amr-project-summary strong{font-size:14px;color:#fff;overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
+            .amr-project-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border-top:1px solid #ffffff30;padding-top:8px}
+            @media(hover:none){.amr-project-actions{visibility:visible}}@media(prefers-reduced-motion:reduce){.amr-project-heading .amr-project-chevron{transition:none}}
             .amr-project-contents{padding-left:12px}
             .amr-project-native>div{height:auto!important;min-height:0!important}.amr-project-native>div>div:first-child{display:none}.amr-project-native [role=tree]{padding:0}
           `),
           h("header",null,h("span",null,"项目"),h("button",{onClick:props.requestAddWorkspace,"aria-label":"添加项目",title:"添加项目"},"＋")),
           h("input",{ref:search,type:"search",value:query,onChange:e=>setQuery(e.target.value),placeholder:"搜索项目或对话","aria-label":"搜索项目或对话"}),
-          ...props.projects.map(p=>{
+          h(HoverCardGroup,null,...props.projects.map(p=>{
             if (p.controller) return matches("主控 Agent") ? h("button",{className:"amr-controller",key:p.id ?? "controller",onClick:props.openController},"主控 Agent") : null;
             const ids = new Set(workspaces.items.filter(w=>w.workspaceId===p.assistant.workspaceId || (p.target.kind==="local" && w.workspaceId===p.target.workspaceId)).flatMap(w=>w.sessionIds));
             const projectMatch = matches(p.name);
             const rows = sessions.ids.filter(id=>ids.has(id) && (projectMatch || matches(sessions.byId[id]?.title)));
             if (!projectMatch && !rows.length) return null;
-            const expanded = !!query || !collapsed[p.id];
+            const expanded = !!query || collapsed[p.id] === false;
             const list = {...sessions, ids:rows, byId:Object.fromEntries(rows.map(id=>[id,sessions.byId[id]]))};
             return h("div",{key:p.id,"data-project-id":p.id},
-              h("div",{className:"amr-project-heading"},
-                h("button",{"aria-label":(expanded?"收起":"展开")+p.name,"aria-expanded":expanded,onClick:()=>setCollapsed({...collapsed,[p.id]:expanded})},expanded?"⌄":"›"),
-                h("button",{className:"amr-project-name",title:p.name,"aria-current":props.activeProject===p.id && props.panelActive ? "page":undefined,onClick:()=>{setCollapsed({...collapsed,[p.id]:false});props.showProject(p);}},p.name),
-                h("button",{title:"新建工作对话","aria-label":"新建"+p.name+"工作对话",onClick:()=>props.startSession(p.target.kind==="local"?p.target.workspaceId:p.assistant.workspaceId)},"＋")),
+              h(ProjectRow,{project:p,expanded,active:props.activeProject===p.id && props.panelActive,
+                toggle:()=>setCollapsed({...collapsed,[p.id]:expanded}),
+                show:view=>props.showProject(p,view),
+                start:()=>props.startSession(p.target.kind==="local"?p.target.workspaceId:p.assistant.workspaceId),
+                count:sessions.ids.filter(id=>ids.has(id) && !(workspaces.archivedSessionIds ?? []).includes(id)).length,
+                path:p.target.kind==="local" ? workspaces.items.find(w=>w.workspaceId===p.target.workspaceId)?.path : undefined}),
               expanded && h("div",{className:"amr-project-contents"},
                 h("div",{className:"amr-project-native"},h(props.NativeWorkspaces,{...props,
                   wide:true,
@@ -153,7 +197,7 @@ window.__ModuleLoader__.load({
                   useStore:select=>props.useStore(value=>select({...value,groupBy:"flat",archivedFilter:"default",sessionOrderByAccount:Object.fromEntries(Object.entries(value.sessionOrderByAccount).map(([key,order])=>[key,order.filter(id=>rows.includes(id))]))})),
                   useWorkspaceShortcuts:select=>select({...shortcuts,addRequested:false,searchRequest:0,revealSessionId:undefined}),
                 }))));
-          }),
+          })),
           !props.projects.some(p=>!p.controller) && h("p",null,"添加项目，开始工作。"));
       }
       decorate("sidebar.workspaces", NativeWorkspaces => {
@@ -183,7 +227,7 @@ window.__ModuleLoader__.load({
           const panelActive = props.usePanelInfo(x=>x.activePanelId) === "amr-test-work";
           return h(mode === "amr" ? ProjectTree : NativeWorkspaces,{...props, projects, NativeWorkspaces, activeProject:projectId, panelActive,
             open:(id)=>{navigation++;props.open(id);},
-            showProject:(p,view="project-settings")=>showPage(view,false,p.id),
+            showProject:(p,view="todos")=>showPage(view,false,p.id),
             openController,
             useWorkspaces:select=>select(mode === "amr" ? filtered : snapshot),
             useSessions:select=>select(mode === "amr" ? filteredSessions : sessions),

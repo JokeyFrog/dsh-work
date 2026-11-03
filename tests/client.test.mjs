@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
 const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true,account:{username:'oa-user'}};
-function fixture(fetchState = async()=>snapshot) {
+function fixture(fetchState = async()=>snapshot, expandedProjects = {}) {
   const native = ()=>{}, workspace = ()=>{};
   const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
   const registered = new Map(), cleanup=[], messages={}, queue=[];
@@ -19,8 +19,8 @@ function fixture(fetchState = async()=>snapshot) {
     uiWorkspace:{selection:{getSnapshot:()=>selection},openSession:id=>{selection={sessionId:id};panel=null;},replaceMain:id=>{selection={sessionId:id};},clearMain:()=>{selection={};}},
     effect:fn=>cleanup.push(fn()),
   };
-  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(()=>React).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
+  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip"}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
 }
@@ -32,7 +32,16 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['controller','messages']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['messages','todos']);
+  assert.equal(sidebar.props.usePanels(x=>x).some(e=>e.id==='projects'),false);
+  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','calendar','documents','bots','settings']);
+  assert.equal(sidebar.props.useEntryActions(x=>x),true);
+  let dismissed = false, opened;
+  const more = sidebar.props.renderSlot('sidebar.panellist.actions', {
+    entries:sidebar.props.usePanels(x=>x), onDismiss:()=>dismissed=true, onOpen:id=>opened=id,
+  });
+  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控 Agent','执行记录','日历与会议','云文档','HikBot','设置']);
+  more[1].props.onSelect();assert.equal(dismissed,true);assert.equal(opened,'runs');
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
   const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
@@ -42,6 +51,9 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   tree.props.actions.retainAccountKeys([]);
   f.tabs()[0].props.onClick();
   assert.equal(f.selection.sessionId,'previous-session');assert.equal(f.panel,'plugins');
+  const restored=f.entries.sidebar[0].component(props);
+  assert.deepEqual(restored.props.useEntryPins(x=>x),['automation']);
+  assert.equal(restored.props.useEntryActions(x=>x),true);
   tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   assert.equal(tree.props.useWorkspaces(x=>x),workspaces);
   assert.equal(tree.props.useSessions(x=>x),sessions);
@@ -145,12 +157,12 @@ test('native menu renders the unseen count on its right without replacing its te
 
 test('Work opens project pages and renders ordinary conversations through the native flat list', async()=>{
   const project={id:'business',name:'业务项目',assistant:{workspaceId:'assistant',name:'业务项目项目助理'},target:{kind:'local',workspaceId:'worker',name:'执行目录',path:'/worker'}};
-  const f=fixture(async()=>({...snapshot,projects:[...snapshot.projects,project]}));f.queue[0]();await tick();
+  const f=fixture(async()=>({...snapshot,projects:[...snapshot.projects,project]}), {business:false});f.queue[0]();await tick();
   const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[{workspaceId:'assistant',sessionIds:['a']},{workspaceId:'worker',sessionIds:['w']},{workspaceId:'controller',sessionIds:['controller-session']}]}),useSessions:fn=>fn({ids:['a','w'],byId:{a:{id:'a',title:'助理对话'},w:{id:'w',title:'执行对话'}}}),actions:{},open:()=>{}};
   const tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   assert.equal(tree.type.name,'ProjectTree');
   const rendered=tree.type(tree.props);
-  const nodes=[];const visit=n=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(visit);return;}nodes.push(n);n.children?.forEach(visit);};visit(rendered);
+  const nodes=[];const visit=n=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(visit);return;}nodes.push(n);if(typeof n.type==='function' && n.type.name==='ProjectRow')visit(n.type(n.props));if(n.props?.anchor)visit(n.props.anchor);n.children?.forEach(visit);};visit(rendered);
   assert.equal(nodes.filter(n=>n.props?.['data-project-id']==='business').length,1);
   assert.equal(nodes.filter(n=>n.type==='details').length,0);
   const native=nodes.find(n=>n.type===f.workspace);
@@ -159,7 +171,7 @@ test('Work opens project pages and renders ordinary conversations through the na
   assert.equal(nodes.filter(n=>n.props?.className==='amr-project-assistant').length,0);
   const settings=nodes.find(n=>n.type==='button'&&n.children.includes('业务项目'));
   settings.props.onClick();
-  assert.match(f.registered.get('main')().children[1].props.src,/view=project-settings.*project=business/);
+  assert.match(f.registered.get('main')().children[1].props.src,/view=todos.*project=business/);
   f.tabs()[0].props.onClick();
   assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).type,f.workspace);
 });

@@ -1,3 +1,4 @@
+import { navigationProjects } from "../src/navigation.js";
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
 import { readFile, mkdtemp, mkdir } from "node:fs/promises";
@@ -329,7 +330,7 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
-    else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
+    else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
     else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);

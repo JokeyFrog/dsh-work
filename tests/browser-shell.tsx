@@ -3,6 +3,21 @@ import React, { useSyncExternalStore, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 const h = React.createElement;
+// Public DSH primitive contract substitutes; production resolves these from the host.
+function HoverCard({anchor, content, disabled, openDelayMs}: any) {
+  const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  return <div onMouseEnter={() => {timer.current = setTimeout(() => setOpen(true), openDelayMs);}} onMouseLeave={() => {clearTimeout(timer.current);setOpen(false);}}>
+    {anchor}{open && !disabled && <div role="tooltip" style={{position:"fixed",left:285,top:450,zIndex:100,background:"#252528",padding:16,borderRadius:12,boxShadow:"0 8px 30px #0003"}}>{content}</div>}
+  </div>;
+}
+const primitiveFixture = {
+  MenuItemButton: ({children,onSelect,current}:any) => <button role="menuitem" aria-current={current ? "page" : undefined} onClick={onSelect}>{children}</button>,
+  HoverCard, HoverCardGroup: ({children}: any) => <>{children}</>,
+  Tooltip: ({children}: any) => <>{children}</>,
+  Menu: ({anchor,open,items=[],onSelect,children}: any) => <>{anchor}{open && <div role="menu" style={{position:"absolute",zIndex:100,background:"white",padding:8}}>{children}{items.map((item:any) => <button role="menuitem" key={item.id} onClick={() => onSelect(item.id)}>{item.label}</button>)}</div>}</>,
+  ...Object.fromEntries(["IconFolderOpenRegular","IconFolderCloseRegular","IconTriangleRightFillRegular","IconNewChatOutlineRegular","IconEllipsisOutlineRegular"].map(name => [name, (props:any) => <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d={name.includes("Folder") ? "M3 7h7l2 3h9v10H3z" : name.includes("Triangle") ? "m9 5 7 7-7 7" : name.includes("Ellipsis") ? "M4 12h2m5 0h2m5 0h2" : "M14 4H4v16h16V10M10 14 21 3"}/></svg>])),
+};
 const listeners = new Set<() => void>();
 let panel: string | null = "plugins", sessionId = "previous-session";
 let revision = 0;
@@ -55,15 +70,21 @@ function WorkspaceRegion() {
 }
 // The native PanelRow contract uses the third renderSlot argument as {only:id}.
 function NativeSidebar(props: any) {
+  const [moreOpen,setMoreOpen] = useState(false);
+  const entries=props.usePanels((x:any)=>x), unpinned=props.useEntryPins((x:any)=>x);
+
   return <aside aria-label="宿主侧栏" style={{ width: props.collapsed ? 72 : 280, flexShrink: 0, padding: 12, borderRight: "1px solid #e5eaf1", background: "#f8f9fb" }}>
     <button onClick={props.toggleSidebar} aria-label="收起或展开侧栏">☰</button>
     <h2>deepseek</h2>
     <button onClick={props.startSession}>{props.t("session.new")}</button>
     <nav aria-label="工作导航" style={{ marginTop: 20 }}>
-      {props.usePanels((x: any) => x).map(({ id, label }: any) => <button key={id} aria-label={label} onClick={() => props.selectPanel(id)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: 12, textAlign: "left", border: 0, background: "transparent" }}>
+      {entries.filter((e:any)=>!unpinned.includes(e.id)).map(({ id, label }: any) => <button key={id} aria-label={label} onClick={() => props.selectPanel(id)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: 12, textAlign: "left", border: 0, background: "transparent" }}>
         <span aria-hidden="true">{props.renderSlot("sidebar.panellist", { size: 16 }, { only: id })}</span>
         {!props.collapsed && <span>{label}</span>}
       </button>)}
+      {props.useEntryActions((x:any)=>x) && <primitiveFixture.Menu open={moreOpen} anchor={<button aria-label="更多" aria-expanded={moreOpen} onClick={()=>setMoreOpen(v=>!v)}>更多</button>}>
+        {props.renderSlot("sidebar.panellist.actions",{entries:entries.map((e:any)=>({...e,active:props.usePanelInfo((p:any)=>p.activePanelId)===e.id})),onOpen:props.selectPanel,onDismiss:()=>setMoreOpen(false)})}
+      </primitiveFixture.Menu>}
     </nav>
     <WorkspaceRegion />
     {props.renderSlot("sidebar.settings", {})}
@@ -79,7 +100,7 @@ function Shell() {
     {Overlay && <Overlay />}
   </div>;
 }
-(window as any).__ModuleLoader__ = { load: (module: any) => { module.factory(() => React).apply(ctx); notify(); } };
+(window as any).__ModuleLoader__ = { load: (module: any) => { module.factory((name: string) => name === "react" ? React : primitiveFixture).apply(ctx); notify(); } };
 createRoot(document.getElementById("root")!).render(<Shell />);
 const script = document.createElement("script");
 script.src = "/client.js";

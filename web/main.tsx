@@ -388,7 +388,7 @@ function App() {
               {s.projects
                 .filter((p) => !p.controller)
                 .map((p) => (
-                  <button key={p.id} className={projectId === p.id ? "selected" : ""} onClick={() => {setProjectId(p.id);setView("project-settings");}}>
+                  <button key={p.id} className={projectId === p.id ? "selected" : ""} onClick={() => {setProjectId(p.id);setView("todos");}}>
                     <FolderOpen size={14} /><span>{p.name}</span>
                   </button>
                 ))}
@@ -418,13 +418,13 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="page-heading"><h1>{project.name}</h1></div>
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["project-settings", "项目设置"], ["todos", "待办事项"], ["runs", "执行记录"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}
+                  {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}
                 </nav>
               </>}
               {view === "projects" && <>
                 <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
                 <p>选择项目，管理设置、待办事项和执行记录。</p>
-                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("project-settings");}}>{p.name} · 项目设置</button>)}
+                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("todos");}}>{p.name} · 待办事项</button>)}
               </>}
 
               {view === "controller" && (
