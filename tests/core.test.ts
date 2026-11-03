@@ -797,7 +797,7 @@ test('overview tracks incremental sync including empty rounds and the legacy ass
 });
 
 
-test("sync keeps only two-week personal mentions while retaining old todo evidence without reprocessing it", async t => {
+test("sync backfills two-week personal and broadcast mentions while retaining old todo evidence without reprocessing it", async t => {
   const {w, cli, host} = await fixture(t);
   const now = Date.now(), cutoff = now - 14 * 86400000;
   t.mock.method(Date, 'now', () => now);
@@ -805,6 +805,7 @@ test("sync keeps only two-week personal mentions while retaining old todo eviden
   w.s.messages = [{...msg, time:cutoff-1}];
   w.s.todos = [structuredClone(todo)];
   w.s.bindings[0]!.since = 0;
+  w.s.cursors["chat-1"] = 5; // Previously skipped broadcast is behind the saved cursor.
   cli.call = async args => {
     if (args[1] === 'chat-list') return {data:[
       {chatNo:'chat-1',chatName:'recent',chatType:'GROUP',lastChatTime:now},
@@ -821,11 +822,17 @@ test("sync keeps only two-week personal mentions while retaining old todo eviden
   await w.sync();
   while(w.s.triageActive) await new Promise(r=>setImmediate(r));
   assert.deepEqual(w.s.chats.map(c=>c.id), ['chat-1']);
-  assert.deepEqual(w.s.messages.map(m=>m.id), ['chat-1:1', 'chat-1:3']);
-  assert.equal(w.s.lastSyncAdded,1);
-  assert.equal(w.s.inbox[0]!.messageId,'chat-1:3');
-  assert.deepEqual(w.s.triaged,['chat-1:3']);
+  assert.deepEqual(w.s.messages.map(m=>m.id), ['chat-1:1', 'chat-1:3', 'chat-1:4']);
+  assert.equal(w.s.lastSyncAdded,2);
+  assert.equal(w.s.inbox[0]!.messageId,'chat-1:4');
+  assert.deepEqual(w.s.triaged,['chat-1:3','chat-1:4']);
   assert.equal(w.s.cursors['chat-1'],5);
+  const restored = new Store(w.store.root);await restored.load();
+  assert.equal(restored.state.groupMentionIntakeVersion,1);
+  await w.sync();
+  while(w.s.triageActive) await new Promise(r=>setImmediate(r));
+  assert.equal(w.s.lastSyncAdded,0);
+  assert.equal(w.s.messages.length,3);
 });
 
 test("blocked groups persist, stop both scanners and pending work, and retain manual evidence", async t => {

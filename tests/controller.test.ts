@@ -1826,11 +1826,11 @@ test('linked todo that cannot fit is left pending instead of silently omitted', 
   assert.ok(!w.s.triaged.includes(reply.id));
 });
 
-test('structured mentions admit only owner, excluding broadcasts and names in plain text', async t => {
+test('structured mentions admit owner and broadcasts but exclude names in plain text', async t => {
   const {w,host}=await fixture(t);
   w.s.messages=[{...message('owner-mention'),mentions:['owner']},{...message('all-mention'),mentions:['all']},{...message('plain-name'),mentions:[],text:'@owner @所有人 杰哥'}];
   host.control=async(_a,prompt)=>{
-    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['owner-mention']);
+    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['all-mention','owner-mention']);
     return empty();
   };
   await w.controller.run();
@@ -1850,16 +1850,16 @@ test('native context does not recall unmentioned untracked group archives', asyn
   assert.deepEqual(input.history.map((m:Message)=>m.id),['archive-mentioned']);
 });
 
-test('two-week personal mentions are the only group queue entries even with tracked work', async t => {
+test('two-week personal and broadcast mentions are the only group queue entries even with tracked work', async t => {
   const {w,host,p}=await fixture(t);
   const seed=message('seed');w.s.messages.push(seed);
   host.control=async()=>({...empty(),items:[draft(seed)]});await w.controller.run();
   const now=Date.now();
   w.s.messages.push({...message('noise'),mentions:[]}, {...message('broadcast'),mentions:['all']},
-    {...message('expired'),time:now-14*86400000-1}, {...message('anchor'),time:now});
-  assert.equal(w.progress.waitingMessages,1);
+    {...message('expired'),time:now-14*86400000-1}, {...message('expired-all'),mentions:['all'],time:now-14*86400000-1}, {...message('anchor'),time:now});
+  assert.equal(w.progress.waitingMessages,2);
   p.controller!.lastFinishedAt=0;
-  host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id),['anchor']);return empty();};
+  host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['anchor','broadcast']);return empty();};
   await w.controller.run();
 });
 

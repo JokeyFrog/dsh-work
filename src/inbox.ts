@@ -1,4 +1,4 @@
-import { messageCutoff, isBotChat, isBotMessage, groupMessageCutoff, isPersonalGroupMention } from "./message-context.js";
+import { messageCutoff, isBotChat, isBotMessage, groupMessageCutoff, isGroupMention } from "./message-context.js";
 import { normalizeMessages, type HiklinkPort } from "./hiklink.js";
 import type { State, Message, Chat, InboxItem } from "./types.js";
 export function attention(
@@ -11,7 +11,7 @@ export function attention(
     chat.kind === "direct"
       ? "direct"
       : chat.kind === "group" &&
-          isPersonalGroupMention(m, username)
+          isGroupMention(m, username)
         ? "mention"
         : undefined;
   if (!kind) return;
@@ -35,12 +35,12 @@ export class InboxScanner {
   constructor(private cli: HiklinkPort) {}
   async sync(s: State) {
     if (!s.account) return;
-    if (s.inboxScanVersion !== 3) {
-      // Rebuild group entries under personal-mention-only admission.
+    if (s.inboxScanVersion !== 4) {
+      // Rebuild group entries under personal and broadcast mention admission.
       for (const chat of s.chats)
         if (chat.kind === "group") delete s.inboxScans[chat.id];
       s.inbox = s.inbox.filter(i => s.chats.some(c => c.id === i.chatId && c.kind === "direct"));
-      s.inboxScanVersion = 3;
+      s.inboxScanVersion = 4;
     }
     const owner = s.account.username,
       cutoff = messageCutoff();

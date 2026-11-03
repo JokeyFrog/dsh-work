@@ -228,6 +228,7 @@ export interface State {
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];
   inboxScanVersion?: number;
+  groupMentionIntakeVersion?: number;
   inboxScans: Record<
     string,
     {

@@ -1,7 +1,7 @@
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
-import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isPersonalGroupMention } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isGroupMention } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -1084,6 +1084,11 @@ export class Workbench {
         this.s.chats = [...chats.values()].sort(
           (a, b) => b.lastTime - a.lastTime,
         );
+        // Recover in-window broadcasts skipped by the personal-only release.
+        if (this.s.groupMentionIntakeVersion !== 1) {
+          for (const chat of this.s.chats) if (chat.kind === "group") delete this.s.cursors[chat.id];
+          this.s.groupMentionIntakeVersion = 1;
+        }
         let added = 0;
         const scanChats = this.controller.project?.controller?.enabled
           ? this.s.chats
@@ -1129,7 +1134,7 @@ export class Workbench {
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
                 if (isBotMessage(this.s, m) || m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
-                if (this.s.chats.some(c => c.id === m.chatId && c.kind === "group") && !isPersonalGroupMention(m, this.s.account.username)) continue;
+                if (this.s.chats.some(c => c.id === m.chatId && c.kind === "group") && !isGroupMention(m, this.s.account.username)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;

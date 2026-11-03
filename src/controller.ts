@@ -349,7 +349,7 @@ export class Controller {
           if (!incoming.some(m => {
             const policy = controllerMessagePolicy(w.s, m!, p.id);
             return policy.canCreate;
-          })) throw new Error("群待办必须引用本轮有效的 @ 本人入口");
+          })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           return { d, first, old };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");

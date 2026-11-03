@@ -2,15 +2,15 @@ import type { Message, State } from "./types.js";
 
 export const MESSAGE_WINDOW_DAYS = 15;
 export const groupMessageCutoff = (now = Date.now()) => now - 14 * 86400000;
-export const isPersonalGroupMention = (m: Message, owner: string | undefined) =>
-  !m.own && Boolean(owner && m.mentions?.includes(owner)) && m.time >= groupMessageCutoff();
+export const isGroupMention = (m: Message, owner: string | undefined) =>
+  !m.own && Boolean(owner && (m.mentions?.includes(owner) || m.mentions?.includes("all"))) && m.time >= groupMessageCutoff();
 export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 86400000;
 
 // Group follow-ups are evidence for existing work, not permission to create work.
 export function controllerMessagePolicy(s: State, m: Message, controllerId: string) {
   const chat = s.chats.find(c => c.id === m.chatId);
   const canCreate = m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
-    (chat?.kind === "group" && isPersonalGroupMention(m, s.account?.username));
+    (chat?.kind === "group" && isGroupMention(m, s.account?.username));
   const updateTodoIds = s.todos.filter(t => t.state === "pending" &&
     (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
     !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(source => source.id === id && s.blockedChatIds?.includes(source.chatId))))

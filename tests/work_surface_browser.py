@@ -49,13 +49,16 @@ with sync_playwright() as p:
 
     if args.mentions_only:
         goto('messages')
-        page.get_by_role('button', name='@ 我', exact=True).click()
-        expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(0)
-        expect(page.locator('.inbox-item')).to_have_count(1)
-        fits('personal mentions')
-        shot('personal-mention-desktop')
+        page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
+        expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
+        expect(page.locator('.inbox-item')).to_have_count(2)
+        page.locator('.inbox-item').filter(has_text='问题排查讨论组').click()
+        expect(page.locator('.message .mention-label')).to_have_text('@ 所有人')
+        expect(page.locator('.message-history')).to_contain_text('请关注本轮回归通知')
+        fits('personal and broadcast mentions')
+        shot('broadcast-mention-desktop')
         assert not errors, errors
-        print('PASS: personal mention filter, broadcast exclusion, rendering, console')
+        print('PASS: personal mention filter, broadcast inclusion, rendering, console')
         browser.close()
         sys.exit(0)
 
@@ -372,11 +375,11 @@ with sync_playwright() as p:
     composer = page.locator('.message-composer').bounding_box()
     assert composer['y'] + composer['height'] <= 1080, composer
     checks.append('composer remains in desktop viewport')
-    page.get_by_role('button', name='@ 我', exact=True).click()
-    expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(0)
-    expect(page.locator('.inbox-item')).to_have_count(1)
-    shot('personal-mention-desktop')
-    checks.append('personal mention filter excludes broadcast-only groups')
+    page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
+    expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
+    expect(page.locator('.inbox-item')).to_have_count(2)
+    shot('broadcast-mention-desktop')
+    checks.append('mention filter includes broadcast-only groups')
     for width, height in [(900, 900), (620, 900), (390, 844)]:
         page.set_viewport_size({'width': width, 'height': height})
         for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
