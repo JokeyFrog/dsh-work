@@ -234,7 +234,7 @@ export class Controller {
         await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       const chats = new Set(newMessages.map((m) => m.chatId));
       const history = conversationHistory(w.s.messages, newMessages);
-      const existing = w.s.todos.map(({ target, ...todo }) => todo);
+      const existing = w.s.todos.filter(t => !w.isTodoBlocked(t)).map(({ target, ...todo }) => todo);
       const input = {
         owner,
         chats: w.s.chats.filter(chat => chats.has(chat.id)).map(({id,name,kind}) => ({id,name,kind})),
@@ -268,6 +268,8 @@ export class Controller {
           !sameChannel()
         )
           throw new Error("主控状态已变化，结果未写入");
+        if (newMessages.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
+          throw new Error("消息来源群的屏蔽设置已变化，本轮结果未写入");
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -292,6 +294,7 @@ export class Controller {
                   t.senderId === first.senderId &&
                   (t.topic === d.topic || t.title === d.title),
               );
+          if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
           if (d.todoId && !old) throw new Error("主控更新引用无效");
           return { d, first, old };
         });
@@ -393,7 +396,7 @@ export class Controller {
     const p = this.project;
     if (!p?.controller?.enabled || this.w.s.paused) return;
     for (const todo of this.w.s.todos.filter(
-      (t) => t.controllerId === p.id && t.state === "pending",
+      (t) => t.controllerId === p.id && t.state === "pending" && !this.w.isTodoBlocked(t),
     )) {
       const active = this.w.s.runs.filter((r) =>
         ["running", "queued", "unknown"].includes(r.state),

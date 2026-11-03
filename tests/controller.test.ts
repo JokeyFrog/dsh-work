@@ -1017,3 +1017,58 @@ test("new todo count acknowledges only observed IDs, persists and isolates accou
   await w.controller.run('第三项');
   assert.equal(w.progress.newTodos, 1);
 });
+
+test("controller discards in-flight results after block even if group is immediately unblocked", async t => {
+  const { w, host } = await fixture(t);
+  const m = message("before-block"); m.time -= 1000;
+  w.s.messages = [m];
+  const ready = deferred(), gate = deferred();
+  host.control = async () => { ready.resolve(); await gate.promise; return {...empty(), items:[draft(m)]}; };
+  const running = w.controller.run();
+  await ready.promise;
+  await w.setChatBlocked("group", true);
+  await w.setChatBlocked("group", false);
+  gate.resolve();
+  await assert.rejects(running, /屏蔽设置已变化/);
+  assert.equal(w.s.todos.length, 0);
+});
+
+test("blocking suppresses pending automatic controller dispatch including mixed sources", async t => {
+  const { w, host, p, local, starts, rule } = await fixture(t);
+  const m = message("auto-block"); w.s.messages = [m];
+  host.control = async () => ({...empty(), items:[draft(m)]});
+  await w.controller.run();
+  p.controller!.rules = [rule()];
+  p.controller!.lastFinishedAt = 0;
+  await w.setChatBlocked("group", true);
+  await w.controller.run();
+  assert.equal(starts.length, 0);
+  const todo = w.s.todos[0]!;
+  todo.chatId = "unblocked-other";
+  assert.equal(w.isTodoBlocked(todo), true);
+  todo.chatId = "group";
+  await assert.rejects(w.dispatchController(todo.id, local.id, p.controller!.rules[0]!.id), /规则已失效/);
+});
+
+test("mixed bulk execution validates all destinations, groups by project, and rejects duplicates after start", async t => {
+  const { w, host, local, starts } = await fixture(t);
+  const m = message("batch"); w.s.messages = [m];
+  host.control = async () => ({...empty(), items:[draft(m, "one"), draft(m, "two")]});
+  await w.controller.run();
+  const [one, two] = w.s.todos;
+  const other = {...structuredClone(local), id: randomUUID(), name: "第二项目"};
+  w.s.projects.push(other);
+  const ordinary = {...structuredClone(one!), id: "ordinary", controllerId: undefined, projectId: local.id, target: local.target};
+  w.s.todos.push(ordinary);
+  const originalProject = one!.projectId;
+  await assert.rejects(w.execute([one!.id, two!.id, ordinary.id], {[one!.id]:local.id, [two!.id]:randomUUID()}), /项目不存在/);
+  assert.equal(one!.projectId, originalProject);
+  assert.equal(starts.length, 0);
+  await w.execute([one!.id, two!.id, ordinary.id, one!.id], {[one!.id]:local.id, [two!.id]:other.id});
+  assert.equal(starts.length, 2);
+  assert.deepEqual(w.s.runs.find(r => r.projectId === local.id)!.todoIds, [one!.id, ordinary.id]);
+  assert.deepEqual(w.s.runs.find(r => r.projectId === other.id)!.todoIds, [two!.id]);
+  assert.equal(w.s.todos.every(t => t.state === "running"), true);
+  await assert.rejects(w.execute([one!.id]), /状态已变化/);
+  assert.equal(starts.length, 2);
+});

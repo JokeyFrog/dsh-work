@@ -310,7 +310,41 @@ export class Workbench {
       await this.store.save();
     });
   }
+  isTodoBlocked(todo: Todo) {
+    return !!this.s.blockedChatIds?.some(id => id === todo.chatId ||
+      this.s.messages.some(m => m.chatId === id && todo.messageIds.includes(m.id)));
+  }
+  async setChatBlocked(chatId: string, blocked: boolean) {
+    return this.serial(async () => {
+      this.requireLogin();
+      if (!this.s.chats.some(c => c.id === chatId && c.kind === "group"))
+        throw new Error("只能屏蔽当前账号的群聊");
+      const ids = new Set(this.s.blockedChatIds);
+      if (ids.has(chatId) === blocked) return;
+      if (blocked) {
+        ids.add(chatId);
+        this.s.inbox = this.s.inbox.filter(i => i.chatId !== chatId);
+      } else {
+        ids.delete(chatId);
+        (this.s.chatResumedAt ??= {})[chatId] = Date.now();
+        delete this.s.inboxScans[chatId];
+      }
+      this.s.blockedChatIds = [...ids];
+      await this.store.save();
+    });
+  }
+  async dismiss(ids: string[]) {
+    return this.serial(async () => {
+      this.requireLogin();
+      const todos = [...new Set(ids)].map(id => this.s.todos.find(t => t.id === id));
+      if (!todos.length || todos.some(t => !t || t.state !== "pending"))
+        throw new Error("所选待办状态已变化，请刷新后重试");
+      for (const todo of todos) todo!.state = "dismissed";
+      await this.store.save();
+    });
+  }
   private policyFor(todo: Todo) {
+    if (this.isTodoBlocked(todo)) return;
     const project = this.s.projects.find((p) => p.id === todo.projectId);
     if (
       !project ||
@@ -897,6 +931,7 @@ export class Workbench {
           : this.s.bindings;
         const scanErrors: string[] = [];
         for (const binding of scanChats) {
+          if (this.s.blockedChatIds?.includes(binding.chatId)) continue;
           try {
             const d = await this.cli.call([
               "im",
@@ -932,7 +967,7 @@ export class Workbench {
               );
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
-                if (m.time < cutoff || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
+                if (m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;
@@ -1023,6 +1058,8 @@ export class Workbench {
       !this.s.bindings.some((b) => b.chatId === chatId)
     )
       throw new Error("会话不存在");
+    if (this.s.blockedChatIds?.includes(chatId))
+      return this.s.messages.filter(m => m.chatId === chatId).sort((a, b) => a.seq - b.seq).slice(-100);
     const r = await this.cli.call(["im", "detail", "--chat-no", chatId]);
     const latest = Number(r.data?.msgCurrSeq ?? r.data?.maxId ?? 0);
     const end = aroundSeq ? Math.min(latest, aroundSeq + 30) : latest;
@@ -1065,6 +1102,8 @@ export class Workbench {
       await this.serial(async () => {
         if (
           signal.aborted ||
+          this.s.blockedChatIds?.includes(binding.chatId) ||
+          pending.some(m => m.time < (this.s.chatResumedAt?.[m.chatId] ?? 0)) ||
           this.s.account?.username !== account ||
           this.s.paused ||
           !this.s.bindings.some(
@@ -1182,7 +1221,7 @@ export class Workbench {
         : undefined;
       if (
         ruleId &&
-        (!p?.controller?.enabled ||
+        (this.isTodoBlocked(todo) || !p?.controller?.enabled ||
           !rule ||
           !matchesRule(rule, todo, this.s.messages))
       )
@@ -1206,23 +1245,33 @@ export class Workbench {
       );
     });
   }
-  async execute(ids: string[]) {
-    return this.serial(() => this.executeInternal(ids, false));
+  async execute(ids: string[], targets: Record<string, string> = {}) {
+    return this.serial(() => this.executeInternal(ids, false, undefined, targets));
   }
   private async executeInternal(
     ids: string[],
     automatic: boolean,
     dispatch?: Run["dispatch"],
+    targets: Record<string, string> = {},
   ) {
     this.requireLogin();
+    if (this.s.paused) throw new Error("工作台已暂停");
     if (!ids.length) throw new Error("请选择待办");
+    if (Object.keys(targets).some(id => !ids.includes(id))) throw new Error("执行目标包含未选择的待办");
     const todos = [...new Set(ids)].map((id) =>
       this.s.todos.find((t) => t.id === id),
     );
     if (todos.some((t) => !t || t.state !== "pending"))
       throw new Error("所选待办状态已变化，请刷新后重试");
     const groups = new Map<string, Todo[]>();
-    for (const t of todos as Todo[]) {
+    const assignments = new Map<Todo, WorkProject>();
+    for (const original of todos as Todo[]) {
+      if ((automatic || dispatch) && this.isTodoBlocked(original)) throw new Error("来源群已屏蔽");
+      const chosen = targets[original.id];
+      if (chosen && !original.controllerId) throw new Error("普通待办使用已关联的项目");
+      const destination = chosen ? this.project(chosen) : undefined;
+      const t = destination ? { ...original, projectId: destination.id, target: destination.target } : original;
+      if (destination) assignments.set(original, destination);
       if (!t.projectId) throw new Error("请先将待办关联到项目");
       const project = this.project(t.projectId);
       if (project.controller) throw new Error("请为主控待办选择执行项目后派发");
@@ -1230,7 +1279,12 @@ export class Workbench {
         throw new Error("待办执行目标与项目不一致");
       await this.validateTarget(t.target);
       const k = t.projectId + ":" + targetKey(t.target);
-      groups.set(k, [...(groups.get(k) ?? []), t]);
+      groups.set(k, [...(groups.get(k) ?? []), original]);
+    }
+    for (const [todo, project] of assignments) {
+      todo.projectId = project.id;
+      todo.target = structuredClone(project.target);
+      todo.dispatchRuleId = undefined;
     }
     for (const group of groups.values()) {
       const run: Run = {

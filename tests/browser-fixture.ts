@@ -215,6 +215,7 @@ const seed = () => {
       {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,
         controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle"}}
     ];
+    state.todos[1]!.projectId = workerId;
     Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
   }
   state.events = [
@@ -328,15 +329,13 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "chats/block")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);
-    } else if (route === "dismiss")
-      state.todos
-        .filter((t) => input.ids.includes(t.id))
-        .forEach((t) => {
-          t.state = "dismissed";
-        });
+    } else if (route === "dismiss") {
+      controllerWorkbench.store.state = state;
+      await controllerWorkbench.dismiss(input.ids);
+    }
     else if (route === "fixture/add-todo") {
       state.todos.push({...state.todos[0]!, id:crypto.randomUUID(), title:"新增回归待办", createdAt:Date.now()});
     }
@@ -420,7 +419,10 @@ const server = createServer(async (req, res) => {
       state.bindings = state.bindings.filter((b) => b.chatId !== input.chatId);
     else if (route === "history")
       output = state.messages.filter((m) => m.chatId === input.chatId);
-    else if (route === "execute") {
+    else if (route === "execute" && process.env.FIXTURE_CONTROLLER === "1") {
+      controllerWorkbench.store.state = state;
+      await controllerWorkbench.execute(input.ids, input.targets);
+    } else if (route === "execute") {
       const id = "fixture-run";
       state.runs.unshift({
         id,

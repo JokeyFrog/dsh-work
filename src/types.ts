@@ -228,6 +228,8 @@ export interface State {
   botCreateUnknown?: boolean;
   bindings: Binding[];
   chats: Chat[];
+  blockedChatIds?: string[];
+  chatResumedAt?: Record<string, number>;
   messages: Message[];
   cursors: Record<string, number>;
   triaged: string[];

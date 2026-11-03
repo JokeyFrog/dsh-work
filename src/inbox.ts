@@ -44,9 +44,9 @@ export class InboxScanner {
     const owner = s.account.username,
       cutoff = messageCutoff();
     s.inbox = s.inbox.filter(
-      (i) => i.time >= cutoff && s.chats.some((c) => c.id === i.chatId),
+      (i) => !s.blockedChatIds?.includes(i.chatId) && i.time >= (s.chatResumedAt?.[i.chatId] ?? 0) && i.time >= cutoff && s.chats.some((c) => c.id === i.chatId),
     );
-    const chats = s.chats.filter((c) => ["group", "direct"].includes(c.kind));
+    const chats = s.chats.filter((c) => !s.blockedChatIds?.includes(c.id) && ["group", "direct"].includes(c.kind));
     const pending = chats
       .filter(
         (c) =>
@@ -110,7 +110,7 @@ export class InboxScanner {
             .filter((m) => m.seq >= begin && m.seq <= end)
             .sort((a, b) => b.seq - a.seq);
           const found = messages
-            .filter((m) => m.time >= cutoff)
+            .filter((m) => m.time >= Math.max(cutoff, s.chatResumedAt?.[chat.id] ?? 0))
             .map((m) => attention(chat, m, owner))
             .find(Boolean);
           const previous = s.inbox.find((i) => i.chatId === chat.id);

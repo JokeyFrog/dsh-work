@@ -56,12 +56,14 @@ export function Messages({
   const chat = s.chats.find((c) => c.id === active),
     binding = s.bindings.find((b) => b.chatId === active),
     project = s.projects.find((p) => p.id === binding?.projectId);
+  const blocked = !!active && !!s.blockedChatIds?.includes(active);
   const displayName = (c: Chat) =>
     chatDisplayName(c, s.inbox, [...s.messages, ...history]);
   const inbox = [...(s.inbox ?? [])]
     .sort((a, b) => b.time - a.time)
     .filter(
       (i) =>
+        !s.blockedChatIds?.includes(i.chatId) &&
         (filter === "all" || i.kind === filter) &&
         (
           i.senderName +
@@ -78,6 +80,7 @@ export function Messages({
       displayName(c).toLowerCase().includes(allQuery.toLowerCase()) &&
       (allFilter === "all" ||
         allFilter === c.kind ||
+        (allFilter === "blocked" && s.blockedChatIds?.includes(c.id)) ||
         (allFilter === "bound" && s.bindings.some((b) => b.chatId === c.id))),
   );
   const selectable = all.filter((c) => ["group", "direct"].includes(c.kind));
@@ -114,7 +117,7 @@ export function Messages({
     return () => {
       cancelled = true;
     };
-  }, [active, focus, s.lastSync, sentVersion]);
+  }, [active, focus, s.lastSync, sentVersion, blocked]);
   useEffect(() => {
     if (!loading) {
       const node = historyNode.current?.querySelector('[data-focused="true"]');
@@ -230,6 +233,9 @@ export function Messages({
                   </p>
                 </div>
                 <div className="button-row">
+                  {chat.kind === "group" && <button onClick={() => run(async () => {
+                    await api("chats/block", { chatId: chat.id, blocked: !blocked });
+                  })}>{blocked ? "解除屏蔽" : "屏蔽此群"}</button>}
                   {focus && (
                     <button onClick={() => setFocus(undefined)}>
                       最新消息
@@ -246,6 +252,7 @@ export function Messages({
                   )}
                 </div>
               </div>
+              {blocked && <p className="blocked-notice" role="status">此群已屏蔽：不再自动接收和处理消息，仅显示已保存内容。解除后从新消息恢复。</p>}
               <div className="message-history" ref={historyNode}>
                 {loading && <p className="muted">正在读取…</p>}
                 {error && (
@@ -353,6 +360,7 @@ export function Messages({
                 ["group", "群组"],
                 ["direct", "私聊"],
                 ["bound", "已关联"],
+                ["blocked", "已屏蔽"],
               ].map(([k, n]) => (
                 <button
                   key={k}
@@ -415,6 +423,7 @@ export function Messages({
                       {c.preview || "查看消息"}
                     </span>
                     <small>
+                      {s.blockedChatIds?.includes(c.id) ? "已屏蔽 · " : ""}
                       {s.projects.find((p) =>
                         s.bindings.some(
                           (b) => b.chatId === c.id && b.projectId === p.id,

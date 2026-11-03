@@ -224,17 +224,12 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
               );
           result = messages;
         } else if (!read && route === "execute") {
-          await workbench.execute(z.object({ ids }).strict().parse(input).ids);
+          const v = z.object({ ids, targets: z.record(text, z.uuid()).optional() }).strict().parse(input);
+          await workbench.execute(v.ids, v.targets);
           result = { ok: true };
         } else if (!read && route === "dismiss") {
           const v = z.object({ ids }).strict().parse(input);
-          await workbench.serial(async () => {
-            for (const id of v.ids) {
-              const t = workbench.s.todos.find((t) => t.id === id);
-              if (t?.state === "pending") t.state = "dismissed";
-            }
-            await workbench.store.save();
-          });
+          await workbench.dismiss(v.ids);
           result = { ok: true };
         } else if (!read && route === "reply") {
           const v = z

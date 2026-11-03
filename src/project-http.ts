@@ -14,6 +14,11 @@ export async function projectRoute(
   input: unknown,
 ) {
   if (read) return;
+  if (route === "chats/block") {
+    const v = z.object({ chatId: text, blocked: z.boolean() }).strict().parse(input);
+    await w.setChatBlocked(v.chatId, v.blocked);
+    return { ok: true };
+  }
   if (route === "todos/seen") {
     const { ids, owner } = z.object({ ids: z.array(text).max(1000), owner: text }).strict().parse(input);
     return w.serial(async () => {

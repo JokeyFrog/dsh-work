@@ -60,7 +60,7 @@ const policy: Policy = {
 };
 async function fixture(t: any) {
   const root = await mkdtemp(join(tmpdir(), "hikwork-test-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+
   let starts = 0;
   const calls: string[][] = [];
   const host: Host = {
@@ -127,6 +127,12 @@ async function fixture(t: any) {
     new Cloud(root),
     resolve("."),
   );
+  t.after(async () => {
+    w.stop();
+    while (w.s.triageActive) await new Promise(r => setImmediate(r));
+    await w.store.save();
+    await rm(root, { recursive: true, force: true });
+  });
   await w.init();
   w.bots.login = async () => {};
   w.bots.list = async () => [];
@@ -778,4 +784,85 @@ test("sync keeps only fifteen-day arrivals while retaining old todo evidence wit
   assert.equal(w.s.inbox[0]!.messageId,'chat-1:3');
   assert.deepEqual(w.s.triaged,['chat-1:3']);
   assert.equal(w.s.cursors['chat-1'],3);
+});
+
+test("blocked groups persist, stop both scanners and pending work, and retain manual evidence", async t => {
+  const { w, root, calls, starts } = await fixture(t);
+  w.s.todos = [structuredClone(todo)];
+  w.s.projects[0]!.policies = [structuredClone(policy)];
+  w.s.inbox = [{chatId: msg.chatId, messageId: msg.id, seq: 1, time: msg.time, senderName: msg.senderName, preview: msg.text, kind: "mention"}];
+  await w.setChatBlocked(msg.chatId, true);
+  const restored = new Store(root); await restored.load();
+  assert.deepEqual(restored.state.blockedChatIds, [msg.chatId]);
+  assert.equal(w.progress.waitingMessages, 0);
+  await w.sync();
+  while (w.s.triageActive) await new Promise(r => setImmediate(r));
+  assert.equal(calls.some(a => ["detail", "messages"].includes(a[1]!)), false);
+  assert.equal(w.s.inbox.length, 0);
+  assert.equal(starts(), 0);
+  assert.equal(w.s.todos[0]!.state, "pending");
+  assert.deepEqual(await w.history(msg.chatId), [msg]);
+  assert.equal(calls.some(a => a[1] === "messages"), false);
+  await w.execute([todo.id]); // Manual confirmation still works.
+  assert.equal(starts(), 1);
+});
+
+test("unblock resumes only new messages and rejects non-group settings", async t => {
+  const { w } = await fixture(t);
+  w.s.messages[0]!.time = Date.now() - 1000;
+  await assert.rejects(w.setChatBlocked("missing", true), /群聊/);
+  w.s.chats[0]!.kind = "direct";
+  await assert.rejects(w.setChatBlocked(msg.chatId, true), /群聊/);
+  w.s.chats[0]!.kind = "group";
+  await w.setChatBlocked(msg.chatId, true);
+  await w.setChatBlocked(msg.chatId, false);
+  const resumed = w.s.chatResumedAt![msg.chatId]!;
+  assert.equal(w.progress.waitingMessages, 0);
+  w.s.messages.push({...msg, id: "fresh", time: resumed + 1});
+  assert.equal(w.progress.waitingMessages, 1);
+  await w.setChatBlocked(msg.chatId, false);
+  assert.equal(w.s.chatResumedAt![msg.chatId], resumed);
+});
+
+test("ordinary triage cannot commit or auto-execute a group blocked during inference", async t => {
+  const { w, host, starts } = await fixture(t);
+  let release!: () => void, entered!: () => void;
+  const ready = new Promise<void>(r => entered = r), gate = new Promise<void>(r => release = r);
+  host.triage = async () => { entered(); await gate; return [{title: todo.title, detail: todo.detail, action: todo.action, messageIds: [msg.id]}]; };
+  w.s.projects[0]!.policies = [structuredClone(policy)];
+  const running = w.triage(); await ready;
+  await w.setChatBlocked(msg.chatId, true); release(); await running;
+  assert.equal(w.s.todos.length, 0);
+  assert.equal(starts(), 0);
+});
+
+test("bulk dismiss validates the entire selection before mutation", async t => {
+  const { w } = await fixture(t);
+  w.s.todos = [structuredClone(todo), {...structuredClone(todo), id: "second", state: "running"}];
+  await assert.rejects(w.dismiss([todo.id, "second"]), /状态已变化/);
+  assert.equal(w.s.todos[0]!.state, "pending");
+  w.s.todos[1]!.state = "pending";
+  await w.dismiss([todo.id, "second", todo.id]);
+  assert.deepEqual(w.s.todos.map(t => t.state), ["dismissed", "dismissed"]);
+});
+
+test("group settings and bulk actions enforce HTTP input and state validation", async t => {
+  const { w, starts } = await fixture(t);
+  const server = createServer(createHandler(w, resolve(".")));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/`;
+  const post = (route: string, data: unknown) => fetch(url + route, {
+    method: "POST", headers: {"X-Hikwork-Client":"1"}, body: JSON.stringify(data),
+  });
+  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:"true"})).status, 400);
+  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:true})).status, 200);
+  assert.deepEqual(w.s.blockedChatIds, [msg.chatId]);
+  w.s.todos = [structuredClone(todo)];
+  assert.equal((await post("execute", {ids:[todo.id], targets:{[todo.id]:"invalid-project"}})).status, 400);
+  assert.equal(starts(), 0);
+  assert.equal((await post("dismiss", {ids:[todo.id,"missing"]})).status, 409);
+  assert.equal(w.s.todos[0]!.state, "pending");
+  assert.equal((await post("dismiss", {ids:[todo.id]})).status, 200);
+  assert.equal(w.s.todos[0]!.state, "dismissed");
 });

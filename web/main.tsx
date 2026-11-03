@@ -585,44 +585,46 @@ function App() {
       )}
       {batch && (
         <Modal title="确认执行所选待办" onClose={() => setBatch(undefined)}>
-          <div className="modal-body">
-            <p>
-              所选 {batch.length} 项待办将按项目、Agent
-              和模型分组；同组在一个新对话中执行。
-            </p>
-            {s.todos
-              .filter((t) => batch.includes(t.id))
-              .map((t) => (
-                <div className="confirm-row" key={t.id}>
-                  <CheckSquare size={17} />
-                  <div>
-                    <b>{t.title}</b>
-                    <p>
-                      {t.target.name} · {labels[t.action]}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            <div className="modal-actions">
-              <button onClick={() => setBatch(undefined)}>返回</button>
-              <button
-                className="primary"
-                onClick={() =>
-                  void run(async () => {
-                    await api("execute", { ids: batch });
-                    setBatch(undefined);
-                    setView("runs");
-                  })
-                }
-              >
-                确认并执行
-              </button>
-            </div>
-          </div>
+          <BatchExecution ids={batch} s={s} busy={busy} onClose={() => setBatch(undefined)}
+            onConfirm={targets => void run(async () => {
+              await api("execute", { ids: batch, targets });
+              setBatch(undefined);
+              setView("runs");
+            })} />
         </Modal>
       )}
     </div>
   );
+}
+function BatchExecution({ ids, s, busy, onClose, onConfirm }: {
+  ids: string[]; s: Snapshot; busy: boolean; onClose: () => void;
+  onConfirm: (targets: Record<string, string>) => void;
+}) {
+  const projects = s.projects.filter(p => !p.controller);
+  const todos = ids.map(id => s.todos.find(t => t.id === id));
+  const [targets, setTargets] = useState<Record<string, string>>(() => Object.fromEntries(
+    todos.filter((t): t is Todo => !!t?.controllerId).map(t => [t.id,
+      projects.some(p => p.id === t.projectId) ? t.projectId! :
+      projects.some(p => p.id === t.recommendedProjectId) ? t.recommendedProjectId! : ""])
+  ));
+  const invalid = todos.some(t => !t || t.state !== "pending" ||
+    !projects.some(p => p.id === (t.controllerId ? targets[t.id] : t.projectId)));
+  return <div className="modal-body">
+    <p>所选 {ids.length} 项待办将按项目、Agent 和模型分组；同组在一个新对话中执行。</p>
+    {todos.map((t, i) => t ? <div className="confirm-row" key={t.id}>
+      <CheckSquare size={17} /><div><b>{t.title}</b>
+      {t.controllerId ? <label>执行项目 · {t.title}<select aria-label={"执行项目 · " + t.title}
+        value={targets[t.id] ?? ""} onChange={e => setTargets(old => ({ ...old, [t.id]: e.target.value }))}>
+        <option value="">选择执行项目</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.target.kind === "local" ? "本地 DSH" : "云 Agent"}</option>)}
+      </select></label> : <p>{t.target.name} · {labels[t.action]}</p>}
+      {t.needsClarification && <p>待澄清：{t.suggestion}</p>}
+      {t.state !== "pending" && <p className="inline-error">事项状态已变化，请返回重新选择。</p>}
+      </div></div> : <p key={ids[i]} className="inline-error">事项已不存在，请返回重新选择。</p>)}
+    {invalid && <p role="status" className="inline-error">请核对事项状态，并为每项待办选择可用的执行项目。</p>}
+    <div className="modal-actions"><button disabled={busy} onClick={onClose}>返回</button>
+      <button className="primary" disabled={busy || invalid} onClick={() => onConfirm(targets)}>确认并执行</button></div>
+  </div>;
 }
 function Todos({
   s,
@@ -633,12 +635,14 @@ function Todos({
   onExecute: (ids: string[]) => void;
   run: (fn: () => Promise<void>) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("pending");
   const items = s.todos
     .filter((t) => filter === "all" || t.state === filter)
     .slice()
     .reverse();
+  const selectable = items.filter(t => t.state === "pending");
+  const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
     <>
       <div className="page-heading">
@@ -662,6 +666,7 @@ function Todos({
             ["pending", "待确认"],
             ["running", "执行中"],
             ["done", "本轮结束"],
+            ["dismissed", "已忽略"],
             ["all", "全部"],
           ].map(([key, title]) => (
             <button
@@ -676,6 +681,14 @@ function Todos({
             </button>
           ))}
         </div>
+        <label className="todo-select-all">
+          <input type="checkbox" aria-label="全选当前待确认事项"
+            disabled={!selectable.length}
+            checked={!!selectable.length && selected.length === Math.min(100, selectable.length)}
+            ref={node => { if (node) node.indeterminate = selected.length > 0 && selected.length < Math.min(100, selectable.length); }}
+            onChange={e => setSelected(e.target.checked ? selectable.slice(0, 100).map(t => t.id) : [])} />
+          全选 · 已选 {selected.length} 项{selectable.length > 100 ? "（每批最多 100 项）" : ""}
+        </label>
         {selected.length > 0 && (
           <button
             onClick={() =>
@@ -685,7 +698,7 @@ function Todos({
               })
             }
           >
-            忽略所选
+            批量忽略
           </button>
         )}
       </div>
@@ -696,16 +709,17 @@ function Todos({
           </Empty>
         ) : (
           items.map((t) => t.controllerId ? (
-            <ControllerTodo key={t.id} todo={t} s={s} run={run} />
+            <article className="todo-card controller-todo-card" key={t.id}>
+              <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={t.state !== "pending" || (selected.length >= 100 && !selected.includes(t.id))}
+                checked={selected.includes(t.id)} onChange={() => setSelected(toggle(selected, t.id))} />
+              <ControllerTodo todo={t} s={s} run={run} />
+            </article>
           ) : (
             <article className="todo-card" key={t.id}>
               <input
                 type="checkbox"
                 aria-label={"选择待办 " + t.title}
-                disabled={
-                  t.state !== "pending" ||
-                  !!s.projects.find((p) => p.id === t.projectId)?.controller
-                }
+                disabled={t.state !== "pending" || (selected.length >= 100 && !selected.includes(t.id))}
                 checked={selected.includes(t.id)}
                 onChange={() => setSelected(toggle(selected, t.id))}
               />

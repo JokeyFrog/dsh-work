@@ -3356,3 +3356,11 @@ summary:focus-visible { outline: 2px solid #8ba3c6; outline-offset: 3px; border-
   .messages-content { height: auto; min-height: 0; }
   .messages-content > .message-panel { min-height: 560px; }
 }
+
+.todo-select-all { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+.todo-card.controller-todo-card { flex-wrap: nowrap; }
+.controller-todo-card > .controller-turn { flex: 1; min-width: 0; border: 0; padding: 0; }
+.blocked-notice { margin: 0; padding: 10px 16px; background: #f6f3e9; color: #725b2e; font-size: 12px; line-height: 1.6; }
+.confirm-row > div { min-width: 0; flex: 1; }
+.confirm-row label { display: block; margin-top: 8px; font-size: 12px; }
+.confirm-row select { width: 100%; margin-top: 5px; }
