@@ -7,7 +7,8 @@ export function WorkOverview({ s }: { s: Snapshot }) {
   const p = s.workProgress;
   const controller = s.projects.find(project => project.controller)?.controller;
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
-  const triageState = controller?.phase === "error" ? "整理异常" : p.processingMessages ? "正在整理" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
+  const retrying = controller?.enabled && !s.paused;
+  const triageState = p.processingMessages ? "正在整理" : controller?.phase === "running" ? "整理收尾" : s.paused ? "整理已暂停" : controller?.phase === "error" ? retrying ? "等待自动重试" : "整理未完成" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
   const metrics = [
     ["已同步消息", p.totalMessages, "当前本地保留的消息总数，包含历史补扫；并非账号全部历史。"],
     ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
@@ -43,6 +44,9 @@ export function WorkOverview({ s }: { s: Snapshot }) {
         <span><b>{stage.title}</b><small>{stage.detail}</small></span>
       </li>)}
     </ol>
-    {(controller?.error || s.coverage?.includes("未确认")) && <p className="work-overview-note">{controller?.error ? `整理需处理：${controller.error}` : s.coverage}</p>}
+    {controller?.phase === "running" && <p className="work-overview-note">本轮整理中{controller.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}；单次请求最多等待 20 分钟，处理中不会重复触发。</p>}
+    {controller?.error && <p className="work-overview-note">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}
+    {controller?.noticeError && <p className="work-overview-note">整理结果已保存，进展通知未送达；可在待办事项中查看。</p>}
+    {s.coverage?.includes("未确认") && <p className="work-overview-note">{s.coverage}</p>}
   </section>;
 }

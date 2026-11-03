@@ -91,7 +91,10 @@ export interface ControllerState {
   intervalSeconds: number;
   maxWorkers: number;
   lastRun?: number;
+  lastStartedAt?: number;
+  lastFinishedAt?: number;
   error?: string;
+  noticeError?: string;
   phase: "idle" | "running" | "error";
   rules: DispatchRule[];
   preferences: string;

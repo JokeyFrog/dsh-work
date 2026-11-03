@@ -12,7 +12,7 @@ updated: 2026-11-03
 | 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[验证记录](../../../docs/verification/2026-11-02-project-assistant.md) | current；状态格式 v2，写操作仅模拟回归 |
-| 主控、工作记忆与派发 | [主控契约](../../../docs/controller.md)、[词汇表](../../../GLOSSARY.md)、[验证记录](../../../docs/verification/2026-11-03-controller.md)、[原生整合验证](../../../docs/verification/2026-11-03-native-controller.md) | current；本地回归与真实原生对话/历史整理已验证，worker 与对外发信未联调 |
+| 主控、工作记忆与派发 | [主控契约](../../../docs/controller.md)、[词汇表](../../../GLOSSARY.md)、[验证记录](../../../docs/verification/2026-11-03-controller.md)、[原生整合验证](../../../docs/verification/2026-11-03-native-controller.md)、[超时调度验证](../../../docs/verification/2026-11-03-controller-reliability.md) | current；本地回归与真实原生对话/历史整理已验证，worker 与对外发信未联调 |
 | 文件和云文档 | [文件](../../../src/files.ts)、[文档](../../../src/documents.ts) | current 实现 |
 | GitLab、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
 | Work 卡片、待办与统计 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-work-surface.md) | current；本地界面及宿主契约模拟回归，真实宿主重启后尚未验收 |

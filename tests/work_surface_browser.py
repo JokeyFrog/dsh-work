@@ -1,6 +1,7 @@
 """UI regression against the configured, synthetic test:browser service only."""
 import argparse
 import json
+import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -122,6 +123,46 @@ with sync_playwright() as p:
     expect(page.locator('.work-overview-status')).to_contain_text('3 项任务需处理')
     fits('390 large counters and failure state'); shot('messages-backlog-390')
     page.unroute('**/api/state', backlog)
+
+    controller_phase, paused, enabled = 'error', False, True
+    def controller_status(route):
+        response = route.fetch()
+        value = response.json()
+        value['paused'] = paused
+        controller = next(project['controller'] for project in value['projects'] if project.get('controller'))
+        controller.update(phase=controller_phase, enabled=enabled, intervalSeconds=60,
+                          error='主控整理请求超过 20 分钟' if controller_phase == 'error' else None,
+                          lastStartedAt=int(time.time() * 1000) - 180000, noticeError=None)
+        value['workProgress']['processingMessages'] = 40 if controller_phase == 'running' else 0
+        route.fulfill(response=response, json=value)
+    page.route('**/api/state', controller_status)
+    for width, height in [(1920, 1080), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        goto('controller')
+        expect(page.locator('.controller-heading .badge')).to_have_text('等待自动重试')
+        expect(page.locator('.inline-error')).to_contain_text('60 秒整理间隔自动重试')
+        expect(page.locator('.controller-page')).to_contain_text('每轮结束后开始计算整理间隔')
+        fits(str(width) + ' controller automatic retry'); shot('controller-retry-' + str(width))
+        goto('messages')
+        expect(page.locator('.work-stages')).to_contain_text('等待自动重试')
+        expect(page.locator('.work-overview')).to_contain_text('60 秒间隔自动重试')
+        fits(str(width) + ' overview automatic retry'); shot('messages-retry-' + str(width))
+    paused = True
+    goto('controller')
+    expect(page.locator('.controller-heading .badge')).to_have_text('工作台已暂停')
+    expect(page.locator('.inline-error')).to_contain_text('恢复后继续整理')
+    expect(page.locator('.inline-error')).not_to_contain_text('自动重试')
+    paused, enabled = False, False
+    goto('controller')
+    expect(page.locator('.inline-error')).to_contain_text('自动整理已关闭')
+    enabled, controller_phase = True, 'running'
+    goto('controller')
+    expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_disabled()
+    goto('messages')
+    expect(page.locator('.work-overview')).to_contain_text('处理中不会重复触发')
+    fits('390 running controller'); shot('messages-processing-390')
+    checks.append('retry interval, paused/disabled distinction and running lock displayed correctly')
+    page.unroute('**/api/state', controller_status)
 
     page.set_viewport_size({'width': 1920, 'height': 1080})
     page.goto(base + '/shell'); page.wait_for_load_state('networkidle')

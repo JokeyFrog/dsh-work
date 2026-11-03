@@ -830,6 +830,7 @@ export class Workbench {
   async sync() {
     if (this.busy || !this.s.account || this.stopped) return;
     this.busy = true;
+    let synced = false;
     try {
       await this.serial(async () => {
         if (!this.s.account) return;
@@ -968,23 +969,7 @@ export class Workbench {
         this.s.triaged = this.s.triaged.filter((id) => present.has(id));
         await this.store.save();
       });
-      if (this.s.projects.length && !this.s.paused && !this.triaging) {
-        this.triaging = true;
-        this.s.triageActive = true;
-        void this.triage()
-          .catch(async (e) => {
-            if (!this.abort.signal.aborted) {
-              this.s.lastError =
-                e instanceof Error ? e.message : "助理整理失败";
-              await this.store.save();
-            }
-          })
-          .finally(() => {
-            this.triaging = false;
-            this.s.triageActive = false;
-            void this.store.save().catch(() => {});
-          });
-      }
+      synced = true;
     } catch (e) {
       if (this.s.authRecovery)
         this.s.authRecovery.nextAttemptAt = Date.now() + 60000;
@@ -1008,6 +993,26 @@ export class Workbench {
         await this.store.save();
       }
       this.busy = false;
+      // A transient sync failure must not stop processing messages already stored locally.
+      if (this.s.account && this.s.projects.length && !this.s.paused && !this.stopped && !this.triaging && (synced || this.controller.project?.controller?.enabled)) {
+        this.triaging = true;
+        this.s.triageActive = true;
+        void this.triage()
+          .catch(async (e) => {
+            if (!this.abort.signal.aborted) {
+              const error = e instanceof Error ? e.message : "助理整理失败";
+              if (this.controller.project?.controller?.enabled)
+                this.event("triage", "主控整理未完成", error, this.controller.project.id);
+              else this.s.lastError = error;
+              await this.store.save();
+            }
+          })
+          .finally(() => {
+            this.triaging = false;
+            this.s.triageActive = false;
+            void this.store.save().catch(() => {});
+          });
+      }
     }
   }
   async history(chatId: string, aroundSeq?: number) {

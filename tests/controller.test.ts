@@ -50,9 +50,13 @@ const empty = (): ControllerResult => ({
   items: [],
   memories: [],
 });
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => { resolve = r; });
+  return { promise, resolve };
+};
 async function fixture(t: any) {
   const root = await mkdtemp(join(tmpdir(), "controller-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const starts: { textOnly?: boolean; prompt: string }[] = [];
   const host: Host = {
     available: true,
@@ -84,6 +88,12 @@ async function fixture(t: any) {
     new Cloud(root),
     resolve("."),
   );
+  t.after(async () => {
+    w.stop();
+    while (w.s.triageActive) await new Promise(r => setImmediate(r));
+    await w.store.save();
+    await rm(root, { recursive: true, force: true });
+  });
   await w.init();
   w.s.account = { username: "owner", network: "blue" };
   w.s.owner = "owner";
@@ -192,14 +202,14 @@ test("history enriches one todo, independent tasks from one message survive, com
       items: [{ ...draft(b), todoId: first.id, detail: "补充固件版本" }],
     };
   };
-  p.controller!.lastRun = 0;
+  p.controller!.lastFinishedAt = 0;
   await w.controller.run();
   assert.equal(w.s.todos.length, 2);
   assert.equal(first.detail, "补充固件版本");
   assert.deepEqual(first.messageIds, ["a", "b"]);
   first.state = "done";
   w.s.messages.push(message("c", "private"));
-  p.controller!.lastRun = 0;
+  p.controller!.lastFinishedAt = 0;
   host.control = async () => ({
     ...empty(),
     items: [{ ...draft(message("c", "private")), todoId: first.id }],
@@ -220,7 +230,7 @@ test("all model output is validated before committing any todo or habit; failed 
   await assert.rejects(w.controller.run(), /来源无效/);
   assert.equal(w.s.todos.length, 0);
   assert.equal(w.s.triaged.length, 0);
-  p.controller!.phase = "idle";
+  p.controller!.lastFinishedAt = 0;
   host.control = async () => ({
     ...empty(),
     items: [draft(a)],
@@ -375,7 +385,7 @@ test("worker capacity queues pending work and releases it after the previous res
   assert.equal(w.s.todos[1]!.state, "pending");
   host.observe = async () => ({ state: "done", result: "测试通过" });
   await w.monitor();
-  p.controller!.lastRun = 0;
+  p.controller!.lastFinishedAt = 0;
   await w.controller.run();
   assert.equal(starts.length, 2);
   assert.equal(w.s.todos[0]!.state, "done");
@@ -432,7 +442,7 @@ test("all unbound private/group chats are scanned; one failed chat preserves its
   assert.equal(w.s.cursors.direct, 1);
   assert.match(w.s.lastError!, /待重试/);
   fail = false;
-  p.controller!.lastRun = 0;
+  p.controller!.lastFinishedAt = 0;
   await w.sync();
   await w.controller.run();
   assert.equal(w.s.cursors.group, 1);
@@ -759,7 +769,7 @@ test('overview reports actual controller batches, excludes ineligible messages, 
   await w.controller.run();
   assert.equal(w.progress.processingMessages,0);
   assert.equal(w.progress.waitingMessages,5);
-  p.controller!.lastRun=0;
+  p.controller!.lastFinishedAt=0;
   host.control=async()=>{
     assert.equal(w.progress.processingMessages,5);
     assert.equal(w.progress.waitingMessages,0);
@@ -771,4 +781,196 @@ test('overview reports actual controller batches, excludes ineligible messages, 
   w.s.account=undefined;
   assert.equal(w.progress.totalMessages,0);
   assert.equal(w.progress.waitingMessages,0);
+});
+
+test("failed extraction waits a full interval after completion and retries automatically", async t => {
+  const {w, host, p} = await fixture(t);
+  let now = Date.now(), calls = 0;
+  t.mock.method(Date, 'now', () => now);
+  w.s.messages.push(message('retry'));
+  host.control = async () => {
+    calls++;
+    if (calls === 1) { now += 180000; throw new Error('upstream timeout'); }
+    return empty();
+  };
+  await assert.rejects(w.controller.run(), /upstream timeout/);
+  assert.equal(p.controller!.phase, 'error');
+  assert.deepEqual(w.s.triaged, []);
+  await w.controller.run();
+  now += 29999;
+  await w.controller.run();
+  assert.equal(calls, 1);
+  now++;
+  await w.controller.run();
+  assert.equal(calls, 2);
+  assert.equal(p.controller!.phase, 'idle');
+  assert.equal(p.controller!.error, undefined);
+  assert.deepEqual(w.s.triaged, ['retry']);
+});
+
+test("interval ticks during a slow turn are skipped while manual inputs remain ordered", async t => {
+  const {w, host} = await fixture(t);
+  const entered = deferred(), release = deferred();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const inputs: string[] = [];
+  host.control = async (_a, prompt) => {
+    inputs.push(JSON.parse(prompt).newMessages[0].text);
+    if (inputs.length === 1) { entered.resolve(); await release.promise; }
+    return empty();
+  };
+  const first = w.controller.run('first');
+  await entered.promise;
+  now += 180000;
+  w.s.messages.push(message('arrived-during-processing'));
+  const ticks = Array.from({length: 8}, () => w.controller.run());
+  const second = w.controller.run('second');
+  let ticksSettled = false;
+  const skipped = Promise.all(ticks).then(() => { ticksSettled = true; });
+  await new Promise(r => setImmediate(r));
+  const skippedWhileRunning = ticksSettled;
+  release.resolve();
+  await Promise.all([first, second, skipped]);
+  assert.equal(skippedWhileRunning, true, 'timer ticks must not join the queue');
+  assert.deepEqual(inputs, ['first', 'second']);
+  await w.controller.run();
+  assert.equal(inputs.length, 2);
+  now += 30000;
+  await w.controller.run();
+  assert.equal(inputs.length, 3);
+});
+
+test("notification failure preserves successful extraction and the next scheduled scan", async t => {
+  const {w, host, p} = await fixture(t);
+  let now = Date.now(), calls = 0;
+  t.mock.method(Date, 'now', () => now);
+  p.chatSessionId = 'native';
+  host.control = async () => { calls++; return empty(); };
+  host.controllerNotice = async () => {
+    assert.equal(p.controller!.phase, 'running');
+    await assert.rejects(w.controller.configure(config), /正在整理/);
+    throw new Error('notice unavailable');
+  };
+  w.s.messages.push(message('notice-first'));
+  await w.controller.run();
+  assert.equal(p.controller!.phase, 'idle');
+  assert.equal(p.controller!.error, undefined);
+  assert.deepEqual(w.s.triaged, ['notice-first']);
+  assert.ok(w.s.events.some(e => e.title === '主控进展通知未送达'));
+  w.s.messages.push(message('notice-next'));
+  now += 30000;
+  await w.controller.run();
+  assert.equal(calls, 2);
+});
+
+test("history is chronological and does not duplicate new messages", async t => {
+  const {w, host} = await fixture(t);
+  const history = Array.from({length: 205}, (_, i) => ({...message('old-'+i), time:i+1}));
+  w.s.messages = [...history].reverse();
+  w.s.triaged = history.map(m => m.id);
+  w.s.messages.push(message('new'));
+  host.control = async (_a, prompt) => {
+    const input = JSON.parse(prompt);
+    assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['new']);
+    assert.deepEqual(input.history.map((m:Message) => m.id), history.slice(-200).map(m => m.id));
+    return empty();
+  };
+  await w.controller.run();
+});
+
+test("extraction tolerates the old two-minute limit, aborts at twenty minutes, and distinguishes cancellation", async t => {
+  const {root, p} = await fixture(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    const timer = new AbortController();
+    setTimeout(() => timer.abort(new DOMException('timeout', 'TimeoutError')), ms);
+    return timer.signal;
+  });
+  let entered = deferred();
+  const host = new DshHost({on:()=>{}, llm:{stream: async function* ({signal}: {signal:AbortSignal}) {
+    entered.resolve();
+    await new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), {once:true});
+    });
+  }}}, root, resolve('.'));
+  let settled = false;
+  const first = host.control(p.assistant, '{}', new AbortController().signal);
+  const rejected = assert.rejects(first, /超过 20 分钟/).then(() => { settled = true; });
+  await entered.promise;
+  t.mock.timers.tick(120000);
+  await new Promise(r => setImmediate(r));
+  assert.equal(settled, false);
+  t.mock.timers.tick(1079999);
+  await new Promise(r => setImmediate(r));
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  await rejected;
+  entered = deferred();
+  const cancel = new AbortController();
+  const second = host.control(p.assistant, '{}', cancel.signal);
+  const cancelled = assert.rejects(second, /已取消/);
+  await entered.promise;
+  cancel.abort();
+  await cancelled;
+});
+
+test("a hung native prompt still times out at twenty minutes and releases the caller", async t => {
+  const {root, p} = await fixture(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const entered = deferred();
+  let cancelled = 0;
+  const agent = {ctx:{tools:{restrict:()=>{}, guard:()=>{}}}};
+  const host = new DshHost({on:()=>{},
+    llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'})},
+    sessionController:{agents:{resolveAgent:async()=>({agent}), selectForNextRequest:()=>{}},
+      prompt:async()=>{entered.resolve(); await new Promise(()=>{});},
+      cancel:async()=>{cancelled++;}}
+  }, root, resolve('.'));
+  const pending = host.controllerNotice(p.assistant, 'native', 'progress', new AbortController().signal);
+  const rejected = assert.rejects(pending, /超过 20 分钟/);
+  await entered.promise;
+  t.mock.timers.tick(120000);
+  assert.equal(cancelled, 0);
+  t.mock.timers.tick(1080000);
+  await rejected;
+  assert.equal(cancelled, 1);
+});
+
+test("queued manual input is cancelled on logout even if the same account returns", async t => {
+  const {w, host} = await fixture(t);
+  const entered = deferred(), release = deferred();
+  const oldSignal = w.controllerSignal;
+  let calls = 0;
+  host.control = async () => { calls++; entered.resolve(); await release.promise; return empty(); };
+  w.bots.logout = async () => {};
+  const first = w.controller.run('first');
+  const firstRejected = assert.rejects(first, /abort/i);
+  await entered.promise;
+  const queued = w.controller.run('queued');
+  const queuedRejected = assert.rejects(queued, /abort/i);
+  await w.logout();
+  w.bots.authenticated = () => true;
+  w.bots.list = async () => [];
+  await w.login('owner', '', 'blue', 'fixture-token');
+  assert.equal(oldSignal.aborted, true);
+  assert.notEqual(w.controllerSignal, oldSignal);
+  release.resolve();
+  await Promise.all([firstRejected, queuedRejected]);
+  assert.equal(calls, 1);
+  assert.equal(w.s.messages.some(m => m.text === 'queued'), false);
+  await w.controller.run('new input');
+  assert.equal(calls, 2);
+});
+
+test("transient message-sync failure does not block extraction of already saved messages", async t => {
+  const {w, host, cli} = await fixture(t);
+  w.s.messages.push(message('saved-before-network-error'));
+  cli.call = async () => { throw new Error('temporary network failure'); };
+  let calls = 0;
+  host.control = async () => { calls++; return empty(); };
+  await w.sync();
+  for (let i = 0; i < 50 && w.s.triageActive; i++) await new Promise(r => setTimeout(r, 2));
+  assert.equal(calls, 1);
+  assert.equal(w.s.syncStatus, 'error');
+  assert.deepEqual(w.s.triaged, ['saved-before-network-error']);
 });

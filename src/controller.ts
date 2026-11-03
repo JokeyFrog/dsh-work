@@ -11,6 +11,13 @@ import {
 
 export class Controller {
   private tail: Promise<unknown> = Promise.resolve();
+  private queued = 0;
+  private enqueue<T>(action: () => Promise<T>) {
+    this.queued++;
+    const next = this.tail.catch(() => {}).then(action).finally(() => { this.queued--; });
+    this.tail = next;
+    return next;
+  }
   constructor(private w: Workbench) {}
   get project() {
     return this.w.s.projects.find((p) => p.controller);
@@ -120,49 +127,50 @@ export class Controller {
   async initialize() {
     const p = this.project, owner = this.w.s.account?.username;
     if (!owner || !p?.controller || !this.w.host.ensureControllerSession) return;
-    await this.w.serial(async () => {
-      if (this.project !== p || this.w.s.account?.username !== owner) return;
-      if (!p.controller!.historyImportedAt) {
-        p.controller!.since = Date.now() - 30 * 86400000;
-        p.controller!.historyImportedAt = Date.now();
-        for (const chat of this.w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete this.w.s.cursors[chat.id];
-        await this.w.store.save();
-      }
-      await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(this.w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
-      p.chatSessionId = await this.w.host.ensureControllerSession!(p.assistant, p.chatSessionId, async id => {p.chatSessionId = id; await this.w.store.save();});
-      if (p.controller!.phase === "error" && p.controller!.error === "上次整理中断，请在主控对话核对后重试") {
-        // Extraction has no tools and validates the whole batch before saving.
-        p.controller!.phase = "idle";
-        p.controller!.error = undefined;
-        await this.w.store.save();
-      }
-    });
-    const next = this.tail.catch(() => {}).then(async () => {
+    const signal = this.w.controllerSignal;
+    return this.enqueue(async () => {
+      signal.throwIfAborted();
+      await this.w.serial(async () => {
+        if (this.project !== p || this.w.s.account?.username !== owner) return;
+        if (!p.controller!.historyImportedAt) {
+          p.controller!.since = Date.now() - 30 * 86400000;
+          p.controller!.historyImportedAt = Date.now();
+          for (const chat of this.w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete this.w.s.cursors[chat.id];
+          await this.w.store.save();
+        }
+        await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(this.w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
+        p.chatSessionId = await this.w.host.ensureControllerSession!(p.assistant, p.chatSessionId, async id => {p.chatSessionId = id; await this.w.store.save();});
+        if (p.controller!.phase === "error" && p.controller!.error === "上次整理中断，请在主控对话核对后重试") {
+          // Extraction has no tools and validates the whole batch before saving.
+          p.controller!.phase = "idle";
+          p.controller!.error = undefined;
+          await this.w.store.save();
+        }
+      });
+      signal.throwIfAborted();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
       if (!p.controller!.greeted && p.chatSessionId && this.w.host.controllerNotice) {
         // Persist intent before prompting: an uncertain greeting is never sent twice.
         p.controller!.greeted = true;
         await this.w.store.save();
         await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
-          "你好，我是你的主控 Agent。将分批整理近 30 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", this.w.controllerSignal);
+          "你好，我是你的主控 Agent。将分批整理近 30 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", signal);
       }
     });
-    this.tail = next;
-    await next;
   }
   run(text?: string, channel?: { projectId: string; appId: string }) {
-    const owner = this.w.s.account?.username;
-    const next = this.tail
-      .catch(() => {})
-      .then(() => {
-        if (this.w.s.account?.username !== owner)
-          throw new Error("账号已变化，请重新发送");
-        return this.turn(text, channel);
-      });
-    this.tail = next;
-    return next;
+    // Timer ticks are disposable; user inputs remain serialized and are never coalesced.
+    if (!text && this.queued) return Promise.resolve(undefined);
+    const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
+    return this.enqueue(() => {
+      signal.throwIfAborted();
+      if (this.w.s.account?.username !== owner)
+        throw new Error("账号已变化，请重新发送");
+      return this.turn(signal, text, channel);
+    });
   }
   private async turn(
+    signal: AbortSignal,
     text?: string,
     channel?: { projectId: string; appId: string },
   ) {
@@ -180,11 +188,9 @@ export class Controller {
     if (
       !text &&
       (!c.enabled ||
-        c.phase === "error" ||
-        Date.now() - (c.lastRun ?? 0) < c.intervalSeconds * 1000)
+        Date.now() - (c.lastFinishedAt ?? c.lastRun ?? 0) < c.intervalSeconds * 1000)
     )
       return;
-    const signal = w.controllerSignal;
     const source: Message | undefined = text
       ? {
           id: randomUUID(),
@@ -215,17 +221,21 @@ export class Controller {
     }
     if (!w.host.control) throw new Error("当前宿主不支持主控会话");
     c.phase = "running";
+    c.lastStartedAt = Date.now();
     c.error = undefined;
+    c.noticeError = undefined;
     if (source) {
       w.s.messages.push(source);
     }
-    await w.store.save();
     try {
+      await w.store.save();
       if (channel && source && p.chatSessionId && w.host.controllerNotice)
         await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       const chats = new Set(newMessages.map((m) => m.chatId));
+      const batchIds = new Set(newMessages.map(m => m.id));
       const history = w.s.messages
-        .filter((m) => chats.has(m.chatId))
+        .filter((m) => chats.has(m.chatId) && !batchIds.has(m.id))
+        .sort((a, b) => a.time - b.time)
         .slice(-200);
       const existing = w.s.todos.map(({ target, ...todo }) => todo);
       const input = {
@@ -348,7 +358,6 @@ export class Controller {
           ...new Set([...w.s.triaged, ...newMessages.map((m) => m.id)]),
         ];
         c.lastRun = Date.now();
-        c.phase = "idle";
         p.memory = JSON.stringify(
           { preferences: c.preferences, memories: c.memories },
           null,
@@ -360,15 +369,27 @@ export class Controller {
         w.event("triage", "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
-      if (p.chatSessionId && w.host.controllerNotice && result.answer)
-        await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
+      if (p.chatSessionId && w.host.controllerNotice && result.answer) {
+        try {
+          await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
+        } catch (e) {
+          // The extraction is already committed. Do not retry it because a notice failed.
+          c.noticeError = e instanceof Error ? e.message : "进展通知失败";
+          w.event("triage", "主控进展通知未送达", c.noticeError, p.id);
+        }
+      }
+      signal.throwIfAborted();
       await this.dispatchPending();
+      c.phase = "idle";
       return result.answer;
     } catch (e) {
       c.phase = "error";
       c.error = e instanceof Error ? e.message : "主控整理失败";
-      await w.store.save();
       throw e;
+    } finally {
+      // Both success and failure start a new interval; no catch-up burst after a slow request.
+      c.lastFinishedAt = Date.now();
+      await w.store.save();
     }
   }
   private async dispatchPending() {

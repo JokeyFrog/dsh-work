@@ -48,7 +48,7 @@ export function ControllerPanel({
       <div className="page-heading controller-heading">
         <div className="heading-title">
           <h1>主控 Agent</h1>
-          <span className="badge">{c?.phase === "error" ? "需要核对" : c?.phase === "running" ? "整理中" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
+          <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
         </div>
         <div className="action-group">
           {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-session",sessionId:p.chatSessionId},window.location.origin)}>打开主控对话</button>}
@@ -58,9 +58,10 @@ export function ControllerPanel({
       </div>
       {c?.error && (
         <p className="inline-error">
-          {c.error}；核对后可发送“重新整理”恢复后续扫描。
+          {c.error}。{s.paused ? "工作台已暂停，恢复后继续整理。" : c.enabled ? `将按 ${c.intervalSeconds} 秒整理间隔自动重试，无需重新保存配置。` : "自动整理已关闭，启用后继续。"}
         </p>
       )}
+      {c?.noticeError && <p className="section-description">整理结果已保存，进展通知未送达：{c.noticeError}。可在待办事项中查看结果。</p>}
       <div className="settings-grid controller-settings">
           <section className="settings-card">
             <h2>扫描与记忆</h2>
@@ -98,6 +99,7 @@ export function ControllerPanel({
               />
             </label>
             </div>
+            <p className="section-description">单次请求最多等待 20 分钟。每轮结束后开始计算整理间隔；处理中不会重复触发，失败后按间隔自动重试。</p>
             <label className="check-label controller-toggle">
               <input
                 type="checkbox"

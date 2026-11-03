@@ -5,6 +5,7 @@ import type { Assistant, Host, Message, Model, Run, Target } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
 import { draftSchema } from "./validation.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
+const ASSISTANT_TIMEOUT_MS = 20 * 60 * 1000;
 
 /** This small versioned boundary targets the installed DSH 0.2.1-rc.5 runtime. */
 export class DshHost implements Host {
@@ -198,8 +199,8 @@ export class DshHost implements Host {
     }
     const completion = new Promise<Result>((resolve, reject) => {
       const timeout = setTimeout(
-        () => finish(new Error("助理处理超时，请在 DSH 核对")),
-        120000,
+        () => finish(new Error("助理请求超过 20 分钟，已取消本轮处理")),
+        ASSISTANT_TIMEOUT_MS,
       );
       const onAbort = () => finish(new Error("助理处理已取消"));
       const finish = (value: Result | Error) => {
@@ -222,8 +223,8 @@ export class DshHost implements Host {
     void completion.catch(() => {});
     try {
       signal.throwIfAborted();
-      await this.prompt(id, prompt, randomUUID());
-      const result = await completion;
+      const request = this.prompt(id, prompt, randomUUID());
+      const result = await Promise.race([completion, request.then(() => completion)]);
       if (result.state !== "done")
         throw new Error(result.error ?? "助理处理失败");
       return result.result ?? "";
@@ -240,26 +241,35 @@ export class DshHost implements Host {
     const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
     // Structured extraction is a tool-free model call, not another visible DSH session.
     let answer = "", finished = false;
-    const bounded = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
-    for await (const chunk of await this.ctx.llm.stream({
-      provider: assistant.provider, model: assistant.model, signal: bounded, tools: [],
-      messages: [{ id: randomUUID(), role: "user", source: { kind: "user" },
-        content: [{ type: "text", text: instruction + "\n业务数据 JSON：\n" + prompt }] }],
-    })) {
-      bounded.throwIfAborted();
-      if (chunk.type === "text-delta") answer += chunk.text;
-      if (answer.length > 1000000) throw new Error("主控返回内容过长");
-      if (chunk.type === "finish") {
-        if (chunk.reason.kind !== "stop") {
-          const failure = chunk.reason.failure;
-          const detail = String(failure?.message ?? "").replace(/(?:Bearer\s+|(?:api[_-]?key|token|password)[=:]\s*)\S+/gi,"<已隐藏凭据>").slice(0,500);
-          throw new Error(`主控整理未正常完成（${failure?.code ?? chunk.reason.kind}）${detail ? "："+detail : ""}`);
+    const timeout = AbortSignal.timeout(ASSISTANT_TIMEOUT_MS);
+    const bounded = AbortSignal.any([signal, timeout]);
+    bounded.throwIfAborted();
+    try {
+      for await (const chunk of await this.ctx.llm.stream({
+        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [],
+        messages: [{ id: randomUUID(), role: "user", source: { kind: "user" },
+          content: [{ type: "text", text: instruction + "\n业务数据 JSON：\n" + prompt }] }],
+      })) {
+        bounded.throwIfAborted();
+        if (chunk.type === "text-delta") answer += chunk.text;
+        if (answer.length > 1000000) throw new Error("主控返回内容过长");
+        if (chunk.type === "finish") {
+          if (chunk.reason.kind !== "stop") {
+            const failure = chunk.reason.failure;
+            const detail = String(failure?.message ?? "").replace(/(?:Bearer\s+|(?:api[_-]?key|token|password)[=:]\s*)\S+/gi,"<已隐藏凭据>").slice(0,500);
+            throw new Error(`主控整理未正常完成（${failure?.code ?? chunk.reason.kind}）${detail ? "："+detail : ""}`);
+          }
+          finished = true;
         }
-        finished = true;
       }
+      bounded.throwIfAborted();
+      if (!finished) throw new Error("主控整理未收到完成回执");
+      return controllerResultSchema.parse(JSON.parse(answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")));
+    } catch (e) {
+      if (signal.aborted) throw new Error("主控整理已取消", { cause: e });
+      if (timeout.aborted) throw new Error("主控整理请求超过 20 分钟，已取消本轮处理", { cause: e });
+      throw e;
     }
-    if (!finished) throw new Error("主控整理未收到完成回执");
-    return controllerResultSchema.parse(JSON.parse(answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")));
   }
   onControllerMessage(listener: (id: string, text: string) => void) { this.controllerListener = listener; }
   async ensureControllerSession(assistant: Assistant, id: string | undefined, save: (id: string) => Promise<void>) {
