@@ -128,6 +128,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  recommendedProjectId?: string;
   controllerId?: string;
   topic?: string;
   steps?: string[];

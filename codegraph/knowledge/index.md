@@ -8,6 +8,7 @@ updated: 2026-11-02
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
 - 主控：[当前契约](../../docs/controller.md)、[开发记录](history/20261103-controller.md)。
+- Work 界面与个人请求：[当前摘要](current/work-surface.md)、[开发记录](history/20261103-work-optimization.md)。
 - HikLink 登录恢复：[当前能力](current/hiklink-auth.md)。
 - 写入规则：[知识治理](knowledge-policy.md)。
 - 变更记录：[GitLab 与 CodeGraph 初始化](history/20261102-gitlab-codegraph.md)。

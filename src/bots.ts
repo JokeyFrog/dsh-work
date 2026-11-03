@@ -46,6 +46,12 @@ export class BotClient {
   authenticated(owner: string) {
     return this.identity?.username === owner;
   }
+  async logout() {
+    this.identity = undefined;
+    this.credentials = {};
+    await rm(join(this.root, "moa-credential.json"), {force:true});
+    await rm(join(this.root, "bot-credentials.json"), {force:true});
+  }
   private async request(
     method: string,
     path: string,

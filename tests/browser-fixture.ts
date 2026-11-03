@@ -187,6 +187,17 @@ const seed = () => {
       createdAt: now,
     },
   ];
+  if (process.env.FIXTURE_CONTROLLER === "1") {
+    const workerId = "11111111-1111-4111-8111-111111111111";
+    const controllerId = "22222222-2222-4222-8222-222222222222";
+    const assistant = {name:"模拟助理",provider:"fixture",model:"fixture-model",path:controllerRoot,workspaceId:"fixture-controller-workspace"};
+    state.projects = [
+      {id:workerId,name:target.name,target,assistant,policies:[],botMessages:[],memory:"",createdAt:now},
+      {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,
+        controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle"}}
+    ];
+    Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
+  }
   state.events = [
     {
       id: "evt",

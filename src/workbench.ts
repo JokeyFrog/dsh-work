@@ -243,6 +243,7 @@ export class Workbench {
       for (const gateway of this.gateways.values()) gateway.stop();
       this.gateways.clear();
       await this.cli.logout();
+      await this.bots.logout();
       this.s.account = undefined;
       this.s.authRecovery = undefined;
       this.s.paused = true;
@@ -1128,6 +1129,19 @@ export class Workbench {
           true,
         ),
       );
+  }
+  async associateControllerTodo(id: string, targetProjectId: string) {
+    return this.serial(async () => {
+      this.requireLogin();
+      const controller = this.controller.project;
+      const todo = this.s.todos.find(t => t.id === id && t.controllerId === controller?.id);
+      const target = this.project(targetProjectId);
+      if (!todo || todo.state !== "pending" || target.controller) throw new Error("关联目标或事项状态无效");
+      await this.validateTarget(target.target);
+      todo.projectId = target.id;
+      todo.target = structuredClone(target.target);
+      await this.store.save();
+    });
   }
   async dispatchController(
     id: string,

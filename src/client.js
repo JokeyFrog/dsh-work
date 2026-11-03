@@ -4,19 +4,20 @@ window.__ModuleLoader__.load({
     const React = require("react"), h = React.createElement;
     function install(ctx) {
       const listeners = new Set();
-      let state = { mode: "dsh", view: "controller", projects: [] }, previous;
+      let state = { mode: "dsh", view: "controller", projects: [], account: undefined }, previous;
       let navigation = 0;
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
       const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
-      const api = async path => {
-        const r = await fetch("amr-test-work/api/" + path, {headers:{"x-hikwork-client":"1"}});
-        if (!r.ok) throw new Error("无法连接工作台");
-        return r.json();
+      const api = async (path, data) => {
+        const r = await fetch("amr-test-work/api/" + path, {method:data===undefined?"GET":"POST",headers:{"x-hikwork-client":"1","Content-Type":"application/json"},body:data===undefined?undefined:JSON.stringify(data)});
+        const result = await r.json();
+        if (!r.ok) throw new Error(result.error ?? "无法连接工作台");
+        return result;
       };
       const showPage = view => { navigation++; publish({view}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
         const s = await api("navigation");
-        publish({projects:s.projects});
+        publish({projects:s.projects, account:s.account});
         return s;
       };
       const openController = async (attempt = 0, request = ++navigation) => {
@@ -40,7 +41,8 @@ window.__ModuleLoader__.load({
         if (mode === "amr") {
           previous = {panel:ctx.layout.panelInfo.getSnapshot().activePanelId, ...ctx.uiWorkspace.selection.getSnapshot()};
           publish({mode});
-          void openController();
+          showPage("controller");
+          void refresh().catch(()=>{});
         } else {
           navigation++;
           publish({mode});
@@ -53,20 +55,20 @@ window.__ModuleLoader__.load({
       }
       function Tabs() {
         const mode = useMode().mode;
-        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"flex",gap:4,padding:3,background:"var(--dsw-alias-bg-base, #eef1f6)",borderRadius:9,WebkitAppRegion:"no-drag"}},
-          ...[["dsh","dsh"],["amr","amr-test-work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:6,padding:"4px 12px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"#2458c6":"#616b7a",background:mode===id?"white":"transparent"}},label)));
+        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"flex",gap:2,padding:4,background:"var(--dsw-alias-bg-base, #eef1f6)",borderRadius:12,WebkitAppRegion:"no-drag"}},
+          ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:9,padding:"6px 20px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #242424)":"#767676",boxShadow:mode===id?"0 1px 4px #00000012":"none",background:mode===id?"var(--dsw-alias-bg-base, white)":"transparent"}},label)));
       }
       function Panel() {
-        const {view} = useMode();
+        const {view,account} = useMode();
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
           h("header",{style:{height:42,flexShrink:0,display:"flex",justifyContent:"center",alignItems:"center"}},h(Tabs)),
-          h("iframe",{key:view,src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
+          h("iframe",{key:view+":"+(account?.username??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function Overlay() {
         const {mode} = useMode();
         const panel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe,ctx.layout.panelInfo.getSnapshot);
         if (panel.activePanelId === "amr-test-work") return null;
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",gap:8,WebkitAppRegion:"no-drag"}},h(Tabs),mode === "amr" && h("button",{onClick:()=>showPage("controller"),style:{border:0,borderRadius:6,padding:"4px 12px"}},"主控设置与工作清单"));
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",gap:8,WebkitAppRegion:"no-drag"}},h(Tabs));
       }
       ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
@@ -85,7 +87,7 @@ window.__ModuleLoader__.load({
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
-          const {mode,view} = useMode();
+          const {mode,view,account,logoutError,loggingOut} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
           const entries = [["controller","主控 Agent"],["messages","消息"],["todos","待办事项"],["runs","执行记录"],["projects","项目管理"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
@@ -94,7 +96,10 @@ window.__ModuleLoader__.load({
             useEntryActions: selector=>selector(mode==="amr"?false:actions),
             usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
             startSession: mode==="amr"?()=>void openController():props.startSession,
-            selectPanel: mode==="amr"?id=>id==="controller"?void openController():showPage(id):props.selectPanel,
+            selectPanel: mode==="amr"?showPage:props.selectPanel,
+            renderSlot: (name, options)=>mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
+              h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{border:0,background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
+              account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });
         }

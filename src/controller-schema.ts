@@ -14,6 +14,7 @@ export const controllerResultSchema = z
       .array(
         draftSchema.shape.items.element.extend({
           todoId: z.string().optional(),
+          recommendedProjectId: z.uuid().optional(),
           topic: z.string().min(1).max(160),
           steps: z.array(z.string().min(1).max(500)).max(12),
           suggestion: z.string().max(2000),

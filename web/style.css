@@ -330,31 +330,6 @@ small,
 .workspace {
   min-width: 0;
 }
-.topbar {
-  height: 62px;
-  padding: 0 32px;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #ffffffb8;
-}
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-  color: #99a2b2;
-}
-.breadcrumbs b {
-  font-weight: 500;
-  color: #5c6a80;
-}
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
 .status {
   display: flex;
   align-items: center;
@@ -1107,11 +1082,12 @@ small,
 .office-toolbar {
   display: flex;
   align-items: center;
-  gap: 15px;
-  justify-content: space-between;
+  gap: 12px;
+  justify-content: flex-start;
   margin: 20px 0;
 }
 .toolbar .segmented {
+  margin-right: auto;
   min-width: 310px;
 }
 .todo-list,
@@ -1701,9 +1677,6 @@ dialog::backdrop {
   .message-history {
     padding: 16px;
   }
-  .topbar {
-    padding: 0 20px;
-  }
   .login {
     gap: 45px;
     padding: 50px 30px;
@@ -1748,13 +1721,6 @@ dialog::backdrop {
     flex-direction: column;
     gap: 6px;
     padding: 9px 8px;
-  }
-  .topbar {
-    height: 48px;
-    padding: 0 16px;
-  }
-  .top-actions .status {
-    font-size: 9px;
   }
   .content {
     padding: 18px 14px;
@@ -1984,10 +1950,6 @@ dialog::backdrop {
 .nav-bottom {
   margin-top: auto;
   padding-top: 20px;
-}
-.topbar {
-  height: 48px;
-  padding: 0 22px;
 }
 .page-heading {
   margin-bottom: 18px;
@@ -2679,15 +2641,6 @@ dialog::backdrop {
   .message-summary b {
     font-size: 17px;
   }
-  .topbar {
-    padding: 0 12px;
-  }
-  .breadcrumbs {
-    font-size: 9px;
-  }
-  .top-actions .status {
-    font-size: 8px;
-  }
   .page-heading h1 {
     font-size: 19px;
   }
@@ -3342,25 +3295,7 @@ dialog::backdrop {
   }
 }
 
-.breadcrumbs {
-  min-width: 0;
-  white-space: nowrap;
-}
-.breadcrumbs b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.top-actions {
-  flex-shrink: 0;
-}
-.top-actions .status {
-  white-space: nowrap;
-}
 @media (max-width: 620px) {
-  .topbar {
-    gap: 10px;
-  }
   .project-nav details {
     min-width: 100%;
   }
@@ -3373,7 +3308,6 @@ dialog::backdrop {
   }
 }
 
-.controller-todos { margin-top: 12px; }
 .controller-turn {
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
@@ -3396,3 +3330,73 @@ dialog::backdrop {
 /* Embedded pages use the host sidebar and its width/resize controls. */
 .shell.embedded { grid-template-columns: minmax(0, 1fr); }
 .shell.embedded > .nav { display: none; }
+
+.flow-node .sync-state { display: block; font-size: 10px; color: var(--muted); }
+.todo-list > .controller-turn {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+
+/* Shared action groups keep related controls together across work pages. */
+.action-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.action-group > button { min-height: 34px; padding: 7px 12px; font-size: 12px; }
+.quiet-button { border-color: transparent; background: transparent; color: #667389; }
+.controller-page { max-width: 1180px; }
+.controller-heading { gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.heading-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.controller-settings { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; }
+.controller-settings > .settings-card { padding: 22px; }
+.controller-settings h2 { color: var(--ink); font-size: 15px; margin-bottom: 8px; }
+.controller-settings .section-description { color: #738096; font-size: 12px; margin-bottom: 20px; }
+.controller-settings label { font-size: 12px; gap: 7px; margin-bottom: 16px; }
+.controller-settings input:not([type="checkbox"]),
+.controller-settings select { min-height: 36px; padding: 8px 10px; }
+.controller-limits { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.controller-settings .controller-toggle { padding: 12px; border-radius: 6px; background: #f6f8fb; }
+.controller-settings textarea { min-height: 100px; font-size: 12px; }
+.controller-settings summary { padding: 6px 0; color: #68788e; cursor: pointer; }
+.controller-settings form { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 4px; }
+.controller-settings form .action-group { justify-content: flex-start; }
+.controller-settings > .settings-card > .muted { margin-top: 14px; font-size: 11px; }
+.rules-empty { background: #f7f9fc; border: 1px dashed #dfe5ef; border-radius: 6px; padding: 20px 16px; margin: 16px 0; }
+.rules-empty b { display: block; font-weight: 550; font-size: 13px; margin-bottom: 6px; }
+.rules-empty p { color: #758196; line-height: 1.7; }
+.todo-list > .controller-turn { padding: 18px; }
+.controller-turn > summary { cursor: pointer; font-size: 14px; line-height: 1.8; }
+.controller-turn > summary .badge { margin: 0 6px; }
+.controller-turn > p { margin: 10px 0; color: #667389; font-size: 12px; max-width: 90ch; }
+.todo-guidance, .todo-evidence { margin-top: 8px; font-size: 12px; color: #667389; }
+.todo-guidance summary, .todo-evidence summary { cursor: pointer; padding: 3px 0; }
+.todo-dispatch {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.todo-dispatch > label { margin: 0; width: 280px; max-width: 100%; font-size: 12px; }
+.todo-dispatch select { min-height: 36px; padding: 8px 10px; }
+.todo-dispatch .action-group { padding-top: 25px; }
+.todo-dispatch small { font-size: 11px; font-weight: 400; }
+@media (max-width: 1100px) {
+  .controller-settings { grid-template-columns: minmax(0,1fr); }
+  .controller-page { max-width: 760px; }
+}
+@media (max-width: 620px) {
+  .controller-heading > .action-group { justify-content: flex-start; }
+  .controller-settings > .settings-card { padding: 16px; }
+  .controller-limits { gap: 12px; }
+  .todo-dispatch > label { width: 100%; }
+  .todo-dispatch .action-group { justify-content: flex-start; padding-top: 0; }
+}

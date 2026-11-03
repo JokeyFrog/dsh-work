@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
-const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true};
+const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true,account:{username:'oa-user'}};
 function fixture(fetchState = async()=>snapshot) {
   const native = ()=>{}, workspace = ()=>{};
   const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
@@ -21,7 +21,7 @@ function fixture(fetchState = async()=>snapshot) {
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn()};
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(()=>React).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
-  const tabs=()=>registered.get('shell.overlay')().children[0].type().children;
+  const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -29,7 +29,7 @@ const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation
 
 test('native sidebar switches navigation and filters workspaces, then restores DSH without copying its data',async()=>{
   const f=fixture();f.queue[0]();await tick();
-  assert.equal(f.selection.sessionId,'controller-session');
+  assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
   assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['controller','messages']);
@@ -60,7 +60,7 @@ test('workspace pages use embedded view and untrusted session messages are ignor
   f.entries.sidebar[0].component(props).props.selectPanel('messages');
   assert.equal(f.registered.get('main')().children[1].props.src,'amr-test-work/?embedded=1&view=messages');
   f.messages.message({origin:'https://untrusted.example',data:{type:'amr-test-work/open-session',sessionId:'other'}});
-  assert.equal(f.selection.sessionId,'controller-session');
+  assert.equal(f.selection.sessionId,'previous-session');
 });
 
 test('controller settings retain the configured model while the provider catalog is loading',async()=>{
@@ -73,4 +73,22 @@ test('controller settings retain the configured model while the provider catalog
   }));
   assert.match(html,/<option[^>]*selected=""[^>]*>configured-model（暂不可用）<\/option>/);
   assert.doesNotMatch(html,/<option[^>]*selected=""[^>]*>Another model/);
+});
+
+test('Work uses OA footer and controller menu opens settings while native chat remains accessible',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  const nativeFooter={native:true};
+  let sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>nativeFooter});
+  const footer=sidebar.props.renderSlot('sidebar.settings',{});
+  assert.equal(footer.children[0].children[0],'oa-user');
+  assert.equal(footer.children[1].children[0],'退出登录');
+  sidebar.props.selectPanel('controller');
+  assert.equal(f.panel,'amr-test-work');
+  assert.match(f.registered.get('main')().children[1].props.src,/view=controller$/);
+  sidebar.props.startSession();await tick();
+  assert.equal(f.selection.sessionId,'controller-session');
+  assert.deepEqual(Array.from(f.tabs(),x=>x.children[0]),['DSH','Work']);
+  f.tabs()[0].props.onClick();
+  sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>nativeFooter});
+  assert.equal(sidebar.props.renderSlot('sidebar.settings',{}),nativeFooter);
 });

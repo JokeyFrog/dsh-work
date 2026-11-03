@@ -680,3 +680,61 @@ test("model transport diagnostics expose the failure code and redact credential 
     return true;
   });
 });
+
+test('personal mentions and direct messages are included ahead of a group history backlog', async t => {
+  const {w,host,p} = await fixture(t);
+  w.s.chats.push({...w.s.chats[0]!,id:'direct',kind:'direct'});
+  w.s.messages = Array.from({length:80},(_,i)=>({...message('group:'+i),time:Date.now()-10000+i}));
+  w.s.messages.push({...message('direct:1','direct')}, {...message('mention:1'),mentions:['owner']});
+  let input:any;
+  host.control=async (_a,prompt)=>{input=JSON.parse(prompt);return empty();};
+  await w.controller.run();
+  assert.ok(input.newMessages.some((m:any)=>m.id==='direct:1'));
+  assert.ok(input.newMessages.some((m:any)=>m.id==='mention:1'));
+  assert.equal(input.chats.find((c:any)=>c.id==='direct').kind,'direct');
+});
+
+test('HikBot input reaches the native controller conversation before extraction can fail', async t => {
+  const {w,host,p}=await fixture(t);
+  p.chatSessionId='native';
+  p.bot={appId:'bot',channelId:'channel',mode:'local',state:'online',nameSynced:true};
+  const notices:string[]=[];
+  host.controllerNotice=async (_a,_id,text)=>{notices.push(text);};
+  host.control=async()=>{throw Error('model unavailable');};
+  await assert.rejects(w.controller.run('请检查私聊任务',{projectId:p.id,appId:'bot'}));
+  assert.ok(notices.some(n=>n.includes('请检查私聊任务')));
+});
+
+test('recommended project survives extraction; association alone does not execute', async t => {
+  const {w,host,local,p,starts}=await fixture(t);
+  host.control=async (_a,prompt)=>({...empty(),items:[{...draft(JSON.parse(prompt).newMessages[0]),recommendedProjectId:local.id}]});
+  await w.controller.run('请测试重连');
+  const todo=w.s.todos[0]!;
+  assert.equal(todo.recommendedProjectId,local.id);
+  assert.equal(todo.projectId,p.id);
+  await projectRoute(w,'controller/associate',false,{id:todo.id,targetProjectId:local.id});
+  assert.equal(todo.projectId,local.id);
+  assert.equal(todo.state,'pending');
+  assert.equal(starts.length,0);
+});
+
+test('unknown recommended project cannot enter saved todos', async t => {
+  const {w,host}=await fixture(t);
+  host.control=async (_a,prompt)=>({...empty(),items:[{...draft(JSON.parse(prompt).newMessages[0]),recommendedProjectId:randomUUID()}]});
+  await assert.rejects(w.controller.run('请测试重连'),/推荐项目无效/);
+  assert.equal(w.s.todos.length,0);
+});
+
+test('workbench logout removes the current OA identity and bot credentials', async t => {
+  const {w,root}=await fixture(t);
+  const {writeFile}=await import('node:fs/promises');
+  await writeFile(join(root,'moa-credential.json'),JSON.stringify({username:'owner',token:'fixture'}));
+  await writeFile(join(root,'bot-credentials.json'),'{}');
+  await w.bots.load();
+  assert.equal(w.bots.authenticated('owner'),true);
+  await w.logout();
+  assert.equal(w.bots.authenticated('owner'),false);
+  assert.equal(w.s.account,undefined);
+  assert.equal(w.s.paused,true);
+  await assert.rejects(readFile(join(root,'moa-credential.json')), {code:'ENOENT'});
+});

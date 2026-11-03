@@ -1,4 +1,4 @@
-import { ControllerPanel } from "./controller.js";
+import { ControllerPanel, ControllerTodo } from "./controller.js";
 import React, {
   useEffect,
   useState,
@@ -200,7 +200,7 @@ function Flow({ s }: { s: Snapshot }) {
                 <b />
               </div>
               <span>{title}</span>
-              <small>{String(i + 1).padStart(2, "0")}</small>
+              <small className={key === "sync" ? "sync-state" : undefined}>{key === "sync" ? (s.paused ? "已暂停" : s.syncStatus === "error" ? "同步失败" : s.syncStatus === "syncing" ? "同步中" : s.lastSync ? date(s.lastSync) : "尚未同步") : String(i + 1).padStart(2, "0")}</small>
             </div>
             {i < 4 && (
               <div
@@ -501,48 +501,6 @@ function App() {
             </div>
           </aside>
           <div className="workspace">
-            <header className="topbar">
-              <div className="breadcrumbs">
-                amr-test-work <ChevronRight size={13} />{" "}
-                <b>
-                  {project && view !== "controller" ? project.name + " / " : ""}
-                  {view === "project-settings"
-                    ? "项目设置"
-                    : view === "project-assistant"
-                      ? "助理与自动处理"
-                      : view === "controller"
-                        ? "主控 Agent"
-                        : nav.find((n) => n[0] === view)?.[1]}
-                </b>
-              </div>
-              <div className="top-actions">
-                <span
-                  className={
-                    "status " + (s.syncStatus === "error" ? "error" : "")
-                  }
-                >
-                  <i />
-                  {s.syncStatus === "syncing"
-                    ? "同步中"
-                    : s.paused
-                      ? "同步已暂停"
-                      : s.lastSync
-                        ? `上次同步 ${date(s.lastSync)}`
-                        : "尚未同步"}
-                </span>
-                <button
-                  className="icon"
-                  aria-label="刷新消息"
-                  onClick={() =>
-                    void run(async () => {
-                      await api("sync", {});
-                    })
-                  }
-                >
-                  <RefreshCw size={17} />
-                </button>
-              </div>
-            </header>
             {s.lastError && (
               <div className="error-banner">
                 <AlertCircle size={17} />
@@ -784,7 +742,9 @@ function Todos({
             助理会从已关联会话的新消息中提取需要确认和回答的事项。
           </Empty>
         ) : (
-          items.map((t) => (
+          items.map((t) => t.controllerId ? (
+            <ControllerTodo key={t.id} todo={t} s={s} run={run} />
+          ) : (
             <article className="todo-card" key={t.id}>
               <input
                 type="checkbox"

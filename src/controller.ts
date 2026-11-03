@@ -196,6 +196,7 @@ export class Controller {
           own: false,
         }
       : undefined;
+    const personal = (m: Message) => !m.own && (m.mentions?.includes(owner) || w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "direct"));
     const newMessages = source
       ? [source]
       : w.s.messages
@@ -213,8 +214,14 @@ export class Controller {
               !m.text.includes("[amr-test-work ·") &&
               !m.text.includes("[HikWork ·"),
           )
-          .sort((a, b) => a.time - b.time)
-          .slice(0, 40);
+          .sort((a, b) => a.time - b.time);
+    if (!source) {
+      // Reserve half the batch for personal requests without starving group history.
+      const priority = newMessages.filter(personal).sort((a,b)=>b.time-a.time).slice(0, 20);
+      const selected = new Set(priority.map(m => m.id));
+      const batch = [...priority, ...newMessages.filter(m => !selected.has(m.id)).slice(0, 40 - priority.length)];
+      newMessages.splice(0, newMessages.length, ...batch);
+    }
     if (!newMessages.length) {
       await this.dispatchPending();
       return;
@@ -227,6 +234,8 @@ export class Controller {
     }
     await w.store.save();
     try {
+      if (channel && source && p.chatSessionId && w.host.controllerNotice)
+        await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       const chats = new Set(newMessages.map((m) => m.chatId));
       const history = w.s.messages
         .filter((m) => chats.has(m.chatId))
@@ -234,6 +243,7 @@ export class Controller {
       const existing = w.s.todos.map(({ target, ...todo }) => todo);
       const input = {
         owner,
+        chats: w.s.chats.filter(chat => chats.has(chat.id)).map(({id,name,kind}) => ({id,name,kind})),
         newMessages,
         history,
         existingTodos: existing,
@@ -277,6 +287,8 @@ export class Controller {
             new Set(sources.map((m) => m!.senderId)).size !== 1
           )
             throw new Error("主控待办来源无效");
+          if (d.recommendedProjectId && !w.s.projects.some(project => project.id === d.recommendedProjectId && !project.controller))
+            throw new Error("主控推荐项目无效");
           const first = sources[0]!;
           const old = d.todoId
             ? w.s.todos.find((t) => t.id === d.todoId)
@@ -306,6 +318,7 @@ export class Controller {
                 action: d.action,
                 steps: d.steps,
                 suggestion: d.suggestion,
+                recommendedProjectId: d.recommendedProjectId,
                 needsClarification: d.needsClarification,
                 messageIds: [...new Set([...old.messageIds, ...d.messageIds])],
                 controllerId: p.id,
@@ -395,6 +408,7 @@ export class Controller {
       const rule = p.controller.rules.find((r) =>
         matchesRule(r, todo, this.w.s.messages),
       );
+      if (todo.projectId !== p.id && rule?.targetProjectId !== todo.projectId) continue;
       if (rule && !active.some((r) => r.projectId === rule.targetProjectId)) {
         try {
           await this.w.dispatchController(

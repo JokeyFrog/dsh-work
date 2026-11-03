@@ -17,7 +17,6 @@ export function ControllerPanel({
 }) {
   const p = s.projects.find((p) => p.controller),
     c = p?.controller;
-  const [tab, setTab] = useState("settings");
   const modelKey = (provider: string, id: string) => JSON.stringify([provider,id]);
   const [model, setModel] = useState(p ? modelKey(p.assistant.provider,p.assistant.model) : "");
   const selectedModel = model || (catalog.models[0] ? modelKey(catalog.models[0].provider,catalog.models[0].id) : "");
@@ -32,7 +31,7 @@ export function ControllerPanel({
     run(async () => {
       const m = catalog.models.find(m=>modelKey(m.provider,m.id)===selectedModel);
       if (!m) throw new Error("请选择模型");
-      const project = await api<{chatSessionId?: string}>("controller/configure", {
+      await api<{chatSessionId?: string}>("controller/configure", {
         provider: m.provider,
         model: m.id,
         enabled,
@@ -41,66 +40,30 @@ export function ControllerPanel({
         preferences,
         rules,
       });
-      if (project.chatSessionId) window.parent.postMessage({type:"amr-test-work/open-session", sessionId:project.chatSessionId}, window.location.origin);
+
     });
   return (
-    <>
-      <div className="page-heading">
-        <h1>主控 Agent</h1>
-        <span className="badge">
-          {c?.phase === "error"
-            ? "需要核对"
-            : c?.phase === "running"
-              ? "整理中"
-              : c?.enabled
-                ? "定时整理已启用"
-                : "待配置 / 已暂停"}
-        </span>
-      </div>
-      <div className="toolbar">
-        <div className="segmented">
-          {[
-            ["chat", "工作清单"],
-            ["settings", "记忆与派发"],
-          ].map(([k, n]) => (
-            <button
-              key={k}
-              className={tab === k ? "active" : ""}
-              onClick={() => setTab(k!)}
-            >
-              {n}
-            </button>
-          ))}
+    <div className="controller-page">
+      <div className="page-heading controller-heading">
+        <div className="heading-title">
+          <h1>主控 Agent</h1>
+          <span className="badge">{c?.phase === "error" ? "需要核对" : c?.phase === "running" ? "整理中" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
         </div>
-        {p && <button onClick={onChannelSettings}>通道设置</button>}
-        {p?.chatSessionId && (
-          <button
-            onClick={() =>
-              window.parent.postMessage(
-                {
-                  type: "amr-test-work/open-session",
-                  sessionId: p.chatSessionId,
-                },
-                window.location.origin,
-              )
-            }
-          >
-            打开 DSH 主控对话
-          </button>
-        )}
+        <div className="action-group">
+          {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-session",sessionId:p.chatSessionId},window.location.origin)}>打开主控对话</button>}
+          {p && <button onClick={onChannelSettings}>通道设置</button>}
+          <button className="primary" disabled={!selectedModel || c?.phase === "running"} onClick={save}>保存配置</button>
+        </div>
       </div>
       {c?.error && (
         <p className="inline-error">
           {c.error}；核对后可发送“重新整理”恢复后续扫描。
         </p>
       )}
-      {!c || tab === "settings" ? (
-        <div className="settings-grid">
+      <div className="settings-grid controller-settings">
           <section className="settings-card">
             <h2>扫描与记忆</h2>
-            <p>
-              扫描登录账号所有新增私聊和群消息，使用历史完善同一待办。首次配置后分批整理近 30 天历史，历史事项先待确认。
-            </p>
+            <p className="section-description">优先整理私聊与 @ 我的消息，结合近 30 天历史完善待办。</p>
             <label>
               模型
               <select value={selectedModel} onChange={(e) => setModel(e.target.value)}>
@@ -112,6 +75,7 @@ export function ControllerPanel({
                 ))}
               </select>
             </label>
+            <div className="controller-limits">
             <label>
               整理间隔（秒）
               <input
@@ -132,7 +96,8 @@ export function ControllerPanel({
                 onChange={(e) => setMaxWorkers(Number(e.target.value))}
               />
             </label>
-            <label className="check-label">
+            </div>
+            <label className="check-label controller-toggle">
               <input
                 type="checkbox"
                 checked={enabled}
@@ -149,7 +114,6 @@ export function ControllerPanel({
                 placeholder="常用项目、处理顺序、汇报习惯"
               />
             </label>
-            <button onClick={save}>保存主控配置</button>
             <details>
               <summary>已记住的习惯（{c?.memories.length ?? 0}）</summary>
               {c?.memories.map((m, i) => (
@@ -161,9 +125,8 @@ export function ControllerPanel({
           </section>
           <section className="settings-card">
             <h2>自动派发规则</h2>
-            <p>
-              规则全部匹配才派发。云端会收到所选事项及其来源消息；需要工具的任务交由目标执行权限管理。未匹配事项保留待确认。
-            </p>
+            <p className="section-description">仅对已授权且全部匹配的事项生效。其他事项在待办中确认。</p>
+            {!rules.length && <div className="rules-empty"><b>暂未配置自动派发</b><p>主控会推荐执行项目，由你在待办事项中选择并确认。</p></div>}
             {rules.map((r) => (
               <div className="linked-chat" key={r.id}>
                 <span>
@@ -359,41 +322,24 @@ export function ControllerPanel({
                   />
                   启用这条自动派发规则
                 </label>
-                <button>加入配置</button>
+                <div className="action-group">
+                <button className="primary">加入配置</button>
                 <button type="button" onClick={() => setDraft(undefined)}>
                   取消
                 </button>
+                </div>
               </form>
             )}
             <p className="muted">
-              编辑完成后点击“保存主控配置”生效。HikBot
-              通道通过页面上方的“通道设置”关联。
+              编辑规则后，点击右上方“保存配置”生效。
             </p>
           </section>
         </div>
-      ) : (
-        <p>主控对话使用 DSH 原生会话。点击“打开 DSH 主控对话”继续交流，工作清单见下方。</p>
-      )}
-      {p && (
-        <section className="settings-card controller-todos">
-          <h2>主控工作清单</h2>
-          {!s.todos.some((t) => t.controllerId === p.id) && (
-            <p className="muted">
-              新发现的事项会显示在这里，未匹配规则的事项由你选择执行项目。
-            </p>
-          )}
-          {s.todos
-            .filter((t) => t.controllerId === p.id)
-            .map((t) => (
-              <ControllerTodo key={t.id} todo={t} s={s} run={run} />
-            ))}
-        </section>
-      )}
-    </>
+    </div>
   );
 }
 
-function ControllerTodo({
+export function ControllerTodo({
   todo: t,
   s,
   run,
@@ -402,7 +348,7 @@ function ControllerTodo({
   s: Snapshot;
   run: RunAction;
 }) {
-  const [targetProjectId, setTarget] = useState("");
+  const [targetProjectId, setTarget] = useState(s.projects.some(p=>p.id===t.projectId && !p.controller) ? t.projectId! : t.recommendedProjectId ?? "");
   const targets = s.projects.filter((p) => !p.controller),
     result = s.runs.find((r) => r.id === t.runId);
   const states = {
@@ -424,6 +370,8 @@ function ControllerTodo({
         </span>
       </summary>
       <p>{t.detail}</p>
+      <details className="todo-guidance">
+        <summary>{t.needsClarification ? "待澄清 · 处理建议" : "处理建议与步骤"}</summary>
       {t.steps?.length ? (
         <ol>
           {t.steps.map((step, i) => (
@@ -435,7 +383,8 @@ function ControllerTodo({
         {t.needsClarification ? "待澄清：" : ""}
         {t.suggestion}
       </p>
-      <details>
+      </details>
+      <details className="todo-evidence">
         <summary>来源与执行记录</summary>
         {s.messages
           .filter((m) => t.messageIds.includes(m.id))
@@ -449,7 +398,7 @@ function ControllerTodo({
       </details>
       {t.state === "pending" && (
         <form
-          className="toolbar"
+          className="todo-dispatch"
           onSubmit={(e) => {
             e.preventDefault();
             run(async () => {
@@ -458,7 +407,7 @@ function ControllerTodo({
           }}
         >
           <label>
-            派发到项目
+            执行项目
             <select
               required
               value={targetProjectId}
@@ -472,9 +421,13 @@ function ControllerTodo({
                 </option>
               ))}
             </select>
+            {t.recommendedProjectId && <small className="muted">主控推荐：{targets.find(p=>p.id===t.recommendedProjectId)?.name ?? "项目已不可用"} · 可修改</small>}
           </label>
-          <button disabled={!targetProjectId}>确认派发并执行</button>
+          <div className="action-group">
+          <button type="button" disabled={!targetProjectId} onClick={()=>run(async()=>{await api("controller/associate",{id:t.id,targetProjectId});})}>关联目标项目</button>
+          <button className="primary" disabled={!targetProjectId}>确认派发并执行</button>
           <button
+            className="quiet-button"
             type="button"
             onClick={() =>
               run(async () => {
@@ -484,6 +437,7 @@ function ControllerTodo({
           >
             忽略
           </button>
+          </div>
         </form>
       )}
     </details>

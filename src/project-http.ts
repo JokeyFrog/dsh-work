@@ -35,12 +35,13 @@ export async function projectRoute(
     });
     return project;
   }
-  if (route === "controller/dispatch") {
+  if (route === "controller/dispatch" || route === "controller/associate") {
     const v = z
       .object({ id: text, targetProjectId: z.uuid() })
       .strict()
       .parse(input);
-    await w.dispatchController(v.id, v.targetProjectId);
+    if (route === "controller/associate") await w.associateControllerTodo(v.id, v.targetProjectId);
+    else await w.dispatchController(v.id, v.targetProjectId);
     return { ok: true };
   }
   const idSchema = z.object({ id: z.uuid() }).strict();

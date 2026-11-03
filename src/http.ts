@@ -130,6 +130,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
       const input = read ? {} : await body(req);
       if (read && route === "navigation")
         result = {
+          account: workbench.s.account ? {username:workbench.s.account.username} : undefined,
           botAuthenticated: Boolean(workbench.s.account && workbench.bots.authenticated(workbench.s.account.username)),
           projects: workbench.s.account ? workbench.s.projects.map(p => ({
             id:p.id, name:p.name, controller:Boolean(p.controller), chatSessionId:p.chatSessionId,
