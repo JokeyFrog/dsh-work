@@ -1,7 +1,7 @@
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
-import { messageCutoff, conversationHistory } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotMessage } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -271,9 +271,9 @@ export class Controller {
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       }
       const archive = new ControllerArchive(p.assistant.path);
-      let history = conversationHistory(w.s.messages, newMessages);
+      let history = conversationHistory(w.s.messages, newMessages).filter(m => !isBotMessage(w.s, m));
       const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
-      history.push(...retrieved.filter(m=>!w.s.blockedChatIds?.includes(m.chatId)));
+      history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId)));
       history.sort((a,b)=>a.time-b.time);
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");

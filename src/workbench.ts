@@ -1,7 +1,7 @@
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
-import { messageCutoff, conversationHistory } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotChat, isBotMessage } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -210,22 +210,27 @@ export class Workbench {
   syncControllerConversation() {
     const next = this.conversationSync.catch(() => {}).then(async () => {
       const p = this.controller.project, b = p?.bot, sessionId = p?.chatSessionId;
-      if (!this.s.account || this.s.paused || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
+      if (!this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
       const owner = this.s.account.username;
       const cursor = p.controllerSync;
+      const initial = cursor?.generation !== b.generation;
+      if (this.s.paused && !initial) return;
       const cursors = cursor?.generation === b.generation ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
       // Archived segments may finish queued input after rotation, or be reopened by the user.
       for (const id of new Set([...(p.controller?.context?.sessions.map(s => s.id) ?? []), sessionId])) {
         const result = await this.host.controllerRecords(id, cursors[id] ?? -1, b.generation);
-        if (p.bot !== b || this.s.account?.username !== owner || this.s.paused) return;
-        for (const record of result.records) {
+        if (p.bot !== b || this.s.account?.username !== owner || (this.s.paused && !initial)) return;
+        // Every new association starts here; only reconnects replay unseen events.
+        for (const record of initial ? [] : result.records) {
           const label = record.role === "user" ? record.source === "hiklink" ? "我 · HikLink" : "我 · DSH" : record.role === "assistant" ? "主控" : "主控记录";
           this.queueControllerNotice(`conversation:${id}:${record.seq}`, `${label}\n${record.text}`, false);
         }
         cursors[id] = result.afterSeq;
-        p.controllerSync = { generation: b.generation, sessionId: id, afterSeq: result.afterSeq, sessions: cursors };
-        await this.store.save();
       }
+      // Commit every segment's baseline together, so an interrupted association
+      // cannot replay an older segment as though it were newly received.
+      p.controllerSync = { generation: b.generation, sessionId, afterSeq: cursors[sessionId] ?? -1, sessions: cursors };
+      await this.store.save();
     });
     this.conversationSync = next;
     return next;
@@ -736,7 +741,10 @@ export class Workbench {
           p.bot.state = bound.state === "active" ? "online" : "connecting";
           bot.bound = true;
           bot.dialogueId = p.cloudDialogueId;
-        } else await this.startGateway(p);
+        } else {
+          await this.syncControllerConversation();
+          await this.startGateway(p);
+        }
         this.event("confirm", "HikBot 已关联", p.name, p.id);
       } catch (e) {
         if (p.bot.state !== "unknown") p.bot.state = "failed";
@@ -784,7 +792,19 @@ export class Workbench {
         if (p.bot !== binding) return;
         binding.state = state; binding.error = error;
         void this.store.save();
-        if (state === "online") void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
+        if (state === "online") void (async () => {
+          if (!binding.introductionQueued) {
+            const introduction = p.controller
+              ? "你好，我是 DSH 主控助理，已通过平台网关连接此通道。\n从现在开始，你在 DSH 或这里的对话和主控工作记录会同步展示；关联前的历史不会补发。任务执行仍需按工作台规则确认。"
+              : "你好，我是 DSH 项目助理，已通过平台网关连接此通道。\n你可以在这里发送消息，或使用 /todos 查看待办、/status 查看进度；关联前的历史不会补发。任务执行仍需按工作台规则确认。";
+            await gateway.send(introduction, "association:" + binding.generation);
+            if (p.bot !== binding) return;
+            binding.introductionQueued = true;
+            await this.store.save();
+          }
+          await this.syncControllerConversation();
+          await this.flushControllerNotices();
+        })().catch(e => {
           if (p.controller) p.controller.noticeError = e.message;
         });
       });
@@ -1072,7 +1092,7 @@ export class Workbench {
           : this.s.bindings;
         const scanErrors: string[] = [];
         for (const binding of scanChats) {
-          if (this.s.blockedChatIds?.includes(binding.chatId)) continue;
+          if (this.s.blockedChatIds?.includes(binding.chatId) || isBotChat(this.s, binding.chatId)) continue;
           try {
             const d = await this.cli.call([
               "im",
@@ -1108,7 +1128,7 @@ export class Workbench {
               );
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
-                if (m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
+                if (isBotMessage(this.s, m) || m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;

@@ -1,4 +1,4 @@
-import { messageCutoff } from "./message-context.js";
+import { messageCutoff, isBotMessage } from "./message-context.js";
 import type { State, Message } from "./types.js";
 
 // The queue and the overview share eligibility; counts must not include messages
@@ -8,7 +8,7 @@ export function pendingMessages(s: State, scope: { controllerId: string; since: 
   const triaged = new Set(s.triaged);
   const chats = new Set(s.chats.filter(c => c.kind === "direct" || c.kind === "group").map(c => c.id));
   return s.messages.filter(m => {
-    if (s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
+    if (isBotMessage(s, m) || s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
     const unreadImage = "controllerId" in scope && m.attachment?.kind === "image" && m.attachment.reading?.state !== "read";
     if (m.time < cutoff || (triaged.has(m.id) && !unreadImage) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
     return "controllerId" in scope

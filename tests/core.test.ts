@@ -905,3 +905,33 @@ test("group settings and bulk actions enforce HTTP input and state validation", 
   assert.equal((await post("dismiss", {ids:[todo.id]})).status, 200);
   assert.equal(w.s.todos[0]!.state, "dismissed");
 });
+
+test("ordinary HikLink scanners exclude service channels, registered bots and bot-authored echoes", async t => {
+  const { w, cli, host } = await fixture(t);
+  host.triage = async () => [];
+  const reads: string[] = [], now = Date.now();
+  w.s.messages = [];
+  w.s.bindings.push({ ...w.s.bindings[0]!, chatId: "bot-service" });
+  w.s.bindings.push({ ...w.s.bindings[0]!, chatId: "hiklinkrobot20261013019600" });
+  cli.call = async args => {
+    if (args[1] === "chat-list") return { data: [
+      { chatNo: "chat-1", chatName: "小陈1号", chatType: "GROUP", lastChatTime: now },
+      { chatNo: "bot-service", chatName: "renamed bot", chatType: "ROBOT", lastChatTime: now },
+      { chatNo: "hiklinkrobot20261013019600", chatName: "Bot", chatType: "SINGLE", lastChatTime: now },
+    ] };
+    reads.push(args[3]!);
+    if (args[1] === "detail") return { data: { msgCurrSeq: 2 } };
+    return { data: [
+      { seqId: 1, senderUid: "hiklinkrobot20261013019600", senderName: "Bot", content: "主控同步的回复", gmtCreated: now, atWho: "all" },
+      { seqId: 2, senderUid: "alice", senderName: "Alice", content: "正常用户消息", gmtCreated: now, atWho: "all" },
+    ] };
+  };
+  await w.sync();
+  while (w.s.triageActive) await new Promise(r => setImmediate(r));
+  assert.ok(reads.length > 0);
+  assert.ok(reads.every(id => id === "chat-1"));
+  assert.deepEqual(w.s.messages.map(m => m.id), ["chat-1:2"]);
+  assert.deepEqual(w.s.inbox.map(m => m.messageId), ["chat-1:2"]);
+  assert.equal(w.s.cursors["chat-1"], 2);
+  assert.equal(w.s.cursors["bot-service"], undefined);
+});

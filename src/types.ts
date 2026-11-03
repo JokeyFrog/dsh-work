@@ -83,6 +83,7 @@ export interface BotChannel {
   localTarget?: { project_name: string; online: boolean; last_seen: string | null };
 }
 export interface ProjectBot {
+  introductionQueued?: boolean;
   channelId: string;
   appId: string;
   mode: "local" | "cloud";

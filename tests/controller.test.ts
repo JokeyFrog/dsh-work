@@ -8,6 +8,7 @@ import { Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { DshHost } from "../src/dsh.js";
+import { contextState } from "../src/controller-context.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
 import type {
@@ -1288,11 +1289,13 @@ test('full controller conversation mirrors user and assistant text, survives res
   const {w,host,p,root}=await fixture(t);
   p.chatSessionId='native';
   p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
-  const records: {seq:number; role:'user'|'assistant'|'record';text:string}[]=[
+  const records: {seq:number; role:'user'|'assistant'|'record';text:string}[]=[];
+  host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)?.seq ?? afterSeq,records:records.filter(r=>r.seq>afterSeq)});
+  await w.syncControllerConversation();
+  records.push(
     {seq:1,role:'user',text:'只聊一下设计，不新增待办'},
     {seq:3,role:'assistant',text:'完整回答\n'+'long reply '.repeat(4000)},
-  ];
-  host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)!.seq,records:records.filter(r=>r.seq>afterSeq)});
+  );
   const sent:{text:string;key:string}[]=[];
   let online=false;
   const gateway={stop(){},async send(text:string,key:string){if(!online)throw Error('offline');sent.push({text,key});}};
@@ -1347,6 +1350,7 @@ test('HikLink controller replies use the same native transcript without a second
   const sent:string[]=[];
   (w as any).gateways.set(p.id,{stop(){},async send(text:string){sent.push(text);}});
   const msg={id:'stable-id',session:'owner',sender:'owner',text:'早上好',unsupported:false};
+  await w.syncControllerConversation();
   await w.onBotMessage(p.id,msg);await w.onBotMessage(p.id,msg);await w.monitor();
   assert.deepEqual(sent,['主控\n实际回答：早上好','主控记录\n已整理']);
 });
@@ -1618,4 +1622,86 @@ test('DSH maintenance waits for active native work and respects cancellation bef
   const abort=new AbortController();const work=host.withControllerMaintenance('native',abort.signal,async()=>42);
   await new Promise(r=>setImmediate(r));assert.equal(locked,false);abort.abort();idle.resolve();await assert.rejects(work,/abort/i);assert.equal(locked,false);
   assert.equal(await host.withControllerMaintenance('native',new AbortController().signal,async()=>42),42);assert.equal(locked,true);
+});
+
+test("cached bot echoes never enter controller extraction while gateway input still does", async t => {
+  const { w, host, p } = await fixture(t);
+  w.s.chats.push({ id: "service", name: "bot", kind: "service", lastTime: Date.now(), latestSeq: 1, preview: "", unread: 0 });
+  w.s.messages.push(message("service:1", "service"), { ...message("group:bot"), senderId: "hiklinkrobot20261013019600", text: "mirrored output" }, message("group:human"));
+  const prompts: any[] = [];
+  host.control = async (_a, prompt) => { prompts.push(JSON.parse(prompt)); return empty(); };
+  await w.controller.run();
+  assert.deepEqual(prompts[0].newMessages.map((m: Message) => m.id), ["group:human"]);
+  assert.ok(!JSON.stringify(prompts[0]).includes("mirrored output"));
+  await w.controller.run("gateway acceptance input");
+  assert.equal(prompts[1].newMessages[0].chatId, `bot:${p.id}`);
+  assert.equal(prompts[1].newMessages[0].text, "gateway acceptance input");
+  assert.equal(w.s.todos.length, 0);
+});
+
+
+test('each new channel association skips existing segments but reconnects retain new-message backlog', async t => {
+  const { w, host, p } = await fixture(t);
+  p.chatSessionId = 'current';
+  contextState(p).sessions = [{id:'archived',startedAt:1},{id:'current',startedAt:2}];
+  const records = new Map([
+    ['archived', [{seq:8,role:'assistant' as const,text:'old archived reply'}]],
+    ['current', [{seq:3,role:'assistant' as const,text:'old current reply'}]],
+  ]);
+  let fail = true;
+  host.controllerRecords = async(id, afterSeq) => {
+    if (fail && id === 'current') throw Error('baseline unavailable');
+    return {afterSeq:records.get(id)!.at(-1)!.seq,records:records.get(id)!.filter(r=>r.seq>afterSeq)};
+  };
+  p.bot = {channelId:'channel',appId:'bot',mode:'local',state:'offline',generation:randomUUID()};
+  w.s.paused = true;
+  await assert.rejects(w.syncControllerConversation(), /baseline unavailable/);
+  assert.equal(p.controllerSync, undefined);
+  fail = false;
+  await w.syncControllerConversation();
+  assert.equal(w.s.channelNotices?.length ?? 0,0);
+  assert.deepEqual(p.controllerSync!.sessions, {archived:8,current:3});
+  w.s.paused = false;
+  records.get('current')!.push({seq:4,role:'assistant',text:'new while offline'});
+  await w.syncControllerConversation();
+  assert.deepEqual(w.s.channelNotices!.map(n=>n.text), ['主控\nnew while offline']);
+  await w.syncControllerConversation();
+  assert.equal(w.s.channelNotices!.length,1);
+  p.bot.generation = randomUUID();
+  await w.syncControllerConversation();
+  assert.equal(w.s.channelNotices!.length,1);
+  records.get('current')!.push({seq:5,role:'assistant',text:'new after transfer'});
+  await w.syncControllerConversation();
+  assert.equal(w.s.channelNotices!.length,2);
+  assert.equal(w.s.channelNotices![1]!.text,'主控\nnew after transfer');
+});
+
+
+test('gateway introduces itself once per association, only when upstream is online', async t => {
+  const { w, p } = await fixture(t);
+  p.bot = {channelId:'channel',appId:'bot',mode:'local',state:'connecting',generation:randomUUID()};
+  const sent: {key:string;text:string}[] = [];
+  let online = false;
+  w.cloud.request = async(path, body:any) => {
+    if (path.endsWith('/polls')) return {data:{gateway_online:online,messages:[],outbound_unknown:0}};
+    if (path.endsWith('/messages')) {sent.push(body);return {data:{state:'pending'}};}
+    throw Error(path);
+  };
+  const settle = async () => { for(let i=0;i<50;i++) {await new Promise(r=>setTimeout(r,2));if(p.bot?.introductionQueued) return;} };
+  await w.reconnectGateways();
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(sent.length,0);
+  online = true;
+  await w.reconnectGateways(); await settle();
+  assert.equal(sent.length,1);
+  assert.match(sent[0]!.text,/你好，我是 DSH 主控助理/);
+  assert.equal(p.bot.introductionQueued,true);
+  const saved = new Store(w.store.root);await saved.load();
+  assert.equal(saved.state.projects.find(x=>x.id===p.id)!.bot!.introductionQueued,true);
+  await w.reconnectGateways(); await settle();
+  assert.equal(sent.length,1);
+  p.bot = {...p.bot,generation:randomUUID(),introductionQueued:undefined};
+  await w.reconnectGateways(); await settle();
+  assert.equal(sent.length,2);
+  assert.notEqual(sent[0]!.key,sent[1]!.key);
 });
