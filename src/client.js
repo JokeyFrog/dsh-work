@@ -1,150 +1,140 @@
 window.__ModuleLoader__.load({
   id: "dsh-amr-test-work",
   factory: (require) => {
-    const React = require("react");
-    const h = React.createElement;
-    function apply(ctx) {
-      function Tabs({ inline = false } = {}) {
-        const state = React.useSyncExternalStore(
-          ctx.layout.panelInfo.subscribe,
-          ctx.layout.panelInfo.getSnapshot,
-        );
-        const active = state.activePanelId === "amr-test-work";
-        return h(
-          "div",
-          {
-            role: "tablist",
-            "aria-label": "工作模式",
-            "data-amr-inline-tabs": inline ? "true" : undefined,
-            style: {
-              position: inline ? "relative" : "fixed",
-              left: inline ? undefined : "50%",
-              transform: inline ? undefined : "translateX(-50%)",
-              top: inline ? undefined : 8,
-              zIndex: 70,
-              display: "flex",
-              gap: 2,
-              padding: 3,
-              background: "#eef1f6",
-              border: "1px solid #dbe1e9",
-              borderRadius: 9,
-              WebkitAppRegion: "no-drag",
-            },
-          },
-          ...["dsh", "amr-test-work"].map((x, i) =>
-            h(
-              "button",
-              {
-                key: x,
-                role: "tab",
-                "aria-selected": i === 1 ? active : !active,
-                onClick: () =>
-                  ctx.layout.selectPanel(i === 1 ? "amr-test-work" : null),
-                style: {
-                  padding: "4px 12px",
-                  font: "600 12px system-ui",
-                  border: 0,
-                  borderRadius: 6,
-                  color: (i === 1 ? active : !active) ? "#2458c6" : "#616b7a",
-                  background: (i === 1 ? active : !active)
-                    ? "white"
-                    : "transparent",
-                  cursor: "pointer",
-                },
-              },
-              x,
-            ),
-          ),
-        );
+    const React = require("react"), h = React.createElement;
+    function install(ctx) {
+      const listeners = new Set();
+      let state = { mode: "dsh", view: "controller", projects: [] }, previous;
+      let navigation = 0;
+      const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
+      const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
+      const api = async path => {
+        const r = await fetch("amr-test-work/api/" + path, {headers:{"x-hikwork-client":"1"}});
+        if (!r.ok) throw new Error("无法连接工作台");
+        return r.json();
+      };
+      const showPage = view => { navigation++; publish({view}); ctx.layout.selectPanel("amr-test-work"); };
+      const refresh = async () => {
+        const s = await api("navigation");
+        publish({projects:s.projects});
+        return s;
+      };
+      const openController = async (attempt = 0, request = ++navigation) => {
+        try {
+          const s = await refresh(), p = s.projects.find(p => p.controller);
+          if (state.mode !== "amr" || navigation !== request) return;
+          if (s.botAuthenticated && p?.chatSessionId) {
+            publish({view:"controller"});
+            ctx.uiWorkspace.openSession(p.chatSessionId);
+          } else showPage("controller");
+        } catch {
+          if (state.mode !== "amr" || navigation !== request) return;
+          // On cold boot the session list can arrive after the plugin. Retry
+          // briefly, but never replace a page the user selected meanwhile.
+          if (attempt < 4) setTimeout(()=>{if(navigation===request)void openController(attempt+1,request);},1000);
+          else showPage("controller");
+        }
+      };
+      function switchMode(mode) {
+        if (state.mode === mode) return;
+        if (mode === "amr") {
+          previous = {panel:ctx.layout.panelInfo.getSnapshot().activePanelId, ...ctx.uiWorkspace.selection.getSnapshot()};
+          publish({mode});
+          void openController();
+        } else {
+          navigation++;
+          publish({mode});
+          const saved = previous;
+          if (saved?.sessionId) {
+            ctx.uiWorkspace.replaceMain(saved.subagentAddress ?? saved.sessionId, new AbortController().signal, "preserve");
+            ctx.layout.selectPanel(saved.panel ?? null);
+          } else {ctx.uiWorkspace.clearMain();ctx.layout.selectPanel(saved?.panel ?? null);}
+        }
+      }
+      function Tabs() {
+        const mode = useMode().mode;
+        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"flex",gap:4,padding:3,background:"var(--dsw-alias-bg-base, #eef1f6)",borderRadius:9,WebkitAppRegion:"no-drag"}},
+          ...[["dsh","dsh"],["amr","amr-test-work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:6,padding:"4px 12px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"#2458c6":"#616b7a",background:mode===id?"white":"transparent"}},label)));
       }
       function Panel() {
-        return h(
-          "div",
-          {
-            style: {
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
-            },
-          },
-          h(
-            "header",
-            {
-              style: {
-                minHeight: 42,
-                flexShrink: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: "0 16px",
-                borderBottom: "1px solid #e1e5ec",
-                background: "#f7f9fc",
-              },
-            },
-            h(Tabs, { inline: true }),
-          ),
-          h("iframe", {
-            src: "amr-test-work/",
-            "aria-label": "amr-test-work 智能测试工作台",
-            style: {
-              width: "100%",
-              flex: 1,
-              minHeight: 0,
-              border: 0,
-              display: "block",
-            },
-            title: "amr-test-work 智能测试工作台",
-          }),
-        );
+        const {view} = useMode();
+        return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
+          h("header",{style:{height:42,flexShrink:0,display:"flex",justifyContent:"center",alignItems:"center"}},h(Tabs)),
+          h("iframe",{key:view,src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
-      function SessionTabs() {
-        const state = React.useSyncExternalStore(
-          ctx.layout.panelInfo.subscribe,
-          ctx.layout.panelInfo.getSnapshot,
-        );
-        return state.activePanelId === "amr-test-work" ? null : h(Tabs);
+      function Overlay() {
+        const {mode} = useMode();
+        const panel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe,ctx.layout.panelInfo.getSnapshot);
+        if (panel.activePanelId === "amr-test-work") return null;
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",gap:8,WebkitAppRegion:"no-drag"}},h(Tabs),mode === "amr" && h("button",{onClick:()=>showPage("controller"),style:{border:0,borderRadius:6,padding:"4px 12px"}},"主控设置与工作清单"));
       }
-      ctx.slots.inject("main", () =>
-        ctx.slots.register({ name: "main", key: "amr-test-work" }, Panel),
-      );
-      ctx.slots.inject("shell.overlay", () =>
-        ctx.slots.register(
-          { name: "shell.overlay", id: "amr-test-work-switch" },
-          SessionTabs,
-        ),
-      );
-      ctx.inject(["uiWorkspace"], (workspaceCtx) =>
-        workspaceCtx.effect(() => {
-          const open = (event) => {
-            if (
-              event.origin !== location.origin ||
-              event.data?.type !== "amr-test-work/open-session"
-            )
-              return;
-            const frames = [
-              ...document.querySelectorAll(
-                'iframe[title="amr-test-work 智能测试工作台"]',
-              ),
-            ];
-            if (!frames.some((f) => f.contentWindow === event.source)) return;
-            if (typeof event.data.sessionId === "string")
-              workspaceCtx.uiWorkspace.openSession(event.data.sessionId);
-          };
-          window.addEventListener("message", open);
-          return () => window.removeEventListener("message", open);
-        }),
-      );
-      // First entry is the isolated sign-in screen; original conversations remain in their own slot.
-      queueMicrotask(() => {
-        if (
-          ctx.slots
-            .entries("main")
-            .some((e) => e.options.key === "amr-test-work")
-        )
-          ctx.layout.selectPanel("amr-test-work");
+      ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
+      ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
+      // DSH 0.2.1-rc.5 has a single owner for sidebar child slots. Decorate the
+      // existing entry so its native children, injected hooks and lifetime survive.
+      const decorate = (slot, wrap) => ctx.slots.inject(slot, () => {
+        let entry, original, decorated;
+        const activate = () => {
+          if (entry) return;
+          entry = ctx.slots.entries(slot)[0];
+          if (entry) { original = entry.component; decorated = wrap(original); entry.component = decorated; }
+        };
+        const unsubscribe = ctx.slots.subscribe(slot, activate);
+        activate();
+        return () => {unsubscribe(); if (entry?.component === decorated) entry.component = original;};
       });
+      decorate("sidebar", NativeSidebar => {
+        function Sidebar(props) {
+          const {mode,view} = useMode();
+          const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
+          const entries = [["controller","主控 Agent"],["messages","消息"],["todos","待办事项"],["runs","执行记录"],["projects","项目管理"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
+          return h(NativeSidebar,{...props,
+            usePanels: selector=>selector(mode==="amr"?entries:panels),
+            useEntryPins: selector=>selector(mode==="amr"?[]:pins),
+            useEntryActions: selector=>selector(mode==="amr"?false:actions),
+            usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
+            startSession: mode==="amr"?()=>void openController():props.startSession,
+            selectPanel: mode==="amr"?id=>id==="controller"?void openController():showPage(id):props.selectPanel,
+            t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
+          });
+        }
+        return Sidebar;
+      });
+      decorate("sidebar.workspaces", NativeWorkspaces => {
+        function Workspaces(props) {
+          const {mode,projects} = useMode(), snapshot = props.useWorkspaces(x=>x), sessions = props.useSessions(x=>x);
+          const ids = new Set(projects.flatMap(p=>[p.assistant.workspaceId,p.target.kind === "local" ? p.target.workspaceId : undefined]));
+          const controller = projects.find(p=>p.controller);
+          const filtered = React.useMemo(()=>({...snapshot,items:snapshot.items.filter(p=>ids.has(p.workspaceId))}),[snapshot,projects]);
+          const filteredSessions = React.useMemo(()=>{
+            const members = new Set(filtered.items.flatMap(p=>p.sessionIds));
+            return {...sessions,ids:sessions.ids.filter(id=>members.has(id)),byId:Object.fromEntries(Object.entries(sessions.byId).filter(([id])=>members.has(id)))};
+          },[filtered,sessions]);
+          return h(NativeWorkspaces,{...props,
+            useWorkspaces:select=>select(mode === "amr" ? filtered : snapshot),
+            useSessions:select=>select(mode === "amr" ? filteredSessions : sessions),
+            actions: mode === "amr" ? {...props.actions,retainAccountKeys:()=>{}} : props.actions,
+            startSession: (id,...args)=>mode === "amr" && id===controller?.assistant.workspaceId ? void openController() : props.startSession(id,...args),
+            t: (key,...args)=>mode === "amr" && key === "actions.newSession.aria" && args[0]?.name === controller?.name ? "打开主控对话" : props.t(key,...args),
+          });
+        }
+        return Workspaces;
+      });
+      ctx.effect(() => {
+        const open = event => {
+          if (event.origin !== location.origin || event.data?.type !== "amr-test-work/open-session") return;
+          if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
+          if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller"});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
+        };
+        window.addEventListener("message",open);
+        return ()=>window.removeEventListener("message",open);
+      });
+      ctx.effect(() => {
+        const timer = setInterval(()=>{if(state.mode === "amr")void refresh().catch(()=>{});},15000);
+        return ()=>{navigation++;publish({mode:"dsh"});clearInterval(timer);};
+      });
+      queueMicrotask(()=>switchMode("amr"));
     }
-    return { apply, inject: ["slots", "layout"] };
+    return {apply:install, inject:["slots","layout","uiWorkspace"]};
   },
 });

@@ -12,12 +12,27 @@ export class DshHost implements Host {
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
+  private controllerSessions = new Set<string>();
+  private nativeInputs = new Map<string, string[]>();
+  private internalPrompts = new Set<string>();
+  private controllerListener?: (id: string, text: string) => void;
   constructor(
     private ctx: any,
     private root: string,
     private packageRoot: string,
   ) {
     ctx.on("session/event", (session: any, event: any) => {
+        if (this.controllerSessions.has(session.id)) {
+          if (event.type === "user/message" && event.data.source?.kind === "user" && !this.internalPrompts.delete(event.data.source.rpcId)) {
+            const text = (event.data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
+            if (text) this.nativeInputs.set(session.id, [...(this.nativeInputs.get(session.id) ?? []), text]);
+          }
+          if (event.type === "turn/end") {
+            const text = this.nativeInputs.get(session.id)?.join("\n");
+            this.nativeInputs.delete(session.id);
+            if (text && event.data.reason?.kind === "completed") this.controllerListener?.(session.id, text);
+          }
+        }
       if (!this.owned.has(session.id)) return;
       const data = event.data ?? event;
       if (event.type === "assistant/message") {
@@ -103,7 +118,7 @@ export class DshHost implements Host {
     workspaceId: string,
     assistant: Assistant,
     textOnly: boolean,
-  ) {
+  ): Promise<string> {
     const { sessionId } = await this.ctx.sessionController.create({
       workspaceId,
     });
@@ -127,6 +142,7 @@ export class DshHost implements Host {
     return sessionId;
   }
   private async prompt(sessionId: string, text: string, requestId: string) {
+    if (this.controllerSessions.has(sessionId)) this.internalPrompts.add(requestId);
     await this.ctx.sessionController.prompt(
       {
         sessionId,
@@ -157,7 +173,6 @@ export class DshHost implements Host {
     prompt: string,
     signal: AbortSignal,
     sessionId?: string,
-    onSession?: (id: string) => Promise<void>,
   ) {
     signal.throwIfAborted();
     if (sessionId && this.owned.has(sessionId))
@@ -180,13 +195,6 @@ export class DshHost implements Host {
       });
       this.owned.add(id);
       this.results.set(id, { state: "running" });
-    }
-    try {
-      if (onSession) await onSession(id);
-    } catch (e) {
-      this.owned.delete(id);
-      this.results.delete(id);
-      throw e;
     }
     const completion = new Promise<Result>((resolve, reject) => {
       const timeout = setTimeout(
@@ -228,28 +236,53 @@ export class DshHost implements Host {
     assistant: Assistant,
     prompt: string,
     signal: AbortSignal,
-    sessionId: string | undefined,
-    onSession: (id: string) => Promise<void>,
   ) {
-    const instruction = await readFile(
-      join(this.packageRoot, "agent/controller.md"),
-      "utf8",
-    );
-    const answer = await this.ask(
-      assistant,
-      instruction + "\n业务数据 JSON：\n" + prompt,
-      signal,
-      sessionId,
-      onSession,
-    );
-    return controllerResultSchema.parse(
-      JSON.parse(
-        answer
-          .trim()
-          .replace(/^```(?:json)?\s*/, "")
-          .replace(/\s*```$/, ""),
-      ),
-    );
+    const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
+    // Structured extraction is a tool-free model call, not another visible DSH session.
+    let answer = "", finished = false;
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
+    for await (const chunk of await this.ctx.llm.stream({
+      provider: assistant.provider, model: assistant.model, signal: bounded, tools: [],
+      messages: [{ id: randomUUID(), role: "user", source: { kind: "user" },
+        content: [{ type: "text", text: instruction + "\n业务数据 JSON：\n" + prompt }] }],
+    })) {
+      bounded.throwIfAborted();
+      if (chunk.type === "text-delta") answer += chunk.text;
+      if (answer.length > 1000000) throw new Error("主控返回内容过长");
+      if (chunk.type === "finish") {
+        if (chunk.reason.kind !== "stop") {
+          const failure = chunk.reason.failure;
+          const detail = String(failure?.message ?? "").replace(/(?:Bearer\s+|(?:api[_-]?key|token|password)[=:]\s*)\S+/gi,"<已隐藏凭据>").slice(0,500);
+          throw new Error(`主控整理未正常完成（${failure?.code ?? chunk.reason.kind}）${detail ? "："+detail : ""}`);
+        }
+        finished = true;
+      }
+    }
+    if (!finished) throw new Error("主控整理未收到完成回执");
+    return controllerResultSchema.parse(JSON.parse(answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")));
+  }
+  onControllerMessage(listener: (id: string, text: string) => void) { this.controllerListener = listener; }
+  async ensureControllerSession(assistant: Assistant, id: string | undefined, save: (id: string) => Promise<void>) {
+    if (!id) {
+      id = await this.create(assistant.workspaceId, assistant, true);
+      this.owned.delete(id);
+      this.results.delete(id);
+      await save(id);
+    }
+    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    if ("error" in resolved) throw resolved.error;
+    if (!this.controllerSessions.has(id)) {
+      await this.ctx.sessionController.rename({ sessionId: id, title: "主控 Agent" });
+      resolved.agent.ctx.tools.restrict({ allow: [] });
+      resolved.agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+      this.controllerSessions.add(id);
+    }
+    const model = await this.ctx.llm.resolveCallConfig({provider: assistant.provider, model: assistant.model});
+    this.ctx.sessionController.agents.selectForNextRequest(resolved.agent, {provider: model.provider, model: model.model});
+    return id;
+  }
+  async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
+    await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明当前进展和需要我确认的内容。", signal, id);
   }
   async triage(assistant: Assistant, messages: Message[], signal: AbortSignal) {
     const instruction = await readFile(

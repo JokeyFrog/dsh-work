@@ -55,6 +55,7 @@ import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
 type View =
+  | "projects"
   | "controller"
   | "messages"
   | "todos"
@@ -300,7 +301,7 @@ function Login({
 function App() {
   const [s, setS] = useState<Snapshot>();
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>("messages");
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
   const [projectId, setProjectId] = useState<string>();
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
@@ -388,7 +389,7 @@ function App() {
           onDone={() => setReauth(undefined)}
         />
       ) : (
-        <div className="shell">
+        <div className={"shell" + (new URLSearchParams(location.search).get("embedded") === "1" ? " embedded" : "")}>
           <aside className="nav">
             <div className="brand">
               <Mark small />
@@ -550,6 +551,12 @@ function App() {
               </div>
             )}
             <main className="content">
+              {view === "projects" && <>
+                <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
+                <p>执行目录复用 DSH 工作区；在这里管理项目助理、关联会话和通道。</p>
+                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("project-settings");}}>{p.name} · 项目设置</button>)}
+              </>}
+
               {view === "controller" && (
                 <ControllerPanel
                   key={s.projects.find((p) => p.controller)?.id ?? "setup"}

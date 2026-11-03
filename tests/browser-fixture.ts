@@ -27,8 +27,7 @@ const fixtureHost: Host = {
   models: async () => catalog.models,
   openWorkspace: async () => "fixture-controller-workspace",
   triage: async () => [],
-  control: async (_a, prompt, _signal, id, save) => {
-    await save(id ?? "fixture-controller-session");
+  control: async (_a, prompt) => {
     const data = JSON.parse(prompt),
       source = data.newMessages[0];
     return {

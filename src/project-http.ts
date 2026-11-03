@@ -14,8 +14,8 @@ export async function projectRoute(
   input: unknown,
 ) {
   if (read) return;
-  if (route === "controller/configure")
-    return w.controller.configure(
+  if (route === "controller/configure") {
+    const project = await w.controller.configure(
       z
         .object({
           provider: text,
@@ -29,15 +29,12 @@ export async function projectRoute(
         .strict()
         .parse(input),
     );
-  if (route === "controller/chat")
-    return {
-      answer: await w.controller.run(
-        z
-          .object({ text: z.string().trim().min(1).max(8000) })
-          .strict()
-          .parse(input).text,
-      ),
-    };
+    void w.controller.initialize().then(() => w.sync()).catch(e => {
+      w.event("triage", "主控启动失败", e.message);
+      void w.store.save();
+    });
+    return project;
+  }
   if (route === "controller/dispatch") {
     const v = z
       .object({ id: text, targetProjectId: z.uuid() })

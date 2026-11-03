@@ -349,6 +349,11 @@ test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out c
   const port = (server.address() as any).port;
   const url = `http://127.0.0.1:${port}/hikwork/api/`;
   assert.equal((await fetch(url + "state")).status, 403);
+  assert.equal((await fetch(url + "navigation")).status,403);
+  const navigation = await (await fetch(url + "navigation", {headers:{"X-Hikwork-Client":"1"}})).json();
+  assert.equal(navigation.projects[0].target.workspaceId,"project-1");
+  assert.equal(navigation.projects[0].target.path,undefined);
+  assert.equal(navigation.messages,undefined);
   assert.equal(
     (
       await fetch(url + "state", {
@@ -358,6 +363,7 @@ test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out c
     403,
   );
   w.s.account = undefined;
+  assert.deepEqual((await (await fetch(url + "navigation", {headers:{"X-Hikwork-Client":"1"}})).json()).projects,[]);
   const state = await (
     await fetch(url + "state", { headers: { "X-Hikwork-Client": "1" } })
   ).json();

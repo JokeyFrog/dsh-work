@@ -3373,10 +3373,7 @@ dialog::backdrop {
   }
 }
 
-.controller-chat,
-.controller-todos {
-  margin-top: 12px;
-}
+.controller-todos { margin-top: 12px; }
 .controller-turn {
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
@@ -3396,11 +3393,6 @@ dialog::backdrop {
   padding-left: 20px;
   font-size: 12px;
 }
-.controller-chat form {
-  margin-top: 12px;
-}
-
-.controller-history {
-  max-height: 360px;
-  overflow-y: auto;
-}
+/* Embedded pages use the host sidebar and its width/resize controls. */
+.shell.embedded { grid-template-columns: minmax(0, 1fr); }
+.shell.embedded > .nav { display: none; }

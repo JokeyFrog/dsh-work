@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, copyFile, writeFile } from "node:fs/promises";
+import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
 import type { Message, Todo } from "./types.js";
@@ -58,7 +58,7 @@ export class Controller {
         const path = join(w.store.root, "projects", account, id);
         await mkdir(path, { recursive: true, mode: 0o700 });
         await copyFile(
-          join(w.packageRoot, "agent/controller.md"),
+          join(w.packageRoot, "agent/controller-chat.md"),
           join(path, "AGENTS.md"),
         );
         const workspaceId = await w.host.openWorkspace(path, "主控 Agent");
@@ -86,7 +86,6 @@ export class Controller {
             rules: [],
             preferences: "",
             memories: [],
-            conversation: [],
           },
         };
         w.s.projects.unshift(p);
@@ -99,10 +98,56 @@ export class Controller {
         maxWorkers: input.maxWorkers,
         preferences: input.preferences,
         rules: input.rules,
+        phase: "idle",
+        error: undefined,
       });
+      if (!p.controller!.historyImportedAt) {
+        p.controller!.since = Date.now() - 30 * 86400000;
+        p.controller!.historyImportedAt = Date.now();
+        // Previously read history may have been pruned by the old first-run cutoff.
+        for (const chat of w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete w.s.cursors[chat.id];
+      }
       await w.store.save();
+      if (w.host.ensureControllerSession) {
+        await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
+        p.chatSessionId = await w.host.ensureControllerSession(p.assistant, p.chatSessionId, async id => { p!.chatSessionId = id; await w.store.save(); });
+        await w.store.save();
+      }
       return p;
     });
+  }
+  async initialize() {
+    const p = this.project, owner = this.w.s.account?.username;
+    if (!owner || !p?.controller || !this.w.host.ensureControllerSession) return;
+    await this.w.serial(async () => {
+      if (this.project !== p || this.w.s.account?.username !== owner) return;
+      if (!p.controller!.historyImportedAt) {
+        p.controller!.since = Date.now() - 30 * 86400000;
+        p.controller!.historyImportedAt = Date.now();
+        for (const chat of this.w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete this.w.s.cursors[chat.id];
+        await this.w.store.save();
+      }
+      await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(this.w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
+      p.chatSessionId = await this.w.host.ensureControllerSession!(p.assistant, p.chatSessionId, async id => {p.chatSessionId = id; await this.w.store.save();});
+      if (p.controller!.phase === "error" && p.controller!.error === "上次整理中断，请在主控对话核对后重试") {
+        // Extraction has no tools and validates the whole batch before saving.
+        p.controller!.phase = "idle";
+        p.controller!.error = undefined;
+        await this.w.store.save();
+      }
+    });
+    const next = this.tail.catch(() => {}).then(async () => {
+      if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
+      if (!p.controller!.greeted && p.chatSessionId && this.w.host.controllerNotice) {
+        // Persist intent before prompting: an uncertain greeting is never sent twice.
+        p.controller!.greeted = true;
+        await this.w.store.save();
+        await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
+          "你好，我是你的主控 Agent。将分批整理近 30 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", this.w.controllerSignal);
+      }
+    });
+    this.tail = next;
+    await next;
   }
   run(text?: string, channel?: { projectId: string; appId: string }) {
     const owner = this.w.s.account?.username;
@@ -179,7 +224,6 @@ export class Controller {
     c.error = undefined;
     if (source) {
       w.s.messages.push(source);
-      c.conversation.push({ role: "user", text: text!, time: Date.now() });
     }
     await w.store.save();
     try {
@@ -209,11 +253,6 @@ export class Controller {
           p.assistant,
           JSON.stringify(input),
           signal,
-          p.chatSessionId,
-          async (id) => {
-            p.chatSessionId = id;
-            await w.store.save();
-          },
         ),
       );
       signal.throwIfAborted();
@@ -305,12 +344,6 @@ export class Controller {
           if (!c.memories.some((m) => m.fact === memory.fact))
             c.memories.push(memory);
         c.memories = c.memories.slice(-200);
-        c.conversation.push({
-          role: "assistant",
-          text: result.answer,
-          time: Date.now(),
-        });
-        c.conversation = c.conversation.slice(-100);
         w.s.triaged = [
           ...new Set([...w.s.triaged, ...newMessages.map((m) => m.id)]),
         ];
@@ -327,6 +360,8 @@ export class Controller {
         w.event("triage", "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
+      if (p.chatSessionId && w.host.controllerNotice && result.answer)
+        await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
       await this.dispatchPending();
       return result.answer;
     } catch (e) {
@@ -353,6 +388,10 @@ export class Controller {
         ).length >= p.controller.maxWorkers
       )
         break;
+      if (p.controller.historyImportedAt && todo.messageIds.some(id => {
+        const source = this.w.s.messages.find(m => m.id === id);
+        return !source || source.time < p.controller!.historyImportedAt!;
+      })) continue;
       const rule = p.controller.rules.find((r) =>
         matchesRule(r, todo, this.w.s.messages),
       );

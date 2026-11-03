@@ -86,6 +86,8 @@ export interface ProjectBot {
 export interface ControllerState {
   enabled: boolean;
   since: number;
+  historyImportedAt?: number;
+  greeted?: boolean;
   intervalSeconds: number;
   maxWorkers: number;
   lastRun?: number;
@@ -94,7 +96,6 @@ export interface ControllerState {
   rules: DispatchRule[];
   preferences: string;
   memories: { fact: string; messageIds: string[] }[];
-  conversation: { role: "user" | "assistant"; text: string; time: number }[];
 }
 export interface WorkProject {
   controller?: ControllerState;
@@ -268,12 +269,13 @@ export interface Host {
     context: string,
     signal: AbortSignal,
   ): Promise<string>;
+  ensureControllerSession?(assistant: Assistant, sessionId: string | undefined, onSession: (id: string) => Promise<void>): Promise<string>;
+  controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
+  onControllerMessage?(listener: (sessionId: string, text: string) => void): void;
   control?(
     assistant: Assistant,
     prompt: string,
     signal: AbortSignal,
-    sessionId: string | undefined,
-    onSession: (id: string) => Promise<void>,
   ): Promise<ControllerResult>;
   cloudSignIn?(base: string): Promise<string>;
 }

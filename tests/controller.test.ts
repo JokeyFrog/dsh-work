@@ -62,10 +62,7 @@ async function fixture(t: any) {
     models: async () => [{ provider: "test", id: "test-model", name: "Test" }],
     openWorkspace: async () => "controller-workspace",
     triage: async () => [],
-    control: async (_a, _p, _s, id, onSession) => {
-      await onSession(id ?? "main-session");
-      return empty();
-    },
+    control: async () => empty(),
     start: async (_t, _a, p, _r, created, textOnly) => {
       starts.push({ textOnly, prompt: p });
       const id = randomUUID();
@@ -144,12 +141,10 @@ test("controller is singleton; concurrent UI and HikBot turns reuse one persiste
   const { w, host, p, root } = await fixture(t);
   let active = 0,
     max = 0;
-  const sessions: (string | undefined)[] = [];
-  host.control = async (_a, prompt, _s, id, save) => {
+  host.ensureControllerSession = async (_a,id,save) => { await save(id ?? "one-session"); return id ?? "one-session"; };
+  host.control = async (_a, prompt) => {
     active++;
     max = Math.max(max, active);
-    sessions.push(id);
-    await save(id ?? "one-session");
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(JSON.parse(prompt).owner, "owner");
     active--;
@@ -167,7 +162,6 @@ test("controller is singleton; concurrent UI and HikBot turns reuse one persiste
     }),
   ]);
   assert.equal(max, 1);
-  assert.deepEqual(sessions, [undefined, "one-session"]);
   assert.equal(w.s.projects.filter((p) => p.controller).length, 1);
   assert.equal(
     JSON.parse(await readFile(join(root, "state.json"), "utf8")).projects[0]
@@ -238,8 +232,7 @@ test("all model output is validated before committing any todo or habit; failed 
 
 test("owner habits and execution history persist with evidence and are visible to later conversation", async (t) => {
   const { w, host, p, root } = await fixture(t);
-  host.control = async (_a, prompt, _s, id, save) => {
-    await save(id ?? "session");
+  host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
     return {
       ...empty(),
@@ -449,6 +442,7 @@ test("all unbound private/group chats are scanned; one failed chat preserves its
     calls.filter((c) => c[1] === "messages" && c[3] === "direct").length,
     1,
   );
+  await w.store.save();
 });
 
 test("restart holds interrupted controller turns and uncertain dispatches for review", async (t) => {
@@ -475,12 +469,6 @@ test("controller HTTP boundary rejects extra execution fields and invalid worker
     projectRoute(w, "controller/configure", false, {
       ...config,
       maxWorkers: 0,
-    }),
-  );
-  await assert.rejects(
-    projectRoute(w, "controller/chat", false, {
-      text: "do work",
-      target: "hidden",
     }),
   );
   await assert.rejects(
@@ -520,6 +508,7 @@ test("DSH controller turns resume the same session after host reload and restric
       }),
     },
     sessionController: {
+      rename: async ({title}: {title: string}) => assert.equal(title,"主控 Agent"),
       agents: {
         resolveAgent: async () => {
           resumeCount++;
@@ -558,11 +547,13 @@ test("DSH controller turns resume the same session after host reload and restric
     saved = id;
   };
   const a = new DshHost(ctx, root, resolve("."));
-  await a.control(p.assistant, "{}", new AbortController().signal, saved, save);
+  await a.ensureControllerSession(p.assistant, saved, save);
+  await a.controllerNotice(p.assistant, saved!, "你好", new AbortController().signal);
   const b = new DshHost(ctx, root, resolve("."));
-  await b.control(p.assistant, "{}", new AbortController().signal, saved, save);
+  await b.ensureControllerSession(p.assistant, saved, save);
+  await b.controllerNotice(p.assistant, saved!, "整理完成", new AbortController().signal);
   assert.equal(createCount, 1);
-  assert.equal(resumeCount, 1);
+  assert.equal(resumeCount, 4);
   assert.equal(saved, "singleton");
 });
 
@@ -609,4 +600,83 @@ test("changing the HikBot binding during a controller turn discards its result",
     /状态已变化/,
   );
   assert.equal(w.s.todos.length, 0);
+});
+
+
+test("background extraction uses the selected model without creating visible sessions", async t => {
+  const {root, p} = await fixture(t);
+  const ctx = {on: () => {}, llm: {stream: async function* (input: any) {
+    assert.equal(input.model, "test-model");
+    assert.deepEqual(input.tools, []);
+    yield {type:"text-delta", text:JSON.stringify(empty())};
+    yield {type:"finish", reason:{kind:"stop"}};
+  }}};
+  const host = new DshHost(ctx, root, resolve("."));
+  assert.deepEqual(await host.control(p.assistant,"{}",new AbortController().signal),empty());
+});
+
+test("configuration creates one native session, greets once, imports history without automatic execution", async t => {
+  const {w, host, p, starts, rule} = await fixture(t);
+  let creates=0, greetings=0;
+  host.ensureControllerSession = async (_a,id,save) => { if (!id) {creates++; await save("native");} return id ?? "native"; };
+  host.controllerNotice = async () => {greetings++;};
+  p.chatSessionId = undefined;
+  p.controller!.historyImportedAt = undefined;
+  const before = message("historical"); before.time=Date.now()-86400000;
+  w.s.messages.push(before);
+  w.s.cursors.group=100;
+  await w.controller.configure({...config,rules:[rule()]});
+  await w.controller.initialize();
+  await w.controller.initialize();
+  assert.equal(creates,1); assert.equal(greetings,1);
+  p.controller!.phase = "error";
+  p.controller!.error = "上次整理中断，请在主控对话核对后重试";
+  await w.controller.initialize();
+  assert.equal(p.controller!.phase,"idle");
+  assert.equal(greetings,1);
+  p.controller!.phase = "error";
+  p.controller!.error = "模型连接失败";
+  await w.controller.configure({...config,rules:[rule()]});
+  assert.equal(p.controller!.phase,"idle");
+  assert.equal(p.controller!.error,undefined);
+  assert.equal(w.s.cursors.group,undefined);
+  host.control = async () => ({...empty(),items:[draft(before)]});
+  await w.controller.run();
+  assert.equal(w.s.todos.length,1); assert.equal(starts.length,0);
+  w.s.account = undefined;
+  host.ensureControllerSession = async () => assert.fail("logged-out startup must not resume the previous account's controller");
+  await w.controller.initialize();
+});
+
+test("native user input is processed once, internal notices and cancelled turns are excluded", async t => {
+  const {root,p} = await fixture(t);
+  let event: (session:any,event:any)=>void;
+  const input:string[]=[];
+  const agent={ctx:{tools:{restrict:()=>{},guard:()=>{}}}};
+  const ctx={on:(_name:string,fn:any)=>event=fn,llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'})},sessionController:{rename:async()=>{},agents:{resolveAgent:async()=>({agent}),selectForNextRequest:()=>{}},cancel:async()=>{},prompt:async({sessionId,requestId,content}:any)=>{
+    event({id:sessionId},{type:'user/message',data:{content,source:{kind:'user',rpcId:requestId}}});
+    event({id:sessionId},{type:'user/message',data:{content:[{type:'text',text:'用户补充'}],source:{kind:'user',rpcId:'native-input'}}});
+    event({id:sessionId},{type:'assistant/message',data:{message:{content:[{type:'text',text:'已收到'}]}}});
+    event({id:sessionId},{type:'turn/end',data:{reason:{kind:'completed'}}});
+  }}};
+  const host=new DshHost(ctx,root,resolve('.'));
+  host.onControllerMessage((_id,text)=>input.push(text));
+  await host.ensureControllerSession(p.assistant,'native',async()=>{});
+  await host.controllerNotice(p.assistant,'native','后台通知',new AbortController().signal);
+  assert.deepEqual(input,['用户补充']);
+  event!({id:'native'},{type:'user/message',data:{content:[{type:'text',text:'取消的请求'}],source:{kind:'user',rpcId:'cancelled'}}});
+  event!({id:'native'},{type:'turn/end',data:{reason:{kind:'aborted'}}});
+  assert.deepEqual(input,['用户补充']);
+});
+
+test("model transport diagnostics expose the failure code and redact credential values", async t => {
+  const {root,p}=await fixture(t);
+  const host=new DshHost({on:()=>{},llm:{stream:async function*(){
+    yield {type:'finish',reason:{kind:'error',failure:{code:'TRANSPORT',message:'Connection error. token=private-value'}}};
+  }}},root,resolve('.'));
+  await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),e=>{
+    assert.match((e as Error).message,/TRANSPORT/);
+    assert.doesNotMatch((e as Error).message,/private-value/);
+    return true;
+  });
 });

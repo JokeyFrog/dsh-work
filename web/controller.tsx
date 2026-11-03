@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
 import { api } from "./ui.js";
 import type { DispatchRule } from "../src/controller-schema.js";
@@ -17,36 +17,22 @@ export function ControllerPanel({
 }) {
   const p = s.projects.find((p) => p.controller),
     c = p?.controller;
-  const [tab, setTab] = useState("chat"),
-    [text, setText] = useState("");
-  const [model, setModel] = useState(
-    String(
-      Math.max(
-        0,
-        catalog.models.findIndex(
-          (m) =>
-            m.id === p?.assistant.model && m.provider === p?.assistant.provider,
-        ),
-      ),
-    ),
-  );
+  const [tab, setTab] = useState("settings");
+  const modelKey = (provider: string, id: string) => JSON.stringify([provider,id]);
+  const [model, setModel] = useState(p ? modelKey(p.assistant.provider,p.assistant.model) : "");
+  const selectedModel = model || (catalog.models[0] ? modelKey(catalog.models[0].provider,catalog.models[0].id) : "");
   const [enabled, setEnabled] = useState(c?.enabled ?? true),
     [interval, setInterval] = useState(c?.intervalSeconds ?? 60);
   const [maxWorkers, setMaxWorkers] = useState(c?.maxWorkers ?? 3);
   const [preferences, setPreferences] = useState(c?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(c?.rules ?? []);
   const [draft, setDraft] = useState<DispatchRule>();
-  const historyRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = historyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [c?.conversation.at(-1)?.time, tab]);
   const targets = s.projects.filter((x) => !x.controller);
   const save = () =>
     run(async () => {
-      const m = catalog.models[Number(model)];
+      const m = catalog.models.find(m=>modelKey(m.provider,m.id)===selectedModel);
       if (!m) throw new Error("请选择模型");
-      await api("controller/configure", {
+      const project = await api<{chatSessionId?: string}>("controller/configure", {
         provider: m.provider,
         model: m.id,
         enabled,
@@ -55,6 +41,7 @@ export function ControllerPanel({
         preferences,
         rules,
       });
+      if (project.chatSessionId) window.parent.postMessage({type:"amr-test-work/open-session", sessionId:project.chatSessionId}, window.location.origin);
     });
   return (
     <>
@@ -73,7 +60,7 @@ export function ControllerPanel({
       <div className="toolbar">
         <div className="segmented">
           {[
-            ["chat", "唯一对话"],
+            ["chat", "工作清单"],
             ["settings", "记忆与派发"],
           ].map(([k, n]) => (
             <button
@@ -112,13 +99,14 @@ export function ControllerPanel({
           <section className="settings-card">
             <h2>扫描与记忆</h2>
             <p>
-              扫描登录账号所有新增私聊和群消息，使用历史完善同一待办。首次启用从当前时间开始整理，历史仅作上下文。
+              扫描登录账号所有新增私聊和群消息，使用历史完善同一待办。首次配置后分批整理近 30 天历史，历史事项先待确认。
             </p>
             <label>
               模型
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
+              <select value={selectedModel} onChange={(e) => setModel(e.target.value)}>
+                {model && !catalog.models.some(m=>modelKey(m.provider,m.id)===model) && <option value={model}>{p?.assistant.model}（暂不可用）</option>}
                 {catalog.models.map((m, i) => (
-                  <option value={i} key={i}>
+                  <option value={modelKey(m.provider,m.id)} key={i}>
                     {m.name} · {m.provider}
                   </option>
                 ))}
@@ -384,48 +372,7 @@ export function ControllerPanel({
           </section>
         </div>
       ) : (
-        <section className="settings-card controller-chat">
-          <p>
-            这里始终使用同一个主控对话。可补充工作习惯、追问待办和提供历史背景。
-          </p>
-          {c.conversation.length === 0 && (
-            <p className="muted">尚无对话，等待新消息或直接输入。</p>
-          )}
-          <div
-            className="controller-history"
-            ref={historyRef}
-            role="log"
-            aria-label="主控对话记录"
-          >
-            {c.conversation.map((m, i) => (
-              <article className={"controller-turn " + m.role} key={i}>
-                <b>{m.role === "user" ? "我" : "主控"}</b>
-                <time>{new Date(m.time).toLocaleString("zh-CN")}</time>
-                <p>{m.text}</p>
-              </article>
-            ))}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                await api("controller/chat", { text });
-                setText("");
-              });
-            }}
-          >
-            <label>
-              发给主控
-              <textarea
-                required
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                rows={3}
-              />
-            </label>
-            <button disabled={c.phase === "running"}>发送</button>
-          </form>
-        </section>
+        <p>主控对话使用 DSH 原生会话。点击“打开 DSH 主控对话”继续交流，工作清单见下方。</p>
       )}
       {p && (
         <section className="settings-card controller-todos">

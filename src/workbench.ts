@@ -82,6 +82,13 @@ export class Workbench {
       this.bots.documentCommand(owner, cli, args),
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
+    host.onControllerMessage?.((id, text) => {
+      if (this.controller.project?.chatSessionId !== id) return;
+      void this.controller.run(text).catch(e => {
+        this.event("triage", "主控对话整理失败", e.message);
+        void this.store.save();
+      });
+    });
   }
   get s() {
     return this.store.state;
@@ -95,6 +102,10 @@ export class Workbench {
   start() {
     this.stopped = false;
     this.schedule(1000);
+    void this.controller.initialize().catch(e => {
+      this.event("triage", "主控初始化失败", e.message);
+      void this.store.save();
+    });
     if (this.s.account && this.bots.authenticated(this.s.account.username))
       void this.syncBots().catch((e) => {
         this.event(

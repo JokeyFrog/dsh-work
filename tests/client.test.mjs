@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
+const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true};
+function fixture(fetchState = async()=>snapshot) {
+  const native = ()=>{}, workspace = ()=>{};
+  const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
+  const registered = new Map(), cleanup=[], messages={}, queue=[];
+  let selection={sessionId:'previous-session'}, panel='plugins';
+  const ctx={
+    slots:{entries:name=>entries[name]??[], subscribe:()=>()=>{},inject:(_name,fn)=>{cleanup.push(fn());},register:(options,component)=>{
+      assert.ok(options.name);assert.notEqual(options.name,'sidebar','native child-slot ownership must not be duplicated');
+      registered.set(options.name,component);return ()=>{};
+    }},
+    layout:{panelInfo:{subscribe:()=>()=>{},getSnapshot:()=>({activePanelId:panel})},selectPanel:id=>{panel=id;}},
+    uiWorkspace:{selection:{getSnapshot:()=>selection},openSession:id=>{selection={sessionId:id};panel=null;},replaceMain:id=>{selection={sessionId:id};},clearMain:()=>{selection={};}},
+    effect:fn=>cleanup.push(fn()),
+  };
+  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn()};
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(()=>React).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
+  const tabs=()=>registered.get('shell.overlay')().children[0].type().children;
+  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
+
+test('native sidebar switches navigation and filters workspaces, then restores DSH without copying its data',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  assert.equal(f.selection.sessionId,'controller-session');
+  const sidebar=f.entries.sidebar[0].component(props);
+  assert.equal(sidebar.type,f.native);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['controller','messages']);
+  const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
+  const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
+  const workspaceProps={useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
+  let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  assert.deepEqual(Array.from(tree.props.useWorkspaces(x=>x.items),x=>x.workspaceId),['controller']);
+  assert.deepEqual(Array.from(tree.props.useSessions(x=>x.ids)),['controller-session']);
+  tree.props.actions.retainAccountKeys([]);
+  f.tabs()[0].props.onClick();
+  assert.equal(f.selection.sessionId,'previous-session');assert.equal(f.panel,'plugins');
+  tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  assert.equal(tree.props.useWorkspaces(x=>x),workspaces);
+  assert.equal(tree.props.useSessions(x=>x),sessions);
+  for(const dispose of f.cleanup.reverse())dispose?.();
+  assert.equal(f.entries.sidebar[0].component,f.native);assert.equal(f.entries['sidebar.workspaces'][0].component,f.workspace);
+});
+
+test('a late state response cannot reopen controller after switching back to DSH',async()=>{
+  let resolve;const f=fixture(()=>new Promise(r=>resolve=r));
+  f.queue[0]();await tick();f.tabs()[0].props.onClick();resolve(snapshot);await tick();
+  assert.equal(f.selection.sessionId,'previous-session');assert.equal(f.panel,'plugins');
+});
+
+test('workspace pages use embedded view and untrusted session messages are ignored',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  f.entries.sidebar[0].component(props).props.selectPanel('messages');
+  assert.equal(f.registered.get('main')().children[1].props.src,'amr-test-work/?embedded=1&view=messages');
+  f.messages.message({origin:'https://untrusted.example',data:{type:'amr-test-work/open-session',sessionId:'other'}});
+  assert.equal(f.selection.sessionId,'controller-session');
+});
+
+test('controller settings retain the configured model while the provider catalog is loading',async()=>{
+  const {renderToStaticMarkup}=await import('react-dom/server');
+  const React=await import('react');
+  const {ControllerPanel}=await import('../web/controller.tsx');
+  const html=renderToStaticMarkup(React.createElement(ControllerPanel,{
+    s:{projects:[{...snapshot.projects[0],assistant:{workspaceId:'controller',provider:'configured-provider',model:'configured-model'},controller:{phase:'idle',rules:[],memories:[]}}],todos:[],runs:[]},
+    catalog:{models:[{id:'another-model',provider:'another-provider',name:'Another model'}]},run:()=>{},onChannelSettings:()=>{},
+  }));
+  assert.match(html,/<option[^>]*selected=""[^>]*>configured-model（暂不可用）<\/option>/);
+  assert.doesNotMatch(html,/<option[^>]*selected=""[^>]*>Another model/);
+});

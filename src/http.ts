@@ -128,7 +128,16 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
       )
         return;
       const input = read ? {} : await body(req);
-      if (read && route === "state")
+      if (read && route === "navigation")
+        result = {
+          botAuthenticated: Boolean(workbench.s.account && workbench.bots.authenticated(workbench.s.account.username)),
+          projects: workbench.s.account ? workbench.s.projects.map(p => ({
+            id:p.id, name:p.name, controller:Boolean(p.controller), chatSessionId:p.chatSessionId,
+            assistant:{workspaceId:p.assistant.workspaceId},
+            target:p.target.kind === "local" ? {kind:"local",workspaceId:p.target.workspaceId} : {kind:"cloud"},
+          })) : [],
+        };
+      else if (read && route === "state")
         result = {
           ...(workbench.s.account ? workbench.s : emptyState()),
           bots: workbench.s.account
