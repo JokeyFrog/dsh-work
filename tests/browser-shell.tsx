@@ -1,0 +1,62 @@
+// Isolated host contract fixture: loads the production client adapter and iframe.
+import React, { useSyncExternalStore, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+const h = React.createElement;
+const listeners = new Set<() => void>();
+let panel: string | null = "plugins", sessionId = "previous-session";
+let revision = 0;
+const notify = () => { revision++; for (const listener of listeners) listener(); };
+const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+const registered = new Map<string, React.ComponentType>();
+const entries: Record<string, { component: React.ComponentType<any> }[]> = {
+  sidebar: [{ component: NativeSidebar }],
+  "sidebar.workspaces": [{ component: () => <p>原生工作区</p> }],
+};
+const ctx = {
+  slots: {
+    entries: (name: string) => entries[name] ?? [],
+    subscribe: () => () => {},
+    inject: (_name: string, fn: () => unknown) => fn(),
+    register: (options: { name: string }, component: React.ComponentType) => { registered.set(options.name, component); notify(); return () => {}; },
+  },
+  layout: { panelInfo: { subscribe, getSnapshot: () => ({ activePanelId: panel }) }, selectPanel: (id: string | null) => { panel = id; notify(); } },
+  uiWorkspace: {
+    selection: { getSnapshot: () => ({ sessionId }) },
+    openSession: (id: string) => { sessionId = id; panel = null; notify(); },
+    replaceMain: (id: string) => { sessionId = id; notify(); },
+    clearMain: () => { sessionId = ""; notify(); },
+  },
+  effect: (fn: () => unknown) => fn(),
+};
+
+// The native PanelRow contract uses the third renderSlot argument as {only:id}.
+function NativeSidebar(props: any) {
+  return <aside aria-label="宿主侧栏" style={{ width: props.collapsed ? 72 : 280, flexShrink: 0, padding: 12, borderRight: "1px solid #e5eaf1", background: "#f8f9fb" }}>
+    <button onClick={props.toggleSidebar} aria-label="收起或展开侧栏">☰</button>
+    <h2>deepseek</h2>
+    <button onClick={props.startSession}>{props.t("session.new")}</button>
+    <nav aria-label="工作导航" style={{ marginTop: 20 }}>
+      {props.usePanels((x: any) => x).map(({ id, label }: any) => <button key={id} aria-label={label} onClick={() => props.selectPanel(id)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: 12, textAlign: "left", border: 0, background: "transparent" }}>
+        <span aria-hidden="true">{props.renderSlot("sidebar.panellist", { size: 16 }, { only: id })}</span>
+        {!props.collapsed && <span>{label}</span>}
+      </button>)}
+    </nav>
+    {props.renderSlot("sidebar.settings", {})}
+  </aside>;
+}
+function Shell() {
+  useSyncExternalStore(subscribe, () => revision);
+  const [collapsed, setCollapsed] = useState(false);
+  const Sidebar = entries.sidebar![0]!.component, Main = registered.get("main"), Overlay = registered.get("shell.overlay");
+  return <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui", color: "#263246" }}>
+    <Sidebar collapsed={collapsed} toggleSidebar={() => setCollapsed(!collapsed)} usePanels={(fn: any) => fn([{ id: "plugins", label: "插件" }])} useEntryPins={(fn: any) => fn([])} useEntryActions={(fn: any) => fn(false)} usePanelInfo={(fn: any) => fn({ activePanelId: panel })} startSession={() => {}} selectPanel={ctx.layout.selectPanel} t={(key: string) => key === "session.new" ? "新建对话" : key} renderSlot={(name: string, _props: unknown, options: any) => name === "sidebar.panellist" ? h("svg", { "data-native-icon": options?.only ?? "all", width: 16, height: 16 }, h("circle", { cx: 8, cy: 8, r: 5 })) : null} />
+    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
+    {Overlay && <Overlay />}
+  </div>;
+}
+(window as any).__ModuleLoader__ = { load: (module: any) => { module.factory(() => React).apply(ctx); notify(); } };
+createRoot(document.getElementById("root")!).render(<Shell />);
+const script = document.createElement("script");
+script.src = "/client.js";
+document.body.append(script);

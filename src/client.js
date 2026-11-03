@@ -61,14 +61,11 @@ window.__ModuleLoader__.load({
       function Panel() {
         const {view,account} = useMode();
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
-          h("header",{style:{height:42,flexShrink:0,display:"flex",justifyContent:"center",alignItems:"center"}},h(Tabs)),
+          h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
           h("iframe",{key:view+":"+(account?.username??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function Overlay() {
-        const {mode} = useMode();
-        const panel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe,ctx.layout.panelInfo.getSnapshot);
-        if (panel.activePanelId === "amr-test-work") return null;
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",gap:8,WebkitAppRegion:"no-drag"}},h(Tabs));
+        return h("div",{style:{position:"fixed",top:6,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
       }
       ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
@@ -97,9 +94,11 @@ window.__ModuleLoader__.load({
             usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
             startSession: mode==="amr"?()=>void openController():props.startSession,
             selectPanel: mode==="amr"?showPage:props.selectPanel,
-            renderSlot: (name, options)=>mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
+            renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist"
+              ? (props.collapsed ? h("span",{style:{fontSize:11}},entries.find(e=>e.id===selection?.only)?.label.slice(0,2)) : null)
+              : mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{border:0,background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
-              account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options),
+              account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });
         }

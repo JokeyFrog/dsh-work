@@ -3,6 +3,7 @@ import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
 import type { Message, Todo } from "./types.js";
+import { pendingMessages } from "./work-progress.js";
 import {
   controllerResultSchema,
   type DispatchRule,
@@ -199,21 +200,7 @@ export class Controller {
     const personal = (m: Message) => !m.own && (m.mentions?.includes(owner) || w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "direct"));
     const newMessages = source
       ? [source]
-      : w.s.messages
-          .filter(
-            (m) =>
-              (m.chatId === `bot:${p.id}` ||
-                w.s.chats.some(
-                  (chat) =>
-                    chat.id === m.chatId &&
-                    ["direct", "group"].includes(chat.kind),
-                )) &&
-              m.time >= c.since &&
-              !w.s.triaged.includes(m.id) &&
-              (m.text || m.attachment) &&
-              !m.text.includes("[amr-test-work ·") &&
-              !m.text.includes("[HikWork ·"),
-          )
+      : pendingMessages(w.s, { controllerId: p.id, since: c.since })
           .sort((a, b) => a.time - b.time);
     if (!source) {
       // Reserve half the batch for personal requests without starving group history.
@@ -259,11 +246,11 @@ export class Controller {
           .map((x) => ({ id: x.id, name: x.name, target: x.target })),
       };
       const result = controllerResultSchema.parse(
-        await w.host.control(
+        await w.processMessages(newMessages, () => w.host.control!(
           p.assistant,
           JSON.stringify(input),
           signal,
-        ),
+        )),
       );
       signal.throwIfAborted();
       await w.serial(async () => {

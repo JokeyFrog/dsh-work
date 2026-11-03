@@ -13,7 +13,6 @@ import {
   Workflow,
   CalendarDays,
   Files,
-  Settings,
   Search,
   RefreshCw,
   Link2,
@@ -52,6 +51,8 @@ import "./style.css";
 import { api, type Snapshot, type Catalog } from "./ui.js";
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
+import { WorkOverview } from "./work-overview.js";
+import { TodoSummary } from "./todo-summary.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
 type View =
@@ -150,69 +151,6 @@ function Modal({
       </div>
       {children}
     </dialog>
-  );
-}
-function Flow({ s }: { s: Snapshot }) {
-  const stages = [
-    ["消息同步", "sync"],
-    ["助理整理", "triage"],
-    ["用户确认", "confirm"],
-    ["项目执行", "execute"],
-    ["反馈会话", "reply"],
-  ];
-  const current = s.paused
-    ? "idle"
-    : s.syncStatus === "syncing"
-      ? "sync"
-      : s.triageActive
-        ? "triage"
-        : s.runs.some((r) => r.state === "running")
-          ? "execute"
-          : s.todos.some((t) => t.state === "pending")
-            ? "confirm"
-            : s.replies.some((r) => r.state === "draft")
-              ? "reply"
-              : "idle";
-  return (
-    <section className="flow">
-      <div className="section-title">
-        <span>信息流转</span>
-        <Badge>
-          {s.paused
-            ? "同步已暂停"
-            : current === "idle"
-              ? "等待新消息"
-              : current === "confirm"
-                ? "待确认"
-                : current === "reply"
-                  ? "待发送"
-                  : "处理中"}
-        </Badge>
-      </div>
-      <div className="pixel-flow">
-        {stages.map(([title, key], i) => (
-          <React.Fragment key={key}>
-            <div className={"flow-node " + (current === key ? "active" : "")}>
-              <div className="pixel-agent">
-                <i />
-                <i />
-                <span />
-                <b />
-              </div>
-              <span>{title}</span>
-              <small className={key === "sync" ? "sync-state" : undefined}>{key === "sync" ? (s.paused ? "已暂停" : s.syncStatus === "error" ? "同步失败" : s.syncStatus === "syncing" ? "同步中" : s.lastSync ? date(s.lastSync) : "尚未同步") : String(i + 1).padStart(2, "0")}</small>
-            </div>
-            {i < 4 && (
-              <div
-                className={"pixel-line " + (current === key ? "active" : "")}
-              >
-                <i />
-              </div>
-            )}
-          </React.Fragment>
-        ))}
-      </div>
-    </section>
   );
 }
 function Login({
@@ -344,15 +282,15 @@ function App() {
         <button onClick={() => void refresh()}>重试</button>
       </div>
     );
-  const nav: [View, string, typeof MessageSquare][] = [
-    ["controller", "主控 Agent", Bot],
-    ["messages", "消息", MessageSquare],
-    ["todos", "待办事项", CheckSquare],
-    ["runs", "执行记录", Workflow],
-    ["calendar", "日历与会议", CalendarDays],
-    ["documents", "云文档", Files],
-    ["bots", "HikBot", Bot],
-    ["settings", "设置", Settings],
+  const nav: [View, string][] = [
+    ["controller", "主控 Agent"],
+    ["messages", "消息"],
+    ["todos", "待办事项"],
+    ["runs", "执行记录"],
+    ["calendar", "日历与会议"],
+    ["documents", "云文档"],
+    ["bots", "HikBot"],
+    ["settings", "设置"],
   ];
   const pending = s.todos.filter((t) => t.state === "pending");
   const project = s.projects.find((p) => p.id === projectId);
@@ -400,7 +338,7 @@ function App() {
             </div>
             <div className="nav-label">工作空间</div>
             <nav>
-              {nav.map(([id, title, Icon]) => (
+              {nav.map(([id, title]) => (
                 <button
                   key={id}
                   className={
@@ -414,7 +352,6 @@ function App() {
                     setView(id);
                   }}
                 >
-                  <Icon size={18} />
                   {title}
                   {id === "todos" && pending.length > 0 && (
                     <em>{pending.length}</em>
@@ -508,7 +445,7 @@ function App() {
                 <button onClick={() => setView("settings")}>查看设置</button>
               </div>
             )}
-            <main className="content">
+            <main className={"content" + (view === "messages" ? " messages-content" : "")}>
               {view === "projects" && <>
                 <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
                 <p>执行目录复用 DSH 工作区；在这里管理项目助理、关联会话和通道。</p>
@@ -529,7 +466,7 @@ function App() {
               )}
               {view === "messages" && (
                 <>
-                  <Flow s={s} />
+                  <WorkOverview s={s} />
                   <Messages
                     s={s}
                     onBind={setBinding}
@@ -756,21 +693,9 @@ function Todos({
                 checked={selected.includes(t.id)}
                 onChange={() => setSelected(toggle(selected, t.id))}
               />
-              <div className="todo-main">
-                <div className="todo-title">
-                  <h3>{t.title}</h3>
-                  <Badge
-                    tone={
-                      t.state === "pending"
-                        ? "amber"
-                        : t.state === "done"
-                          ? "green"
-                          : ""
-                    }
-                  >
-                    {statusLabels[t.state]}
-                  </Badge>
-                </div>
+              <details className="todo-main todo-details">
+                <TodoSummary todo={t} />
+                <div className="todo-body">
                 <p>{t.detail}</p>
                 {t.steps?.length ? (
                   <details>
@@ -817,7 +742,8 @@ function Todos({
                       </blockquote>
                     ))}
                 </details>
-              </div>
+                </div>
+              </details>
               <button
                 className="secondary"
                 disabled={

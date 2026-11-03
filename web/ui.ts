@@ -1,5 +1,7 @@
 import type { State, Model } from "../src/types.js";
+import type { WorkProgress } from "../src/work-progress.js";
 export type Snapshot = State & {
+  workProgress: WorkProgress;
   hostAvailable: boolean;
   cloudConnected: boolean;
   botAuthenticated: boolean;

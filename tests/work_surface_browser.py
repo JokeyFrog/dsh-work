@@ -1,0 +1,130 @@
+"""UI regression against the configured, synthetic test:browser service only."""
+import argparse
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--base-url', default='http://127.0.0.1:4324')
+args = parser.parse_args()
+base = args.base_url.rstrip('/')
+out = Path('.runtime/verification/work-surface')
+out.mkdir(parents=True, exist_ok=True)
+checks = []
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080}, device_scale_factor=1)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    # Refuse to operate unless this is the explicit isolated fixture service.
+    state = page.request.get(base + '/amr-test-work/api/state').json()
+    assert state['mode'] == 'fixture'
+    page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    def goto(view):
+        page.goto(base + '/amr-test-work/?embedded=1&view=' + view)
+        page.wait_for_load_state('networkidle')
+        expect(page.locator('.fixture-label')).to_be_visible()
+        page.evaluate('window.scrollTo(0, 0)')
+
+    def fits(label):
+        dimensions = page.evaluate('({scroll: document.documentElement.scrollWidth, width: innerWidth})')
+        assert dimensions['scroll'] <= dimensions['width'], (label, dimensions)
+        checks.append(label + ': no horizontal overflow')
+
+    def shot(name):
+        page.evaluate('window.scrollTo(0, 0)')
+        page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    goto('controller')
+    page.get_by_role('button', name='通道设置', exact=True).click()
+    cards = page.locator('.settings-grid > .settings-card')
+    expect(cards).to_have_count(2)
+    boxes = [cards.nth(i).bounding_box() for i in range(2)]
+    assert abs(boxes[0]['height'] - boxes[1]['height']) < 1, boxes
+    assert abs(boxes[0]['width'] - boxes[1]['width']) < 1, boxes
+    fits('1920 project channel cards'); shot('channel-cards-desktop')
+    expect(page.locator('.shell.embedded > .activity')).not_to_be_visible()
+    checks.append('equal row card widths and heights; embedded page has no duplicate activity panel')
+
+    goto('todos')
+    details = page.locator('.todo-list > .controller-turn, .todo-list > .todo-card > details')
+    expect(details).to_have_count(2)
+    for i in range(2):
+        assert details.nth(i).get_attribute('open') is None
+        expect(details.nth(i).locator('summary time')).to_contain_text('创建于')
+    shot('todos-collapsed-desktop')
+    for i in range(2):
+        details.nth(i).locator(':scope > summary').click()
+        expect(details.nth(i)).to_have_attribute('open', '')
+    page.wait_for_timeout(3200)  # One production polling interval must preserve expansion.
+    for i in range(2):
+        expect(details.nth(i)).to_have_attribute('open', '')
+    page.get_by_role('button', name='关联目标项目', exact=True).click()
+    expect(page.locator('.controller-turn > summary')).to_contain_text('设备接入回归')
+    expect(page.locator('.controller-turn > summary')).to_contain_text('待确认')
+    state = page.request.get(base + '/amr-test-work/api/state').json()
+    assert len(state['runs']) == 0
+    checks.append('both todo types collapsed, creation time visible, expansion survives polling, association does not execute')
+    shot('todos-expanded-desktop')
+
+    goto('messages')
+    expect(page.locator('.work-metrics > div')).to_have_count(6)
+    expect(page.locator('.work-stages > li')).to_have_count(5)
+    expect(page.locator('.message-composer textarea')).to_be_visible()
+    shot('messages-desktop'); fits('1920 messages')
+    composer = page.locator('.message-composer').bounding_box()
+    assert composer['y'] + composer['height'] <= 1080, composer
+    checks.append('composer remains in desktop viewport')
+    for width, height in [(900, 900), (620, 900), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
+            goto(view)
+            fits(str(width) + ' ' + view)
+            if view in ['messages', 'todos', 'controller']:
+                shot(view + '-' + str(width))
+        goto('controller')
+        page.get_by_role('button', name='通道设置', exact=True).click()
+        fits(str(width) + ' channel cards'); shot('channel-cards-' + str(width))
+
+    def backlog(route):
+        response = route.fetch()
+        value = response.json()
+        value['syncStatus'] = 'error'
+        value['workProgress'].update(totalMessages=240000, syncAdded=1280, processingMessages=40, waitingMessages=12120, failedTodos=3)
+        route.fulfill(response=response, json=value)
+    page.route('**/api/state', backlog)
+    goto('messages')
+    expect(page.locator('.work-metrics')).to_contain_text('240,000')
+    expect(page.locator('.work-overview-status')).to_contain_text('同步异常')
+    expect(page.locator('.work-overview-status')).to_contain_text('3 项任务需处理')
+    fits('390 large counters and failure state'); shot('messages-backlog-390')
+    page.unroute('**/api/state', backlog)
+
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+    tabs = page.get_by_role('tablist', name='工作模式')
+    expect(tabs).to_have_count(1)
+    before = tabs.bounding_box()
+    expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(0)
+    for _ in range(3):
+        page.get_by_role('tab', name='DSH', exact=True).click()
+        expect(tabs).to_have_count(1)
+        assert tabs.bounding_box() == before
+        expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(1)
+        page.get_by_role('tab', name='Work', exact=True).click()
+        assert tabs.bounding_box() == before
+    page.get_by_role('button', name='消息', exact=True).click()
+    page.frame_locator('iframe').locator('.work-overview').wait_for()
+    page.get_by_role('button', name='收起或展开侧栏').click()
+    assert tabs.bounding_box() == before
+    expect(page.get_by_role('button', name='消息', exact=True)).to_contain_text('消息')
+    page.get_by_role('button', name='收起或展开侧栏').click()
+    assert tabs.bounding_box() == before
+    shot('host-shell-messages')
+    checks.append('host contract: one persistent switch, 3 round trips stable, collapse/expand stable, native glyphs restored only in DSH')
+    assert not errors, errors
+    (out / 'results.json').write_text(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False, indent=2))
+    print(json.dumps({'passed': len(checks), 'pageErrors': errors, 'evidence': str(out)}, ensure_ascii=False))
+    browser.close()

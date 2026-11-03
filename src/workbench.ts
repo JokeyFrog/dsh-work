@@ -1,4 +1,5 @@
 import { Controller, matchesRule } from "./controller.js";
+import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join, relative, isAbsolute, basename } from "node:path";
@@ -58,6 +59,22 @@ export function matchingPolicy(
 export class Workbench {
   private busy = false;
   private triaging = false;
+  private processing = new Map<string, number>();
+  get progress() {
+    return workProgress(this.s.account ? this.s : emptyState(), this.processing.keys());
+  }
+  async processMessages<T>(messages: Message[], process: () => Promise<T>): Promise<T> {
+    for (const m of messages) this.processing.set(m.id, (this.processing.get(m.id) ?? 0) + 1);
+    try {
+      return await process();
+    } finally {
+      for (const m of messages) {
+        const count = this.processing.get(m.id)! - 1;
+        if (count) this.processing.set(m.id, count);
+        else this.processing.delete(m.id);
+      }
+    }
+  }
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private abort = new AbortController();
@@ -827,6 +844,7 @@ export class Workbench {
           this.event("sync", "HikLink 登录已自动恢复");
         }
         this.s.syncStatus = "syncing";
+        this.s.lastSyncAdded = 0;
         this.s.lastError = undefined;
         const cutoff = Date.now() - 30 * 86400000;
         const chats = new Map<
@@ -916,6 +934,7 @@ export class Workbench {
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;
+                this.s.lastSyncAdded = added;
               }
               this.s.cursors[binding.chatId] = end;
               cursor = end;
@@ -1029,24 +1048,12 @@ export class Workbench {
       const project = this.s.projects.find((p) => p.id === binding.projectId);
       if (!project) continue;
       const assistant = structuredClone(project.assistant);
-      const pending = this.s.messages
-        .filter(
-          (m) =>
-            m.chatId === binding.chatId &&
-            m.time >= binding.since &&
-            !m.own &&
-            m.senderId &&
-            m.text &&
-            !m.text.includes("[HikWork ·") &&
-            !m.text.includes("[amr-test-work ·") &&
-            !this.s.triaged.includes(m.id),
-        )
-        .slice(0, 40);
+      const pending = pendingMessages(this.s, binding).slice(0, 40);
       if (!pending.length) continue;
       this.event("triage", `${assistant.name} 正在整理消息`);
       await this.store.save();
       const drafts = draftSchema.parse({
-        items: await this.host.triage(assistant, pending, signal),
+        items: await this.processMessages(pending, () => this.host.triage(assistant, pending, signal)),
       }).items;
       signal.throwIfAborted();
       await this.serial(async () => {

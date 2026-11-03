@@ -738,3 +738,37 @@ test('workbench logout removes the current OA identity and bot credentials', asy
   assert.equal(w.s.paused,true);
   await assert.rejects(readFile(join(root,'moa-credential.json')), {code:'ENOENT'});
 });
+
+test('overview reports actual controller batches, excludes ineligible messages, and releases failed batches', async t => {
+  const { w, host, p } = await fixture(t);
+  w.s.messages = [
+    ...Array.from({length:45},(_,i)=>message('queued-'+i)),
+    {...message('already'), text:'已整理'},
+    {...message('service','unknown-service')},
+    {...message('feedback'),text:'[HikWork · 自动回复]'},
+    {...message('empty'),text:''},
+  ];
+  w.s.triaged = ['already'];
+  assert.equal(w.progress.totalMessages,49);
+  assert.equal(w.progress.waitingMessages,45);
+  host.control = async () => {
+    assert.equal(w.progress.processingMessages,40);
+    assert.equal(w.progress.waitingMessages,5);
+    return empty();
+  };
+  await w.controller.run();
+  assert.equal(w.progress.processingMessages,0);
+  assert.equal(w.progress.waitingMessages,5);
+  p.controller!.lastRun=0;
+  host.control=async()=>{
+    assert.equal(w.progress.processingMessages,5);
+    assert.equal(w.progress.waitingMessages,0);
+    throw Error('fixture extraction failed');
+  };
+  await assert.rejects(w.controller.run(),/fixture extraction failed/);
+  assert.equal(w.progress.processingMessages,0);
+  assert.equal(w.progress.waitingMessages,5);
+  w.s.account=undefined;
+  assert.equal(w.progress.totalMessages,0);
+  assert.equal(w.progress.waitingMessages,0);
+});

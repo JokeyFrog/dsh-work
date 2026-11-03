@@ -141,6 +141,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
       else if (read && route === "state")
         result = {
           ...(workbench.s.account ? workbench.s : emptyState()),
+          workProgress: workbench.progress,
           bots: workbench.s.account
             ? workbench.s.bots.map(({ avatarUrl, ...b }) => ({
                 ...b,

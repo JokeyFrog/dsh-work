@@ -725,3 +725,27 @@ test('HTTP chat composer sends file copies with original safe names and cleans t
   const empty=await fetch(base+'messages/send-file?'+new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'empty.txt'}),{method:'POST',headers:{'X-Hikwork-Client':'1'},body:''});
   assert.ok(empty.status>=400);assert.equal(count,1);
 });
+
+test('overview tracks incremental sync including empty rounds and the legacy assistant batch', async t => {
+  const { w, host } = await fixture(t);
+  w.s.messages=[];
+  w.s.bindings=[{chatId:'chat-1',projectId:'work-project',target:local,since:0}];
+  let started!:()=>void, release!:()=>void;
+  const entered=new Promise<void>(r=>started=r);
+  const pending=new Promise<void>(r=>release=r);
+  host.triage=async()=>{started();await pending;return [];};
+  await w.sync();
+  await entered;
+  assert.equal(w.progress.syncAdded,1);
+  assert.equal(w.progress.totalMessages,1);
+  assert.equal(w.progress.processingMessages,1);
+  assert.equal(w.progress.waitingMessages,0);
+  release();
+  for(let i=0;w.s.triageActive && i<100;i++) await new Promise(r=>setTimeout(r,5));
+  assert.equal(w.progress.processingMessages,0);
+  await w.sync();
+  assert.equal(w.progress.syncAdded,0);
+  assert.equal(w.progress.totalMessages,1);
+  assert.equal(w.progress.waitingMessages,0);
+  for(let i=0;w.s.triageActive && i<100;i++) await new Promise(r=>setTimeout(r,5));
+});

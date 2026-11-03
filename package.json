@@ -43,7 +43,8 @@
     "install:dsh": "node scripts/install.mjs",
     "test:browser": "node --import tsx tests/browser-fixture.ts",
     "test:copy": "python3 tests/portal_copy.py",
-    "uninstall:dsh": "node scripts/uninstall.mjs"
+    "uninstall:dsh": "node scripts/uninstall.mjs",
+    "test:ui": "python3 tests/work_surface_browser.py"
   },
   "dependencies": {
     "lucide-react": "1.14.0",

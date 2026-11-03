@@ -1,3 +1,4 @@
+import { TodoSummary } from "./todo-summary.js";
 import React, { useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
 import { api } from "./ui.js";
@@ -351,24 +352,11 @@ export function ControllerTodo({
   const [targetProjectId, setTarget] = useState(s.projects.some(p=>p.id===t.projectId && !p.controller) ? t.projectId! : t.recommendedProjectId ?? "");
   const targets = s.projects.filter((p) => !p.controller),
     result = s.runs.find((r) => r.id === t.runId);
-  const states = {
-    pending: "待确认",
-    running: "执行中",
-    done: "已完成",
-    failed: "需处理",
-    dismissed: "已忽略",
-  };
   return (
-    <details
-      className="controller-turn"
-      open={t.state === "pending" ? true : undefined}
-    >
-      <summary>
-        <b>{t.title}</b> <span className="badge">{states[t.state]}</span>{" "}
-        <span className="muted">
-          {s.projects.find((p) => p.id === t.projectId && !p.controller)?.name}
-        </span>
-      </summary>
+    <details className="controller-turn">
+      <TodoSummary todo={t}>
+        {s.projects.find((p) => p.id === t.projectId && !p.controller)?.name}
+      </TodoSummary>
       <p>{t.detail}</p>
       <details className="todo-guidance">
         <summary>{t.needsClarification ? "待澄清 · 处理建议" : "处理建议与步骤"}</summary>

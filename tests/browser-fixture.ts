@@ -5,8 +5,11 @@ import { resolve, basename } from "node:path";
 import { emptyState, Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
+import { workProgress } from "../src/work-progress.js";
 import { projectRoute, binaryRoute } from "../src/project-http.js";
 import type { Target, State, Host } from "../src/types.js";
+import { build } from "esbuild";
+const shellBundle = await build({ entryPoints: ["tests/browser-shell.tsx"], bundle: true, write: false, format: "esm", platform: "browser" });
 const target: Target = {
   kind: "local",
   workspaceId: "demo-project",
@@ -246,10 +249,21 @@ const seed = () => {
   ];
   state.coverage = "已按最近 30 天筛选";
   state.lastSync = now;
+  state.lastSyncAdded = 3;
 };
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, "http://localhost");
+    if (url.pathname === "/shell") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><html><meta charset="utf-8"><style>body{margin:0}button{font:inherit;cursor:pointer}*{box-sizing:border-box}</style><div id="root"></div><script type="module" src="/shell.js"></script></html>');
+      return;
+    }
+    if (url.pathname === "/shell.js" || url.pathname === "/client.js") {
+      res.setHeader("Content-Type", "text/javascript");
+      res.end(url.pathname === "/shell.js" ? shellBundle.outputFiles![0]!.text : await readFile(resolve("src/client.js")));
+      return;
+    }
     const path = url.pathname.replace("/amr-test-work/", "/hikwork/");
     if (!path.startsWith("/hikwork/api/")) {
       const file = path.endsWith("/") ? "index.html" : path.split("/").at(-1)!;
@@ -294,6 +308,7 @@ const server = createServer(async (req, res) => {
     if (route === "state")
       output = {
         ...state,
+        workProgress: workProgress(state),
         botAuthenticated: !!state.account,
         downloads,
         hostAvailable: true,
@@ -302,6 +317,7 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
+    else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account};
     else if ((route?.startsWith("controller/") || route === "messages/send")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);

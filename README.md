@@ -10,7 +10,7 @@
 
 ## 功能与使用
 
-1. 一次 OA 登录完成 HikLink 和 MOA 身份认证；不保存 OA 密码。创建项目时选择 DSH 已有模型并同时创建项目助理。顶部居中的 `dsh / amr-test-work` 切换保留原对话页。
+1. 一次 OA 登录完成 HikLink 和 MOA 身份认证；不保存 OA 密码。创建项目时选择 DSH 已有模型并同时创建项目助理。顶部固定的 `DSH / Work` 切换保留原对话页，切换模式或收缩侧栏时保持位置。
 2. “消息”默认展示近 30 天最近提及当前用户的群组和收到的私聊，私聊名称只显示对方，点击定位对应消息。完整会话列表在抽屉内，可批量选择并关联项目；文件传输助手仍可在抽屉查看。
 3. 插件项目使用独立名称，关联本地 DSH 项目或云端项目/Agent。名称不改动真实代码目录。每个项目拥有独立助理目录、上下文和记忆，左侧展开待办、执行记录、项目设置以及“助理与自动处理”。助理名称、模型和自动处理规则分别在项目内维护，规则只能使用该项目关联的会话。
 4. 关联或切换 HikBot 后，将 Bot 名称改为“项目名助理”。本地通过网关接收消息；云端使用平台已有对话绑定接口。个人消息 Bot 不作为项目通道，一个 Bot 只能关联一个插件项目。
@@ -71,3 +71,24 @@ npm run test:browser
 真实验证包括统一登录、会话/提及索引、文件与图片下载、个人 Bot 读取、五类云文档目录、分页和文档下载。真实 Bot 新建/改名/绑定、发送消息、上传文档、日程写入与云端任务尚未执行生产联调。更大账号的全量会话覆盖、其他 DSH 版本及非 macOS 平台仍未验证。
 
 消息页现支持私聊、群聊文字及文件副本发送（单文件 100 MB），通过 HikLink CLI 完成。发送未确认时保留草稿，核对后才重发。实现与本地验证边界见 [发送验证](docs/verification/2026-11-03-message-composer.md)。
+
+
+## 开发分支与界面回归
+
+`develop` 为默认开发主分支；后续功能与修复从该分支开展，`main` 保留现有主线。
+
+卡片统一间距与同排高度；Work 菜单使用文字，待办默认折叠并显示创建时间。消息页工作概览展示已同步消息、本轮新增、正在整理、等待整理、待确认任务、执行中任务，并提示同步/整理异常与待发送反馈。消息总数指本地保留数据，不代表账号的全部历史。计数口径及边界见 [本轮验证](docs/verification/2026-11-03-work-surface.md)。
+
+自动浏览器回归使用仓库内的隔离模拟服务（不连接真实联系人）：
+
+```sh
+python3 -m venv .runtime/ui-venv
+.runtime/ui-venv/bin/pip install playwright
+.runtime/ui-venv/bin/python -m playwright install chromium
+pnpm build
+FIXTURE_CONTROLLER=1 FIXTURE_PORT=4324 pnpm run test:browser
+# 在另一个终端运行
+PATH="$PWD/.runtime/ui-venv/bin:$PATH" pnpm run test:ui
+```
+
+截图与检查结果位于 `.runtime/verification/work-surface/`。本轮构建同时更新客户端和服务端，已运行的 DSH 需退出并重新打开以加载整套改动。

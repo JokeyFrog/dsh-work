@@ -92,3 +92,29 @@ test('Work uses OA footer and controller menu opens settings while native chat r
   sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>nativeFooter});
   assert.equal(sidebar.props.renderSlot('sidebar.settings',{}),nativeFooter);
 });
+
+// The mode control must retain one shell anchor across panel/session changes.
+test('mode switch retains the same visible anchor when leaving a Work page', async()=>{
+  const f=fixture(); f.queue[0](); await tick();
+  const work=f.registered.get('shell.overlay')();
+  assert.ok(work, 'Work pages must use the persistent shell switch');
+  f.tabs()[0].props.onClick();
+  const dsh=f.registered.get('shell.overlay')();
+  assert.deepEqual(dsh.props.style, work.props.style);
+  assert.equal(dsh.children[0].type, work.children[0].type);
+});
+
+test('Work removes menu glyphs and forwards native slot selection after returning to DSH',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  const calls=[], renderSlot=(...args)=>{calls.push(args);return 'native';};
+  let sidebar=f.entries.sidebar[0].component({...props,renderSlot});
+  assert.equal(sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'messages'}),null);
+  sidebar.props.renderSlot('sidebar.brand.mark',{size:24},{fallback:'brand'});
+  assert.deepEqual(calls[0],['sidebar.brand.mark',{size:24},{fallback:'brand'}]);
+  sidebar=f.entries.sidebar[0].component({...props,collapsed:true,renderSlot});
+  assert.equal(sidebar.props.renderSlot('sidebar.panellist',{size:18},{only:'messages'}).children[0],'消息');
+  f.tabs()[0].props.onClick();
+  sidebar=f.entries.sidebar[0].component({...props,renderSlot});
+  sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'plugins'});
+  assert.deepEqual(calls.at(-1),['sidebar.panellist',{size:16},{only:'plugins'}]);
+});

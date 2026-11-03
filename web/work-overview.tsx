@@ -1,0 +1,48 @@
+import type { Snapshot } from "./ui.js";
+
+const number = new Intl.NumberFormat("zh-CN");
+const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+
+export function WorkOverview({ s }: { s: Snapshot }) {
+  const p = s.workProgress;
+  const controller = s.projects.find(project => project.controller)?.controller;
+  const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
+  const triageState = controller?.phase === "error" ? "整理异常" : p.processingMessages ? "正在整理" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
+  const metrics = [
+    ["已同步消息", p.totalMessages, "当前本地保留的消息总数，包含历史补扫；并非账号全部历史。"],
+    ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
+    ["正在整理", p.processingMessages, "当前实际提交给助理处理的消息。"],
+    ["等待整理", p.waitingMessages, "符合当前整理范围、尚未处理的消息；不含正在整理的批次。"],
+    ["待确认任务", p.pendingTodos, "等待确认、关联项目或派发的待办。"],
+    ["执行中任务", p.runningTodos, "已派发、尚未完成的待办任务。"],
+  ] as const;
+  const stages = [
+    { title: "消息同步", detail: syncState, active: !s.paused && s.syncStatus === "syncing", error: s.syncStatus === "error" },
+    { title: "助理整理", detail: triageState, active: p.processingMessages > 0, error: controller?.phase === "error" },
+    { title: "用户确认", detail: `${number.format(p.pendingTodos)} 项待确认`, active: false },
+    { title: "项目执行", detail: `${number.format(p.runningTodos)} 项执行中`, active: p.runningTodos > 0 },
+    { title: "反馈会话", detail: `${number.format(p.draftReplies)} 条待发送`, active: false },
+  ];
+  return <section className="work-overview" aria-label="当前工作概览">
+    <div className="work-overview-heading">
+      <h2>工作概览</h2>
+      <div className="work-overview-status" role="status">
+        <span className={"badge " + (s.syncStatus === "error" ? "amber" : "")}>{syncState}</span>
+        <span>{s.lastSync ? `最近同步 ${time.format(s.lastSync)}` : "尚未完成同步"}</span>
+        {p.failedTodos > 0 && <span className="work-attention">{p.failedTodos} 项任务需处理</span>}
+      </div>
+    </div>
+    <dl className="work-metrics">
+      {metrics.map(([label, value, hint]) => <div key={label} title={hint}>
+        <dt>{label}</dt><dd>{value === undefined ? "—" : number.format(value)}</dd>
+      </div>)}
+    </dl>
+    <ol className="work-stages" aria-label="消息处理流程">
+      {stages.map(stage => <li key={stage.title} className={"work-stage" + (stage.active ? " active" : "") + (stage.error ? " has-error" : "")}>
+        <span className="pixel-agent" aria-hidden="true"><i /><i /><span /></span>
+        <span><b>{stage.title}</b><small>{stage.detail}</small></span>
+      </li>)}
+    </ol>
+    {(controller?.error || s.coverage?.includes("未确认")) && <p className="work-overview-note">{controller?.error ? `整理需处理：${controller.error}` : s.coverage}</p>}
+  </section>;
+}

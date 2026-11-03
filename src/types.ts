@@ -235,6 +235,7 @@ export interface State {
   authRecovery?: { nextAttemptAt: number };
   cloudUrl: string;
   lastSync?: number;
+  lastSyncAdded?: number;
   lastError?: string;
   triageActive?: boolean;
   syncStatus: "idle" | "syncing" | "error";
