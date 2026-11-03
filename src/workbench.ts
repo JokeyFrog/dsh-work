@@ -105,7 +105,7 @@ export class Workbench {
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
     host.onControllerRecord?.(id => {
-      if (this.controller.project?.chatSessionId !== id) return;
+      if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
       void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
         if (this.controller.project?.controller) this.controller.project.controller.noticeError = e.message;
       });
@@ -213,15 +213,19 @@ export class Workbench {
       if (!this.s.account || this.s.paused || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
       const owner = this.s.account.username;
       const cursor = p.controllerSync;
-      const afterSeq = cursor?.generation === b.generation && cursor.sessionId === sessionId ? cursor.afterSeq : -1;
-      const result = await this.host.controllerRecords(sessionId, afterSeq, b.generation);
-      if (p.bot !== b || this.s.account?.username !== owner || this.s.paused) return;
-      for (const record of result.records) {
-        const label = record.role === "user" ? record.source === "hiklink" ? "我 · HikLink" : "我 · DSH" : record.role === "assistant" ? "主控" : "主控记录";
-        this.queueControllerNotice(`conversation:${sessionId}:${record.seq}`, `${label}\n${record.text}`, false);
+      const cursors = cursor?.generation === b.generation ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
+      // Archived segments may finish queued input after rotation, or be reopened by the user.
+      for (const id of new Set([...(p.controller?.context?.sessions.map(s => s.id) ?? []), sessionId])) {
+        const result = await this.host.controllerRecords(id, cursors[id] ?? -1, b.generation);
+        if (p.bot !== b || this.s.account?.username !== owner || this.s.paused) return;
+        for (const record of result.records) {
+          const label = record.role === "user" ? record.source === "hiklink" ? "我 · HikLink" : "我 · DSH" : record.role === "assistant" ? "主控" : "主控记录";
+          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `${label}\n${record.text}`, false);
+        }
+        cursors[id] = result.afterSeq;
+        p.controllerSync = { generation: b.generation, sessionId: id, afterSeq: result.afterSeq, sessions: cursors };
+        await this.store.save();
       }
-      p.controllerSync = { generation: b.generation, sessionId, afterSeq: result.afterSeq };
-      await this.store.save();
     });
     this.conversationSync = next;
     return next;

@@ -28,6 +28,20 @@ export class Controller {
     return this.w.s.projects.find((p) => p.controller);
   }
   get sessions() { const p = this.project; if (!p) throw new Error("请先配置主控"); return new ControllerSessions(this.w, p); }
+  private maintenance?: Promise<void>;
+  private maintain(signal: AbortSignal) {
+    if (this.maintenance) return;
+    const p = this.project;
+    if (!p) return;
+    this.maintenance = this.sessions.maintain(signal).catch(async e => {
+      if (signal.aborted) return;
+      contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接待重试";
+      await this.w.store.save();
+    }).finally(() => {
+      this.maintenance = undefined;
+    });
+    void this.maintenance.catch(() => {});
+  }
   async configure(input: {
     provider: string;
     model: string;
@@ -160,7 +174,6 @@ export class Controller {
       });
       signal.throwIfAborted();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
-      try { await this.sessions.maintain(signal); } catch (e) { contextState(p).maintenanceError = e instanceof Error ? e.message : "会话续接待重试"; }
       // Accepted native user turns have durable source IDs; retry only inputs first seen by this version.
       const entries = await this.sessions.history();
       const state = contextState(p);
@@ -175,6 +188,7 @@ export class Controller {
         await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
           "你好，我是你的主控 Agent。将分批整理近 15 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以通过这个主控入口补充背景和工作习惯，历史会话和交接总结会保留。", signal);
       }
+      this.maintain(signal);
     });
   }
   run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string) {
@@ -238,7 +252,7 @@ export class Controller {
       newMessages.splice(0, newMessages.length, ...batch);
     }
     if (!newMessages.length) {
-      await this.sessions.maintain(signal);
+      this.maintain(signal);
       await this.dispatchPending();
       return;
     }
@@ -413,8 +427,7 @@ export class Controller {
       await this.dispatchPending();
       await w.syncControllerConversation();
       await w.flushControllerNotices();
-      try { await this.sessions.maintain(signal); }
-      catch (e) { contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接失败，下轮恢复"; }
+      this.maintain(signal);
       c.phase = "idle";
       return result.answer;
     } catch (e) {

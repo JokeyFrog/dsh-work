@@ -1429,7 +1429,7 @@ for (const failure of ['create','commit'] as const) test(`session rotation resum
   host.summarizeController=async()=> '目标：重连测试；状态：尚未执行；待确认：设备编号。';
   host.createControllerSession=async(_a,id)=>{created.add(id);if(failure==='create'&&inject){inject=false;throw Error('process stopped after physical creation');}return id;};
   const save=w.store.save.bind(w.store);
-  t.mock.method(w.store,'save',async()=>{calls++;if(failure==='commit'&&calls===3)throw Error('process stopped before pointer commit');return save();});
+  t.mock.method(w.store,'save',async()=>{calls++;if(failure==='commit'&&inject&&p.controller!.context!.rotation?.stage==='created'){inject=false;throw Error('process stopped before pointer commit');}return save();});
   await assert.rejects(w.controller.sessions.maintain(new AbortController().signal),/process stopped/);
   await w.store.load();
   const pending=w.controller.project!.controller!.context!.rotation!;
@@ -1457,13 +1457,15 @@ test('failed or cancelled summarization leaves the original session usable and a
 
 test('native context boundary compacts before admission and refuses an irreducible oversized input',async t=>{
   const {root}=await fixture(t);const handlers=new Map<string,any>();let surface:any[]=[{text:'old'.repeat(500)}],compacted=0;
-  const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'test',model:'test'}})}},compaction:{compactIfNeeded:async()=>{compacted++;surface=[{text:'compressed'}];}}},root,resolve('.'));
+  const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),tokenMeter:{measure:()=>({totalTokens:Buffer.byteLength(JSON.stringify(surface))}),estimateMessage:(message:any)=>Buffer.byteLength(JSON.stringify(message))},agentPresets:{serviceFor:(_agent:any,name:string)=>{assert.equal(name,'compaction');return {compactIfNeeded:async()=>{compacted++;surface=[{text:'compressed'}];}};}},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'test',model:'test'}})}}},root,resolve('.'));
   host.bindControllerContext('native',async()=>({text:'{"preferences":"先测试"}',limit:1000}));
-  const agent={id:'native',ctx:{tools:{restrict(){},guard(){}}},session:{deriveMessages:()=>surface}};
+  const restored:any[]=[];
+  const agent={id:'native',send:(message:any,target:string,wake:boolean)=>{assert.equal(target,'next-turn');assert.equal(wake,false);restored.push(message);},ctx:{tools:{restrict(){},guard(){}}},session:{deriveMessages:()=>surface}};
   const next=()=>Promise.resolve({kind:'enter',messages:[{role:'user',content:[{type:'text',text:'继续'}]}]});
   const result=await handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},next);
   assert.equal(compacted,1);assert.ok(JSON.stringify(result.messages).includes('先测试'));
-  await assert.rejects(handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},()=>Promise.resolve({kind:'enter',messages:[{text:'大'.repeat(1000)}]})),/预算/);
+  await assert.rejects(handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},()=>Promise.resolve({kind:'enter',messages:[{id:'large-input',source:{kind:'user'},content:[{type:'text',text:'大'.repeat(1000)}]}]})),/预算/);
+  assert.equal(restored[0].id,'large-input');
 });
 
 test('native history keeps raw turns and compaction summaries but excludes machine context from user evidence',async t=>{
@@ -1533,4 +1535,87 @@ test('merged controller excludes machine context and channel echoes from native 
   assert.deepEqual((await host.controllerHistory('session')).filter(x=>x.input).map(x=>x.text),['ui:1']);
   const mirrored=await host.controllerRecords('session',-1,'g');
   assert.deepEqual(mirrored.records.map(x=>x.text),['ui:1','amr-notice:1','amr-record:1']);
+});
+
+test('real-model overlong handoff summaries are rewritten within budget with bounded retries', async t => {
+  const {root,p}=await fixture(t);let calls=0;let oversized=false;
+  const host=new DshHost({on(){},llm:{stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify({summary:oversized||calls===1?'长'.repeat(1300):'目标仍未执行，待确认；原文已归档。'})};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  assert.equal(await host.summarizeController(p.assistant,[],new AbortController().signal),'目标仍未执行，待确认；原文已归档。');
+  assert.equal(calls,2);calls=0;oversized=true;
+  await assert.rejects(host.summarizeController(p.assistant,[],new AbortController().signal),/连续超出长度预算/);
+  assert.equal(calls,3);
+});
+
+test('conversation mirrors retain per-segment cursors when archived sessions finish after rotation', async t => {
+  const {w,p,host}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:'generation'};
+  p.chatSessionId='old';
+  const rows=new Map([['old',[{seq:1,role:'assistant' as const,text:'原会话答复'}]],['new',[{seq:1,role:'assistant' as const,text:'续接会话答复'}]]]);
+  const reads:{id:string;after:number}[]=[];
+  host.controllerRecords=async(id,after)=>{reads.push({id,after});const entries=rows.get(id)!;return {afterSeq:entries.at(-1)!.seq,records:entries.filter(r=>r.seq>after)};};
+  await w.syncControllerConversation();
+  p.controller!.context={sessions:[{id:'old',startedAt:1,archivedAt:2},{id:'new',startedAt:2}]};p.chatSessionId='new';
+  await w.syncControllerConversation();
+  rows.get('old')!.push({seq:2,role:'assistant',text:'旧会话队列迟到答复'});
+  await w.store.save();await w.store.load();
+  await w.syncControllerConversation();await w.syncControllerConversation();
+  assert.equal(w.s.channelNotices!.filter(n=>n.text.includes('旧会话队列迟到答复')).length,1);
+  assert.equal(reads.filter(x=>x.id==='old'&&x.after===-1).length,1);
+  assert.deepEqual(w.controller.project!.controllerSync!.sessions,{old:2,new:1});
+});
+
+test('slow summaries release the native maintenance lock and archive turns arriving before commit', async t => {
+  const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  let locked=false;
+  const rows=[{id:'old:1',role:'user' as const,text:'原始目标',time:Date.now()}];
+  host.controllerHistory=async id=>id==='old'?rows:[];
+  host.withControllerMaintenance=async(_id,_signal,action)=>{assert.equal(locked,false);locked=true;try{return await action(new AbortController().signal);}finally{locked=false;}};
+  host.summarizeController=async()=>{assert.equal(locked,false);rows.push({id:'old:2',role:'user',text:'总结期间的新输入',time:Date.now()});return '目标尚未执行';};
+  host.createControllerSession=async(_a,id)=>{assert.equal(locked,true);return id;};
+  await w.controller.sessions.maintain(new AbortController().signal,true);
+  assert.notEqual(p.chatSessionId,'old');
+  assert.deepEqual((await w.controller.sessions.archive.get<any[]>('sessions','old'))!.map(x=>x.id),['old:1','old:2']);
+  assert.deepEqual(p.controller!.context!.checkpoint!.sourceIds,['old:1']);
+});
+
+test('summary progress resumes completed batches from the same verified snapshot after interruption', async t => {
+  const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  const rows=Array.from({length:8},(_,i)=>({id:'old:'+i,role:'user' as const,text:(i===0?'START ':'')+'证据'.repeat(1500),time:1}));
+  let calls=0,started=0,fail=true;
+  host.summarizeController=async(_a,entries)=>{calls++;if(entries.some(x=>x.text.includes('START')))started++;if(calls===2&&fail)throw Error('interrupted summary');return '目标待确认，尚未执行';};
+  await assert.rejects(w.controller.sessions.checkpoint(rows,new AbortController().signal),/interrupted/);
+  const progress=p.controller!.context!.summaryProgress!;assert.ok(progress.offset>0&&progress.offset<progress.total);
+  await w.store.load();fail=false;
+  const checkpoint=await w.controller.sessions.checkpoint([...rows,{id:'late',role:'user',text:'后来的输入',time:2}],new AbortController().signal);
+  assert.equal(started,1);assert.deepEqual(checkpoint.sourceIds,rows.map(x=>x.id));
+});
+
+test('controller accepts another input while the handoff model is still summarizing', async t => {
+  const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  const started=deferred(),release=deferred();
+  host.controllerHistory=async id=>id==='old'?Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'旧对话'+i,time:1})):[];
+  host.summarizeController=async()=>{started.resolve();await release.promise;return '旧对话已归档，工作待确认';};
+  host.createControllerSession=async(_a,id)=>id;
+  try {
+    await w.controller.run('第一条输入');await started.promise;
+    await Promise.race([w.controller.run('第二条输入'),new Promise((_,reject)=>setTimeout(()=>reject(Error('input blocked behind summary')),1000))]);
+    assert.ok(w.s.messages.some(m=>m.text==='第二条输入'&&w.s.triaged.includes(m.id)));
+  } finally {release.resolve();await (w.controller as any).maintenance;}
+});
+
+test('relevant durable memory is admitted before verbose conversation and unrelated todos', async t => {
+  const {assembleContext}=await import('../src/controller-context.js');const {w,p}=await fixture(t);
+  p.controller!.memories=[{id:'preference',fact:'CTX 验收证据先青色再橙色',messageIds:['native:source']}];
+  p.controller!.context={sessions:[],checkpoint:{id:'cp',summary:'背景'.repeat(450),sourceIds:[],archive:'fixture',digest:'fixture',createdAt:1}};
+  const conversation=Array.from({length:12},(_,i)=>({id:'entry:'+i,role:'assistant' as const,text:'历史讨论'.repeat(300),time:i}));
+  const input=assembleContext(w.s,p,[],[],conversation,7000,'CTX 验收');
+  assert.ok(input.memories.some(m=>m.id==='preference'));assert.ok(Buffer.byteLength(JSON.stringify(input))<=7000);
+});
+
+test('DSH maintenance waits for active native work and respects cancellation before locking', async t => {
+  const {root}=await fixture(t),idle=deferred();let locked=false;
+  const host=new DshHost({on:()=>{},sessionController:{agents:{resolveAgent:async()=>({agent:{whenIdle:()=>idle.promise,runMaintenance:async(action:any)=>{locked=true;return action(new AbortController().signal);}}})}}},root,resolve('.'));
+  const abort=new AbortController();const work=host.withControllerMaintenance('native',abort.signal,async()=>42);
+  await new Promise(r=>setImmediate(r));assert.equal(locked,false);abort.abort();idle.resolve();await assert.rejects(work,/abort/i);assert.equal(locked,false);
+  assert.equal(await host.withControllerMaintenance('native',new AbortController().signal,async()=>42),42);assert.equal(locked,true);
 });

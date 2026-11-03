@@ -120,7 +120,7 @@ export interface WorkProject {
   createdAt: number;
   bot?: ProjectBot;
   chatSessionId?: string;
-  controllerSync?: { generation: string; sessionId: string; afterSeq: number };
+  controllerSync?: { generation: string; sessionId: string; afterSeq: number; sessions?: Record<string, number> };
   cloudDialogueId?: string;
   botMessages: {
     id: string;

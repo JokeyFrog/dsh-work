@@ -32,21 +32,31 @@ export class DshHost implements Host {
       const decision = await next();
       const provider = this.contextProviders.get(agent.id);
       if (!provider || decision.kind === "reject" || decision.messages.length === 0) return decision;
-      agent.ctx.tools.restrict({ allow: [] });
-      agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
-      const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
-      const { text, limit: configuredLimit } = await provider(query);
-      const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
-      const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-      const limit = Math.min(configuredLimit, inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS));
-      signal.throwIfAborted();
-      const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + text }] };
-      const messages = [...decision.messages, context];
-      const size = () => tokenEstimate([...(agent.session.deriveMessages()), ...messages]);
-      if (size() > limit && this.ctx.compaction)
-        await this.ctx.compaction.compactIfNeeded(agent, "context-overflow", signal);
-      if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
-      return { ...decision, messages };
+      try {
+        agent.ctx.tools.restrict({ allow: [] });
+        agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+        const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
+        const { text, limit: configuredLimit } = await provider(query);
+        const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
+        const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
+        const limit = Math.min(configuredLimit, inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS));
+        signal.throwIfAborted();
+        const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + text }] };
+        const messages = [...decision.messages, context];
+        const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens
+          + messages.reduce((total: number, message: any) => total + this.ctx.tokenMeter.estimateMessage(message), 0);
+        // Web DSH mounts compaction on the agent preset, not on the host plane.
+        const compaction = this.ctx.agentPresets.serviceFor(agent, "compaction");
+        if (size() > limit && compaction)
+          await compaction.compactIfNeeded(agent, "context-overflow", signal);
+        if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
+        return { ...decision, messages };
+      } catch (error) {
+        // pre-step has already claimed the durable inbox. Restore human input without waking a retry loop.
+        for (const message of decision.messages.filter((m: any) => m.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(m.source.rpcId ?? "")))
+          agent.send(message, "next-turn", false);
+        throw error;
+      }
     });
     ctx.on("session/event", (session: any, event: any) => {
         if (this.controllerSessions.has(session.id)) {
@@ -418,8 +428,15 @@ export class DshHost implements Host {
     return this.ensureControllerSession(assistant, id, async () => {});
   }
   async summarizeController(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal) {
-    const value = await this.modelJson(assistant, [{ type: "text", text: "总结这些对话证据。保留目标、决定、约束、未完成项、待确认问题及关键标识。区分用户决定与助手建议，不生成授权，不把建议写成完成。返回 JSON {\"summary\":\"总结\"}，summary 最多 1200 字符。\n" + JSON.stringify(entries) }], signal);
-    return z.object({ summary: z.string().min(1).max(1200) }).strict().parse(value).summary;
+    let prompt = "总结这些对话证据。保留目标、决定、约束、未完成项、待确认问题及关键标识。区分用户决定与助手建议，不生成授权，不把建议写成完成。返回 JSON {\"summary\":\"总结\"}，summary 控制在 800 字符，绝不超过 1200 字符。\n" + JSON.stringify(entries);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const value = await this.modelJson(assistant, [{ type: "text", text: prompt }], signal);
+      const { summary } = z.object({ summary: z.string().trim().min(1) }).strict().parse(value);
+      if (summary.length <= 1200 && tokenEstimate(summary) <= 4800) return summary;
+      // A model length request is not a hard limit. Rewrite rather than silently truncating evidence.
+      prompt = "将下面交接摘要精简至 800 字符以内。保留目标、关键决定、约束和未决事项；不添加授权或声称事项完成。合并重复内容，省略逐项历史细节（原文已归档）。只返回 JSON {\"summary\":\"精简摘要\"}。\n" + summary;
+    }
+    throw new Error("交接总结连续超出长度预算，保留原会话，下轮重试");
   }
   async controllerNativeBudget(assistant: Assistant) {
     const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
@@ -428,6 +445,8 @@ export class DshHost implements Host {
   async withControllerMaintenance<T>(id: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>) {
     const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
     if ("error" in resolved) throw resolved.error;
+    await resolved.agent.whenIdle();
+    signal.throwIfAborted();
     return resolved.agent.runMaintenance((maintenanceSignal: AbortSignal) => action(AbortSignal.any([signal, maintenanceSignal]))) as Promise<T>;
   }
   async ensureControllerSession(assistant: Assistant, id: string | undefined, save: (id: string) => Promise<void>) {

@@ -35,31 +35,40 @@ export class ControllerSessions {
   }
   async checkpoint(entries: NativeEntry[], signal: AbortSignal): Promise<ContextCheckpoint> {
     if (!this.w.host.summarizeController) throw new Error("当前宿主不支持主控交接总结");
-    // Archive first. A summary never replaces its original evidence.
+    const state = contextState(this.p);
+    // Resume the exact archived snapshot even if new turns arrived while the model was working.
+    if (state.summaryProgress) {
+      const snapshot = await this.archive.get<NativeEntry[]>("sessions", "checkpoint:" + state.summaryProgress.id);
+      if (!snapshot || digest(snapshot) !== state.summaryProgress.id) throw new Error("未完成总结的原始证据校验失败");
+      entries = snapshot;
+    }
     const id = digest(entries), previous = await this.archive.get<ContextCheckpoint>("checkpoints", id);
     if (previous) { await this.verify(previous); return previous; }
     const evidence = await this.archive.put("sessions", "checkpoint:" + id, entries);
-    const prior = contextState(this.p).checkpoint;
-    let summary = prior?.summary ?? "", batch: NativeEntry[] = [];
-    const covered = new Set(prior?.sourceIds ?? []);
-    const limit = Math.min(await this.budget() - 2000, 12000);
-    const flush = async () => {
+    const prior = state.checkpoint, covered = new Set(prior?.sourceIds ?? []);
+    const pieces = entries.filter(e => !covered.has(e.id)).flatMap(entry =>
+      (entry.text.match(/[\s\S]{1,1000}/g) ?? [""]).map(text => ({ ...entry, text })));
+    const progress = await this.archive.get<{ offset: number; summary: string; digest: string }>("checkpoints", "progress:" + id);
+    if (progress && (progress.digest !== evidence.digest || !Number.isInteger(progress.offset) || progress.offset < 0 || progress.offset > pieces.length || typeof progress.summary !== "string" || tokenEstimate(progress.summary) > 4800)) throw new Error("未完成总结的进度校验失败");
+    let offset = progress?.offset ?? 0, summary = progress?.summary ?? prior?.summary ?? "";
+    state.summaryProgress = { id, offset, total: pieces.length, updatedAt: Date.now() };
+    state.maintenanceError = undefined;
+    await this.w.store.save();
+    const limit = Math.min(await this.budget() - 2000, 30000);
+    while (offset < pieces.length) {
       signal.throwIfAborted();
-      const prior: NativeEntry[] = summary ? [{ id: "previous-summary", role: "summary", text: summary, time: 0 }] : [];
-      summary = await this.w.host.summarizeController!(this.p.assistant, [...prior, ...batch], signal);
+      const batch: NativeEntry[] = [];
+      let end = offset;
+      while (end < pieces.length && (!batch.length || tokenEstimate([...batch, pieces[end]]) <= limit - 5000)) batch.push(pieces[end++]!);
+      const prefix: NativeEntry[] = summary ? [{ id: "previous-summary", role: "summary", text: summary, time: 0 }] : [];
+      summary = await this.w.host.summarizeController!(this.p.assistant, [...prefix, ...batch], signal);
       if (!summary.trim() || tokenEstimate(summary) > 4800) throw new Error("交接总结为空或过长");
-      batch = [];
-    };
-    // Split only the summarizer's view; source IDs and the complete original remain archived.
-    for (const entry of entries.filter(e => !covered.has(e.id))) {
-      const parts = entry.text.match(/[\s\S]{1,1000}/g) ?? [""];
-      for (const text of parts) {
-        const row = { ...entry, text };
-        if (tokenEstimate([...batch, row]) > limit - 5000 && batch.length) await flush();
-        batch.push(row);
-      }
+      signal.throwIfAborted();
+      offset = end;
+      await this.archive.put("checkpoints", "progress:" + id, { offset, summary, digest: evidence.digest });
+      state.summaryProgress = { id, offset, total: pieces.length, updatedAt: Date.now() };
+      await this.w.store.save();
     }
-    if (batch.length) await flush();
     signal.throwIfAborted();
     const checkpoint = { id, summary, sourceIds: entries.map(e => e.id), archive: evidence.path, digest: evidence.digest, createdAt: Date.now() };
     await this.archive.put("checkpoints", id, checkpoint);
@@ -70,44 +79,53 @@ export class ControllerSessions {
     if (!evidence || digest(evidence) !== checkpoint.digest || digest(evidence.map(e=>e.id)) !== digest(checkpoint.sourceIds)) throw new Error("交接总结的原始证据缺失或校验失败");
   }
   async maintain(signal: AbortSignal, force = false) {
-    const id = this.p.chatSessionId;
-    if (id && this.w.host.withControllerMaintenance)
-      return this.w.host.withControllerMaintenance(id, signal, locked => this.maintainLocked(locked, force));
-    return this.maintainLocked(signal, force);
-  }
-  private async maintainLocked(signal: AbortSignal, force: boolean) {
-    const p = this.p, state = contextState(p), host = this.w.host, owner = this.w.s.account?.username;
-    const assertCurrent = () => { signal.throwIfAborted(); if (this.w.s.account?.username !== owner || this.w.s.paused || !this.w.s.projects.includes(p)) throw new Error("主控交接已取消"); };
-    if (!p.chatSessionId || !host.controllerHistory || !host.createControllerSession) return;
-    const history = await this.history(); assertCurrent();
-    const active = history.filter(e => e.id.startsWith(p.chatSessionId + ":"));
-    const limit = await this.budget();
-    const checkpointNeeded = tokenEstimate(active) > limit || active.filter(e => e.role === "assistant").length >= 40;
-    if (!state.rotation && !force && !checkpointNeeded) return;
-    if (!state.rotation) {
-      const checkpoint = await this.checkpoint(history, signal); assertCurrent();
-      state.checkpoint = checkpoint;
-      state.rotation = { id: randomUUID(), from: p.chatSessionId, to: "session-" + randomUUID(), checkpoint, stage: "prepared" };
-      await this.archive.put("handoffs", state.rotation.id, state.rotation);
-      await this.w.store.save();
+    const p = this.p, state = contextState(p), host = this.w.host, owner = this.w.s.account?.username, id = p.chatSessionId;
+    const assertCurrent = () => { signal.throwIfAborted(); if (this.w.s.account?.username !== owner || this.w.s.paused || !this.w.s.projects.includes(p) || p.chatSessionId !== id) throw new Error("主控交接已取消"); };
+    if (!id || !host.controllerHistory || !host.createControllerSession) return;
+    const locked = <T>(action: (lockedSignal: AbortSignal) => Promise<T>) => host.withControllerMaintenance
+      ? host.withControllerMaintenance(id, signal, action) : action(signal);
+    const history = await locked(async lockedSignal => { lockedSignal.throwIfAborted(); assertCurrent(); return this.history(); });
+    const active = history.filter(e => e.id.startsWith(id + ":"));
+    const needed = tokenEstimate(active) > await this.budget() || active.filter(e => e.role === "assistant").length >= 40;
+    if (!state.rotation && !state.summaryProgress && !force && !needed) {
+      if (state.maintenanceError) { state.maintenanceError = undefined; await this.w.store.save(); }
+      return;
     }
-    const rotation = state.rotation;
-    await this.verify(rotation.checkpoint);
+    // Remote summarization must not hold the Agent maintenance lock or the controller input queue.
+    const checkpoint = state.rotation?.checkpoint ?? await this.checkpoint(history, signal);
     assertCurrent();
-    const next = await host.createControllerSession(p.assistant, rotation.to);
-    assertCurrent();
-    if (next !== rotation.to) throw new Error("交接目标与已登记会话不一致");
-    rotation.stage = "created";
-    this.bind(next);
+    state.checkpoint = checkpoint;
+    state.summaryProgress = undefined;
     await this.w.store.save();
-    // Durable completion is written before publishing the active pointer; replay uses the same target.
-    await this.archive.put("handoffs", rotation.id, { ...rotation, stage: "ready", completedAt: Date.now() });
-    assertCurrent();
-    const old = state.sessions.find(s => s.id === rotation.from);
-    if (old) old.archivedAt = Date.now();
-    p.chatSessionId = next;
-    state.rotation = undefined;
-    state.maintenanceError = undefined;
-    await this.w.store.save();
+    await locked(async lockedSignal => {
+      const assertLocked = () => { lockedSignal.throwIfAborted(); assertCurrent(); };
+      assertLocked();
+      // Preserve turns that finished during summarization; they remain independently retrievable.
+      await this.history();
+      assertLocked();
+      if (!state.rotation) {
+        state.rotation = { id: randomUUID(), from: id, to: "session-" + randomUUID(), checkpoint, stage: "prepared" };
+        await this.archive.put("handoffs", state.rotation.id, state.rotation);
+        await this.w.store.save();
+      }
+      const rotation = state.rotation;
+      await this.verify(rotation.checkpoint);
+      assertLocked();
+      const next = await host.createControllerSession!(p.assistant, rotation.to);
+      assertLocked();
+      if (next !== rotation.to) throw new Error("交接目标与已登记会话不一致");
+      rotation.stage = "created";
+      this.bind(next);
+      await this.w.store.save();
+      // Durable completion is written before publishing the active pointer; replay uses the same target.
+      await this.archive.put("handoffs", rotation.id, { ...rotation, stage: "ready", completedAt: Date.now() });
+      assertLocked();
+      const old = state.sessions.find(s => s.id === rotation.from);
+      if (old) old.archivedAt = Date.now();
+      p.chatSessionId = next;
+      state.rotation = undefined;
+      state.maintenanceError = undefined;
+      await this.w.store.save();
+    });
   }
 }

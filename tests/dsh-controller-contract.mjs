@@ -17,7 +17,7 @@ try {
   const ctx=new Context();
   ctx.provide('sessionProjections',{register(){}});
   ctx.provide('llm',{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:'用户目标：验证重连；保留串口日志；待确认设备编号。'};yield {type:'finish',reason:{kind:'stop'}};}});
-  new TokenMeter(ctx);
+  const meter=new TokenMeter(ctx);
   const engine=new BasicCompactionEngine(ctx,{auto:false,headroomTokens:4096,maxTokens:1024});
   const session=Session.create('contract-session');
   for(let turn=1;turn<=8;turn++) {
@@ -40,7 +40,7 @@ try {
   await build({entryPoints:['src/dsh.ts'],outfile:join(root,'host.mjs'),bundle:true,platform:'node',format:'esm',packages:'external'});
   const {DshHost}=await import(pathToFileURL(join(root,'host.mjs')));
   const handlers=new Map();
-  const host=new DshHost({on:(name,fn)=>handlers.set(name,fn),llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}},sessionQuery:{observeSession:async()=>({events:resumed.snapshotEvents(),[Symbol.dispose](){}})}},root,resolve('.'));
+  const host=new DshHost({tokenMeter:meter,on:(name,fn)=>handlers.set(name,fn),agentPresets:{serviceFor:(_agent,name)=>{assert.equal(name,'compaction');return engine;}},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}},sessionQuery:{observeSession:async()=>({events:resumed.snapshotEvents(),[Symbol.dispose](){}})}},root,resolve('.'));
   const history=await host.controllerHistory(session.id);
   assert.equal(history.filter(e=>e.input).length,8);
   assert.ok(history.some(e=>e.role==='summary'));assert.ok(history.every(e=>e.time>0));
@@ -49,5 +49,14 @@ try {
   for(const message of admitted.messages) resumed.append('user/message',message,{surfaceOp:'append'});
   assert.match(JSON.stringify(resumed.deriveMessages()),/保留串口日志/);
   assert.equal((await host.controllerHistory(session.id)).filter(e=>e.input).length,8);
+  const short=Session.create('unicode-budget');
+  short.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:'中'.repeat(18000)}]}),{surfaceOp:'append'});
+  assert.ok(Buffer.byteLength(JSON.stringify(short.deriveMessages()))>48000);
+  assert.ok(meter.measure(short).totalTokens<48000);
+  new DshHost({tokenMeter:meter,on:(name,fn)=>handlers.set(name,fn),
+    llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}})},
+    agentPresets:{serviceFor:()=>({compactIfNeeded(){assert.fail('byte count must not cause needless native compaction');}})},
+    sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}}},root,resolve('.')).bindControllerContext(short.id,async()=>({text:'{}',limit:48000}));
+  await handlers.get('agent/pre-step')({agent:{...agent,id:short.id,session:short},signal:new AbortController().signal},async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'继续'}]})]}));
   console.log('PASS: installed DSH compaction, raw history preservation, persisted replay, native history adapter and shared context admission; synthetic model only');
 } finally {await rm(root,{recursive:true,force:true});}
