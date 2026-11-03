@@ -9,7 +9,8 @@ export function pendingMessages(s: State, scope: { controllerId: string; since: 
   const chats = new Set(s.chats.filter(c => c.kind === "direct" || c.kind === "group").map(c => c.id));
   return s.messages.filter(m => {
     if (s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
-    if (m.time < cutoff || triaged.has(m.id) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
+    const unreadImage = "controllerId" in scope && m.attachment?.kind === "image" && m.attachment.reading?.state !== "read";
+    if (m.time < cutoff || (triaged.has(m.id) && !unreadImage) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
     return "controllerId" in scope
       ? (m.chatId === `bot:${scope.controllerId}` || chats.has(m.chatId)) && Boolean(m.text || m.attachment)
       : m.chatId === scope.chatId && !m.own && Boolean(m.senderId && m.text);

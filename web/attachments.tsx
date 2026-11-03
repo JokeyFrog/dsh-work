@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import "./controller-images.css";
 import {
   Download,
   FolderOpen,
@@ -58,6 +59,7 @@ export function AttachmentCard({
   const [pending, setPending] = useState(false);
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
+  const reading = s.messages.find(m => m.attachment?.key === a.key)?.attachment?.reading ?? a.reading;
   return (
     <div
       className={
@@ -140,6 +142,13 @@ export function AttachmentCard({
       </div>
       {d?.state === "failed" && (
         <small className="inline-error">{d.error}</small>
+      )}
+      {a.kind === "image" && reading && (
+        <details className={reading.state === "read" ? "image-reading" : "image-reading inline-error"}>
+          <summary>{({ read: "主控已读取图片", download_failed: "主控读图：下载失败", recognition_failed: "主控读图：识别失败", deferred: "主控尚未读取图片" })[reading.state]}</summary>
+          <p>{reading.detail}</p>
+          {reading.state.endsWith("failed") && <small>保留为未处理图片，5 分钟后随自动整理重试。</small>}
+        </details>
       )}
     </div>
   );

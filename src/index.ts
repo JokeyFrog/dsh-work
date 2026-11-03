@@ -14,6 +14,7 @@ export const inject = [
   "sessionController",
   "agents",
   "llm",
+  "attachments",
   "tools",
 ];
 export async function apply(ctx: any, config: { dataDir?: string } = {}) {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
 import type { Message, Todo } from "./types.js";
 import { pendingMessages } from "./work-progress.js";
+import { imageRetryReady, readControllerImages } from "./controller-images.js";
 import {
   controllerResultSchema,
   type DispatchRule,
@@ -208,6 +209,7 @@ export class Controller {
     const newMessages = source
       ? [source]
       : pendingMessages(w.s, { controllerId: p.id, since: c.since })
+          .filter(imageRetryReady)
           .sort((a, b) => a.time - b.time);
     if (!source) {
       // Reserve half the batch for personal requests without starving group history.
@@ -234,6 +236,9 @@ export class Controller {
         await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       const chats = new Set(newMessages.map((m) => m.chatId));
       const history = conversationHistory(w.s.messages, newMessages);
+      await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
+      const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
+      const incompleteChats = new Set(unread.map(m => m.chatId));
       const existing = w.s.todos.filter(t => !w.isTodoBlocked(t)).map(({ target, ...todo }) => todo);
       const input = {
         owner,
@@ -286,6 +291,10 @@ export class Controller {
           if (d.recommendedProjectId && !w.s.projects.some(project => project.id === d.recommendedProjectId && !project.controller))
             throw new Error("主控推荐项目无效");
           const first = sources[0]!;
+          if (incompleteChats.has(first.chatId)) {
+            d.needsClarification = true;
+            d.suggestion = ("同会话仍有未读取的图片，请补充清晰图片或确认其内容。\n" + d.suggestion).slice(0, 2000);
+          }
           const old = d.todoId
             ? w.s.todos.find((t) => t.id === d.todoId)
             : w.s.todos.find(
@@ -350,12 +359,13 @@ export class Controller {
             createdAt: Date.now(),
           });
         }
+        result.memories = result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)!.chatId)));
         for (const memory of result.memories)
           if (!c.memories.some((m) => m.fact === memory.fact))
             c.memories.push(memory);
         c.memories = c.memories.slice(-200);
         w.s.triaged = [
-          ...new Set([...w.s.triaged, ...newMessages.map((m) => m.id)]),
+          ...new Set([...w.s.triaged.filter(id => !unread.some(m => m.id === id)), ...newMessages.filter(m => !unread.includes(m)).map((m) => m.id)]),
         ];
         c.lastRun = Date.now();
         p.memory = JSON.stringify(
@@ -366,7 +376,8 @@ export class Controller {
         await writeFile(join(p.assistant.path, "MEMORY.md"), p.memory, {
           mode: 0o600,
         });
-        w.event("triage", "主控已整理消息", result.answer.slice(0, 300), p.id);
+        if (unread.length) result.answer += `\n图片读取未完成（${unread.length} 张）：` + unread.slice(0, 8).map(m => `${m.id}（${m.attachment!.reading?.detail ?? "尚未读取"}）`).join("；") + (unread.length > 8 ? "；其余见原消息图片标记。" : "");
+        w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
       if (p.chatSessionId && w.host.controllerNotice && result.answer) {

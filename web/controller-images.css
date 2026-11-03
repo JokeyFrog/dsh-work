@@ -1,0 +1,9 @@
+.attachment-card > .image-reading {
+  flex-basis: 100%;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.image-reading > summary { cursor: pointer; }
+.image-reading > p { margin: 8px 0; white-space: pre-wrap; }

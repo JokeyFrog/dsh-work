@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
+parser.add_argument('--controller-images-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -53,6 +54,51 @@ with sync_playwright() as p:
             assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
             assert incoming['x'] < bubble['x'], (incoming, bubble)
         checks.append('own text and attachment aligned right; incoming avatar left')
+
+    if args.controller_images_only:
+        readings = [
+            ('read', '主控已读取图片', '截图显示 E42：重连超时 5000 ms'),
+            ('download_failed', '主控读图：下载失败', '图片已过期，无法下载'),
+            ('recognition_failed', '主控读图：识别失败', '截图模糊，无法辨认错误码'),
+            ('deferred', '主控尚未读取图片', '本轮图片读取额度已用完，尚未读取'),
+        ]
+        images = [{
+            'id': 'vision-' + kind, 'chatId': 'qa', 'seq': 43 + i,
+            'senderId': 'test-user', 'senderName': '测试用户', 'text': '',
+            'time': int(time.time() * 1000) + i, 'own': False,
+            'attachment': {'key': 'im:vision-' + kind, 'source': 'im', 'kind': 'image',
+                'name': '故障截图.png', 'fileId': kind, 'size': 2048,
+                'reading': {'state': kind, 'detail': detail, 'attemptedAt': int(time.time()*1000)}},
+        } for i, (kind, label, detail) in enumerate(readings)]
+
+        def with_readings(route):
+            response = route.fetch()
+            data = response.json()
+            if isinstance(data, dict):
+                data['messages'].extend(images)
+            else:
+                # Upstream history has no local analysis; the card must join by attachment key.
+                data.extend([{**m, 'attachment': {k:v for k,v in m['attachment'].items() if k != 'reading'}} for m in images])
+            route.fulfill(response=response, json=data)
+
+        page.route('**/api/state', with_readings)
+        page.route('**/api/history', with_readings)
+        goto('messages')
+        expect(page.locator('.image-reading')).to_have_count(4)
+        for kind, label, detail in readings:
+            panel = page.locator('.image-reading').filter(has_text=label)
+            panel.locator('summary').click()
+            expect(panel).to_contain_text(detail)
+            if kind.endswith('failed'):
+                expect(panel).to_have_class('image-reading inline-error')
+                expect(panel).to_contain_text('5 分钟后')
+        fits('controller image readings desktop'); shot('controller-images-desktop')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('controller image readings mobile'); shot('controller-images-mobile')
+        assert not errors, errors
+        print(json.dumps({'result': 'PASS', 'checks': checks + ['four per-image statuses and details', 'fresh history joins persisted readings', 'no browser errors']}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.composer_only:
         goto('messages')

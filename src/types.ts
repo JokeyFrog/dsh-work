@@ -29,6 +29,11 @@ export interface Attachment {
   size: number;
   fileId: string;
   flag?: string;
+  reading?: {
+    state: "read" | "download_failed" | "recognition_failed" | "deferred";
+    detail: string;
+    attemptedAt: number;
+  };
 }
 export interface DownloadRecord {
   key: string;
@@ -297,5 +302,11 @@ export interface Host {
     prompt: string,
     signal: AbortSignal,
   ): Promise<ControllerResult>;
+  readImage?(
+    assistant: Assistant,
+    image: { bytes: Uint8Array; mime: string; name: string },
+    context: string,
+    signal: AbortSignal,
+  ): Promise<{ state: "read" | "recognition_failed"; detail: string }>;
   cloudSignIn?(base: string): Promise<string>;
 }

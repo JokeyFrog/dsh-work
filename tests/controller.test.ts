@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -55,6 +55,10 @@ const deferred = () => {
   const promise = new Promise<void>(r => { resolve = r; });
   return { promise, resolve };
 };
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4ioAAAAASUVORK5CYII=", "base64");
+const imageMessage = (id: string): Message => ({ ...message(id), text: "", attachment: {
+  key: "im:" + id, source: "im", kind: "image", name: "截图.png", size: png.length, fileId: id,
+} });
 async function fixture(t: any) {
   const root = await mkdtemp(join(tmpdir(), "controller-"));
   const starts: { textOnly?: boolean; prompt: string }[] = [];
@@ -1071,4 +1075,171 @@ test("mixed bulk execution validates all destinations, groups by project, and re
   assert.equal(w.s.todos.every(t => t.state === "running"), true);
   await assert.rejects(w.execute([one!.id]), /状态已变化/);
   assert.equal(starts.length, 2);
+});
+
+test('controller downloads real image bytes and combines same-chat history before triage; caches successful readings', async t => {
+  const {w, host, cli, p, root} = await fixture(t);
+  const m = imageMessage('screenshot'), old = message('context');
+  old.text = '这是断线重连后的日志，请结合截图定位故障';
+  w.s.messages = [old, m, message('unrelated', 'elsewhere')];
+  w.s.triaged = [old.id];
+  let downloads = 0, reads = 0;
+  cli.call = async args => { downloads++; await writeFile(args[args.indexOf('--output') + 1]!, png); return {}; };
+  host.readImage = async (_a, image, context) => {
+    reads++;
+    assert.deepEqual(image.bytes, png);
+    assert.equal(image.mime, 'image/png');
+    const data = JSON.parse(context);
+    assert.equal(data.messageId, m.id);
+    assert.equal(data.messages.find((x: Message) => x.id === old.id).text, old.text);
+    assert.ok(!context.includes('unrelated'));
+    return {state:'read', detail:'截图日志：E42 重连超时 5000 ms；结合前文属于断线恢复失败'};
+  };
+  host.control = async (_a, prompt) => {
+    assert.match(prompt, /E42 重连超时 5000 ms/);
+    return {...empty(), items:[{...draft(m), detail:m.attachment!.reading!.detail}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos[0]!.needsClarification, false);
+  assert.ok(w.s.triaged.includes(m.id));
+  const state = JSON.parse(await readFile(join(root, 'state.json'), 'utf8'));
+  assert.equal(state.messages.find((x:Message) => x.id === m.id).attachment.reading.state, 'read');
+  assert.ok(!JSON.stringify(state).includes(png.toString('base64')));
+  w.s.messages.push(message('followup')); p.controller!.lastFinishedAt = 0;
+  host.control = async (_a,prompt) => { assert.match(prompt,/E42/); return empty(); };
+  await w.controller.run();
+  assert.equal(downloads,1); assert.equal(reads,1);
+});
+
+for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
+  test(`image ${failure} failure is explicit, remains unprocessed, blocks automatic dispatch and does not stop text triage`, async t => {
+    const {w, host, cli, p, rule, starts} = await fixture(t);
+    const m = imageMessage('broken'), text = message('text-request');
+    w.s.messages = [m, text]; p.controller!.rules = [rule()];
+    cli.call = async args => {
+      if (failure === 'download') throw Error('图片已过期');
+      await writeFile(args[args.indexOf('--output')+1]!, failure === 'format' ? Buffer.from('not an image') : png);
+      return {};
+    };
+    let reads = 0;
+    host.readImage = async () => { reads++; if (failure === 'model') throw Error('provider timeout token=hidden'); return {state:'recognition_failed',detail:'图片模糊，无法辨认错误码'}; };
+    host.control = async (_a,prompt) => {
+      assert.match(prompt, /download_failed|recognition_failed/);
+      return {...empty(), items:[draft(text)]};
+    };
+    const answer = await w.controller.run();
+    assert.match(answer!,/图片读取未完成/);
+    assert.equal(m.attachment!.reading!.state, failure === 'download' ? 'download_failed' : 'recognition_failed');
+    assert.ok(!m.attachment!.reading!.detail.includes('token=hidden'));
+    assert.ok(!w.s.triaged.includes(m.id)); assert.ok(w.s.triaged.includes(text.id));
+    assert.equal(w.s.todos[0]!.needsClarification,true); assert.equal(starts.length,0);
+    assert.equal(reads, ['download','format'].includes(failure) ? 0 : 1);
+    p.controller!.lastFinishedAt = 0;
+    host.control = async () => { throw Error('must respect failed-image cooldown'); };
+    await w.controller.run();
+    // Retry after cooldown, with the same download cache and message evidence.
+    m.attachment!.reading!.attemptedAt -= 300001;
+    cli.call = async args => { await writeFile(args[args.indexOf('--output')+1]!, png); return {}; };
+    if (failure !== 'format') {
+      host.readImage = async () => ({state:'read',detail:'重试成功：E42'});
+      host.control = async () => empty();
+      await w.controller.run();
+      assert.ok(w.s.triaged.includes(m.id)); assert.equal(m.attachment!.reading!.state,'read');
+    }
+  });
+}
+
+test('image batch limit defers excess evidence and backfills images triaged before vision support', async t => {
+  const {w, host, cli} = await fixture(t);
+  const images = Array.from({length:10}, (_,i)=>imageMessage('image-'+i));
+  const text = message('new-text');
+  w.s.messages = [...images, text]; w.s.triaged = [images[0]!.id];
+  cli.call = async args => {await writeFile(args[args.indexOf('--output')+1]!, png); return {};};
+  let reads=0;
+  host.readImage = async () => { reads++; return {state:'read',detail:'已看到截图'}; };
+  host.control = async () => empty();
+  await w.controller.run();
+  assert.equal(reads,8);
+  assert.equal(images[0]!.attachment!.reading!.state,'read');
+  assert.equal(images[9]!.attachment!.reading!.state,'deferred');
+  assert.ok(!w.s.triaged.includes(images[9]!.id));
+  assert.ok(w.s.triaged.includes(text.id));
+});
+
+test('read historical image is supplied to main controller with the follow-up text', async t => {
+  const {w, host, cli, p} = await fixture(t);
+  const old = imageMessage('historical-image');
+  old.time = Date.now() - 2000; p.controller!.since = Date.now() - 1000;
+  w.s.chatResumedAt = { group: Date.now() - 1000 };
+  w.s.messages = [old, message('new-text')]; w.s.triaged = [old.id];
+  cli.call = async args => {await writeFile(args[args.indexOf('--output')+1]!,png); return {};};
+  host.readImage = async (_a,_i,context) => {assert.match(context,/new-text/);return {state:'read',detail:'历史图 E42'};};
+  host.control = async (_a,prompt) => {assert.equal(JSON.parse(prompt).history[0].attachment.reading.detail,'历史图 E42');return empty();};
+  await w.controller.run();
+});
+
+for (const change of ['logout','block'] as const) {
+  test(`image reading discards results after ${change}`, async t => {
+    const {w, host, cli} = await fixture(t);
+    const m=imageMessage('cancel-image'); w.s.messages=[m];
+    cli.call=async args=>{await writeFile(args[args.indexOf('--output')+1]!,png);return {};};
+    host.readImage=async()=>{ if(change==='logout') w.s.account=undefined; else w.s.blockedChatIds=['group']; return {state:'read',detail:'must not persist'}; };
+    host.control=async()=>{throw Error('must not reach extraction');};
+    await assert.rejects(w.controller.run(),/状态已变化/);
+    assert.equal(m.attachment!.reading,undefined);assert.ok(!w.s.triaged.includes(m.id));
+  });
+}
+
+test('DSH sends admitted durable image content to an image-capable model with context and no tools', async t => {
+  const {root,p}=await fixture(t);
+  const ref={attachmentId:'sha256:fixture',mediaType:'image/png',width:1,height:1,bytes:png.length};
+  const ctx={on:()=>{}, attachments:{saveImages:async (images:any[])=>{assert.deepEqual(images[0].data,png);assert.equal(images[0].mediaType,'image/png');return [ref];}},
+    llm:{resolveModelInfo:async()=>({inputModalities:['text','image']}),stream:async function* (input:any){
+      assert.deepEqual(input.tools,[]); assert.equal(input.model,p.assistant.model);
+      assert.equal(input.messages[0].content[1].type,'image');
+      assert.deepEqual(input.messages[0].content[1].attachment,ref);
+      assert.match(input.messages[0].content[0].text,/context-marker/);
+      yield {type:'text-delta',text:'{"state":"read","detail":"E42"}'};
+      yield {type:'finish',reason:{kind:'stop'}};
+    }}};
+  const host=new DshHost(ctx,root,resolve('.'));
+  assert.deepEqual(await host.readImage(p.assistant,{bytes:png,mime:'image/png',name:'a.png'},'context-marker',new AbortController().signal),{state:'read',detail:'E42'});
+});
+
+for(const modalities of [undefined,['text']]) {
+  test(`text-only or unknown model capability cannot silently claim to read an image: ${modalities}`,async t=>{
+    const {root,p}=await fixture(t);
+    const host=new DshHost({on:()=>{},llm:{resolveModelInfo:async()=>({inputModalities:modalities})}},root,resolve('.'));
+    await assert.rejects(host.readImage(p.assistant,{bytes:png,mime:'image/png',name:'a.png'},'{}',new AbortController().signal),/读图能力/);
+  });
+}
+
+test('DSH rejects malformed image recognition results',async t=>{
+  const {root,p}=await fixture(t);
+  const host=new DshHost({on:()=>{},attachments:{saveImages:async()=>[{}]},llm:{resolveModelInfo:async()=>({inputModalities:['image']}),stream:async function*(){
+    yield {type:'text-delta',text:'{"state":"read","detail":""}'};yield {type:'finish',reason:{kind:'stop'}};
+  }}},root,resolve('.'));
+  await assert.rejects(host.readImage(p.assistant,{bytes:png,mime:'image/png',name:'a.png'},'{}',new AbortController().signal));
+});
+
+test('oversized image metadata is refused before download, while forged small size is checked on disk', async t => {
+  const {w,host,cli,p}=await fixture(t);
+  const m=imageMessage('oversized'); m.attachment!.size=11*1024*1024; w.s.messages=[m];
+  let downloads=0;
+  cli.call=async args=>{ downloads++;await writeFile(args[args.indexOf('--output')+1]!,Buffer.alloc(11*1024*1024));return {};};
+  host.readImage=async()=>{throw Error('oversized bytes must not reach model');};
+  await w.controller.run();assert.equal(downloads,0);assert.equal(m.attachment!.reading!.state,'download_failed');
+  m.attachment!.size=1;m.attachment!.reading!.attemptedAt-=300001;p.controller!.lastFinishedAt=0;
+  await w.controller.run();assert.equal(downloads,1);assert.equal(m.attachment!.reading!.state,'recognition_failed');
+  assert.ok(!w.s.triaged.includes(m.id));
+});
+
+test('incomplete image evidence does not become memory or stop valid text processing', async t=>{
+  const {w,host,cli,p}=await fixture(t);
+  const m=imageMessage('failed-memory'), text={...message('owner-text'),senderId:'owner'};
+  w.s.messages=[m,text];
+  cli.call=async()=>{throw Error('expired');};
+  host.control=async()=>({...empty(),memories:[{fact:'inferred from unavailable image',messageIds:[text.id]}]});
+  await w.controller.run();
+  assert.equal(p.controller!.memories.length,0); assert.ok(w.s.triaged.includes(text.id));
 });

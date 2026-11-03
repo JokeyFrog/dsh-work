@@ -221,10 +221,13 @@ export class FileTransfers {
     });
     return { ok: true };
   }
-  async preview(owner: string, key: string) {
+  async preview(owner: string, key: string, maxBytes = LIMIT) {
     const r = this.record(owner, key);
     if (r.attachment.kind !== "image") throw new Error("仅支持图片预览");
-    const bytes = await readFile(await this.checkedPath(r));
+    const path = await this.checkedPath(r);
+    if ((await stat(path)).size > maxBytes) throw new Error("图片超过本轮读取大小限制");
+    const bytes = await readFile(path);
+    if (bytes.length > maxBytes) throw new Error("图片超过本轮读取大小限制");
     const mime =
       bytes.subarray(1, 4).toString() === "PNG"
         ? "image/png"
