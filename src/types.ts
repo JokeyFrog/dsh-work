@@ -232,6 +232,7 @@ export interface State {
   cursors: Record<string, number>;
   triaged: string[];
   todos: Todo[];
+  seenTodoIds?: string[];
   runs: Run[];
   replies: Reply[];
   events: Event[];
@@ -265,6 +266,7 @@ export interface Host {
     assistant: Assistant,
     messages: Message[],
     signal: AbortSignal,
+    history?: Message[],
   ): Promise<Draft[]>;
   start(
     target: Target,

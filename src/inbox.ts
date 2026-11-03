@@ -1,3 +1,4 @@
+import { messageCutoff } from "./message-context.js";
 import { normalizeMessages, type HiklinkPort } from "./hiklink.js";
 import type { State, Message, Chat, InboxItem } from "./types.js";
 export function attention(
@@ -41,7 +42,7 @@ export class InboxScanner {
       s.inboxScanVersion = 2;
     }
     const owner = s.account.username,
-      cutoff = Date.now() - 30 * 86400000;
+      cutoff = messageCutoff();
     s.inbox = s.inbox.filter(
       (i) => i.time >= cutoff && s.chats.some((c) => c.id === i.chatId),
     );

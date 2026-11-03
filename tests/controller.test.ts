@@ -865,7 +865,7 @@ test("notification failure preserves successful extraction and the next schedule
 
 test("history is chronological and does not duplicate new messages", async t => {
   const {w, host} = await fixture(t);
-  const history = Array.from({length: 205}, (_, i) => ({...message('old-'+i), time:i+1}));
+  const history = Array.from({length: 205}, (_, i) => ({...message('old-'+i), time:Date.now() - 1000 + i}));
   w.s.messages = [...history].reverse();
   w.s.triaged = history.map(m => m.id);
   w.s.messages.push(message('new'));
@@ -973,4 +973,47 @@ test("transient message-sync failure does not block extraction of already saved 
   assert.equal(calls, 1);
   assert.equal(w.s.syncStatus, 'error');
   assert.deepEqual(w.s.triaged, ['saved-before-network-error']);
+});
+
+
+test("rolling fifteen-day window excludes expired backlog and retained evidence", async t => {
+  const {w, host, p} = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  p.controller!.since = now - 30 * 86400000;
+  const old = {...message('expired'), time:now - 15 * 86400000 - 1};
+  const boundary = {...message('boundary'), time:now - 15 * 86400000};
+  w.s.messages = [old, boundary, message('recent')];
+  assert.equal(w.progress.waitingMessages, 2);
+  host.control = async (_a, prompt) => {
+    const input = JSON.parse(prompt);
+    assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['boundary', 'recent']);
+    assert.deepEqual(input.history, []);
+    return empty();
+  };
+  await w.controller.run();
+  w.s.triaged = [];
+  now += 1;
+  assert.equal(w.progress.waitingMessages, 1);
+});
+
+test("new todo count acknowledges only observed IDs, persists and isolates accounts", async t => {
+  const {w, host, root} = await fixture(t);
+  host.control = async (_a, prompt) => ({...empty(), items:[draft(JSON.parse(prompt).newMessages[0], JSON.parse(prompt).newMessages[0].text)]});
+  await w.controller.run('第一项');
+  const first = w.s.todos[0]!;
+  assert.equal(w.progress.newTodos, 1);
+  await w.controller.run('第二项');
+  await projectRoute(w, 'todos/seen', false, {owner:'owner', ids:[first.id]});
+  assert.equal(w.progress.newTodos, 1, 'a concurrent arrival stays unread');
+  first.state = 'done';
+  assert.equal(w.progress.newTodos, 1, 'state changes do not create new items');
+  await assert.rejects(projectRoute(w, 'todos/seen', false, {owner:'other', ids:w.s.todos.map(t => t.id)}), /账号已变化/);
+  await projectRoute(w, 'todos/seen', false, {owner:'owner', ids:w.s.todos.map(t => t.id)});
+  assert.equal(w.progress.newTodos, 0);
+  const reloaded = new Store(root);
+  await reloaded.load();
+  assert.deepEqual(reloaded.state.seenTodoIds, w.s.todos.map(t => t.id));
+  await w.controller.run('第三项');
+  assert.equal(w.progress.newTodos, 1);
 });

@@ -19,7 +19,7 @@ function fixture(fetchState = async()=>snapshot) {
     uiWorkspace:{selection:{getSnapshot:()=>selection},openSession:id=>{selection={sessionId:id};panel=null;},replaceMain:id=>{selection={sessionId:id};},clearMain:()=>{selection={};}},
     effect:fn=>cleanup.push(fn()),
   };
-  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn()};
+  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{}};
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(()=>React).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
@@ -35,7 +35,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['controller','messages']);
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
-  const workspaceProps={useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
+  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
   let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   assert.deepEqual(Array.from(tree.props.useWorkspaces(x=>x.items),x=>x.workspaceId),['controller']);
   assert.deepEqual(Array.from(tree.props.useSessions(x=>x.ids)),['controller-session']);
@@ -117,4 +117,28 @@ test('Work removes menu glyphs and forwards native slot selection after returnin
   sidebar=f.entries.sidebar[0].component({...props,renderSlot});
   sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'plugins'});
   assert.deepEqual(calls.at(-1),['sidebar.panellist',{size:16},{only:'plugins'}]);
+});
+
+
+test('Work add project opens the existing target picker and DSH restores the native action',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  let nativeAdds=0, closes=0;
+  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{},requestAddWorkspace:()=>nativeAdds++,closeAddWorkspace:()=>closes++};
+  let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  tree.props.requestAddWorkspace();
+  assert.equal(nativeAdds,0);assert.equal(closes,1);
+  assert.match(f.registered.get('main')().children[1].props.src,/view=projects&addProject=/);
+  assert.equal(tree.props.useWorkspaceShortcuts(x=>x.addRequested),false);
+  f.tabs()[0].props.onClick();
+  tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  tree.props.requestAddWorkspace();assert.equal(nativeAdds,1);
+});
+
+test('native menu renders the unseen count on its right without replacing its text label',async()=>{
+  const f=fixture(async()=>({...snapshot,newTodos:12}));f.queue[0]();await tick();
+  const sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>null});
+  const badge=sidebar.props.renderSlot('sidebar.panellist',{}, {only:'todos'});
+  assert.equal(badge.children.at(-1).children[0],12);
+  assert.equal(badge.children.at(-1).props.style.right,8);
+  assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'待办事项');
 });

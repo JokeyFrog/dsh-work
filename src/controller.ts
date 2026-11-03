@@ -1,3 +1,4 @@
+import { messageCutoff, conversationHistory } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -110,7 +111,7 @@ export class Controller {
         error: undefined,
       });
       if (!p.controller!.historyImportedAt) {
-        p.controller!.since = Date.now() - 30 * 86400000;
+        p.controller!.since = messageCutoff();
         p.controller!.historyImportedAt = Date.now();
         // Previously read history may have been pruned by the old first-run cutoff.
         for (const chat of w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete w.s.cursors[chat.id];
@@ -133,7 +134,7 @@ export class Controller {
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner) return;
         if (!p.controller!.historyImportedAt) {
-          p.controller!.since = Date.now() - 30 * 86400000;
+          p.controller!.since = messageCutoff();
           p.controller!.historyImportedAt = Date.now();
           for (const chat of this.w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete this.w.s.cursors[chat.id];
           await this.w.store.save();
@@ -154,7 +155,7 @@ export class Controller {
         p.controller!.greeted = true;
         await this.w.store.save();
         await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
-          "你好，我是你的主控 Agent。将分批整理近 30 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", signal);
+          "你好，我是你的主控 Agent。将分批整理近 15 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", signal);
       }
     });
   }
@@ -232,11 +233,7 @@ export class Controller {
       if (channel && source && p.chatSessionId && w.host.controllerNotice)
         await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       const chats = new Set(newMessages.map((m) => m.chatId));
-      const batchIds = new Set(newMessages.map(m => m.id));
-      const history = w.s.messages
-        .filter((m) => chats.has(m.chatId) && !batchIds.has(m.id))
-        .sort((a, b) => a.time - b.time)
-        .slice(-200);
+      const history = conversationHistory(w.s.messages, newMessages);
       const existing = w.s.todos.map(({ target, ...todo }) => todo);
       const input = {
         owner,

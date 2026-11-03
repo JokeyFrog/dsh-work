@@ -257,7 +257,7 @@ const seed = () => {
   state.messages.push(broadcast);
   const broadcastInbox = attention(state.chats.find(c => c.id === "triage")!, broadcast, state.account!.username);
   if (broadcastInbox) state.inbox.push(broadcastInbox);
-  state.coverage = "已按最近 30 天筛选";
+  state.coverage = "已按最近 15 天筛选";
   state.lastSync = now;
   state.lastSyncAdded = 3;
 };
@@ -327,8 +327,8 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
-    else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account};
-    else if ((route?.startsWith("controller/") || route === "messages/send")) {
+    else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);
     } else if (route === "dismiss")
@@ -337,6 +337,9 @@ const server = createServer(async (req, res) => {
         .forEach((t) => {
           t.state = "dismissed";
         });
+    else if (route === "fixture/add-todo") {
+      state.todos.push({...state.todos[0]!, id:crypto.randomUUID(), title:"新增回归待办", createdAt:Date.now()});
+    }
     else if (route === "catalog") output = catalog;
     else if (route === "login") {
       state.account = { username: input.username, network: input.network };

@@ -244,7 +244,7 @@ function App() {
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [binding, setBinding] = useState<string[]>();
+  const [binding, setBinding] = useState<string[] | undefined>(() => new URLSearchParams(location.search).has("addProject") ? [] : undefined);
   const [batch, setBatch] = useState<string[]>();
   const refresh = useCallback(
     async () => setS(await api<Snapshot>("state")),
@@ -261,6 +261,22 @@ function App() {
     );
     return () => clearInterval(t);
   }, [refresh]);
+  useEffect(() => {
+    if (view !== "todos" || !s?.account || document.visibilityState === "hidden") return;
+    const ids = s.todos.filter(t => (!projectId || t.projectId === projectId) && !(s.seenTodoIds ?? []).includes(t.id)).map(t => t.id).slice(0, 1000);
+    if (!ids.length) return;
+    let active = true;
+    void api("todos/seen", { ids, owner: s.account.username }).then(async () => {
+      if (active) {
+        await refresh();
+        if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/todos-seen"}, location.origin);
+      }
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [view, projectId, s, refresh]);
+  useEffect(() => {
+    if (binding) void api<Catalog>("catalog").then(setCatalog).catch(e => setError(e.message));
+  }, [binding]);
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -292,7 +308,7 @@ function App() {
     ["bots", "HikBot"],
     ["settings", "设置"],
   ];
-  const pending = s.todos.filter((t) => t.state === "pending");
+  const newTodos = s.todos.filter(t => !(s.seenTodoIds ?? []).includes(t.id));
   const project = s.projects.find((p) => p.id === projectId);
   const scoped = project
     ? {
@@ -353,8 +369,8 @@ function App() {
                   }}
                 >
                   {title}
-                  {id === "todos" && pending.length > 0 && (
-                    <em>{pending.length}</em>
+                  {id === "todos" && newTodos.length > 0 && (
+                    <em aria-label={`${newTodos.length} 项新增待办`}>{newTodos.length}</em>
                   )}
                 </button>
               ))}
@@ -409,12 +425,12 @@ function App() {
                         }}
                       >
                         {label}
-                        {v === "todos" && (
+                        {v === "todos" && newTodos.some(t => t.projectId === p.id) && (
                           <small>
                             {
                               s.todos.filter(
                                 (t) =>
-                                  t.projectId === p.id && t.state === "pending",
+                                  t.projectId === p.id && !(s.seenTodoIds ?? []).includes(t.id),
                               ).length
                             }
                           </small>
@@ -1375,7 +1391,7 @@ function Preferences({
             <dt>刷新间隔</dt>
             <dd>10 秒；失败后 30 秒重试</dd>
             <dt>会话范围</dt>
-            <dd>最近 30 天活跃会话</dd>
+            <dd>最近 15 天活跃会话</dd>
             <dt>状态</dt>
             <dd>
               {s.authRecovery

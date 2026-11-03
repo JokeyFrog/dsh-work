@@ -522,7 +522,7 @@ export function ProjectBinding({
         </p>
       )}
       <fieldset disabled={saving || !!created}>
-        <legend>{ids.length} 个会话</legend>
+        <legend>{ids.length ? `${ids.length} 个会话` : "选择已有项目"}</legend>
         <label>
           插件项目
           <select
@@ -605,7 +605,7 @@ export function ProjectBinding({
                       );
                   }}
                 >
-                  <option value="">选择 DSH 项目</option>
+                  <option value="">选择 DSH 中已打开的项目</option>
                   {catalog.projects
                     .filter(
                       (p) =>

@@ -1,12 +1,14 @@
+import { messageCutoff } from "./message-context.js";
 import type { State, Message } from "./types.js";
 
 // The queue and the overview share eligibility; counts must not include messages
 // the configured assistant would never receive.
 export function pendingMessages(s: State, scope: { controllerId: string; since: number } | { chatId: string; since: number }): Message[] {
+  const cutoff = Math.max(scope.since, messageCutoff());
   const triaged = new Set(s.triaged);
   const chats = new Set(s.chats.filter(c => c.kind === "direct" || c.kind === "group").map(c => c.id));
   return s.messages.filter(m => {
-    if (m.time < scope.since || triaged.has(m.id) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
+    if (m.time < cutoff || triaged.has(m.id) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
     return "controllerId" in scope
       ? (m.chatId === `bot:${scope.controllerId}` || chats.has(m.chatId)) && Boolean(m.text || m.attachment)
       : m.chatId === scope.chatId && !m.own && Boolean(m.senderId && m.text);
@@ -19,6 +21,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     ? pendingMessages(s, { controllerId: controller.id, since: controller.controller.since })
     : s.bindings.filter(b => s.projects.some(p => p.id === b.projectId))
         .flatMap(b => pendingMessages(s, b));
+  const seen = new Set(s.seenTodoIds);
   const present = new Set(s.messages.map(m => m.id));
   const active = new Set([...processing].filter(id => present.has(id)));
   const waiting = new Set(candidates.filter(m => !active.has(m.id)).map(m => m.id));
@@ -27,6 +30,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     syncAdded: s.lastSyncAdded,
     processingMessages: active.size,
     waitingMessages: waiting.size,
+    newTodos: s.todos.filter(t => !seen.has(t.id)).length,
     pendingTodos: s.todos.filter(t => t.state === "pending").length,
     runningTodos: s.todos.filter(t => t.state === "running").length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,

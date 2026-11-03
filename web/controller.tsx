@@ -65,7 +65,7 @@ export function ControllerPanel({
       <div className="settings-grid controller-settings">
           <section className="settings-card">
             <h2>扫描与记忆</h2>
-            <p className="section-description">优先整理私聊与 @ 我的消息，结合近 30 天历史完善待办。</p>
+            <p className="section-description">优先整理私聊与 @ 我的消息，结合近 15 天历史完善待办。</p>
             <label>
               模型
               <select value={selectedModel} onChange={(e) => setModel(e.target.value)}>

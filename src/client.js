@@ -14,10 +14,10 @@ window.__ModuleLoader__.load({
         if (!r.ok) throw new Error(result.error ?? "无法连接工作台");
         return result;
       };
-      const showPage = view => { navigation++; publish({view}); ctx.layout.selectPanel("amr-test-work"); };
+      const showPage = (view, addProject = false) => { navigation++; publish({view, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
         const s = await api("navigation");
-        publish({projects:s.projects, account:s.account});
+        publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0});
         return s;
       };
       const openController = async (attempt = 0, request = ++navigation) => {
@@ -59,10 +59,12 @@ window.__ModuleLoader__.load({
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:9,padding:"6px 20px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #242424)":"#767676",boxShadow:mode===id?"0 1px 4px #00000012":"none",background:mode===id?"var(--dsw-alias-bg-base, white)":"transparent"}},label)));
       }
       function Panel() {
-        const {view,account} = useMode();
+        const {view,account,addProject,mode} = useMode();
+        const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
+        if (mode !== "amr" || activePanel !== "amr-test-work") return null;
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:view+":"+(account?.username??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
+          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function Overlay() {
         return h("div",{style:{position:"fixed",top:6,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
@@ -84,7 +86,7 @@ window.__ModuleLoader__.load({
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
-          const {mode,view,account,logoutError,loggingOut} = useMode();
+          const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
           const entries = [["controller","主控 Agent"],["messages","消息"],["todos","待办事项"],["runs","执行记录"],["projects","项目管理"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
@@ -95,7 +97,12 @@ window.__ModuleLoader__.load({
             startSession: mode==="amr"?()=>void openController():props.startSession,
             selectPanel: mode==="amr"?showPage:props.selectPanel,
             renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist"
-              ? (props.collapsed ? h("span",{style:{fontSize:11}},entries.find(e=>e.id===selection?.only)?.label.slice(0,2)) : null)
+              ? (selection?.only === "todos" && newTodos > 0
+                ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},
+                    h("style",null,`button:has(.amr-todo-marker){position:relative;${props.collapsed ? "" : "padding-right:48px!important"}}`),
+                    props.collapsed && h("span",{style:{fontSize:11}},"待办"),
+                    h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"#de493e",color:"white",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:11,lineHeight:"20px",textAlign:"center"}},newTodos))
+                : props.collapsed ? h("span",{style:{fontSize:11}},entries.find(e=>e.id===selection?.only)?.label.slice(0,2)) : null)
               : mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{border:0,background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
@@ -107,6 +114,10 @@ window.__ModuleLoader__.load({
       decorate("sidebar.workspaces", NativeWorkspaces => {
         function Workspaces(props) {
           const {mode,projects} = useMode(), snapshot = props.useWorkspaces(x=>x), sessions = props.useSessions(x=>x);
+          const shortcuts = props.useWorkspaceShortcuts(x=>x);
+          React.useEffect(() => {
+            if (mode === "amr" && shortcuts.addRequested) {props.closeAddWorkspace();showPage("projects", true);}
+          }, [mode, shortcuts.addRequested]);
           const ids = new Set(projects.flatMap(p=>[p.assistant.workspaceId,p.target.kind === "local" ? p.target.workspaceId : undefined]));
           const controller = projects.find(p=>p.controller);
           const filtered = React.useMemo(()=>({...snapshot,items:snapshot.items.filter(p=>ids.has(p.workspaceId))}),[snapshot,projects]);
@@ -117,24 +128,27 @@ window.__ModuleLoader__.load({
           return h(NativeWorkspaces,{...props,
             useWorkspaces:select=>select(mode === "amr" ? filtered : snapshot),
             useSessions:select=>select(mode === "amr" ? filteredSessions : sessions),
+            useWorkspaceShortcuts: select=>select(mode === "amr" ? {...shortcuts,addRequested:false} : shortcuts),
+            requestAddWorkspace: mode === "amr" ? () => {props.closeAddWorkspace();showPage("projects", true);} : props.requestAddWorkspace,
             actions: mode === "amr" ? {...props.actions,retainAccountKeys:()=>{}} : props.actions,
             startSession: (id,...args)=>mode === "amr" && id===controller?.assistant.workspaceId ? void openController() : props.startSession(id,...args),
-            t: (key,...args)=>mode === "amr" && key === "actions.newSession.aria" && args[0]?.name === controller?.name ? "打开主控对话" : props.t(key,...args),
+            t: (key,...args)=>mode === "amr" && key === "workspace.add" ? "添加项目" : mode === "amr" && key === "actions.newSession.aria" && args[0]?.name === controller?.name ? "打开主控对话" : props.t(key,...args),
           });
         }
         return Workspaces;
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || event.data?.type !== "amr-test-work/open-session") return;
+          if (event.origin !== location.origin || !["amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
+          if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller"});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };
         window.addEventListener("message",open);
         return ()=>window.removeEventListener("message",open);
       });
       ctx.effect(() => {
-        const timer = setInterval(()=>{if(state.mode === "amr")void refresh().catch(()=>{});},15000);
+        const timer = setInterval(()=>{if(state.mode === "amr")void refresh().catch(()=>{});},3000);
         return ()=>{navigation++;publish({mode:"dsh"});clearInterval(timer);};
       });
       queueMicrotask(()=>switchMode("amr"));

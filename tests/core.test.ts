@@ -749,3 +749,33 @@ test('overview tracks incremental sync including empty rounds and the legacy ass
   assert.equal(w.progress.waitingMessages,0);
   for(let i=0;w.s.triageActive && i<100;i++) await new Promise(r=>setTimeout(r,5));
 });
+
+
+test("sync keeps only fifteen-day arrivals while retaining old todo evidence without reprocessing it", async t => {
+  const {w, cli, host} = await fixture(t);
+  const now = Date.now(), cutoff = now - 15 * 86400000;
+  t.mock.method(Date, 'now', () => now);
+  host.triage = async () => [];
+  w.s.messages = [{...msg, time:cutoff-1}];
+  w.s.todos = [structuredClone(todo)];
+  w.s.bindings[0]!.since = 0;
+  cli.call = async args => {
+    if (args[1] === 'chat-list') return {data:[
+      {chatNo:'chat-1',chatName:'recent',chatType:'GROUP',lastChatTime:now},
+      {chatNo:'expired-chat',chatName:'expired',chatType:'GROUP',lastChatTime:cutoff-1},
+    ]};
+    if (args[1] === 'detail') return {data:{msgCurrSeq:3}};
+    return {data:[
+      {seqId:2,senderUid:'alice',senderName:'Alice',content:'old',gmtCreated:cutoff-1},
+      {seqId:3,senderUid:'alice',senderName:'Alice',content:'recent',gmtCreated:cutoff,atWho:'all'},
+    ]};
+  };
+  await w.sync();
+  while(w.s.triageActive) await new Promise(r=>setImmediate(r));
+  assert.deepEqual(w.s.chats.map(c=>c.id), ['chat-1']);
+  assert.deepEqual(w.s.messages.map(m=>m.id), ['chat-1:1', 'chat-1:3']);
+  assert.equal(w.s.lastSyncAdded,1);
+  assert.equal(w.s.inbox[0]!.messageId,'chat-1:3');
+  assert.deepEqual(w.s.triaged,['chat-1:3']);
+  assert.equal(w.s.cursors['chat-1'],3);
+});

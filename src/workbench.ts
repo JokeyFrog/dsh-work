@@ -1,3 +1,4 @@
+import { messageCutoff, conversationHistory } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -730,7 +731,7 @@ export class Workbench {
             messageIds: [source.id],
           },
         ]
-      : await this.host.triage(p.assistant, [source], this.abort.signal);
+      : await this.host.triage(p.assistant, [source], this.abort.signal, conversationHistory(this.s.messages, [source]));
     if (!drafts.length && this.host.chat)
       return this.host.chat(
         p.assistant,
@@ -847,7 +848,7 @@ export class Workbench {
         this.s.syncStatus = "syncing";
         this.s.lastSyncAdded = 0;
         this.s.lastError = undefined;
-        const cutoff = Date.now() - 30 * 86400000;
+        const cutoff = messageCutoff();
         const chats = new Map<
           string,
           ReturnType<typeof normalizeChats>[number]
@@ -870,7 +871,7 @@ export class Workbench {
           const times = batch.map((c) => c.lastTime).filter(Boolean);
           if (!times.length)
             throw new IntegrationError(
-              "会话响应缺少最近活跃时间，无法确认近 30 天范围",
+              "会话响应缺少最近活跃时间，无法确认近 15 天范围",
             );
           const oldest = Math.min(...times);
           if (oldest < cutoff) {
@@ -883,8 +884,8 @@ export class Workbench {
           cursor = oldest;
         }
         this.s.coverage = complete
-          ? "已按最近 30 天筛选"
-          : "接口分页未确认完整覆盖，当前显示已获取的最近 30 天会话";
+          ? "已按最近 15 天筛选"
+          : "接口分页未确认完整覆盖，当前显示已获取的最近 15 天会话";
         this.s.chats = [...chats.values()].sort(
           (a, b) => b.lastTime - a.lastTime,
         );
@@ -931,7 +932,7 @@ export class Workbench {
               );
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
-                if (m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
+                if (m.time < cutoff || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;
@@ -1058,7 +1059,7 @@ export class Workbench {
       this.event("triage", `${assistant.name} 正在整理消息`);
       await this.store.save();
       const drafts = draftSchema.parse({
-        items: await this.processMessages(pending, () => this.host.triage(assistant, pending, signal)),
+        items: await this.processMessages(pending, () => this.host.triage(assistant, pending, signal, conversationHistory(this.s.messages, pending))),
       }).items;
       signal.throwIfAborted();
       await this.serial(async () => {

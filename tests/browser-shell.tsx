@@ -11,7 +11,7 @@ const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listen
 const registered = new Map<string, React.ComponentType>();
 const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   sidebar: [{ component: NativeSidebar }],
-  "sidebar.workspaces": [{ component: () => <p>原生工作区</p> }],
+  "sidebar.workspaces": [{ component: NativeWorkspaces }],
 };
 const ctx = {
   slots: {
@@ -30,6 +30,13 @@ const ctx = {
   effect: (fn: () => unknown) => fn(),
 };
 
+function NativeWorkspaces(props: any) {
+  return <button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button>;
+}
+function WorkspaceRegion() {
+  const Component = entries["sidebar.workspaces"]![0]!.component;
+  return <Component useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn({items:[]})} useSessions={(fn: any)=>fn({ids:[],byId:{}})} actions={{}} closeAddWorkspace={()=>{}} requestAddWorkspace={()=>{throw Error("native directory picker invoked");}} t={()=>"添加工作区"} />;
+}
 // The native PanelRow contract uses the third renderSlot argument as {only:id}.
 function NativeSidebar(props: any) {
   return <aside aria-label="宿主侧栏" style={{ width: props.collapsed ? 72 : 280, flexShrink: 0, padding: 12, borderRight: "1px solid #e5eaf1", background: "#f8f9fb" }}>
@@ -42,6 +49,7 @@ function NativeSidebar(props: any) {
         {!props.collapsed && <span>{label}</span>}
       </button>)}
     </nav>
+    <WorkspaceRegion />
     {props.renderSlot("sidebar.settings", {})}
   </aside>;
 }

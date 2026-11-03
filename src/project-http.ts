@@ -14,6 +14,17 @@ export async function projectRoute(
   input: unknown,
 ) {
   if (read) return;
+  if (route === "todos/seen") {
+    const { ids, owner } = z.object({ ids: z.array(text).max(1000), owner: text }).strict().parse(input);
+    return w.serial(async () => {
+      w.requireLogin();
+      if (w.s.account!.username !== owner) throw new Error("账号已变化，请刷新后重试");
+      const present = new Set(w.s.todos.map(t => t.id));
+      w.s.seenTodoIds = [...new Set([...(w.s.seenTodoIds ?? []), ...ids])].filter(id => present.has(id));
+      await w.store.save();
+      return { ok: true };
+    });
+  }
   if (route === "messages/send") {
     const v = z.object({chatId:text, requestId:z.uuid(), content:z.string().trim().min(1).max(8000)}).strict().parse(input);
     return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content});

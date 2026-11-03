@@ -686,7 +686,11 @@ test("project policies cannot authorize another project or a reassigned conversa
     },
   ];
   let assistantPath = "";
-  host.triage = async (assistant) => {
+  const historyMessage = {...w.s.messages[0]!, id:"one:history", own:true, time:Date.now()-1000};
+  w.s.messages.unshift(historyMessage);
+  host.triage = async (assistant, pending, _signal, history) => {
+    assert.deepEqual(pending.map(m => m.id), ["one:1"]);
+    assert.deepEqual(history, [historyMessage]);
     assistantPath = assistant.path;
     return [
       {
