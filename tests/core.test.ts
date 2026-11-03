@@ -9,6 +9,7 @@ import { Workbench, matchingPolicy } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { createHandler } from "../src/http.js";
 import {
+  IntegrationError,
   normalizeChats,
   normalizeMessages,
   literalArgs,
@@ -596,4 +597,70 @@ test("a mixed valid and invalid model batch is committed atomically", async (t) 
   await assert.rejects(w.triage());
   assert.equal(w.s.todos.length, 0);
   assert.equal(w.s.triaged.length, 0);
+});
+
+
+test("expired login retries after cooldown and resumes when credentials recover", async (t) => {
+  const { w } = await fixture(t);
+  w.s.projects = [];
+  let valid = false, probes = 0;
+  w.cli.call = async () => {
+    probes++;
+    if (!valid) throw new IntegrationError("登录失效", "auth");
+    return { data: [] };
+  };
+  await w.sync();
+  assert.equal(w.s.paused, true);
+  assert.equal(w.s.account?.status, "expired");
+  assert.ok(w.s.authRecovery?.nextAttemptAt);
+  await w.sync();
+  assert.equal(probes, 1, "cooldown must suppress credential reads");
+  w.s.authRecovery!.nextAttemptAt = 0;
+  await w.sync();
+  assert.equal(probes, 2);
+  assert.equal(w.s.paused, true);
+  valid = true;
+  w.s.authRecovery!.nextAttemptAt = 0;
+  await w.sync();
+  assert.equal(w.s.account?.status, "verified");
+  assert.equal(w.s.paused, false);
+  assert.equal(w.s.authRecovery, undefined);
+});
+
+test("manual pause cancels automatic auth recovery across reload", async (t) => {
+  const { w, root } = await fixture(t);
+  w.cli.call = async () => { throw new IntegrationError("登录失效", "auth"); };
+  await w.sync();
+  await w.setPaused(true);
+  const restored = new Store(root);
+  await restored.load();
+  assert.equal(restored.state.paused, true);
+  assert.equal(restored.state.authRecovery, undefined);
+  w.cli.call = async () => { assert.fail("manual pause must not probe"); };
+  await w.sync();
+  assert.equal(w.s.paused, true);
+});
+
+test("network failures do not schedule login recovery", async (t) => {
+  const { w } = await fixture(t);
+  w.cli.call = async () => { throw new IntegrationError("网络不可达", "network"); };
+  await w.sync();
+  assert.equal(w.s.authRecovery, undefined);
+  assert.equal(w.s.paused, false);
+});
+
+
+test("manual pause during a failed auth probe takes precedence", async (t) => {
+  const { w } = await fixture(t);
+  let release!: () => void;
+  let started!: () => void;
+  const pending = new Promise<void>(r => { release = r; });
+  const entered = new Promise<void>(r => { started = r; });
+  w.cli.call = async () => { started(); await pending; throw new IntegrationError("失效", "auth"); };
+  const syncing = w.sync();
+  await entered;
+  const pausing = w.setPaused(true);
+  release();
+  await Promise.all([syncing, pausing]);
+  assert.equal(w.s.authRecovery, undefined);
 });

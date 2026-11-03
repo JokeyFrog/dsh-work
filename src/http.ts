@@ -188,10 +188,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
           result = { ok: true };
         } else if (!read && route === "pause") {
           const v = z.object({ paused: z.boolean() }).strict().parse(input);
-          await workbench.serial(async () => {
-            workbench.s.paused = v.paused;
-            await workbench.store.save();
-          });
+          await workbench.setPaused(v.paused);
           result = { ok: true };
         } else if (!read && route === "unbind") {
           await workbench.unbind(

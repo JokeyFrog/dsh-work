@@ -75,6 +75,12 @@ const controllerWorkbench = new Workbench(
 await controllerWorkbench.init();
 const seed = () => {
   const now = Date.now();
+  if (process.env.FIXTURE_AUTH_EXPIRED === "1") {
+    state.account!.status = "expired";
+    state.paused = true;
+    state.authRecovery = { nextAttemptAt: now + 60000 };
+    state.lastError = "HikLink 登录已失效；每分钟检查有效凭据。若系统登录也已过期，请在设置中重新登录。";
+  }
   state.documentRoot = { token: "fixture-root", name: "我的空间" };
   state.bots = [1, 2, 3, 4, 5].map((i) => ({
     id: "fixture-bot-" + i,
@@ -280,7 +286,10 @@ const server = createServer(async (req, res) => {
       state.account = { username: input.username, network: input.network };
       seed();
     } else if (route === "sync") state.lastSync = Date.now();
-    else if (route === "pause") state.paused = input.paused;
+    else if (route === "pause") {
+      state.paused = input.paused;
+      state.authRecovery = undefined;
+    }
     else if (route === "projects/create") {
       const p = {
         id: input.id,
@@ -455,8 +464,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(500).end('{"error":"Fixture failure"}');
   }
 });
-server.listen(4318, "127.0.0.1", () =>
+server.listen(Number(process.env.FIXTURE_PORT ?? 4318), "127.0.0.1", () =>
   console.log(
-    "Fixture browser regression: http://127.0.0.1:4318/amr-test-work/ (synthetic data only)",
+    "Fixture browser regression (synthetic data only)",
   ),
 );

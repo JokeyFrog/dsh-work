@@ -380,7 +380,7 @@ function App() {
       {s.mode === "fixture" && (
         <div className="fixture-label">模拟数据 · 仅用于界面回归</div>
       )}
-      {!s.account || !s.botAuthenticated || reauth ? (
+      {!s.account || !s.botAuthenticated || reauth !== undefined ? (
         <Login
           s={s}
           run={(fn) => void run(fn)}
@@ -1485,7 +1485,9 @@ function Preferences({
             <dd>最近 30 天活跃会话</dd>
             <dt>状态</dt>
             <dd>
-              {s.paused
+              {s.authRecovery
+                ? "登录失效，正在等待有效凭据（每分钟检查）"
+                : s.paused
                 ? "已暂停"
                 : s.lastSync
                   ? "最近同步 " + date(s.lastSync)
@@ -1493,6 +1495,9 @@ function Preferences({
             </dd>
           </dl>
           <div className="settings-actions">
+            {s.account?.status === "expired" && (
+              <button onClick={() => onSignIn("")}>重新登录</button>
+            )}
             <button
               onClick={() =>
                 run(async () => {
@@ -1502,6 +1507,11 @@ function Preferences({
             >
               {s.paused ? "恢复同步" : "暂停同步"}
             </button>
+            {s.authRecovery && (
+              <button onClick={() => run(async () => {
+                await api("pause", { paused: true });
+              })}>停止自动恢复</button>
+            )}
             <button className="danger-text" onClick={() => setLogout(true)}>
               <LogOut size={14} />
               退出登录

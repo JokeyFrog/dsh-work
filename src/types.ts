@@ -222,6 +222,7 @@ export interface State {
   replies: Reply[];
   events: Event[];
   paused: boolean;
+  authRecovery?: { nextAttemptAt: number };
   cloudUrl: string;
   lastSync?: number;
   lastError?: string;

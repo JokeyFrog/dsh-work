@@ -217,6 +217,7 @@ export class Workbench {
       this.s.bots = await this.bots.list(username);
       this.s.botsUpdatedAt = Date.now();
       this.s.paused = false;
+      this.s.authRecovery = undefined;
       this.abort = new AbortController();
       await this.store.save();
     });
@@ -232,6 +233,7 @@ export class Workbench {
       this.gateways.clear();
       await this.cli.logout();
       this.s.account = undefined;
+      this.s.authRecovery = undefined;
       this.s.paused = true;
       await this.store.save();
     });
@@ -786,12 +788,31 @@ export class Workbench {
       await this.store.save();
     });
   }
+  async setPaused(paused: boolean) {
+    return this.serial(async () => {
+      this.s.paused = paused;
+      if (paused && this.s.authRecovery)
+        this.s.lastError = "HikLink 登录已失效；自动恢复已停止，请重新登录或恢复同步。";
+      this.s.authRecovery = undefined;
+      await this.store.save();
+    });
+  }
   async sync() {
     if (this.busy || !this.s.account || this.stopped) return;
     this.busy = true;
     try {
       await this.serial(async () => {
-        if (!this.s.account || this.s.paused) return;
+        if (!this.s.account) return;
+        if (this.s.paused) {
+          if (!this.s.authRecovery || Date.now() < this.s.authRecovery.nextAttemptAt) return;
+          // Read-only probe: CLI may import a newer same-account system credential.
+          // Do not resume agents or message writes until the service accepts it.
+          await this.cli.call(["im", "chat-list"]);
+          this.s.paused = false;
+          this.s.authRecovery = undefined;
+          this.s.account.status = "verified";
+          this.event("sync", "HikLink 登录已自动恢复");
+        }
         this.s.syncStatus = "syncing";
         this.s.lastError = undefined;
         const cutoff = Date.now() - 30 * 86400000;
@@ -933,10 +954,14 @@ export class Workbench {
           });
       }
     } catch (e) {
+      if (this.s.authRecovery)
+        this.s.authRecovery.nextAttemptAt = Date.now() + 60000;
       this.s.syncStatus = "error";
       this.s.lastError = e instanceof Error ? e.message : "同步失败";
       if (e instanceof IntegrationError && e.kind === "auth") {
         this.s.paused = true;
+        this.s.authRecovery = { nextAttemptAt: Date.now() + 60000 };
+        this.s.lastError = "HikLink 登录已失效；每分钟检查有效凭据。若系统登录也已过期，请在设置中重新登录。";
         if (this.s.account) this.s.account.status = "expired";
       }
       await this.store.save();
