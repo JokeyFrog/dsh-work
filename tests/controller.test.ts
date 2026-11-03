@@ -994,7 +994,7 @@ test("rolling fifteen-day window excludes expired backlog and retained evidence"
   assert.equal(w.progress.waitingMessages, 2);
   host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
-    assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['boundary', 'recent']);
+    assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['recent', 'boundary']);
     assert.deepEqual(input.history, []);
     return empty();
   };
@@ -1704,4 +1704,57 @@ test('gateway introduces itself once per association, only when upstream is onli
   await w.reconnectGateways(); await settle();
   assert.equal(sent.length,2);
   assert.notEqual(sent[0]!.key,sent[1]!.key);
+});
+
+test('latest group replies precede all older personal and group backlog', async t => {
+  const {w,host}=await fixture(t);
+  const now=Date.now();
+  w.s.messages=Array.from({length:60},(_,i)=>({...message('backlog-'+i),time:now-1000+i,mentions:['owner']}));
+  const reply={...message('latest'),senderId:'owner',own:true,time:now};
+  w.s.messages.push(reply);
+  host.control=async (_a,prompt)=>{
+    const rows=JSON.parse(prompt).newMessages;
+    assert.equal(rows[0].id,'latest');
+    assert.ok(rows.length > 0 && rows.length <= 40);
+    assert.ok(rows.every((m:Message,i:number)=>!i || rows[i-1].time>=m.time));
+    return empty();
+  };
+  await w.controller.run();
+});
+
+test('group clarification from multiple speakers updates the same todo and clears obsolete questions', async t=>{
+  const {w,host,p}=await fixture(t);
+  const question={...message('question'),time:Date.now()-1000};
+  w.s.messages.push(question);
+  host.control=async()=>({...empty(),items:[{...draft(question),needsClarification:true}]});
+  await w.controller.run();
+  const original=w.s.todos[0]!;
+  const reply={...message('reply'),senderId:'owner',own:true,text:'已支持，按现有流程使用',time:Date.now()};
+  w.s.messages.push(reply);
+  p.controller!.lastFinishedAt=0;
+  host.control=async()=>({...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[question.id,reply.id],detail:reply.text,steps:['按现有流程使用'],suggestion:'信息已补齐',needsClarification:false}]});
+  await w.controller.run();
+  assert.equal(w.s.todos.length,1);
+  assert.equal(original.detail,reply.text);
+  assert.equal(original.needsClarification,false);
+  assert.deepEqual(original.messageIds,[question.id,reply.id]);
+});
+
+test('older backlog cannot overwrite a newer clarification or duplicate its todo', async t=>{
+  const {w,host,p}=await fixture(t);
+  const now=Date.now();
+  const latest={...message('latest-answer'),time:now};
+  w.s.messages.push(latest);
+  host.control=async()=>({...empty(),items:[{...draft(latest),detail:'已确认分批生成',needsClarification:false}]});
+  await w.controller.run();
+  const todo=w.s.todos[0]!;
+  const old={...message('older-question'),time:now-1000};
+  w.s.messages.push(old);
+  p.controller!.lastFinishedAt=0;
+  host.control=async()=>({...empty(),items:[{...draft(old),todoId:todo.id,detail:'是否支持尚不清楚',needsClarification:true}]});
+  await w.controller.run();
+  assert.equal(w.s.todos.length,1);
+  assert.equal(todo.detail,'已确认分批生成');
+  assert.equal(todo.needsClarification,false);
+  assert.ok(todo.messageIds.includes(old.id));
 });

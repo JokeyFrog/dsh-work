@@ -115,7 +115,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
   add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
   const todos = s.todos.filter(t => !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
-    .map(t => ({ id: t.id, title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+    .map(t => ({ id: t.id, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   todos.sort((a,b) => (Number(["pending","running"].includes(b.state))*100 + relevance(JSON.stringify(b),query)) - (Number(["pending","running"].includes(a.state))*100 + relevance(JSON.stringify(a),query)));
   add("existingTodos", todos);
   add("history", history.toReversed()); input.history.reverse();

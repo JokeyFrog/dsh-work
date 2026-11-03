@@ -238,19 +238,12 @@ export class Controller {
           own: false,
         }
       : undefined;
-    const personal = (m: Message) => !m.own && (m.mentions?.includes(owner) || w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "direct"));
     const newMessages = source
       ? [source]
       : pendingMessages(w.s, { controllerId: p.id, since: c.since })
           .filter(imageRetryReady)
-          .sort((a, b) => a.time - b.time);
-    if (!source) {
-      // Reserve half the batch for personal requests without starving group history.
-      const priority = newMessages.filter(personal).sort((a,b)=>b.time-a.time).slice(0, 20);
-      const selected = new Set(priority.map(m => m.id));
-      const batch = [...priority, ...newMessages.filter(m => !selected.has(m.id)).slice(0, 40 - priority.length)];
-      newMessages.splice(0, newMessages.length, ...batch);
-    }
+          .sort((a, b) => b.time - a.time || b.seq - a.seq)
+          .slice(0, 40);
     if (!newMessages.length) {
       this.maintain(signal);
       await this.dispatchPending();
@@ -316,7 +309,7 @@ export class Controller {
             new Set(d.messageIds).size !== d.messageIds.length ||
             !sources.some((m) => newMessages.some((n) => n.id === m!.id)) ||
             new Set(sources.map((m) => m!.chatId)).size !== 1 ||
-            new Set(sources.map((m) => m!.senderId)).size !== 1
+            (!d.todoId && new Set(sources.map((m) => m!.senderId)).size !== 1)
           )
             throw new Error("主控待办来源无效");
           if (d.recommendedProjectId && !w.s.projects.some(project => project.id === d.recommendedProjectId && !project.controller))
@@ -345,6 +338,14 @@ export class Controller {
           if (old) {
             if (old.state === "pending") {
               const before = JSON.stringify(old);
+              const latestKnown = Math.max(0, ...w.s.messages.filter(m => old.messageIds.includes(m.id)).map(m => m.time));
+              const latestIncoming = Math.max(...d.messageIds.map(id => evidence.get(id)!.time));
+              if (latestIncoming < latestKnown) {
+                // Backfill preserves provenance without regressing a newer decision.
+                old.messageIds = [...new Set([...old.messageIds, ...d.messageIds])];
+                if (before !== JSON.stringify(old)) changes.push(`补充历史来源 ${old.id.slice(0, 8)} · ${old.title}`);
+                continue;
+              }
               Object.assign(old, {
                 title: d.title,
                 detail: d.detail,
