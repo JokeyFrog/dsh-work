@@ -797,9 +797,9 @@ test('overview tracks incremental sync including empty rounds and the legacy ass
 });
 
 
-test("sync backfills two-week personal and broadcast mentions while retaining old todo evidence without reprocessing it", async t => {
+test("sync backfills one-week personal and broadcast mentions while retaining old todo evidence without reprocessing it", async t => {
   const {w, cli, host} = await fixture(t);
-  const now = Date.now(), cutoff = now - 14 * 86400000;
+  const now = Date.now(), cutoff = now - 7 * 86400000;
   t.mock.method(Date, 'now', () => now);
   host.triage = async () => [];
   w.s.messages = [{...msg, time:cutoff-1}];

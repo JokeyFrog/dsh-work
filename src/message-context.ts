@@ -1,7 +1,7 @@
 import type { Message, State } from "./types.js";
 
 export const MESSAGE_WINDOW_DAYS = 15;
-export const groupMessageCutoff = (now = Date.now()) => now - 14 * 86400000;
+export const groupMessageCutoff = (now = Date.now()) => now - 7 * 86400000;
 export const isGroupMention = (m: Message, owner: string | undefined) =>
   !m.own && Boolean(owner && (m.mentions?.includes(owner) || m.mentions?.includes("all"))) && m.time >= groupMessageCutoff();
 export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 86400000;

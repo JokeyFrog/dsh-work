@@ -988,13 +988,13 @@ test("transient message-sync failure does not block extraction of already saved 
 });
 
 
-test("rolling fourteen-day group window excludes expired backlog and retained evidence", async t => {
+test("rolling seven-day group window excludes expired backlog and retained evidence", async t => {
   const {w, host, p} = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   p.controller!.since = now - 30 * 86400000;
-  const old = {...message('expired'), time:now - 14 * 86400000 - 1};
-  const boundary = {...message('boundary'), time:now - 14 * 86400000};
+  const old = {...message('expired'), time:now - 7 * 86400000 - 1};
+  const boundary = {...message('boundary'), time:now - 7 * 86400000};
   w.s.messages = [old, boundary, message('recent')];
   assert.equal(w.progress.waitingMessages, 2);
   host.control = async (_a, prompt) => {
@@ -1850,13 +1850,13 @@ test('native context does not recall unmentioned untracked group archives', asyn
   assert.deepEqual(input.history.map((m:Message)=>m.id),['archive-mentioned']);
 });
 
-test('two-week personal and broadcast mentions are the only group queue entries even with tracked work', async t => {
+test('one-week personal and broadcast mentions are the only group queue entries even with tracked work', async t => {
   const {w,host,p}=await fixture(t);
   const seed=message('seed');w.s.messages.push(seed);
   host.control=async()=>({...empty(),items:[draft(seed)]});await w.controller.run();
   const now=Date.now();
   w.s.messages.push({...message('noise'),mentions:[]}, {...message('broadcast'),mentions:['all']},
-    {...message('expired'),time:now-14*86400000-1}, {...message('expired-all'),mentions:['all'],time:now-14*86400000-1}, {...message('anchor'),time:now});
+    {...message('expired'),time:now-7*86400000-1}, {...message('expired-all'),mentions:['all'],time:now-7*86400000-1}, {...message('anchor'),time:now});
   assert.equal(w.progress.waitingMessages,2);
   p.controller!.lastFinishedAt=0;
   host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['anchor','broadcast']);return empty();};

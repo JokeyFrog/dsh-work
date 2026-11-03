@@ -207,7 +207,7 @@ export function Messages({
               <div className="empty">
                 <Inbox size={26} />
                 <h3>{s.inboxPending ? "正在查找相关消息" : "暂无相关消息"}</h3>
-                <small>近两周群内 @ 我、@ 所有人与收到的私聊</small>
+                <small>近一周群内 @ 我、@ 所有人与收到的私聊</small>
               </div>
             )}
           </div>

@@ -57,6 +57,9 @@ with sync_playwright() as p:
         expect(page.locator('.message-history')).to_contain_text('请关注本轮回归通知')
         fits('personal and broadcast mentions')
         shot('broadcast-mention-desktop')
+        page.get_by_placeholder('搜索相关消息').fill('无匹配的一周窗口检查')
+        expect(page.get_by_text('近一周群内 @ 我、@ 所有人与收到的私聊', exact=True)).to_be_visible()
+        shot('weekly-mention-empty-desktop')
         assert not errors, errors
         print('PASS: personal mention filter, broadcast inclusion, rendering, console')
         browser.close()
