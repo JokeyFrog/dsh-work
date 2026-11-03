@@ -124,8 +124,9 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
   add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
   todos.sort((a,b) => (Number(["pending","running"].includes(b.state))*100 + relevance(JSON.stringify(b),query)) - (Number(["pending","running"].includes(a.state))*100 + relevance(JSON.stringify(a),query)));
-  add("existingTodos", todos.filter(t => !linkedIds.has(t.id)));
+  // The mention's surrounding replies precede unrelated optional tasks.
   add("history", history.toReversed()); input.history.reverse();
+  add("existingTodos", todos.filter(t => !linkedIds.has(t.id)));
   add("workHistory", s.runs.slice(0,30).map(r => ({ id:r.id, projectId:r.projectId, state:r.state, result:r.result?.slice(0,2000) })));
   contextState(p).lastBudget = { limit, estimated: tokenEstimate(input), omitted: input.omitted };
   return input;

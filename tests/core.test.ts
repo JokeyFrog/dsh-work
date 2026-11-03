@@ -37,7 +37,7 @@ const msg: Message = {
   senderName: "测试用户",
   text: "请汇总测试进度",
   time: Date.now(),
-  own: false,
+  own: false, mentions: ["owner"],
 };
 const todo: Todo = {
   id: "todo-1",
@@ -117,6 +117,7 @@ async function fixture(t: any) {
               senderUid: "alice",
               senderName: "测试用户",
               content: msg.text,
+              atWho: "owner",
               gmtCreated: msg.time,
             },
           ],
@@ -796,9 +797,9 @@ test('overview tracks incremental sync including empty rounds and the legacy ass
 });
 
 
-test("sync keeps only fifteen-day arrivals while retaining old todo evidence without reprocessing it", async t => {
+test("sync keeps only two-week personal mentions while retaining old todo evidence without reprocessing it", async t => {
   const {w, cli, host} = await fixture(t);
-  const now = Date.now(), cutoff = now - 15 * 86400000;
+  const now = Date.now(), cutoff = now - 14 * 86400000;
   t.mock.method(Date, 'now', () => now);
   host.triage = async () => [];
   w.s.messages = [{...msg, time:cutoff-1}];
@@ -807,12 +808,14 @@ test("sync keeps only fifteen-day arrivals while retaining old todo evidence wit
   cli.call = async args => {
     if (args[1] === 'chat-list') return {data:[
       {chatNo:'chat-1',chatName:'recent',chatType:'GROUP',lastChatTime:now},
-      {chatNo:'expired-chat',chatName:'expired',chatType:'GROUP',lastChatTime:cutoff-1},
+      {chatNo:'expired-chat',chatName:'expired',chatType:'GROUP',lastChatTime:now-16*86400000},
     ]};
-    if (args[1] === 'detail') return {data:{msgCurrSeq:3}};
+    if (args[1] === 'detail') return {data:{msgCurrSeq:5}};
     return {data:[
-      {seqId:2,senderUid:'alice',senderName:'Alice',content:'old',gmtCreated:cutoff-1},
-      {seqId:3,senderUid:'alice',senderName:'Alice',content:'recent',gmtCreated:cutoff,atWho:'all'},
+      {seqId:2,senderUid:'alice',senderName:'Alice',content:'old',gmtCreated:cutoff-1,atWho:'owner'},
+      {seqId:3,senderUid:'alice',senderName:'Alice',content:'recent',gmtCreated:cutoff,atWho:'owner'},
+      {seqId:4,senderUid:'alice',senderName:'Alice',content:'broadcast',gmtCreated:now,atWho:'all'},
+      {seqId:5,senderUid:'alice',senderName:'Alice',content:'noise',gmtCreated:now,atWho:''},
     ]};
   };
   await w.sync();
@@ -822,7 +825,7 @@ test("sync keeps only fifteen-day arrivals while retaining old todo evidence wit
   assert.equal(w.s.lastSyncAdded,1);
   assert.equal(w.s.inbox[0]!.messageId,'chat-1:3');
   assert.deepEqual(w.s.triaged,['chat-1:3']);
-  assert.equal(w.s.cursors['chat-1'],3);
+  assert.equal(w.s.cursors['chat-1'],5);
 });
 
 test("blocked groups persist, stop both scanners and pending work, and retain manual evidence", async t => {
@@ -923,7 +926,7 @@ test("ordinary HikLink scanners exclude service channels, registered bots and bo
     if (args[1] === "detail") return { data: { msgCurrSeq: 2 } };
     return { data: [
       { seqId: 1, senderUid: "hiklinkrobot20261013019600", senderName: "Bot", content: "主控同步的回复", gmtCreated: now, atWho: "all" },
-      { seqId: 2, senderUid: "alice", senderName: "Alice", content: "正常用户消息", gmtCreated: now, atWho: "all" },
+      { seqId: 2, senderUid: "alice", senderName: "Alice", content: "正常用户消息", gmtCreated: now, atWho: "owner" },
     ] };
   };
   await w.sync();

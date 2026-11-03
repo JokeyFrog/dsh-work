@@ -101,6 +101,8 @@ async function fixture(t: any) {
     await rm(root, { recursive: true, force: true });
   });
   await w.init();
+  // Most fixtures exercise extraction with local context; remote expansion has a dedicated test.
+  w.history = async () => [];
   w.s.account = { username: "owner", network: "blue" };
   w.s.owner = "owner";
   const local: WorkProject = {
@@ -436,6 +438,7 @@ test("all unbound private/group chats are scanned; one failed chat preserves its
             seqId: 1,
             senderUid: "alice",
             content: "请测试设备重连",
+            atWho: "owner",
             gmtCreated: Date.now(),
           },
         ],
@@ -985,13 +988,13 @@ test("transient message-sync failure does not block extraction of already saved 
 });
 
 
-test("rolling fifteen-day window excludes expired backlog and retained evidence", async t => {
+test("rolling fourteen-day group window excludes expired backlog and retained evidence", async t => {
   const {w, host, p} = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   p.controller!.since = now - 30 * 86400000;
-  const old = {...message('expired'), time:now - 15 * 86400000 - 1};
-  const boundary = {...message('boundary'), time:now - 15 * 86400000};
+  const old = {...message('expired'), time:now - 14 * 86400000 - 1};
+  const boundary = {...message('boundary'), time:now - 14 * 86400000};
   w.s.messages = [old, boundary, message('recent')];
   assert.equal(w.progress.waitingMessages, 2);
   host.control = async (_a, prompt) => {
@@ -1712,7 +1715,7 @@ test('latest group replies precede all older personal and group backlog', async 
   const {w,host}=await fixture(t);
   const now=Date.now();
   w.s.messages=Array.from({length:60},(_,i)=>({...message('backlog-'+i),time:now-1000+i,mentions:['owner']}));
-  const reply={...message('latest'),senderId:'owner',own:true,time:now};
+  const reply={...message('latest'),time:now};
   w.s.todos.push({...draft(reply),id:'tracked',chatId:'group',senderId:'alice',senderName:'Alice',target:w.s.projects[0]!.target,projectId:w.s.projects[0]!.id,state:'pending',createdAt:now,messageIds:[]});
   w.s.messages.push(reply);
   host.control=async (_a,prompt)=>{
@@ -1733,14 +1736,15 @@ test('group clarification from multiple speakers updates the same todo and clear
   await w.controller.run();
   const original=w.s.todos[0]!;
   const reply={...message('reply'),senderId:'owner',own:true,text:'已支持，按现有流程使用',time:Date.now()};
-  w.s.messages.push(reply);
+  const anchor=message('clarify-anchor');
+  w.s.messages.push(reply,anchor);
   p.controller!.lastFinishedAt=0;
-  host.control=async()=>({...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[question.id,reply.id],detail:reply.text,steps:['按现有流程使用'],suggestion:'信息已补齐',needsClarification:false}]});
+  host.control=async()=>({...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[question.id,reply.id,anchor.id],detail:reply.text,steps:['按现有流程使用'],suggestion:'信息已补齐',needsClarification:false}]});
   await w.controller.run();
   assert.equal(w.s.todos.length,1);
   assert.equal(original.detail,reply.text);
   assert.equal(original.needsClarification,false);
-  assert.deepEqual(original.messageIds,[question.id,reply.id]);
+  assert.deepEqual(original.messageIds,[question.id,reply.id,anchor.id]);
 });
 
 test('older backlog cannot overwrite a newer clarification or duplicate its todo', async t=>{
@@ -1784,12 +1788,13 @@ test('tracked group followup receives original todo despite 121 unrelated tasks 
   const original=w.s.todos[0]!;
   w.s.todos.unshift(...Array.from({length:121},(_,i)=>({...structuredClone(original),id:'unrelated-'+i,chatId:'other',messageIds:[],detail:'看看能否让对象分批吐出'.repeat(20)})));
   const reply={...message('batch-reply'),mentions:[],senderId:'owner',own:true,text:'看看能否让对象分批吐出',time:Date.now()+1};
-  w.s.messages.push(reply);p.controller!.lastFinishedAt=0;
+  const anchor=message('followup-anchor');
+  w.s.messages.push(reply,anchor);p.controller!.lastFinishedAt=0;
   host.control=async(_a,prompt)=>{
     const input=JSON.parse(prompt);
     assert.ok(input.existingTodos.some((todo:any)=>todo.id===original.id),'linked todo must be loaded');
-    assert.deepEqual(input.messagePolicies.find((row:any)=>row.messageId===reply.id).updateTodoIds,[original.id]);
-    return {...empty(),items:[{...draft(reply),todoId:original.id,detail:reply.text,needsClarification:true}]};
+    assert.deepEqual(input.messagePolicies.find((row:any)=>row.messageId===anchor.id).updateTodoIds,[original.id]);
+    return {...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[anchor.id,reply.id],detail:reply.text,needsClarification:true}]};
   };
   await w.controller.run();
   assert.equal(w.s.todos.length,122);
@@ -1797,23 +1802,15 @@ test('tracked group followup receives original todo despite 121 unrelated tasks 
   assert.equal(original.state,'pending');
 });
 
-test('unmentioned followup cannot create work or update an unrelated todo', async t => {
+test('tracked group replies without a new personal mention never trigger a model call', async t => {
   const {w,host,p}=await fixture(t);
   const question=message('original');w.s.messages.push(question);
-  host.control=async()=>({...empty(),items:[draft(question)]});
+  host.control=async()=>({...empty(),items:[draft(question)]});await w.controller.run();
+  w.s.messages.push({...message('reply'),mentions:[]});p.controller!.lastFinishedAt=0;
+  host.control=async()=>{throw Error('background reply must not trigger extraction');};
   await w.controller.run();
-  const original=w.s.todos[0]!;
-  const unrelated={...structuredClone(original),id:'unrelated',chatId:'elsewhere',messageIds:[]};
-  w.s.todos.push(unrelated);
-  const reply={...message('followup-no-mention'),mentions:[],text:'新的讨论'};
-  w.s.messages.push(reply);
-  for (const todoId of [undefined,unrelated.id]) {
-    p.controller!.lastFinishedAt=0;
-    host.control=async()=>({...empty(),items:[{...draft(reply,'new-topic'),todoId}]});
-    await assert.rejects(w.controller.run(),/只能补充关联/);
-    assert.equal(w.s.todos.length,2);
-    assert.ok(!w.s.triaged.includes(reply.id));
-  }
+  assert.equal(w.progress.waitingMessages,0);
+  assert.equal(w.s.todos.length,1);
 });
 
 test('linked todo that cannot fit is left pending instead of silently omitted', async t => {
@@ -1822,18 +1819,18 @@ test('linked todo that cannot fit is left pending instead of silently omitted', 
   host.control=async()=>({...empty(),items:[draft(question)]});
   await w.controller.run();
   w.s.todos[0]!.detail='需要保留的已有结论'.repeat(10000);
-  const reply={...message('large-followup'),mentions:[]};w.s.messages.push(reply);
+  const reply=message('large-followup');w.s.messages.push(reply);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>{throw Error('must not call model with missing todo');};
   await assert.rejects(w.controller.run(),/关联待办超过上下文预算/);
   assert.ok(!w.s.triaged.includes(reply.id));
 });
 
-test('structured mentions admit owner and everyone but not names in plain text', async t => {
+test('structured mentions admit only owner, excluding broadcasts and names in plain text', async t => {
   const {w,host}=await fixture(t);
   w.s.messages=[{...message('owner-mention'),mentions:['owner']},{...message('all-mention'),mentions:['all']},{...message('plain-name'),mentions:[],text:'@owner @所有人 杰哥'}];
   host.control=async(_a,prompt)=>{
-    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['all-mention','owner-mention']);
+    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['owner-mention']);
     return empty();
   };
   await w.controller.run();
@@ -1851,4 +1848,55 @@ test('native context does not recall unmentioned untracked group archives', asyn
   ]);
   const input=JSON.parse((await context('缓存转圈')).text);
   assert.deepEqual(input.history.map((m:Message)=>m.id),['archive-mentioned']);
+});
+
+test('two-week personal mentions are the only group queue entries even with tracked work', async t => {
+  const {w,host,p}=await fixture(t);
+  const seed=message('seed');w.s.messages.push(seed);
+  host.control=async()=>({...empty(),items:[draft(seed)]});await w.controller.run();
+  const now=Date.now();
+  w.s.messages.push({...message('noise'),mentions:[]}, {...message('broadcast'),mentions:['all']},
+    {...message('expired'),time:now-14*86400000-1}, {...message('anchor'),time:now});
+  assert.equal(w.progress.waitingMessages,1);
+  p.controller!.lastFinishedAt=0;
+  host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id),['anchor']);return empty();};
+  await w.controller.run();
+});
+
+test('mention expands bounded remote group context without queuing background replies', async t => {
+  const {w,host,cli,p}=await fixture(t);
+  const seed=message("remote-seed");w.s.messages.push(seed);
+  host.control=async()=>({...empty(),items:[draft(seed)]});await w.controller.run();
+  const original=w.s.todos[0]!;p.controller!.lastFinishedAt=0;
+  w.history=Workbench.prototype.history.bind(w);
+  const anchor={...message('anchor-context'),seq:100};w.s.messages.push(anchor);
+  const calls:string[][]=[];
+  cli.call=async args=>{
+    calls.push(args);
+    if(args[1]==='detail') return {data:{msgCurrSeq:500}};
+    return {data:[{seqId:101,senderUid:'owner',content:'建议分批返回，仍需验证',gmtCreated:Date.now()}]};
+  };
+  host.control=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);
+    assert.deepEqual(input.newMessages.map((m:Message)=>m.id),[anchor.id]);
+    const reply=input.history.find((m:Message)=>m.seq===101);
+    assert.ok(reply,'group context must be fetched around the mention');
+    return {...empty(),items:[{...draft(anchor),todoId:original.id,messageIds:[anchor.id,reply.id],detail:reply.text}]};
+  };
+  await w.controller.run();
+  assert.ok(calls.some(args=>args.includes('--begin-seq')&&args.includes('31')&&args.includes('130')));
+  assert.equal(w.progress.waitingMessages,0);
+  assert.equal(w.s.todos.length,1);
+  assert.equal(original.detail,"建议分批返回，仍需验证");
+  assert.ok(w.s.messages.some(m=>m.seq===101 && original.messageIds.includes(m.id)));
+});
+
+test('failed mention context expansion leaves anchor pending without calling the model', async t => {
+  const {w,host}=await fixture(t);
+  w.s.messages.push(message('fetch-fails'));
+  w.history=async()=>{throw Error('context unavailable');};
+  host.control=async()=>{throw Error('must wait for context');};
+  await assert.rejects(w.controller.run(),/context unavailable/);
+  assert.equal(w.progress.waitingMessages,1);
+  assert.deepEqual(w.s.triaged,[]);
 });

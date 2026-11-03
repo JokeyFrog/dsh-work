@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
+parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
@@ -45,6 +46,18 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.mentions_only:
+        goto('messages')
+        page.get_by_role('button', name='@ 我', exact=True).click()
+        expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(0)
+        expect(page.locator('.inbox-item')).to_have_count(1)
+        fits('personal mentions')
+        shot('personal-mention-desktop')
+        assert not errors, errors
+        print('PASS: personal mention filter, broadcast exclusion, rendering, console')
+        browser.close()
+        sys.exit(0)
 
     def todo_alignment(label):
         for card in page.locator('.todo-card').all():
@@ -359,12 +372,11 @@ with sync_playwright() as p:
     composer = page.locator('.message-composer').bounding_box()
     assert composer['y'] + composer['height'] <= 1080, composer
     checks.append('composer remains in desktop viewport')
-    page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
-    page.locator('.inbox-item').filter(has_text='问题排查讨论组').click()
-    expect(page.locator('.message .mention-label')).to_have_text('@ 所有人')
-    expect(page.locator('.message-history')).to_contain_text('请关注本轮回归通知')
-    shot('broadcast-mention-desktop')
-    checks.append('all mention visible in mention filter and opens matching history')
+    page.get_by_role('button', name='@ 我', exact=True).click()
+    expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(0)
+    expect(page.locator('.inbox-item')).to_have_count(1)
+    shot('personal-mention-desktop')
+    checks.append('personal mention filter excludes broadcast-only groups')
     for width, height in [(900, 900), (620, 900), (390, 844)]:
         page.set_viewport_size({'width': width, 'height': height})
         for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:

@@ -1,7 +1,7 @@
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
-import { messageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
+import { messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -264,10 +264,25 @@ export class Controller {
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       }
       const archive = new ControllerArchive(p.assistant.path);
-      let history = conversationHistory(w.s.messages, newMessages).filter(m => !isBotMessage(w.s, m));
+      // Expand only around admitted group mentions. Background replies remain
+      // evidence, never independent inbox/processing entries.
+      const expanded: Message[] = [];
+      const covered = new Map<string, number[]>();
+      for (const anchor of newMessages) {
+        if (!w.s.chats.some(chat => chat.id === anchor.chatId && chat.kind === "group")) continue;
+        if (covered.get(anchor.chatId)?.some(seq => seq === anchor.seq)) continue;
+        expanded.push(...await w.history(anchor.chatId, anchor.seq));
+        covered.set(anchor.chatId, [...(covered.get(anchor.chatId) ?? []), anchor.seq]);
+      }
+      const historyForBatch = () => conversationHistory(
+        [...new Map([...expanded, ...w.s.messages].map(m => [m.id, m])).values()]
+          .filter(m => !isBotMessage(w.s, m) && (!w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "group") ||
+            (m.time >= groupMessageCutoff() && newMessages.some(n => n.chatId === m.chatId && m.seq >= Math.max(1, n.seq - 69) && m.seq <= n.seq + 30)))), newMessages,
+      );
+      let history = historyForBatch();
       const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
       history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
-        (newMessages.some(n => n.chatId === m.chatId) || w.s.chats.some(c => c.id === m.chatId && c.kind === "direct"))));
+        w.s.chats.some(c => c.id === m.chatId && c.kind === "direct")));
       history.sort((a,b)=>a.time-b.time);
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
@@ -278,7 +293,7 @@ export class Controller {
       let input;
       while (true) {
         try { input = assembleContext(w.s, p, newMessages, history, conversation, limit); break; }
-        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = conversationHistory(w.s.messages, newMessages).filter(m => !isBotMessage(w.s, m)); }
+        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
       }
       history = input.history;
       await new ControllerArchive(p.assistant.path).put("messages", newMessages.map(m => m.id).join(":"), [...history, ...newMessages]);
@@ -333,12 +348,16 @@ export class Controller {
           const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
           if (!incoming.some(m => {
             const policy = controllerMessagePolicy(w.s, m!, p.id);
-            return policy.canCreate || (Boolean(d.todoId) && policy.updateTodoIds.includes(d.todoId!));
-          })) throw new Error("未提及本人的群消息只能补充关联的已有待办");
+            return policy.canCreate;
+          })) throw new Error("群待办必须引用本轮有效的 @ 本人入口");
           return { d, first, old };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects);
+        // Persist referenced expanded evidence for provenance and rule checks,
+        // without turning it into a new processing trigger.
+        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds)]);
+        for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {

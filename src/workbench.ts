@@ -1,7 +1,7 @@
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
-import { messageCutoff, conversationHistory, isBotChat, isBotMessage } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isPersonalGroupMention } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -1129,6 +1129,7 @@ export class Workbench {
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
                 if (isBotMessage(this.s, m) || m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
+                if (this.s.chats.some(c => c.id === m.chatId && c.kind === "group") && !isPersonalGroupMention(m, this.s.account.username)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;

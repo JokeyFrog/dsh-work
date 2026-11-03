@@ -498,20 +498,20 @@ test("inbox backfills older pages and does not rescan unchanged completed conver
   assert.equal(w.s.messages.length, 0);
 });
 
-test("inbox includes exact all mentions, excluding own broadcasts and plain text", () => {
+test("inbox includes only personal mentions, excluding broadcasts and plain text", () => {
   const chat = { id: "group", name: "群", kind: "group" as const, lastTime: Date.now(), latestSeq: 1, preview: "", unread: 0 };
   const message = (atWho: string, senderUid = "alice") => normalizeMessages({ data: [{
     seqId: 1, senderUid, content: "@所有人 请关注通知", atWho, gmtCreated: Date.now(),
   }] }, chat.id, "owner")[0]!;
-  for (const atWho of ["all", " other, all ", "owner,all"])
+  for (const atWho of ["owner", " other, owner ", "owner,all"])
     assert.equal(attention(chat, message(atWho), "owner")?.kind, "mention");
-  for (const atWho of ["", "small", "allison", "other"])
+  for (const atWho of ["", "all", "small", "allison", "other"])
     assert.equal(attention(chat, message(atWho), "owner"), undefined);
   assert.equal(attention(chat, message("all", "owner"), "owner"), undefined);
   assert.equal(attention({ ...chat, kind: "service" }, message("all"), "owner"), undefined);
 });
 
-test("inbox rescans completed legacy groups for all mentions only once", async (t) => {
+test("inbox rescans completed legacy groups for personal mentions only once", async (t) => {
   const { w, cli } = await fixture(t);
   w.s.chats = w.s.chats.slice(0, 1);
   const chat = w.s.chats[0]!;
@@ -521,7 +521,7 @@ test("inbox rescans completed legacy groups for all mentions only once", async (
   w.cli.call = async args => {
     if (args[1] === "detail") return { data: { msgCurrSeq: 2 } };
     reads++;
-    return { data: [{ seqId: 2, senderUid: "alice", content: "群通知", atWho: "all", gmtCreated: now }] };
+    return { data: [{ seqId: 2, senderUid: "alice", content: "群通知", atWho: "owner", gmtCreated: now }] };
   };
   const scanner = new InboxScanner(cli);
   await scanner.sync(w.s);
@@ -610,7 +610,7 @@ test("project policies cannot authorize another project or a reassigned conversa
       senderName: "发送者",
       text: "需要摘要",
       time: Date.now() + 1,
-      own: false,
+      own: false, mentions: ["owner"],
     },
   ];
   let assistantPath = "";

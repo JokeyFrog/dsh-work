@@ -22,7 +22,7 @@ export class ControllerSessions {
       const history = recalled.filter(m => {
         if (isBotMessage(this.w.s, m) || this.w.s.blockedChatIds?.includes(m.chatId)) return false;
         const policy = controllerMessagePolicy(this.w.s, m, this.p.id);
-        return policy.canCreate || policy.updateTodoIds.length > 0;
+        return policy.canCreate;
       });
       const input = assembleContext(this.w.s, this.p, [], history, entries, Math.min(limit - 1024, 7000), query);
       return { text: JSON.stringify(input), limit };

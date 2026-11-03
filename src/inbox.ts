@@ -1,4 +1,4 @@
-import { messageCutoff, isBotChat, isBotMessage } from "./message-context.js";
+import { messageCutoff, isBotChat, isBotMessage, groupMessageCutoff, isPersonalGroupMention } from "./message-context.js";
 import { normalizeMessages, type HiklinkPort } from "./hiklink.js";
 import type { State, Message, Chat, InboxItem } from "./types.js";
 export function attention(
@@ -11,7 +11,7 @@ export function attention(
     chat.kind === "direct"
       ? "direct"
       : chat.kind === "group" &&
-          (m.mentions?.includes(username) || m.mentions?.includes("all"))
+          isPersonalGroupMention(m, username)
         ? "mention"
         : undefined;
   if (!kind) return;
@@ -35,16 +35,17 @@ export class InboxScanner {
   constructor(private cli: HiklinkPort) {}
   async sync(s: State) {
     if (!s.account) return;
-    if (s.inboxScanVersion !== 2) {
-      // Older scans omitted broadcasts even when a group was marked complete.
+    if (s.inboxScanVersion !== 3) {
+      // Rebuild group entries under personal-mention-only admission.
       for (const chat of s.chats)
         if (chat.kind === "group") delete s.inboxScans[chat.id];
-      s.inboxScanVersion = 2;
+      s.inbox = s.inbox.filter(i => s.chats.some(c => c.id === i.chatId && c.kind === "direct"));
+      s.inboxScanVersion = 3;
     }
     const owner = s.account.username,
       cutoff = messageCutoff();
     s.inbox = s.inbox.filter(
-      (i) => !isBotChat(s, i.chatId) && !s.blockedChatIds?.includes(i.chatId) && i.time >= (s.chatResumedAt?.[i.chatId] ?? 0) && i.time >= cutoff && s.chats.some((c) => c.id === i.chatId),
+      (i) => !isBotChat(s, i.chatId) && !s.blockedChatIds?.includes(i.chatId) && i.time >= (s.chatResumedAt?.[i.chatId] ?? 0) && i.time >= (s.chats.some(c => c.id === i.chatId && c.kind === "group") ? groupMessageCutoff() : cutoff) && s.chats.some((c) => c.id === i.chatId),
     );
     const chats = s.chats.filter((c) => !isBotChat(s, c.id) && !s.blockedChatIds?.includes(c.id) && ["group", "direct"].includes(c.kind));
     const pending = chats
@@ -123,7 +124,7 @@ export class InboxScanner {
           scan.complete =
             !!found ||
             begin === 1 ||
-            messages.some((m) => m.time > 0 && m.time < cutoff) ||
+            messages.some((m) => m.time > 0 && m.time < (chat.kind === "group" ? groupMessageCutoff() : cutoff)) ||
             !!(previous && begin <= previous.seq);
           s.inboxScans[chat.id] = scan;
         }),
