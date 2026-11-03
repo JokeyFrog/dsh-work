@@ -1,5 +1,7 @@
 """UI regression against the configured, synthetic test:browser service only."""
 import argparse
+import base64
+import sys
 import json
 import time
 from pathlib import Path
@@ -7,6 +9,8 @@ from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
+parser.add_argument('--composer-only', action='store_true')
+parser.add_argument('--expect-send-failure', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -15,7 +19,7 @@ checks = []
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
-    page = browser.new_page(viewport={'width': 1920, 'height': 1080}, device_scale_factor=1)
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080}, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     # Refuse to operate unless this is the explicit isolated fixture service.
@@ -49,6 +53,60 @@ with sync_playwright() as p:
             assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
             assert incoming['x'] < bubble['x'], (incoming, bubble)
         checks.append('own text and attachment aligned right; incoming avatar left')
+
+    if args.composer_only:
+        goto('messages')
+        field = page.get_by_role('textbox', name='消息内容', exact=True)
+        expect(field).to_be_visible()
+        image = base64.b64encode(Path('assets/bot-avatars/2.png').read_bytes()).decode()
+        page.evaluate("""async data => {
+          const blob = await (await fetch('data:image/png;base64,' + data)).blob();
+          await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+        }""", image)
+        field.focus()
+        field.press('ControlOrMeta+V')
+        preview = page.get_by_alt_text('待发送图片预览')
+        expect(preview).to_be_visible()
+        assert preview.evaluate('(img) => img.complete && img.naturalWidth > 0')
+        expect(page.get_by_text('将作为图片发送', exact=True)).to_be_visible()
+        box = page.locator('.message-composer').bounding_box()
+        assert box['y'] + box['height'] <= 1080, box
+        fits('image composer'); shot('image-composer-preview')
+        send = page.locator('.message-composer').get_by_role('button', name='发送', exact=True)
+        with page.expect_request('**/messages/send-file?*') as sent:
+            send.click()
+        assert 'kind=image' in sent.value.url
+        if args.expect_send_failure:
+            expect(page.locator('.composer-status')).to_contain_text('发送未确认')
+            expect(preview).to_be_visible()
+            expect(send).to_be_disabled()
+            shot('image-composer-uncertain')
+        else:
+            expect(preview).to_have_count(0)
+            expect(page.locator('.message.own .attachment-card.image')).to_have_count(1)
+            # Picking a normal file must keep file semantics.
+            page.get_by_label('选择文件副本').set_input_files({'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'fixture document'})
+            expect(preview).to_have_count(0)
+            with page.expect_request('**/messages/send-file?*') as sent_file:
+                send.click()
+            assert 'kind=file' in sent_file.value.url
+            expect(page.locator('.composer-attachment')).to_have_count(0)
+            expect(page.locator('.message.own .attachment-card.file')).to_have_count(2)
+            # Dropping a PNG uses the same image path and remove releases its preview.
+            field.evaluate("""(field, data) => {
+              const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+              const dt = new DataTransfer();
+              dt.items.add(new File([bytes], 'drop.png', {type:'image/png'}));
+              field.closest('form').dispatchEvent(new DragEvent('drop', {bubbles:true, dataTransfer:dt}));
+            }""", image)
+            expect(preview).to_be_visible()
+            page.get_by_role('button', name='移除附件', exact=True).click()
+            expect(preview).to_have_count(0)
+            shot('image-composer-sent')
+        assert not errors, errors
+        print(json.dumps({'result': 'PASS', 'failure_mode': args.expect_send_failure, 'checks': checks + ['clipboard PNG preview and native image request', 'no browser errors']}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     goto('controller')
     page.get_by_role('button', name='通道设置', exact=True).click()

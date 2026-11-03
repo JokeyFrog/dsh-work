@@ -1,13 +1,20 @@
-import {useRef} from "react";
+import {useEffect, useRef, useState} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
 
 export type MessageDraft = {text:string; file?:File; textId?:string; fileId?:string; uncertain?:boolean; status?:string; sending?:boolean};
+const isImage = (file?:File) => !!file && (/^image\/(png|jpeg|gif|webp|bmp)$/i.test(file.type) || (!file.type && /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name)));
 export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled}: {
   chatId:string; chatName:string; draft:MessageDraft; onChange:(draft:MessageDraft)=>void; onSent:()=>void; disabled:boolean;
 }) {
   const busy=!!draft.sending;
   const sending = useRef(false), picker = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState("");
+  useEffect(() => {
+    const url = isImage(draft.file) ? URL.createObjectURL(draft.file!) : "";
+    setPreview(url);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [draft.file]);
   const update = onChange;
   const attach = (files:FileList|null) => {
     if (!files?.length || sending.current || busy || disabled || draft.uncertain) return;
@@ -31,9 +38,9 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       }
       if (current.file) {
         current={...current,fileId:current.fileId ?? crypto.randomUUID()};update(current);
-        const params=new URLSearchParams({chatId,requestId:current.fileId!,name:current.file!.name});
+        const params=new URLSearchParams({chatId,requestId:current.fileId!,name:current.file!.name,kind:isImage(current.file)?"image":"file"});
         const result=await (await binary("messages/send-file?"+params,current.file)).json();
-        if (result.state!=="sent") throw new Error("请先核对会话中的文件，再决定是否重发。");
+        if (result.state!=="sent") throw new Error("请先核对会话中的图片或文件，再决定是否重发。");
         delivered=true;current={...current,file:undefined,fileId:undefined};
       }
       current={...current,status:"已发送"};
@@ -52,13 +59,13 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       onChange={e=>update({...draft,text:e.target.value,textId:undefined,status:undefined})}
       onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
       onKeyDown={e=>{if(e.key==="Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing){e.preventDefault();void send();}}}/>
-    {draft.file && <div className="composer-attachment"><Paperclip size={14}/><span title={draft.file.name}>{draft.file.name}</span>
+    {draft.file && <div className="composer-attachment">{preview ? <img className="composer-image-preview" src={preview} alt="待发送图片预览"/> : <Paperclip size={14}/>}<span title={draft.file.name}>{draft.file.name}{isImage(draft.file) && <small className="composer-image-label">将作为图片发送</small>}</span>
       <small>{(draft.file.size/1024).toFixed(1)} KB</small>
       <button type="button" className="icon" disabled={busy || draft.uncertain} aria-label="移除附件" onClick={()=>update({...draft,file:undefined,fileId:undefined})}><X size={14}/></button></div>}
     <div className="composer-actions">
       <input ref={picker} type="file" hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
       <button type="button" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={15}/>文件副本</button>
-      <span className="composer-hint">可粘贴或拖入文件 · ⌘ / Ctrl + Enter 发送</span>
+      <span className="composer-hint">可粘贴截图或拖入文件 · ⌘ / Ctrl + Enter 发送</span>
       <button className="primary" disabled={busy || disabled || draft.uncertain || (!draft.text.trim() && !draft.file)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
     </div>
     {(draft.status || disabled) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status}

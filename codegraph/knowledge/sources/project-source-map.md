@@ -13,6 +13,7 @@ updated: 2026-11-03
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；本轮本地浏览器验收，真实 DSH 未重启 |
 | 主控、工作记忆与派发 | [主控契约](../../../docs/controller.md)、[词汇表](../../../GLOSSARY.md)、[验证记录](../../../docs/verification/2026-11-03-controller.md)、[原生整合验证](../../../docs/verification/2026-11-03-native-controller.md)、[超时调度验证](../../../docs/verification/2026-11-03-controller-reliability.md) | current；本地回归与真实原生对话/历史整理已验证，worker 与对外发信未联调 |
+| 图片消息发送 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-image-message-send.md) | current；粘贴图片原生发送、发送前预览；真实消息结构只读核对，本地协议和浏览器验证，真实发信未联调 |
 | 文件和云文档 | [文件](../../../src/files.ts)、[文档](../../../src/documents.ts) | current 实现 |
 | GitLab、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
 | Work 卡片、待办与统计 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-work-surface.md)、[消息与新增提醒验证](../../../docs/verification/2026-11-03-message-todo-project.md)、[群屏蔽与批量待办验证](../../../docs/verification/2026-11-03-group-block-batch-todos.md) | current；本地界面回归及真实 DSH 重启后的批量入口已验收，真实群屏蔽及任务派发写操作未执行 |

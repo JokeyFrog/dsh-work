@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { imageSize } from "image-size";
 import { stdin as input, stdout as output } from "node:process";
 
 import {
@@ -40,7 +41,7 @@ const COMMANDS = [
     name: "im send",
     method: "POST",
     path: "/im/message/send",
-    help: "发送文本。服务端读查询参数，不读 JSON",
+    help: "发送文本，或 --file 文件副本 / --image 原生图片。服务端读查询参数，不读 JSON",
     queryEncoded: true,
     prepare(flags) {
       return {
@@ -621,9 +622,21 @@ async function promptSecret(label) {
 
 async function sendFileMessage(flags, config) {
   const token = requireToken(config);
-  const filePath = flags.file || flags.location;
+  if (flags.image && (flags.file || flags.location)) throw new Error("图片与文件不能同时发送");
+  const filePath = flags.image || flags.file || flags.location;
   const bytes = await readFile(filePath);
   const fileName = path.basename(filePath);
+  let image;
+  if (flags.image) {
+    const {width, height, type} = imageSize(bytes);
+    if (!["png", "jpg", "gif", "webp", "bmp"].includes(type) || !width || !height)
+      throw new Error("请选择有效的 PNG、JPEG、GIF、WebP 或 BMP 图片");
+    image = {
+      imageOriginalHeight: height, imageOriginalWidth: width,
+      aspectRatio: (width / height).toFixed(3), sendImageType: 1,
+      imageSize: bytes.length,
+    };
+  }
   const form = new FormData();
   form.set("file", new Blob([bytes]), fileName);
   const uploaded = await requestApi({
@@ -645,12 +658,13 @@ async function sendFileMessage(flags, config) {
     method: "POST",
     url: applyQuery(joinApi(resolveBaseUrl(config, flags), "/im/message/send"), {
       chatNo: flags["chat-no"],
-      msgType: "file",
+      msgType: image ? "image" : "file",
       atWho: flags.at || "",
       fileId,
       flag: item.flag || "BLUE",
       content: JSON.stringify({
         name: item.originName || fileName,
+        ...(image ? {...image, imageName: item.originName || fileName} : {}),
         size: bytes.length,
         flag: item.flag || "BLUE",
         fileId,
@@ -1111,7 +1125,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (!action || !extra) throw new Error("用法: hiklink api <METHOD> <path>");
     return rawApi(flags, config, action.toUpperCase(), extra);
   }
-  if (group === "im" && action === "send" && (flags.file || flags.location)) {
+  if (group === "im" && action === "send" && (flags.file || flags.location || flags.image)) {
     return sendFileMessage(flags, config);
   }
   if (group === "im" && action === "chat") return filterChats(flags, config);

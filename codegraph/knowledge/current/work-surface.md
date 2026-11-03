@@ -17,7 +17,7 @@ updated: 2026-11-03
 
 2026-11-03 [消息页](../../../web/messages.tsx) 根据 Message.own 将本人文字、附件及头像排在右侧，其他发送人在左侧。[收件箱](../../../src/inbox.ts) 精确匹配 mentions 中的当前账号或 `all`，群内 @ 所有人也归入 mention；正文里出现“@所有人”不代表真实提及，本人群发继续排除。`inboxScanVersion=2` 使旧群索引补扫一次，保留近 15 天、每会话最近一条相关消息和分页限额。筛选名称为“@ 我 / 所有人”，历史消息显示“@ 所有人”标记。见 [本地验证](../../../docs/verification/2026-11-03-message-layout-mentions.md)。
 
-[编辑区](../../../web/composer.tsx) 与 [消息页](../../../web/messages.tsx) 支持文字及单文件副本（100 MB 上限）；文字和文件分开发送。服务端复用 [文件临时副本](../../../src/files.ts) 与工作台写队列，调用 vendored HikLink CLI 的 `im send`。请求回执持久化在 outgoingMessages，结果不确定不自动重发。消息页内切换会话保留草稿，刷新页面不保留文件。证据和真实服务边界见 [发送验证](../../../docs/verification/2026-11-03-message-composer.md)。
+[编辑区](../../../web/composer.tsx) 与 [消息页](../../../web/messages.tsx) 支持文字及单文件副本（100 MB 上限）；文字和附件分开发送。PNG、JPEG、GIF、WebP、BMP 图片（含粘贴截图、拖入和选择）显示发送前预览，使用 `im send --image` 发送原生图片消息，其他文件使用 `--file`。服务端复用 [文件临时副本](../../../src/files.ts) 与工作台写队列，调用 vendored HikLink CLI 的 `im send`。请求回执持久化在 outgoingMessages，结果不确定不自动重发。消息页内切换会话保留草稿，刷新页面不保留文件。请求摘要包含图片/文件类型，同请求不能切换类型重复发送。图片宽高来自实际字节，携带已通过只读消息核对的 imageOriginalWidth、imageOriginalHeight、aspectRatio、sendImageType、imageName、imageSize 与文件标识。证据和真实服务边界见 [发送验证](../../../docs/verification/2026-11-03-message-composer.md) 与 [图片发送验证](../../../docs/verification/2026-11-03-image-message-send.md)；真实图片投递与收件端预览仍未联调。
 
 
 ## 卡片、待办与工作概览

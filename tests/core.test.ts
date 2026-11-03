@@ -739,6 +739,38 @@ test('HTTP chat composer sends file copies with original safe names and cleans t
   assert.ok(empty.status>=400);assert.equal(count,1);
 });
 
+test('HTTP pasted PNG reaches bundled CLI as a native image message', async t => {
+  const {w,root}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const {Hiklink}=await import('../src/hiklink.js');
+  const seen:URL[]=[];
+  const upstream=createServer(async(req,res)=>{
+    for await (const _ of req) { /* drain upload */ }
+    const url=new URL(req.url!,'http://localhost');seen.push(url);
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({errcode:0,data:url.pathname.endsWith('/upload')?[{name:'synthetic-image-id',originName:'image.png',flag:'BLUE'}]:{seqId:43}}));
+  });
+  await new Promise<void>(r=>upstream.listen(0,'127.0.0.1',r));t.after(()=>upstream.close());
+  const cli=new Hiklink(join(root,'cli'),resolve('.'));
+  w.cli.call=args=>cli.call(args,{HIKLINK_TOKEN:'synthetic-token',HIKLINKCLI_BASE_URL:`http://127.0.0.1:${(upstream.address() as any).port}`});
+  const server=createServer(createHandler(w,resolve('.')));
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=','base64');
+  const query=new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'image.png',kind:'image'});
+  const send=()=>fetch(`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/messages/send-file?${query}`,{method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'image/png'},body:png});
+  assert.equal((await (await send()).json()).state,'sent');
+  assert.equal(seen[1]!.searchParams.get('msgType'),'image');
+  const content=JSON.parse(seen[1]!.searchParams.get('content')!);
+  assert.deepEqual(content,{name:'image.png',imageOriginalHeight:1,imageOriginalWidth:1,aspectRatio:'1.000',sendImageType:1,imageSize:png.length,imageName:'image.png',size:png.length,flag:'BLUE',fileId:'synthetic-image-id',fileid:'synthetic-image-id'});
+  assert.equal(normalizeMessages({data:[{seqId:43,msgType:'image',content}]},'chat-1','owner')[0]!.attachment?.kind,'image');
+  await send();assert.equal(seen.length,2,'retry must not upload or send again');
+  query.set('kind','file');
+  assert.ok((await send()).status>=400,'same request cannot change message type');
+  query.set('requestId',randomUUID());query.set('kind','invalid');
+  assert.ok((await send()).status>=400);
+  assert.equal(seen.length,2);
+});
+
 test('overview tracks incremental sync including empty rounds and the legacy assistant batch', async t => {
   const { w, host } = await fixture(t);
   w.s.messages=[];

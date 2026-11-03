@@ -82,13 +82,15 @@ await controllerWorkbench.init();
 controllerWorkbench.cli.call=async args=>{
   if(args[0]==="im" && args[1]==="send") {
     const chatId=args[args.indexOf("--chat-no")+1]!;
-    const file=args.includes("--file") ? args[args.indexOf("--file")+1] : undefined;
+    const kind=args.includes("--image") ? "image" as const : "file" as const;
+    const flag=kind === "image" ? "--image" : "--file";
+    const file=args.includes(flag) ? args[args.indexOf(flag)+1] : undefined;
     if(file && process.env.FIXTURE_SEND_FAIL === "1") throw Error("fixture timeout");
     const seq=Math.max(0,...state.messages.filter(m=>m.chatId===chatId).map(m=>m.seq))+1;
     const bytes=file ? await readFile(file) : undefined;
     state.messages.push({id:chatId+":"+seq,chatId,seq,senderId:state.account!.username,senderName:"当前用户",own:true,time:Date.now(),
       text:file ? "" : args[args.indexOf("--content")+1]!,
-      ...(file ? {attachment:{key:"im:sent-"+seq,source:"im" as const,kind:"file" as const,name:basename(file),size:bytes!.length,fileId:"sent-"+seq}} : {})});
+      ...(file ? {attachment:{key:"im:sent-"+seq,source:"im" as const,kind,name:basename(file),size:bytes!.length,fileId:"sent-"+seq}} : {})});
     return {errcode:0};
   }
   return {data:[]};

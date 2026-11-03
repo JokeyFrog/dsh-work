@@ -3243,6 +3243,8 @@ dialog::backdrop {
 .composer-attachment { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 5px 10px; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .composer-attachment > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .composer-attachment small { white-space: nowrap; color: var(--muted); }
+.composer-image-preview { width: 96px; height: 64px; object-fit: contain; border-radius: 4px; background: #f4f6f9; flex-shrink: 0; }
+.composer-image-label { display: block; margin-top: 4px; }
 .composer-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 12px; margin-top: 8px; color: #65758d; }
 @media(max-width:850px) { .composer-hint { display:none; } .message-composer { padding:10px; } }
 

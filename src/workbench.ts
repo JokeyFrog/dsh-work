@@ -1458,14 +1458,14 @@ export class Workbench {
     }
   }
   async sendMessage(owner: string, chatId: string, requestId: string,
-    content: {text: string} | {path: string; digest: string}) {
+    content: {text: string} | {path: string; digest: string; kind?: "file" | "image"}) {
     return this.serial(async () => {
       this.requireLogin();
       if (this.s.account!.username !== owner) throw new Error("账号已变化，请重新发送");
       const chat = this.s.chats.find(c => c.id === chatId);
       if (!chat || !["direct", "group"].includes(chat.kind)) throw new Error("请选择当前账号的私聊或群聊");
       const fingerprint = createHash("sha256").update(JSON.stringify([chatId,
-        "text" in content ? ["text",content.text] : ["file",basename(content.path),content.digest]])).digest("hex");
+        "text" in content ? ["text",content.text] : [content.kind ?? "file",basename(content.path),content.digest]])).digest("hex");
       const receipts = this.s.outgoingMessages ??= [];
       const old = receipts.find(r => r.id === requestId);
       if (old) {
@@ -1479,7 +1479,7 @@ export class Workbench {
       await this.store.save();
       try {
         const result = await this.cli.call(["im","send","--chat-no",chatId,
-          ...("text" in content ? ["--content",content.text] : ["--file",content.path])]);
+          ...("text" in content ? ["--content",content.text] : [content.kind === "image" ? "--image" : "--file",content.path])]);
         if (!result || ![0,"0"].includes(result.errcode)) throw new Error("发送回执不完整");
         receipt.state = "sent";
       } catch {

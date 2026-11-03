@@ -29,4 +29,13 @@ test('bundled HikLink CLI sends text and actual file bytes through its upload/se
   assert.equal(seen[2]!.url.searchParams.get('msgType'),'file');
   assert.equal(seen[2]!.url.searchParams.get('chatNo'),'group-chat');
   assert.equal(JSON.parse(seen[2]!.url.searchParams.get('content')!).name,'副本.txt');
+  await assert.rejects(cli.call(['im','send','--chat-no','group-chat','--image',file],env));
+  assert.equal(seen.length,3,'non-image bytes must be rejected before upload');
+  const gif=join(root,'image.gif');
+  await writeFile(gif,Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'));
+  await cli.call(['im','send','--chat-no','private-chat','--image',gif],env);
+  assert.equal(seen[4]!.url.searchParams.get('msgType'),'image');
+  assert.equal(JSON.parse(seen[4]!.url.searchParams.get('content')!).imageOriginalWidth,1);
+  await assert.rejects(cli.call(['im','send','--chat-no','group-chat','--image',gif,'--file',file],env));
+  assert.equal(seen.length,5,'conflicting intent must be rejected before upload');
 });
