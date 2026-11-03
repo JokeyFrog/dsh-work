@@ -1,7 +1,7 @@
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
-import { messageCutoff, conversationHistory, isBotMessage } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -266,7 +266,8 @@ export class Controller {
       const archive = new ControllerArchive(p.assistant.path);
       let history = conversationHistory(w.s.messages, newMessages).filter(m => !isBotMessage(w.s, m));
       const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
-      history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId)));
+      history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
+        (newMessages.some(n => n.chatId === m.chatId) || w.s.chats.some(c => c.id === m.chatId && c.kind === "direct"))));
       history.sort((a,b)=>a.time-b.time);
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
@@ -277,7 +278,7 @@ export class Controller {
       let input;
       while (true) {
         try { input = assembleContext(w.s, p, newMessages, history, conversation, limit); break; }
-        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = conversationHistory(w.s.messages, newMessages); }
+        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = conversationHistory(w.s.messages, newMessages).filter(m => !isBotMessage(w.s, m)); }
       }
       history = input.history;
       await new ControllerArchive(p.assistant.path).put("messages", newMessages.map(m => m.id).join(":"), [...history, ...newMessages]);
@@ -329,6 +330,11 @@ export class Controller {
               );
           if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
           if (d.todoId && !old) throw new Error("主控更新引用无效");
+          const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
+          if (!incoming.some(m => {
+            const policy = controllerMessagePolicy(w.s, m!, p.id);
+            return policy.canCreate || (Boolean(d.todoId) && policy.updateTodoIds.includes(d.todoId!));
+          })) throw new Error("未提及本人的群消息只能补充关联的已有待办");
           return { d, first, old };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");

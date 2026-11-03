@@ -35,6 +35,7 @@ const message = (id: string, chatId = "group"): Message => ({
   text: "请测试设备重连",
   time: Date.now(),
   own: false,
+  mentions: ["owner"],
 });
 const draft = (m: Message, topic = "reconnect") => ({
   topic,
@@ -756,6 +757,7 @@ test('workbench logout removes the current OA identity and bot credentials', asy
 
 test('overview reports actual controller batches, excludes ineligible messages, and releases failed batches', async t => {
   const { w, host, p } = await fixture(t);
+  host.controllerCapacity = async () => 65536;
   w.s.messages = [
     ...Array.from({length:45},(_,i)=>message('queued-'+i)),
     {...message('already'), text:'已整理'},
@@ -1711,6 +1713,7 @@ test('latest group replies precede all older personal and group backlog', async 
   const now=Date.now();
   w.s.messages=Array.from({length:60},(_,i)=>({...message('backlog-'+i),time:now-1000+i,mentions:['owner']}));
   const reply={...message('latest'),senderId:'owner',own:true,time:now};
+  w.s.todos.push({...draft(reply),id:'tracked',chatId:'group',senderId:'alice',senderName:'Alice',target:w.s.projects[0]!.target,projectId:w.s.projects[0]!.id,state:'pending',createdAt:now,messageIds:[]});
   w.s.messages.push(reply);
   host.control=async (_a,prompt)=>{
     const rows=JSON.parse(prompt).newMessages;
@@ -1757,4 +1760,95 @@ test('older backlog cannot overwrite a newer clarification or duplicate its todo
   assert.equal(todo.detail,'已确认分批生成');
   assert.equal(todo.needsClarification,false);
   assert.ok(todo.messageIds.includes(old.id));
+});
+
+test('unmentioned untracked groups never enter processing or image reading', async t => {
+  const {w,host}=await fixture(t);
+  w.s.messages=[{...message('noise'),mentions:['someone-else']},{...imageMessage('noise-image'),mentions:[]}];
+  let calls=0, downloads=0;
+  host.control=async()=>{calls++;return empty();};
+  w.files.preview=async()=>{downloads++;throw Error('excluded image was downloaded');};
+  await w.controller.run();
+  assert.equal(calls,0);
+  assert.equal(downloads,0);
+  assert.equal(w.progress.waitingMessages,0);
+  assert.deepEqual(w.s.triaged,[]);
+});
+
+test('tracked group followup receives original todo despite 121 unrelated tasks and updates it', async t => {
+  const {w,host,p}=await fixture(t);
+  const question={...message('timeout-question'),mentions:['owner']};
+  w.s.messages.push(question);
+  host.control=async()=>({...empty(),items:[{...draft(question),detail:'检查长输出超时并补充诊断证据。'.repeat(60),needsClarification:true}]});
+  await w.controller.run();
+  const original=w.s.todos[0]!;
+  w.s.todos.unshift(...Array.from({length:121},(_,i)=>({...structuredClone(original),id:'unrelated-'+i,chatId:'other',messageIds:[],detail:'看看能否让对象分批吐出'.repeat(20)})));
+  const reply={...message('batch-reply'),mentions:[],senderId:'owner',own:true,text:'看看能否让对象分批吐出',time:Date.now()+1};
+  w.s.messages.push(reply);p.controller!.lastFinishedAt=0;
+  host.control=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);
+    assert.ok(input.existingTodos.some((todo:any)=>todo.id===original.id),'linked todo must be loaded');
+    assert.deepEqual(input.messagePolicies.find((row:any)=>row.messageId===reply.id).updateTodoIds,[original.id]);
+    return {...empty(),items:[{...draft(reply),todoId:original.id,detail:reply.text,needsClarification:true}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos.length,122);
+  assert.equal(original.detail,reply.text);
+  assert.equal(original.state,'pending');
+});
+
+test('unmentioned followup cannot create work or update an unrelated todo', async t => {
+  const {w,host,p}=await fixture(t);
+  const question=message('original');w.s.messages.push(question);
+  host.control=async()=>({...empty(),items:[draft(question)]});
+  await w.controller.run();
+  const original=w.s.todos[0]!;
+  const unrelated={...structuredClone(original),id:'unrelated',chatId:'elsewhere',messageIds:[]};
+  w.s.todos.push(unrelated);
+  const reply={...message('followup-no-mention'),mentions:[],text:'新的讨论'};
+  w.s.messages.push(reply);
+  for (const todoId of [undefined,unrelated.id]) {
+    p.controller!.lastFinishedAt=0;
+    host.control=async()=>({...empty(),items:[{...draft(reply,'new-topic'),todoId}]});
+    await assert.rejects(w.controller.run(),/只能补充关联/);
+    assert.equal(w.s.todos.length,2);
+    assert.ok(!w.s.triaged.includes(reply.id));
+  }
+});
+
+test('linked todo that cannot fit is left pending instead of silently omitted', async t => {
+  const {w,host,p}=await fixture(t);
+  const question=message('large-original');w.s.messages.push(question);
+  host.control=async()=>({...empty(),items:[draft(question)]});
+  await w.controller.run();
+  w.s.todos[0]!.detail='需要保留的已有结论'.repeat(10000);
+  const reply={...message('large-followup'),mentions:[]};w.s.messages.push(reply);
+  p.controller!.lastFinishedAt=0;
+  host.control=async()=>{throw Error('must not call model with missing todo');};
+  await assert.rejects(w.controller.run(),/关联待办超过上下文预算/);
+  assert.ok(!w.s.triaged.includes(reply.id));
+});
+
+test('structured mentions admit owner and everyone but not names in plain text', async t => {
+  const {w,host}=await fixture(t);
+  w.s.messages=[{...message('owner-mention'),mentions:['owner']},{...message('all-mention'),mentions:['all']},{...message('plain-name'),mentions:[],text:'@owner @所有人 杰哥'}];
+  host.control=async(_a,prompt)=>{
+    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['all-mention','owner-mention']);
+    return empty();
+  };
+  await w.controller.run();
+  assert.ok(!w.s.triaged.includes('plain-name'));
+});
+
+test('native context does not recall unmentioned untracked group archives', async t => {
+  const {w,host,p}=await fixture(t);
+  let context!: (query:string)=>Promise<{text:string;limit:number}>;
+  host.bindControllerContext=(_id,callback)=>{context=callback;};
+  w.controller.sessions.bind('admission-session');
+  await w.controller.sessions.archive.put('messages','admission-archive',[
+    {...message('archive-noise'),mentions:[],text:'缓存转圈'},
+    {...message('archive-mentioned'),mentions:['owner'],text:'缓存转圈'},
+  ]);
+  const input=JSON.parse((await context('缓存转圈')).text);
+  assert.deepEqual(input.history.map((m:Message)=>m.id),['archive-mentioned']);
 });

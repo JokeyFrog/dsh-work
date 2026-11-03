@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Message, State, WorkProject } from "./types.js";
+import { controllerMessagePolicy } from "./message-context.js";
 
 export interface MemoryFact {
   fact: string;
@@ -91,6 +92,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const input = {
     owner: s.account!.username, preferences: c.preferences,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
+    messagePolicies: messages.map(m => controllerMessagePolicy(s, m, p.id)),
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
     existingTodos: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],
     chats: s.chats.filter(chat => messages.some(m => m.chatId === chat.id)).map(({ id, name, kind }) => ({ id, name, kind })),
@@ -108,16 +110,21 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
       if (tokenEstimate(input) > limit - 512 || tokenEstimate(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
     }
   };
+  const linkedIds = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
+  const todos = s.todos.filter(t => !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
+    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+  // Identity and current content of tracked work are mandatory. The caller can
+  // shrink the message batch; it must never mark a follow-up handled without them.
+  input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));
+  if (tokenEstimate(input) > limit - 512) throw new Error("本轮关联待办超过上下文预算，尚未处理，请缩小批次或使用更大容量模型");
   // Durable user preferences must not be starved by a long conversation or a large todo list.
   add("memories", activeMemories(c.memories).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
   // Recent exchanges resolve pronouns; task identity precedes supporting background.
   const recent = conversation.slice(-12);
   const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
   add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
-  const todos = s.todos.filter(t => !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
-    .map(t => ({ id: t.id, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   todos.sort((a,b) => (Number(["pending","running"].includes(b.state))*100 + relevance(JSON.stringify(b),query)) - (Number(["pending","running"].includes(a.state))*100 + relevance(JSON.stringify(a),query)));
-  add("existingTodos", todos);
+  add("existingTodos", todos.filter(t => !linkedIds.has(t.id)));
   add("history", history.toReversed()); input.history.reverse();
   add("workHistory", s.runs.slice(0,30).map(r => ({ id:r.id, projectId:r.projectId, state:r.state, result:r.result?.slice(0,2000) })));
   contextState(p).lastBudget = { limit, estimated: tokenEstimate(input), omitted: input.omitted };

@@ -1,4 +1,4 @@
-import { messageCutoff, isBotMessage } from "./message-context.js";
+import { messageCutoff, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import type { State, Message } from "./types.js";
 
 // The queue and the overview share eligibility; counts must not include messages
@@ -6,14 +6,15 @@ import type { State, Message } from "./types.js";
 export function pendingMessages(s: State, scope: { controllerId: string; since: number } | { chatId: string; since: number }): Message[] {
   const cutoff = Math.max(scope.since, messageCutoff());
   const triaged = new Set(s.triaged);
-  const chats = new Set(s.chats.filter(c => c.kind === "direct" || c.kind === "group").map(c => c.id));
   return s.messages.filter(m => {
     if (isBotMessage(s, m) || s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
     const unreadImage = "controllerId" in scope && m.attachment?.kind === "image" && m.attachment.reading?.state !== "read";
     if (m.time < cutoff || (triaged.has(m.id) && !unreadImage) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
-    return "controllerId" in scope
-      ? (m.chatId === `bot:${scope.controllerId}` || chats.has(m.chatId)) && Boolean(m.text || m.attachment)
-      : m.chatId === scope.chatId && !m.own && Boolean(m.senderId && m.text);
+    if ("controllerId" in scope) {
+      const policy = controllerMessagePolicy(s, m, scope.controllerId);
+      return (policy.canCreate || policy.updateTodoIds.length > 0) && Boolean(m.text || m.attachment);
+    }
+    return m.chatId === scope.chatId && !m.own && Boolean(m.senderId && m.text);
   });
 }
 

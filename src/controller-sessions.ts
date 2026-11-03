@@ -1,4 +1,4 @@
-import { isBotMessage } from "./message-context.js";
+import { isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
 import type { WorkProject } from "./types.js";
@@ -19,7 +19,12 @@ export class ControllerSessions {
       const entries = await this.history(false);
       query ||= entries.slice(-2).map(e=>e.text).join("\n");
       const recalled = await this.archive.searchMessages(query, new Set());
-      const input = assembleContext(this.w.s, this.p, [], recalled.filter(m=>!isBotMessage(this.w.s, m) && !this.w.s.blockedChatIds?.includes(m.chatId)), entries, Math.min(limit - 1024, 7000), query);
+      const history = recalled.filter(m => {
+        if (isBotMessage(this.w.s, m) || this.w.s.blockedChatIds?.includes(m.chatId)) return false;
+        const policy = controllerMessagePolicy(this.w.s, m, this.p.id);
+        return policy.canCreate || policy.updateTodoIds.length > 0;
+      });
+      const input = assembleContext(this.w.s, this.p, [], history, entries, Math.min(limit - 1024, 7000), query);
       return { text: JSON.stringify(input), limit };
     });
   }

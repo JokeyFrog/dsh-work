@@ -3,6 +3,18 @@ import type { Message, State } from "./types.js";
 export const MESSAGE_WINDOW_DAYS = 15;
 export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 86400000;
 
+// Group follow-ups are evidence for existing work, not permission to create work.
+export function controllerMessagePolicy(s: State, m: Message, controllerId: string) {
+  const chat = s.chats.find(c => c.id === m.chatId);
+  const canCreate = m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
+    (chat?.kind === "group" && !m.own && Boolean(m.mentions?.some(id => id === s.account?.username || id === "all")));
+  const updateTodoIds = s.todos.filter(t => t.state === "pending" &&
+    (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
+    !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(source => source.id === id && s.blockedChatIds?.includes(source.chatId))))
+    .map(t => t.id);
+  return { messageId: m.id, canCreate, updateTodoIds };
+}
+
 // Context is supporting evidence only; the caller still validates new-message sources.
 export function conversationHistory(messages: Message[], batch: Message[]): Message[] {
   const chats = new Set(batch.map(m => m.chatId));
