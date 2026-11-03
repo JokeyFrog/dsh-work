@@ -1,6 +1,7 @@
 // Isolated host contract fixture: loads the production client adapter and iframe.
 import React, { useSyncExternalStore, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 
 const h = React.createElement;
 // Public DSH primitive contract substitutes; production resolves these from the host.
@@ -23,6 +24,12 @@ let panel: string | null = "plugins", sessionId = "previous-session";
 let revision = 0;
 const notify = () => { revision++; for (const listener of listeners) listener(); };
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+// DSH caches slot outlets independently of panel changes. A root binding
+// publication must reach an already mounted outlet without a layout change.
+const rootListeners = new Set<() => void>();
+let rootRevision = 0;
+const publishRoot = () => { rootRevision++; for (const fn of rootListeners) fn(); };
+const subscribeRoot = (fn: () => void) => { rootListeners.add(fn); return () => { rootListeners.delete(fn); }; };
 const registered = new Map<string, React.ComponentType>();
 const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   sidebar: [{ component: NativeSidebar }],
@@ -32,6 +39,7 @@ const ctx = {
   slots: {
     entries: (name: string) => entries[name] ?? [],
     subscribe: () => () => {},
+    provideRoot: () => { publishRoot(); let live = true; return () => { if (live) { live = false; publishRoot(); } }; },
     inject: (_name: string, fn: () => unknown) => fn(),
     register: (options: { name: string }, component: React.ComponentType) => { registered.set(options.name, component); notify(); return () => {}; },
   },
@@ -63,6 +71,7 @@ const sessionSnapshot = {ids:["controller-session","assistant-session","worker-s
   "worker-session":{id:"worker-session",title:"已有执行对话"},
 }};
 function WorkspaceRegion() {
+  useSyncExternalStore(subscribeRoot, () => rootRevision);
   const Component = entries["sidebar.workspaces"]![0]!.component;
   return <Component usePanelInfo={(fn: any)=>fn({activePanelId:panel})} useStore={(fn:any)=>fn({groupBy:"workspace",sessionOrderByAccount:{}})} requestSessionRename={(id:string)=>{const name=window.prompt("对话名称",(sessionSnapshot.byId as any)[id].title); if(name){(sessionSnapshot.byId as any)[id].title=name;notify();}}} useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn(workspaceSnapshot)} useSessions={(fn: any)=>fn(sessionSnapshot)} actions={{}}
     open={(id:string)=>ctx.uiWorkspace.openSession(id)} startSession={(id:string)=>ctx.uiWorkspace.openSession("new:"+id)}
@@ -90,18 +99,24 @@ function NativeSidebar(props: any) {
     {props.renderSlot("sidebar.settings", {})}
   </aside>;
 }
+const SidebarOutlet = React.memo(function SidebarOutlet({collapsed, toggleSidebar}: any) {
+  useSyncExternalStore(subscribeRoot, () => rootRevision);
+  const Sidebar = entries.sidebar![0]!.component;
+  return <Sidebar collapsed={collapsed} toggleSidebar={toggleSidebar} usePanels={(fn: any) => fn([{ id: "plugins", label: "插件" }])} useEntryPins={(fn: any) => fn([])} useEntryActions={(fn: any) => fn(false)} usePanelInfo={(fn: any) => fn({ activePanelId: panel })} startSession={() => {}} selectPanel={ctx.layout.selectPanel} t={(key: string) => key === "session.new" ? "新建对话" : key} renderSlot={(name: string, _props: unknown, options: any) => name === "sidebar.panellist" ? h("svg", { "data-native-icon": options?.only ?? "all", width: 16, height: 16 }, h("circle", { cx: 8, cy: 8, r: 5 })) : null} />;
+});
 function Shell() {
   useSyncExternalStore(subscribe, () => revision);
   const [collapsed, setCollapsed] = useState(false);
-  const Sidebar = entries.sidebar![0]!.component, Main = registered.get("main"), Overlay = registered.get("shell.overlay");
+  const toggleSidebar = React.useCallback(() => setCollapsed(value => !value), []);
+  const Main = registered.get("main"), Overlay = registered.get("shell.overlay");
   return <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui", color: "#263246" }}>
-    <Sidebar collapsed={collapsed} toggleSidebar={() => setCollapsed(!collapsed)} usePanels={(fn: any) => fn([{ id: "plugins", label: "插件" }])} useEntryPins={(fn: any) => fn([])} useEntryActions={(fn: any) => fn(false)} usePanelInfo={(fn: any) => fn({ activePanelId: panel })} startSession={() => {}} selectPanel={ctx.layout.selectPanel} t={(key: string) => key === "session.new" ? "新建对话" : key} renderSlot={(name: string, _props: unknown, options: any) => name === "sidebar.panellist" ? h("svg", { "data-native-icon": options?.only ?? "all", width: 16, height: 16 }, h("circle", { cx: 8, cy: 8, r: 5 })) : null} />
+    <SidebarOutlet collapsed={collapsed} toggleSidebar={toggleSidebar} />
     <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
     {Overlay && <Overlay />}
   </div>;
 }
 (window as any).__ModuleLoader__ = { load: (module: any) => { module.factory((name: string) => name === "react" ? React : primitiveFixture).apply(ctx); notify(); } };
-createRoot(document.getElementById("root")!).render(<Shell />);
+flushSync(() => createRoot(document.getElementById("root")!).render(<Shell />));
 const script = document.createElement("script");
 script.src = "/client.js";
 document.body.append(script);

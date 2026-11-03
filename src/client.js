@@ -76,15 +76,32 @@ window.__ModuleLoader__.load({
       // DSH 0.2.1-rc.5 has a single owner for sidebar child slots. Decorate the
       // existing entry so its native children, injected hooks and lifetime survive.
       const decorate = (slot, wrap) => ctx.slots.inject(slot, () => {
-        let entry, original, decorated;
+        let entry, original, decorated, releaseBinding;
+        const restore = () => {
+          if (entry && entry.component === decorated) entry.component = original;
+          entry = undefined;
+          // Removing the binding also publishes the restored component to outlets.
+          releaseBinding?.();
+          releaseBinding = undefined;
+        };
         const activate = () => {
-          if (entry) return;
-          entry = ctx.slots.entries(slot)[0];
-          if (entry) { original = entry.component; decorated = wrap(original); entry.component = decorated; }
+          const next = ctx.slots.entries(slot)[0];
+          if (entry === next) return;
+          restore();
+          entry = next;
+          if (entry) {
+            original = entry.component;
+            decorated = wrap(original);
+            entry.component = decorated;
+            // DSH 0.2.1-rc.5 has no component-update notification. Its public
+            // root binding lifecycle refreshes cached outlets, even when the
+            // native sidebar mounted first. No extra props or child owners.
+            releaseBinding = ctx.slots.provideRoot({});
+          }
         };
         const unsubscribe = ctx.slots.subscribe(slot, activate);
         activate();
-        return () => {unsubscribe(); if (entry?.component === decorated) entry.component = original;};
+        return () => {unsubscribe(); restore();};
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {

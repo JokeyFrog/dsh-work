@@ -5,13 +5,18 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
 const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true,account:{username:'oa-user'}};
-function fixture(fetchState = async()=>snapshot, expandedProjects = {}) {
+function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSidebar = false) {
   const native = ()=>{}, workspace = ()=>{};
   const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
+  if (lateSidebar) entries.sidebar = [];
+  const slotListeners = new Map();
+  let renderedSidebar = native;
+  const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
   const registered = new Map(), cleanup=[], messages={}, queue=[];
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
-    slots:{entries:name=>entries[name]??[], subscribe:()=>()=>{},inject:(_name,fn)=>{cleanup.push(fn());},register:(options,component)=>{
+    slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
+    provideRoot:()=>{publishRoot();return publishRoot;},inject:(_name,fn)=>{cleanup.push(fn());},register:(options,component)=>{
       assert.ok(options.name);assert.notEqual(options.name,'sidebar','native child-slot ownership must not be duplicated');
       registered.set(options.name,component);return ()=>{};
     }},
@@ -22,10 +27,36 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}) {
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip"}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
-  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
+  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,
+    replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
+    get renderedSidebar(){return renderedSidebar;},get selection(){return selection;},get panel(){return panel;}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
+
+test('an already mounted sidebar observes installation and unload without a layout change',async()=>{
+  const f=fixture(); f.queue[0](); await tick();
+  assert.notEqual(f.renderedSidebar,f.native);
+  assert.deepEqual(Array.from(f.renderedSidebar(props).props.usePanels(x=>x).slice(0,2),x=>x.id),['messages','todos']);
+  for(const dispose of f.cleanup.reverse())dispose?.();
+  assert.equal(f.renderedSidebar,f.native);
+});
+
+test('late and replacement native sidebar registrations are decorated and restored',async()=>{
+  const f=fixture(undefined,{},true); f.queue[0](); await tick();
+  f.replaceSidebar(f.native);
+  const old=f.entries.sidebar[0];
+  assert.notEqual(old.component,f.native);
+  const replacement=()=>{};
+  f.replaceSidebar(replacement);
+  assert.equal(old.component,f.native);
+  assert.notEqual(f.renderedSidebar,replacement);
+  assert.equal(f.renderedSidebar(props).type,replacement);
+  for(const dispose of f.cleanup.reverse())dispose?.();
+  assert.equal(f.renderedSidebar,replacement);
+  f.replaceSidebar(f.native);
+  assert.equal(f.entries.sidebar[0].component,f.native);
+});
 
 test('native sidebar switches navigation and filters workspaces, then restores DSH without copying its data',async()=>{
   const f=fixture();f.queue[0]();await tick();

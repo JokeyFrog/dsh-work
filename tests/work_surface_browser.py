@@ -12,6 +12,7 @@ parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
+parser.add_argument('--sidebar-init-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -64,6 +65,29 @@ with sync_playwright() as p:
             assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
             assert incoming['x'] < bubble['x'], (incoming, bubble)
         checks.append('own text and attachment aligned right; incoming avatar left')
+
+    if args.sidebar_init_only:
+        for restart in range(3):
+            page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+            navigation = page.get_by_role('navigation', name='工作导航')
+            expect(page.get_by_role('tab', name='Work', exact=True)).to_have_attribute('aria-selected', 'true')
+            expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
+            expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
+            expect(navigation.get_by_role('button', name='插件', exact=True)).to_have_count(0)
+            for _ in range(3):
+                page.get_by_role('tab', name='DSH', exact=True).click()
+                expect(navigation.get_by_role('button', name='插件', exact=True)).to_be_visible()
+                page.get_by_role('tab', name='Work', exact=True).click()
+                expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
+                expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
+            page.get_by_role('button', name='消息', exact=True).click()
+            page.frame_locator('iframe').locator('.work-overview').wait_for()
+            checks.append('cold mount %s: cached sidebar takes over without collapse; 3 mode round trips and message navigation pass' % restart)
+        shot('sidebar-initialization')
+        assert not errors, errors
+        print(json.dumps({'passed':len(checks),'pageErrors':errors}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.controller_images_only:
         readings = [
