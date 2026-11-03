@@ -11,3 +11,5 @@ updated: 2026-11-03
 权威契约：[上下文与记忆](../../../docs/controller-context.md)、[决策](../../../docs/adr/0001-controller-context-lifecycle.md)。验证：[本地记录](../../../docs/verification/2026-11-03-controller-context.md)、[本机真实部署](../../../docs/verification/2026-11-03-controller-context-deployment.md)。DSH 0.2.1-rc.5 / Grok 4.7 已完成真实压缩、94 条来源交接、自动轮换、重启后记忆复述及中断重试；分批进度和发布阶段故障由本地合成测试覆盖。原生准入使用宿主 tokenMeter，后台组装仍采用保守字节估算；有效记忆优先于可选历史。有限实测不代表长期语义准确率；文件扫描检索与无自动清理是当前容量边界。
 
 2026-11-03 后续回复处理：主控每批按消息时间倒序选择最多 40 条，群内本人回复不被旧私聊/@配额挤出；已有待办 ID 更新允许同会话多发言人证据，内容与澄清状态原位刷新，旧证据回补只增加来源。上下文携带最新证据时间。已通过本地 171 项测试，尚未部署到真实 DSH；见[后续回复验证](../../../docs/verification/2026-11-03-controller-followup.md)。语义匹配依赖模型，规则派发仍独立校验全部来源。
+
+上述后续回复修复已按 35bbe6b 构建安装到本机并重启 DSH，原数据与配置保留，自动整理已恢复；真实模型对截图事项的更新结果仍待验收。见[本机升级记录](../../../docs/verification/2026-11-03-controller-followup-deployment.md)。
