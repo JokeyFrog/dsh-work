@@ -2087,7 +2087,7 @@ dialog::backdrop {
 }
 .project-facts {
   margin-top: 22px;
-  grid-template-columns: 65px minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 12px;
 }
 .command-list {
@@ -3364,3 +3364,4 @@ summary:focus-visible { outline: 2px solid #8ba3c6; outline-offset: 3px; border-
 .confirm-row > div { min-width: 0; flex: 1; }
 .confirm-row label { display: block; margin-top: 8px; font-size: 12px; }
 .confirm-row select { width: 100%; margin-top: 5px; }
+.target-path { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--muted, #718096); }

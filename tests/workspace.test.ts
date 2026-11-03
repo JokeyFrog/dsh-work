@@ -630,7 +630,7 @@ test("project creation owns its assistant; invalid models cannot create a projec
   });
   assert.equal("assistant" in w.s, false);
   assert.equal("policies" in w.s, false);
-  assert.equal(p.assistant.name, "独立助理");
+  assert.equal(p.assistant.name, "独立 · 助理");
   const directory = p.assistant.path;
   host.models = async () => [
     { id: "second", provider: "test", name: "另一个模型" },
@@ -727,4 +727,51 @@ test("execution target catalog excludes internal assistant workspaces", async (t
     (await w.localProjects()).map((p) => p.id),
     ["local"],
   );
+});
+
+test("assistant naming follows project defaults, preserves custom names and updates the host title", async t => {
+  const {w,host}=await fixture(t);
+  const renames: string[][]=[];
+  host.renameWorkspace=async(id,name)=>{renames.push([id,name]);};
+  const p=await w.createProject({id:randomUUID(),name:"项目甲",target,chatIds:[],provider:"test",model:"model"});
+  assert.equal(p.assistant.name,"项目甲 · 助理");
+  await w.renameProject(p.id,"项目乙");
+  assert.equal(p.assistant.name,"项目乙 · 助理");
+  assert.deepEqual(renames.at(-1),[p.assistant.workspaceId,"项目乙 · 助理"]);
+  await w.updateAssistant(p.id,"质量顾问","test","model");
+  await w.renameProject(p.id,"项目丙");
+  assert.equal(p.assistant.name,"质量顾问");
+  assert.deepEqual(renames.at(-1),[p.assistant.workspaceId,"质量顾问"]);
+  assert.equal(p.target.name,"真实目录名称");
+});
+
+test("host rename failure does not persist a different assistant or project name", async t => {
+  const {w,host}=await fixture(t);
+  const p=await w.createProject({id:randomUUID(),name:"原项目",target,chatIds:[],provider:"test",model:"model"});
+  host.renameWorkspace=async()=>{throw Error("宿主不可用");};
+  await assert.rejects(w.renameProject(p.id,"新项目"), /宿主不可用/);
+  assert.equal(p.name,"原项目");
+  assert.equal(p.assistant.name,"原项目 · 助理");
+  await assert.rejects(w.updateAssistant(p.id,"新助理","test","model"), /宿主不可用/);
+  assert.equal(p.assistant.name,"原项目 · 助理");
+});
+
+test("startup migrates the generated assistant title only on its matching host workspace", async t => {
+  const {w,host}=await fixture(t);
+  const p=await w.createProject({id:randomUUID(),name:"旧项目",target,chatIds:[],provider:"test",model:"model"});
+  p.assistant.name="旧项目助理";
+  delete p.assistant.followProjectName;
+  await w.store.save();
+  const renames: string[][]=[];
+  host.renameWorkspace=async(id,name)=>{renames.push([id,name]);};
+  host.projects=async()=>[
+    {id:p.assistant.workspaceId,name:"旧项目助理",path:"/different/path"},
+    {id:target.workspaceId,name:target.name,path:target.path},
+  ];
+  await w.init();
+  assert.equal(w.s.projects[0]!.assistant.name,"旧项目 · 助理");
+  assert.deepEqual(renames,[]);
+  host.projects=async()=>[{id:p.assistant.workspaceId,name:"旧项目助理",path:p.assistant.path}];
+  await w.init();
+  assert.deepEqual(renames,[[p.assistant.workspaceId,"旧项目 · 助理"]]);
 });

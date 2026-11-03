@@ -31,11 +31,23 @@ const ctx = {
 };
 
 function NativeWorkspaces(props: any) {
-  return <button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button>;
+  return <div><button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button><ul data-native-workspaces>{props.useWorkspaces((s:any)=>s.items).map((w:any)=><li key={w.workspaceId}>{w.title}</li>)}</ul></div>;
 }
+const workspaceSnapshot = {items:[
+  {workspaceId:"fixture-controller-workspace",title:"主控 Agent",sessionIds:["controller-session"]},
+  {workspaceId:"fixture-assistant-workspace",title:"设备接入回归 · 助理",sessionIds:["assistant-session"]},
+  {workspaceId:"demo-project",title:"执行目录",path:"/example/device-tests",sessionIds:["worker-session"]},
+],archivedSessionIds:[]};
+const sessionSnapshot = {ids:["controller-session","assistant-session","worker-session"],byId:{
+  "controller-session":{id:"controller-session",title:"主控对话"},
+  "assistant-session":{id:"assistant-session",title:"已有助理对话"},
+  "worker-session":{id:"worker-session",title:"已有执行对话"},
+}};
 function WorkspaceRegion() {
   const Component = entries["sidebar.workspaces"]![0]!.component;
-  return <Component useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn({items:[]})} useSessions={(fn: any)=>fn({ids:[],byId:{}})} actions={{}} closeAddWorkspace={()=>{}} requestAddWorkspace={()=>{throw Error("native directory picker invoked");}} t={()=>"添加工作区"} />;
+  return <Component useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn(workspaceSnapshot)} useSessions={(fn: any)=>fn(sessionSnapshot)} actions={{}}
+    open={(id:string)=>ctx.uiWorkspace.openSession(id)} startSession={(id:string)=>ctx.uiWorkspace.openSession("new:"+id)}
+    closeAddWorkspace={()=>{}} requestAddWorkspace={()=>{throw Error("native directory picker invoked");}} t={()=>"添加工作区"} />;
 }
 // The native PanelRow contract uses the third renderSlot argument as {only:id}.
 function NativeSidebar(props: any) {

@@ -214,7 +214,7 @@ export function ProjectSettings({
                 />
               </label>
               <p className="small-text muted">
-                插件内名称；关联的 Bot 同步为“{name}助理”。
+                项目入口使用此名称；默认助理名随项目更新，自定义助理名保留。
               </p>
               <button>保存名称</button>
             </form>
@@ -229,16 +229,18 @@ export function ProjectSettings({
             {!p.controller && (
               <>
                 <dt>执行目标</dt>
-                <dd>{p.target.name}</dd>
+                <dd>{p.target.name}{p.target.kind === "local" && <small className="target-path">{p.target.path}</small>}</dd>
               </>
             )}
+            <dt>项目助理</dt>
+            <dd>{p.assistant.name}</dd>
             <dt>助理模型</dt>
             <dd>
               {p.assistant.provider} / {p.assistant.model}
             </dd>
             {!p.controller && (
               <>
-                <dt>独立目录</dt>
+                <dt>助理记忆目录</dt>
                 <dd>{p.assistant.path}</dd>
               </>
             )}

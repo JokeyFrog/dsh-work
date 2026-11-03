@@ -19,7 +19,7 @@ function fixture(fetchState = async()=>snapshot) {
     uiWorkspace:{selection:{getSnapshot:()=>selection},openSession:id=>{selection={sessionId:id};panel=null;},replaceMain:id=>{selection={sessionId:id};},clearMain:()=>{selection={};}},
     effect:fn=>cleanup.push(fn()),
   };
-  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{}};
+  const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[value,()=>{}],useRef:value=>({current:value})};
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(()=>React).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,get selection(){return selection;},get panel(){return panel;}};
@@ -141,4 +141,21 @@ test('native menu renders the unseen count on its right without replacing its te
   assert.equal(badge.children.at(-1).children[0],12);
   assert.equal(badge.children.at(-1).props.style.right,8);
   assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'待办事项');
+});
+
+test('Work renders one business project with assistant and execution roles inside it', async()=>{
+  const project={id:'business',name:'业务项目',assistant:{workspaceId:'assistant',name:'业务项目 · 助理'},target:{kind:'local',workspaceId:'worker',name:'执行目录',path:'/worker'}};
+  const f=fixture(async()=>({...snapshot,projects:[...snapshot.projects,project]}));f.queue[0]();await tick();
+  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[{workspaceId:'assistant',sessionIds:['a']},{workspaceId:'worker',sessionIds:['w']},{workspaceId:'controller',sessionIds:['controller-session']}]}),useSessions:fn=>fn({ids:['a','w'],byId:{a:{id:'a',title:'助理对话'},w:{id:'w',title:'执行对话'}}}),actions:{},open:()=>{}};
+  const tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  assert.equal(tree.type.name,'ProjectTree');
+  const rendered=tree.type(tree.props);
+  const nodes=[];const visit=n=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(visit);return;}nodes.push(n);n.children?.forEach(visit);};visit(rendered);
+  assert.equal(nodes.filter(n=>n.props?.['data-project-id']==='business').length,1);
+  assert.deepEqual(nodes.filter(n=>n.props?.['data-project-role']).map(n=>n.props['data-project-role']),['assistant','target']);
+  const settings=nodes.find(n=>n.type==='button'&&n.children.includes('项目设置'));
+  settings.props.onClick();
+  assert.match(f.registered.get('main')().children[1].props.src,/view=project-settings.*project=business/);
+  f.tabs()[0].props.onClick();
+  assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).type,f.workspace);
 });

@@ -96,3 +96,19 @@ test("private conversation labels show the peer, independent of participant orde
     chat.name,
   );
 });
+
+test("assistant name migration updates only generated names and is idempotent", () => {
+  const value = {...emptyState(), projects:[
+    {id:"default", name:"旧项目", assistant:{name:"旧项目助理"}},
+    {id:"custom", name:"定制项目", assistant:{name:"质量顾问"}},
+    {id:"controller", name:"主控 Agent", controller:{}, assistant:{name:"主控 Agent"}},
+  ]};
+  const state=migrateState(value);
+  assert.equal(state.projects[0]!.assistant.name,"旧项目 · 助理");
+  assert.equal(state.projects[0]!.assistant.followProjectName,true);
+  assert.equal(state.projects[1]!.assistant.name,"质量顾问");
+  assert.equal(state.projects[1]!.assistant.followProjectName,false);
+  assert.equal(state.projects[2]!.assistant.name,"主控 Agent");
+  const before=JSON.stringify(state);
+  assert.equal(JSON.stringify(migrateState(state)),before);
+});

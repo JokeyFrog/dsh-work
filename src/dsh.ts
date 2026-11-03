@@ -115,6 +115,11 @@ export class DshHost implements Host {
     const w = await this.ctx.workspaceRegistry.create(path, name);
     return String(w.id);
   }
+  async renameWorkspace(id: string, name: string) {
+    const workspace = this.ctx.workspaceRegistry.get(id);
+    if (!workspace) throw new Error("助理工作区不存在");
+    if (workspace.title !== name) await workspace.setTitle(name);
+  }
   private async create(
     workspaceId: string,
     assistant: Assistant,

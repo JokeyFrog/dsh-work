@@ -1,3 +1,4 @@
+import { defaultAssistantName } from "./project-names.js";
 import { messageCutoff, conversationHistory } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
@@ -117,6 +118,18 @@ export class Workbench {
     await this.cloud.load();
     await this.files.load();
     await this.bots.load();
+    await this.syncAssistantNames();
+  }
+  private async syncAssistantNames() {
+    if (!this.s.account || !this.host.renameWorkspace) return;
+    const workspaces = await this.host.projects();
+    for (const p of this.s.projects.filter(p => !p.controller)) {
+      const workspace = workspaces.find(w => w.id === p.assistant.workspaceId && w.path === p.assistant.path);
+      if (!workspace || workspace.name === p.assistant.name) continue;
+      try { await this.host.renameWorkspace(workspace.id, p.assistant.name); }
+      catch (e) { this.event("confirm", "助理工作区名称同步失败", e instanceof Error ? e.message : "请重试", p.id); }
+    }
+    await this.store.save();
   }
   start() {
     this.stopped = false;
@@ -243,6 +256,7 @@ export class Workbench {
       }
       this.s.owner = username;
       this.s.account = { username, network, status: "verified" };
+      await this.syncAssistantNames();
       this.s.lastError = undefined;
       this.s.bots = await this.bots.list(username);
       this.s.botsUpdatedAt = Date.now();
@@ -278,7 +292,10 @@ export class Workbench {
     return this.serial(async () => {
       const project = this.project(id);
       await this.validateModel(provider, model);
-      project.assistant = { ...project.assistant, name, provider, model };
+      if (this.host.renameWorkspace && project.assistant.name !== name)
+        await this.host.renameWorkspace(project.assistant.workspaceId, name);
+      project.assistant = { ...project.assistant, name, provider, model,
+        followProjectName: name === defaultAssistantName(project.name) };
       await this.store.save();
     });
   }
@@ -403,7 +420,7 @@ export class Workbench {
       await writeFile(join(path, "MEMORY.md"), memory, { mode: 0o600 });
       const workspaceId = await this.host.openWorkspace(
         path,
-        input.name + "助理",
+        defaultAssistantName(input.name),
       );
       const p: WorkProject = {
         id: input.id,
@@ -412,7 +429,8 @@ export class Workbench {
         assistant: {
           provider: input.provider,
           model: input.model,
-          name: input.name + "助理",
+          name: defaultAssistantName(input.name),
+          followProjectName: true,
           workspaceId,
           path,
         },
@@ -464,8 +482,14 @@ export class Workbench {
         this.s.projects.some((other) => other.id !== id && other.name === name)
       )
         throw new Error("已有同名项目");
+      const follows = p.assistant.followProjectName ??
+        (p.assistant.name === p.name + "助理" || p.assistant.name === defaultAssistantName(p.name));
+      const assistantName = follows ? defaultAssistantName(name) : p.assistant.name;
+      if (this.host.renameWorkspace && assistantName !== p.assistant.name)
+        await this.host.renameWorkspace(p.assistant.workspaceId, assistantName);
       p.name = name;
-      p.assistant.name = name + "助理";
+      p.assistant.name = assistantName;
+      p.assistant.followProjectName = follows;
       await this.store.save();
       if (p.bot) {
         const bot = this.s.bots.find((b) => b.id === p.bot!.channelId);
@@ -478,9 +502,9 @@ export class Workbench {
             await this.bots.rename(
               this.s.account!.username,
               bot,
-              name + "助理",
+              defaultAssistantName(name),
             );
-            bot.name = name + "助理";
+            bot.name = defaultAssistantName(name);
             p.bot.nameSynced = true;
             if (p.bot.mode === "cloud" && p.cloudDialogueId) {
               const binding = await this.cloud.bindBot(
@@ -591,10 +615,10 @@ export class Workbench {
         await this.bots.rename(
           this.s.account!.username,
           { ...bot, bound: false },
-          p.name + "助理",
+          defaultAssistantName(p.name),
         );
         p.bot.nameSynced = true;
-        bot.name = p.name + "助理";
+        bot.name = defaultAssistantName(p.name);
         if (p.target.kind === "cloud") {
           if (!p.cloudDialogueId) {
             p.bot.state = "unknown";

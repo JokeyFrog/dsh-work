@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
         if (!r.ok) throw new Error(result.error ?? "无法连接工作台");
         return result;
       };
-      const showPage = (view, addProject = false) => { navigation++; publish({view, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
+      const showPage = (view, addProject = false, projectId) => { navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
         const s = await api("navigation");
         publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0});
@@ -59,12 +59,12 @@ window.__ModuleLoader__.load({
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:9,padding:"6px 20px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #242424)":"#767676",boxShadow:mode===id?"0 1px 4px #00000012":"none",background:mode===id?"var(--dsw-alias-bg-base, white)":"transparent"}},label)));
       }
       function Panel() {
-        const {view,account,addProject,mode} = useMode();
+        const {view,account,addProject,mode,projectId} = useMode();
         const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
         if (mode !== "amr" || activePanel !== "amr-test-work") return null;
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
+          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function Overlay() {
         return h("div",{style:{position:"fixed",top:6,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
@@ -111,6 +111,64 @@ window.__ModuleLoader__.load({
         }
         return Sidebar;
       });
+      function ProjectTree(props) {
+        const [query, setQuery] = React.useState("");
+        const search = React.useRef(null);
+        const shortcuts = props.useWorkspaceShortcuts(x=>x);
+        React.useEffect(()=>{if(shortcuts.searchRequest) search.current?.focus();},[shortcuts.searchRequest]);
+        const workspaces = props.useWorkspaces(x=>x), sessions = props.useSessions(x=>x);
+        const archived = new Set(workspaces.archivedSessionIds ?? []);
+        const matches = text => String(text ?? "").toLowerCase().includes(query.trim().toLowerCase());
+        const members = id => (workspaces.items.find(w=>w.workspaceId===id)?.sessionIds ?? [])
+          .filter(id=>!archived.has(id)).map(id=>sessions.byId[id]).filter(Boolean);
+        const title = s => s.title?.trim() || "新会话";
+        const renderSessions = (rows, showAll) => rows.filter(s=>showAll || matches(title(s))).map(s=>h("button",{
+          key:s.id, className:"amr-project-session", title:title(s),
+          "aria-current":s.retainedBy?.mainView ? "page" : undefined,
+          onClick:()=>props.open(s.id),
+        },s.running ? "◌ " : "",title(s)));
+        return h("section",{className:"amr-project-tree","aria-label":"项目工作区"},
+          h("style",null,`
+            .amr-project-tree{padding:8px;min-height:0;overflow:auto;color:var(--dsw-alias-label-primary,#263246);font:13px system-ui}
+            .amr-project-tree *{box-sizing:border-box}.amr-project-tree header{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#7d8795);margin:0 0 8px;padding:0 4px}
+            .amr-project-tree button{font:inherit;color:inherit;background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer;text-align:left;max-width:100%}
+            .amr-project-tree button:hover,.amr-project-tree summary:hover{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
+            .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
+            .amr-project-tree summary{cursor:pointer;border-radius:6px;padding:8px 4px;overflow-wrap:anywhere}.amr-project-tree summary>span{font-weight:550}
+            .amr-project-contents{margin-left:9px;padding-left:9px;border-left:1px solid var(--dsw-alias-border-l4,#dfe5ed)}
+            .amr-project-links{display:flex;flex-wrap:wrap;gap:2px}.amr-project-links button{font-size:12px;color:var(--dsw-alias-label-secondary,#667389)}
+            .amr-project-role{margin:4px 0}.amr-project-role>summary{font-size:12px}.amr-project-role small{display:block;overflow-wrap:anywhere;padding:4px 8px;color:var(--dsw-alias-label-tertiary,#7d8795);font-size:11px}
+            .amr-project-session{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.amr-project-session[aria-current=page]{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
+          `),
+          h("header",null,h("span",null,"工作区"),h("button",{onClick:props.requestAddWorkspace,"aria-label":"添加项目",title:"添加项目"},"＋")),
+          h("input",{ref:search,type:"search",value:query,onChange:e=>setQuery(e.target.value),placeholder:"搜索项目或对话","aria-label":"搜索项目或对话"}),
+          ...props.projects.map(p=>{
+            const assistant = members(p.assistant.workspaceId);
+            const target = !p.controller && p.target.kind === "local" ? members(p.target.workspaceId) : [];
+            const projectMatch = matches(p.name) || matches(p.assistant.name) || (!p.controller && matches(p.target.name));
+            if (!projectMatch && ![...assistant,...target].some(s=>matches(title(s)))) return null;
+            return h("details",{key:p.id ?? p.assistant.workspaceId,"data-project-id":p.id ?? p.assistant.workspaceId,...(query ? {open:true} : {})},
+              h("summary",null,h("span",null,p.name ?? "主控 Agent")),
+              h("div",{className:"amr-project-contents"},
+                p.controller ? h("button",{onClick:props.openController},"打开主控对话") : h("div",{className:"amr-project-links"},
+                  h("button",{onClick:()=>props.showProject(p)},"项目设置"),
+                  h("button",{onClick:()=>props.showProject(p,"todos")},"待办事项"),
+                  h("button",{onClick:()=>props.showProject(p,"runs")},"执行记录")),
+                p.controller ? renderSessions(assistant,projectMatch) : [
+                  h("details",{key:"assistant",className:"amr-project-role","data-project-role":"assistant",...(query ? {open:true} : {})},
+                    h("summary",null,"项目助理"),
+                    h("small",null,p.assistant.name),
+                    h("div",{className:"amr-project-links"},h("button",{onClick:()=>props.showProject(p,"project-assistant")},"助理设置"),
+                      h("button",{disabled:!workspaces.items.some(w=>w.workspaceId===p.assistant.workspaceId),onClick:()=>props.startSession(p.assistant.workspaceId)},"新建助理对话")),
+                    renderSessions(assistant,projectMatch)),
+                  h("details",{key:"target",className:"amr-project-role","data-project-role":"target",...(query ? {open:true} : {})},
+                    h("summary",null,"执行目标 · ",p.target.name),
+                    h("small",null,p.target.kind === "local" ? workspaces.items.find(w=>w.workspaceId===p.target.workspaceId)?.path : "云端 Agent"),
+                    p.target.kind === "local" ? h("button",{disabled:!workspaces.items.some(w=>w.workspaceId===p.target.workspaceId),onClick:()=>props.startSession(p.target.workspaceId)},"新建执行对话") : h("button",{onClick:()=>props.showProject(p,"runs")},"查看云端执行记录"),
+                    renderSessions(target,projectMatch))]));
+          }),
+          !props.projects.length && h("p",null,"添加项目后，在项目内查看助理和执行目标。"));
+      }
       decorate("sidebar.workspaces", NativeWorkspaces => {
         function Workspaces(props) {
           const {mode,projects} = useMode(), snapshot = props.useWorkspaces(x=>x), sessions = props.useSessions(x=>x);
@@ -125,7 +183,9 @@ window.__ModuleLoader__.load({
             const members = new Set(filtered.items.flatMap(p=>p.sessionIds));
             return {...sessions,ids:sessions.ids.filter(id=>members.has(id)),byId:Object.fromEntries(Object.entries(sessions.byId).filter(([id])=>members.has(id)))};
           },[filtered,sessions]);
-          return h(NativeWorkspaces,{...props,
+          return h(mode === "amr" ? ProjectTree : NativeWorkspaces,{...props, projects,
+            showProject:(p,view="project-settings")=>showPage(view,false,p.id),
+            openController,
             useWorkspaces:select=>select(mode === "amr" ? filtered : snapshot),
             useSessions:select=>select(mode === "amr" ? filteredSessions : sessions),
             useWorkspaceShortcuts: select=>select(mode === "amr" ? {...shortcuts,addRequested:false} : shortcuts),

@@ -239,8 +239,8 @@ function Login({
 function App() {
   const [s, setS] = useState<Snapshot>();
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
-  const [projectId, setProjectId] = useState<string>();
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "project-assistant", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
+  const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -464,7 +464,7 @@ function App() {
             <main className={"content" + (view === "messages" ? " messages-content" : "")}>
               {view === "projects" && <>
                 <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
-                <p>执行目录复用 DSH 工作区；在这里管理项目助理、关联会话和通道。</p>
+                <p>每个项目包含项目助理和执行目标，可分别查看配置与对话。</p>
                 {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("project-settings");}}>{p.name} · 项目设置</button>)}
               </>}
 
@@ -1515,6 +1515,10 @@ function ProjectAssistantSettings({
       ),
     ),
   );
+  useEffect(() => {
+    setName(p.assistant.name);
+    setSelection(String(catalog.models.findIndex(m => m.id === p.assistant.model && m.provider === p.assistant.provider)));
+  }, [p.id, p.assistant.name, p.assistant.model, p.assistant.provider, catalog.models]);
   return (
     <>
       <div className="page-heading">

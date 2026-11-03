@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
+import { defaultAssistantName } from "./project-names.js";
 import type { State } from "./types.js";
 export const emptyState = (): State => ({
   version: 2,
@@ -111,6 +112,13 @@ export function migrateState(value: any): State {
     delete value.policies;
     value.version = 2;
   }
-  for (const project of value.projects) project.policies ??= [];
+  for (const project of value.projects) {
+    project.policies ??= [];
+    if (project.controller || !project.assistant) continue;
+    const assistant = project.assistant;
+    if (assistant.followProjectName === undefined)
+      assistant.followProjectName = assistant.name === project.name + "助理" || assistant.name === defaultAssistantName(project.name);
+    if (assistant.followProjectName) assistant.name = defaultAssistantName(project.name);
+  }
   return value;
 }

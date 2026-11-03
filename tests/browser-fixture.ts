@@ -31,6 +31,7 @@ const fixtureHost: Host = {
   projects: async () => catalog.projects,
   models: async () => catalog.models,
   openWorkspace: async () => "fixture-controller-workspace",
+  renameWorkspace: async () => {},
   triage: async () => [],
   control: async (_a, prompt) => {
     const data = JSON.parse(prompt),
@@ -211,7 +212,7 @@ const seed = () => {
     const controllerId = "22222222-2222-4222-8222-222222222222";
     const assistant = {name:"模拟助理",provider:"fixture",model:"fixture-model",path:controllerRoot,workspaceId:"fixture-controller-workspace"};
     state.projects = [
-      {id:workerId,name:target.name,target,assistant,policies:[],botMessages:[],memory:"",createdAt:now},
+      {id:workerId,name:target.name,target,assistant:{...assistant,name:target.name+" · 助理",followProjectName:true,workspaceId:"fixture-assistant-workspace"},policies:[],botMessages:[],memory:"",createdAt:now},
       {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,
         controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle"}}
     ];
@@ -329,7 +330,7 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:state.projects,account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "chats/block")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);
     } else if (route === "dismiss") {
@@ -401,12 +402,7 @@ const server = createServer(async (req, res) => {
       b.name = p.name + "助理";
     } else if (route === "projects/unbind-bot")
       state.projects.find((p) => p.id === input.id)!.bot = undefined;
-    else if (route === "projects/rename") {
-      const p = state.projects.find((p) => p.id === input.id)!;
-      p.name = input.name;
-      const b = state.bots.find((b) => b.id === p.bot?.channelId);
-      if (b) b.name = p.name + "助理";
-    } else if (route === "bots/sync") output = { items: state.bots };
+    else if (route === "bots/sync") output = { items: state.bots };
     else if (route === "files/download") {
       downloads.push({
         key: input.key,
@@ -509,12 +505,6 @@ const server = createServer(async (req, res) => {
       state = emptyState();
     } else if (route === "projects/policies")
       state.projects.find((p) => p.id === input.id)!.policies = input.policies;
-    else if (route === "projects/assistant")
-      Object.assign(state.projects.find((p) => p.id === input.id)!.assistant, {
-        name: input.name,
-        provider: input.provider,
-        model: input.model,
-      });
     else if (route === "cloud/catalog") {
       res.statusCode = 401;
       output = { error: "模拟环境未连接云端账号" };

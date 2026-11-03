@@ -56,6 +56,7 @@ export interface Binding {
 }
 export interface Assistant {
   name: string;
+  followProjectName?: boolean;
   provider: string;
   model: string;
   workspaceId: string;
@@ -264,6 +265,7 @@ export interface Host {
   projects(): Promise<{ id: string; name: string; path: string }[]>;
   models(): Promise<Model[]>;
   openWorkspace(path: string, name: string): Promise<string>;
+  renameWorkspace?(id: string, name: string): Promise<void>;
   triage(
     assistant: Assistant,
     messages: Message[],

@@ -22,6 +22,13 @@ const local: Target = {
   name: "测试项目",
   path: "/project",
 };
+test("DSH assistant rename updates the existing workspace without reopening it", async () => {
+  const titles:string[]=[];
+  const host=new DshHost({on:()=>{},workspaceRegistry:{get:(id:string)=>id==="assistant"?{setTitle:async(name:string)=>{titles.push(name);}}:undefined}},"/unused",resolve("."));
+  await host.renameWorkspace("assistant","项目 · 助理");
+  assert.deepEqual(titles,["项目 · 助理"]);
+  await assert.rejects(host.renameWorkspace("missing","新名称"),/工作区/);
+});
 const msg: Message = {
   id: "chat-1:1",
   chatId: "chat-1",
