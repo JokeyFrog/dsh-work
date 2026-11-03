@@ -65,8 +65,7 @@ type View =
   | "documents"
   | "settings"
   | "bots"
-  | "project-settings"
-  | "project-assistant";
+  | "project-settings";
 const labels = {
   answer: "答复问题",
   summarize: "整理摘要",
@@ -239,7 +238,7 @@ function Login({
 function App() {
   const [s, setS] = useState<Snapshot>();
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "project-assistant", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
@@ -389,55 +388,9 @@ function App() {
               {s.projects
                 .filter((p) => !p.controller)
                 .map((p) => (
-                  <details key={p.id} open={projectId === p.id}>
-                    <summary
-                      onClick={(event) => {
-                        event.preventDefault();
-                        const closing = projectId === p.id;
-                        setProjectId(closing ? undefined : p.id);
-                        setView(closing ? "messages" : "project-settings");
-                      }}
-                    >
-                      <FolderOpen size={14} />
-                      <span>{p.name}</span>
-                      <i
-                        className={
-                          "connection-dot " + (p.bot?.state ?? "offline")
-                        }
-                      />
-                    </summary>
-                    {(
-                      [
-                        ["todos", "待办事项"],
-                        ["runs", "执行记录"],
-                        ["project-settings", "项目设置"],
-                        ["project-assistant", "助理与自动处理"],
-                      ] as [View, string][]
-                    ).map(([v, label]) => (
-                      <button
-                        className={
-                          projectId === p.id && view === v ? "selected" : ""
-                        }
-                        key={v}
-                        onClick={() => {
-                          setProjectId(p.id);
-                          setView(v);
-                        }}
-                      >
-                        {label}
-                        {v === "todos" && newTodos.some(t => t.projectId === p.id) && (
-                          <small>
-                            {
-                              s.todos.filter(
-                                (t) =>
-                                  t.projectId === p.id && !(s.seenTodoIds ?? []).includes(t.id),
-                              ).length
-                            }
-                          </small>
-                        )}
-                      </button>
-                    ))}
-                  </details>
+                  <button key={p.id} className={projectId === p.id ? "selected" : ""} onClick={() => {setProjectId(p.id);setView("project-settings");}}>
+                    <FolderOpen size={14} /><span>{p.name}</span>
+                  </button>
                 ))}
             </div>
             <div className="nav-bottom">
@@ -462,9 +415,15 @@ function App() {
               </div>
             )}
             <main className={"content" + (view === "messages" ? " messages-content" : "")}>
+              {project && ["project-settings", "todos", "runs"].includes(view) && <>
+                <div className="page-heading"><h1>{project.name}</h1></div>
+                <nav className="project-tabs" aria-label="项目页面">
+                  {([["project-settings", "项目设置"], ["todos", "待办事项"], ["runs", "执行记录"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}
+                </nav>
+              </>}
               {view === "projects" && <>
                 <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
-                <p>每个项目包含项目助理和执行目标，可分别查看配置与对话。</p>
+                <p>选择项目，管理设置、待办事项和执行记录。</p>
                 {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("project-settings");}}>{p.name} · 项目设置</button>)}
               </>}
 
@@ -507,18 +466,10 @@ function App() {
                 <Documents s={s} run={(fn) => void run(fn)} />
               )}
               {view === "bots" && <Bots s={s} run={(fn) => void run(fn)} />}
-              {view === "project-settings" && project && (
+              {view === "project-settings" && project && <>
                 <ProjectSettings s={s} p={project} run={(fn) => void run(fn)} />
-              )}
-              {view === "project-assistant" && project && (
-                <ProjectAssistantSettings
-                  key={project.id}
-                  s={s}
-                  p={project}
-                  catalog={catalog}
-                  run={(fn) => void run(fn)}
-                />
-              )}
+                {!project.controller && <ProjectExecutionSettings key={project.id} s={s} p={project} catalog={catalog} run={(fn) => void run(fn)} />}
+              </>}
               {view === "settings" && (
                 <Preferences
                   onSignIn={setReauth}
@@ -705,7 +656,7 @@ function Todos({
       <div className="todo-list">
         {!items.length ? (
           <Empty title="暂无待办事项">
-            助理会从已关联会话的新消息中提取需要确认和回答的事项。
+            新消息中的待处理事项会显示在这里，由主管整理并安排到项目。
           </Empty>
         ) : (
           items.map((t) => t.controllerId ? (
@@ -1492,7 +1443,7 @@ function Preferences({
     </>
   );
 }
-function ProjectAssistantSettings({
+function ProjectExecutionSettings({
   s,
   p,
   catalog,
@@ -1506,7 +1457,6 @@ function ProjectAssistantSettings({
   const projectId = p.id,
     policies = p.policies;
   const [rule, setRule] = useState<Policy>();
-  const [name, setName] = useState(p.assistant.name);
   const [selection, setSelection] = useState(
     String(
       catalog.models.findIndex(
@@ -1516,19 +1466,15 @@ function ProjectAssistantSettings({
     ),
   );
   useEffect(() => {
-    setName(p.assistant.name);
     setSelection(String(catalog.models.findIndex(m => m.id === p.assistant.model && m.provider === p.assistant.provider)));
   }, [p.id, p.assistant.name, p.assistant.model, p.assistant.provider, catalog.models]);
   return (
     <>
-      <div className="page-heading">
-        <h1>{p.name} · 助理与自动处理</h1>
-      </div>
       <div className="settings-grid">
         <section className="settings-card">
           <h2>
             <Workflow size={18} />
-            助理配置
+            执行模型
           </h2>
           <form
             onSubmit={(e) => {
@@ -1538,21 +1484,13 @@ function ProjectAssistantSettings({
                 run(async () => {
                   await api("projects/assistant", {
                     id: p.id,
-                    name,
+                    name: p.assistant.name,
                     provider: m.provider,
                     model: m.id,
                   });
                 });
             }}
           >
-            <label>
-              助理名称
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </label>
             <label>
               模型
               <select
@@ -1569,8 +1507,7 @@ function ProjectAssistantSettings({
                 ))}
               </select>
             </label>
-            <p className="path-label">{p.assistant.path}</p>
-            <button className="secondary">保存助理配置</button>
+            <button className="secondary">保存执行模型</button>
           </form>
         </section>
         <section className="settings-card">

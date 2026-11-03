@@ -31,7 +31,11 @@ const ctx = {
 };
 
 function NativeWorkspaces(props: any) {
-  return <div><button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button><ul data-native-workspaces>{props.useWorkspaces((s:any)=>s.items).map((w:any)=><li key={w.workspaceId}>{w.title}</li>)}</ul></div>;
+  const sessions=props.useSessions((s:any)=>s);
+  return <div><div><button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button></div>
+    {props.useStore((s:any)=>s.groupBy)!=="flat" && <ul data-native-workspaces>{props.useWorkspaces((s:any)=>s.items).map((w:any)=><li key={w.workspaceId}>{w.title}</li>)}</ul>}
+    <div role="tree">{sessions.ids.map((id:string)=><div role="treeitem" key={id}><button onClick={()=>props.open(id)}>{sessions.byId[id].title}</button><button aria-label={sessions.byId[id].title+"菜单"} onClick={()=>props.requestSessionRename(id)}>⋯</button></div>)}</div>
+  </div>;
 }
 const workspaceSnapshot = {items:[
   {workspaceId:"fixture-controller-workspace",title:"主控 Agent",sessionIds:["controller-session"]},
@@ -45,7 +49,7 @@ const sessionSnapshot = {ids:["controller-session","assistant-session","worker-s
 }};
 function WorkspaceRegion() {
   const Component = entries["sidebar.workspaces"]![0]!.component;
-  return <Component useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn(workspaceSnapshot)} useSessions={(fn: any)=>fn(sessionSnapshot)} actions={{}}
+  return <Component usePanelInfo={(fn: any)=>fn({activePanelId:panel})} useStore={(fn:any)=>fn({groupBy:"workspace",sessionOrderByAccount:{}})} requestSessionRename={(id:string)=>{const name=window.prompt("对话名称",(sessionSnapshot.byId as any)[id].title); if(name){(sessionSnapshot.byId as any)[id].title=name;notify();}}} useWorkspaceShortcuts={(fn: any)=>fn({addRequested:false})} useWorkspaces={(fn: any)=>fn(workspaceSnapshot)} useSessions={(fn: any)=>fn(sessionSnapshot)} actions={{}}
     open={(id:string)=>ctx.uiWorkspace.openSession(id)} startSession={(id:string)=>ctx.uiWorkspace.openSession("new:"+id)}
     closeAddWorkspace={()=>{}} requestAddWorkspace={()=>{throw Error("native directory picker invoked");}} t={()=>"添加工作区"} />;
 }

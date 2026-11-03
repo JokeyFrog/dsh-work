@@ -35,7 +35,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['controller','messages']);
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
-  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
+  const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn(workspaces),useSessions:fn=>fn(sessions),actions:{retainAccountKeys:()=>{throw Error('must retain hidden workspace preferences');}}};
   let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   assert.deepEqual(Array.from(tree.props.useWorkspaces(x=>x.items),x=>x.workspaceId),['controller']);
   assert.deepEqual(Array.from(tree.props.useSessions(x=>x.ids)),['controller-session']);
@@ -123,7 +123,7 @@ test('Work removes menu glyphs and forwards native slot selection after returnin
 test('Work add project opens the existing target picker and DSH restores the native action',async()=>{
   const f=fixture();f.queue[0]();await tick();
   let nativeAdds=0, closes=0;
-  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{},requestAddWorkspace:()=>nativeAdds++,closeAddWorkspace:()=>closes++};
+  const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{},requestAddWorkspace:()=>nativeAdds++,closeAddWorkspace:()=>closes++};
   let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   tree.props.requestAddWorkspace();
   assert.equal(nativeAdds,0);assert.equal(closes,1);
@@ -143,19 +143,39 @@ test('native menu renders the unseen count on its right without replacing its te
   assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'待办事项');
 });
 
-test('Work renders one business project with assistant and execution roles inside it', async()=>{
-  const project={id:'business',name:'业务项目',assistant:{workspaceId:'assistant',name:'业务项目 · 助理'},target:{kind:'local',workspaceId:'worker',name:'执行目录',path:'/worker'}};
+test('Work opens project pages and renders ordinary conversations through the native flat list', async()=>{
+  const project={id:'business',name:'业务项目',assistant:{workspaceId:'assistant',name:'业务项目项目助理'},target:{kind:'local',workspaceId:'worker',name:'执行目录',path:'/worker'}};
   const f=fixture(async()=>({...snapshot,projects:[...snapshot.projects,project]}));f.queue[0]();await tick();
-  const workspaceProps={useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[{workspaceId:'assistant',sessionIds:['a']},{workspaceId:'worker',sessionIds:['w']},{workspaceId:'controller',sessionIds:['controller-session']}]}),useSessions:fn=>fn({ids:['a','w'],byId:{a:{id:'a',title:'助理对话'},w:{id:'w',title:'执行对话'}}}),actions:{},open:()=>{}};
+  const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[{workspaceId:'assistant',sessionIds:['a']},{workspaceId:'worker',sessionIds:['w']},{workspaceId:'controller',sessionIds:['controller-session']}]}),useSessions:fn=>fn({ids:['a','w'],byId:{a:{id:'a',title:'助理对话'},w:{id:'w',title:'执行对话'}}}),actions:{},open:()=>{}};
   const tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   assert.equal(tree.type.name,'ProjectTree');
   const rendered=tree.type(tree.props);
   const nodes=[];const visit=n=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(visit);return;}nodes.push(n);n.children?.forEach(visit);};visit(rendered);
   assert.equal(nodes.filter(n=>n.props?.['data-project-id']==='business').length,1);
-  assert.deepEqual(nodes.filter(n=>n.props?.['data-project-role']).map(n=>n.props['data-project-role']),['assistant','target']);
-  const settings=nodes.find(n=>n.type==='button'&&n.children.includes('项目设置'));
+  assert.equal(nodes.filter(n=>n.type==='details').length,0);
+  const native=nodes.find(n=>n.type===f.workspace);
+  assert.ok(native,'ordinary chats must render through the original DSH component');
+  assert.deepEqual(Array.from(native.props.useSessions(x=>x.ids)),['a','w']);
+  assert.equal(nodes.filter(n=>n.props?.className==='amr-project-assistant').length,0);
+  const settings=nodes.find(n=>n.type==='button'&&n.children.includes('业务项目'));
   settings.props.onClick();
   assert.match(f.registered.get('main')().children[1].props.src,/view=project-settings.*project=business/);
   f.tabs()[0].props.onClick();
   assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).type,f.workspace);
+});
+
+test('native work conversation reordering preserves hidden DSH projects and their preferences',async()=>{
+  const project={id:'business',name:'业务',assistant:{workspaceId:'assistant'},target:{kind:'local',workspaceId:'worker'}};
+  const f=fixture(async()=>({...snapshot,projects:[project]}));f.queue[0]();await tick();
+  const saved={__flat_session_order__:['a','hidden','b'],other:['hidden']};
+  const writes=[];
+  const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:saved}),usePanelInfo:fn=>fn({activePanelId:'amr-test-work'}),useWorkspaceShortcuts:fn=>fn({}),useWorkspaces:fn=>fn({items:[{workspaceId:'worker',sessionIds:['a','b']},{workspaceId:'other',sessionIds:['hidden']}]}),useSessions:fn=>fn({ids:['a','hidden','b'],byId:{a:{},b:{},hidden:{}}}),actions:{setSessionOrder:(...args)=>writes.push(args),syncSessionOrders:orders=>writes.push(orders)}};
+  const tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  tree.props.actions.setSessionOrder('__flat_session_order__',['b','a'],{__flat_session_order__:['a','b']});
+  assert.deepEqual(Array.from(writes[0][1]),['b','hidden','a']);
+  assert.deepEqual(writes[0][2].other,['hidden']);
+  tree.props.actions.syncSessionOrders({__flat_session_order__:['b','a']});
+  assert.deepEqual(Array.from(writes[1].__flat_session_order__),['b','hidden','a']);
+  f.tabs()[0].props.onClick();
+  assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).props.actions,workspaceProps.actions);
 });

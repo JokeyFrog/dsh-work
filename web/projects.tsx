@@ -183,12 +183,6 @@ export function ProjectSettings({
   const bot = s.bots.find((b) => b.id === channel);
   return (
     <>
-      <div className="page-heading">
-        <h1>{p.name}</h1>
-        <span className="badge">
-          {p.target.kind === "local" ? "DSH 本地" : "云端 Agent"}
-        </span>
-      </div>
       <div className="settings-grid">
         <section className="settings-card">
           <h2>
@@ -214,7 +208,7 @@ export function ProjectSettings({
                 />
               </label>
               <p className="small-text muted">
-                项目入口使用此名称；默认助理名随项目更新，自定义助理名保留。
+                保存后更新项目名称，对话与执行目录保持原有归属。
               </p>
               <button>保存名称</button>
             </form>
@@ -232,18 +226,8 @@ export function ProjectSettings({
                 <dd>{p.target.name}{p.target.kind === "local" && <small className="target-path">{p.target.path}</small>}</dd>
               </>
             )}
-            <dt>项目助理</dt>
-            <dd>{p.assistant.name}</dd>
-            <dt>助理模型</dt>
-            <dd>
-              {p.assistant.provider} / {p.assistant.model}
-            </dd>
-            {!p.controller && (
-              <>
-                <dt>助理记忆目录</dt>
-                <dd>{p.assistant.path}</dd>
-              </>
-            )}
+            <dt>执行模型</dt>
+            <dd>{p.assistant.provider} / {p.assistant.model}</dd>
           </dl>
         </section>
         <section className="settings-card">
@@ -487,7 +471,7 @@ export function ProjectBinding({
         else throw new Error("请选择执行项目和功能 Agent");
         const selectedModel = catalog.models[Number(model)];
         if (model === "" || !selectedModel)
-          throw new Error("请选择项目助理模型");
+          throw new Error("请选择项目执行模型");
         await api("projects/create", {
           id,
           name,
@@ -560,7 +544,7 @@ export function ProjectBinding({
               />
             </label>
             <label>
-              项目助理模型
+              项目执行模型
               <select
                 required
                 value={model}
