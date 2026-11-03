@@ -1900,3 +1900,14 @@ test('failed mention context expansion leaves anchor pending without calling the
   assert.equal(w.progress.waitingMessages,1);
   assert.deepEqual(w.s.triaged,[]);
 });
+
+test('queue count stays responsive with thousands of messages and tracked todos', async t => {
+  const {w}=await fixture(t);
+  w.s.chats[0]!.kind='direct';
+  w.s.messages=Array.from({length:4000},(_,i)=>message('load-'+i));
+  const source=w.s.messages.at(-1)!;
+  w.s.todos=Array.from({length:120},(_,i)=>({...draft(source),id:'load-todo-'+i,chatId:'group',senderId:'alice',senderName:'Alice',target:w.s.projects[0]!.target,projectId:w.s.projects[0]!.id,state:'pending' as const,createdAt:Date.now()}));
+  const start=performance.now();
+  assert.equal(w.progress.waitingMessages,4000);
+  assert.ok(performance.now()-start<1000,'queue counting must not repeatedly resolve todo provenance');
+});

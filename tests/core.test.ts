@@ -827,8 +827,9 @@ test("sync backfills one-week personal and broadcast mentions while retaining ol
   assert.equal(w.s.inbox[0]!.messageId,'chat-1:4');
   assert.deepEqual(w.s.triaged,['chat-1:3','chat-1:4']);
   assert.equal(w.s.cursors['chat-1'],5);
-  const restored = new Store(w.store.root);await restored.load();
-  assert.equal(restored.state.groupMentionIntakeVersion,1);
+  await w.store.save();
+  const restored = JSON.parse(await readFile(join(w.store.root, "state.json"), "utf8"));
+  assert.equal(restored.groupMentionIntakeVersion,1);
   await w.sync();
   while(w.s.triageActive) await new Promise(r=>setImmediate(r));
   assert.equal(w.s.lastSyncAdded,0);

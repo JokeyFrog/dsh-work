@@ -63,3 +63,5 @@ updated: 2026-11-04
 2026-11-03 用户明确保留两周内 @ 所有人。群同步通过 groupMentionIntakeVersion 一次恢复扫描找回被旧游标越过的广播，按消息 ID 与 triaged 去重，不丢已处理状态。[广播验证](../../../docs/verification/2026-11-03-broadcast-intake.md)覆盖恢复扫描、保存后版本保持、重复同步不新增及浏览器筛选。
 
 2026-11-04 用户将群提及时间范围缩短为近 7 天，owner/all 均保留。同步、收件箱、队列、原生召回与入口背景共用 groupMessageCutoff；旧缓存中过期记录自动不再计入待处理，无需删除证据或重置游标。私聊仍为 15 天。[一周窗口验证](../../../docs/verification/2026-11-04-weekly-mention-window.md)。
+
+2026-11-04 已在本机 DSH 重载一周 owner/all 规则。发现并修复概览队列对全量消息反复解析待办来源的性能问题，准入仅检查会话与提及，关联事项在模型批次加载。真实消息页恢复响应，原待办与会话保留；Inbox v4 已生效，主控 running 且错误为空，完整同步补扫仍在进行。[重载验收](../../../docs/verification/2026-11-04-dsh-reload.md)。
