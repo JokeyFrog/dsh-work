@@ -619,7 +619,7 @@ test("changing the HikBot binding during a controller turn discards its result",
 
 test("background extraction uses the selected model without creating visible sessions", async t => {
   const {root, p} = await fixture(t);
-  const ctx = {on: () => {}, llm: {stream: async function* (input: any) {
+  const ctx = {on: () => {}, llm: {resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* (input: any) {
     assert.equal(input.model, "test-model");
     assert.deepEqual(input.tools, []);
     yield {type:"text-delta", text:JSON.stringify(empty())};
@@ -685,7 +685,7 @@ test("native user input is processed once, internal notices and cancelled turns 
 
 test("model transport diagnostics expose the failure code and redact credential values", async t => {
   const {root,p}=await fixture(t);
-  const host=new DshHost({on:()=>{},llm:{stream:async function*(){
+  const host=new DshHost({on:()=>{},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){
     yield {type:'finish',reason:{kind:'error',failure:{code:'TRANSPORT',message:'Connection error. token=private-value'}}};
   }}},root,resolve('.'));
   await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),e=>{
@@ -876,7 +876,9 @@ test("history is chronological and does not duplicate new messages", async t => 
   host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
     assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['new']);
-    assert.deepEqual(input.history.map((m:Message) => m.id), history.slice(-200).map(m => m.id));
+    assert.ok(input.history.length > 0 && input.history.length <= 200);
+    assert.deepEqual(input.history.map((m:Message) => m.id), history.slice(-input.history.length).map(m => m.id));
+    assert.ok(!input.history.some((m:Message) => m.id === "new"));
     return empty();
   };
   await w.controller.run();
@@ -891,7 +893,7 @@ test("extraction tolerates the old two-minute limit, aborts at twenty minutes, a
     return timer.signal;
   });
   let entered = deferred();
-  const host = new DshHost({on:()=>{}, llm:{stream: async function* ({signal}: {signal:AbortSignal}) {
+  const host = new DshHost({on:()=>{}, llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* ({signal}: {signal:AbortSignal}) {
     entered.resolve();
     await new Promise<void>((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), {once:true});
@@ -1242,4 +1244,170 @@ test('incomplete image evidence does not become memory or stop valid text proces
   host.control=async()=>({...empty(),memories:[{fact:'inferred from unavailable image',messageIds:[text.id]}]});
   await w.controller.run();
   assert.equal(p.controller!.memories.length,0); assert.ok(w.s.triaged.includes(text.id));
+});
+
+test('shared context carries assistant proposals and stable native inputs across retries', async t => {
+  const {w,p,host} = await fixture(t);
+  p.chatSessionId = 'native'; w.controller.sessions.bind('native');
+  host.controllerHistory = async () => [{id:'native:1',role:'assistant',text:'方案一：全量；方案二：只验证重连',time:Date.now()}];
+  let calls = 0;
+  host.control = async (_a, json) => {
+    const data = JSON.parse(json); calls++;
+    assert.ok(data.conversation.some((e:any)=>e.text.includes('方案二')));
+    if (calls === 1) throw Error('interrupted');
+    return empty();
+  };
+  await assert.rejects(w.controller.run('选第二个',undefined,'native:native:2'),/interrupted/);
+  await w.controller.run('选第二个',undefined,'native:native:2');
+  await w.controller.run('选第二个',undefined,'native:native:2');
+  assert.equal(calls,2); assert.equal(w.s.messages.filter(m=>m.id==='native:native:2').length,1);
+});
+
+test('context budget bounds growing tasks and splits batches without losing pending sources', async t => {
+  const {w,p,host} = await fixture(t);
+  host.controllerCapacity=async()=>32768;
+  w.s.messages=Array.from({length:20},(_,i)=>({...message('large-'+i),text:'重连验证'.repeat(150)}));
+  const submitted:string[]=[];
+  host.control=async(_a,json)=>{
+    assert.ok(Buffer.byteLength(json)<13000);
+    const input=JSON.parse(json);submitted.push(...input.newMessages.map((m:Message)=>m.id));return empty();
+  };
+  await w.controller.run();
+  assert.ok(submitted.length>0 && submitted.length<20);
+  assert.deepEqual(w.s.triaged,submitted);
+  p.controller!.lastFinishedAt=0;
+  await w.controller.run();
+  assert.equal(new Set(submitted).size,submitted.length);
+  assert.ok(w.s.messages.length===20);
+  await assert.rejects(w.controller.run('巨大输入'.repeat(10000)),/预算/);
+  assert.equal(w.s.triaged.length,submitted.length);
+});
+
+test('memory corrections, expiry, scope and forgetting retain a traceable lineage', async t => {
+  const {updateMemories,activeMemories} = await import('../src/controller-context.js');
+  const {w,local}=await fixture(t);
+  const a={...message('a'),senderId:'owner',time:100},b={...message('b'),senderId:'owner',time:200};
+  const evidence=new Map([['a',a],['b',b]]);
+  let memories=updateMemories([],[{fact:'每天提醒',key:'reminder',messageIds:['a']}],evidence,'owner',w.s.projects);
+  const original=memories[0]!.id!;
+  memories=updateMemories(memories,[{fact:'只在周五提醒',key:'reminder',replaces:[original],messageIds:['b']}],evidence,'owner',w.s.projects);
+  assert.equal(activeMemories(memories)[0]!.fact,'只在周五提醒');
+  assert.equal(memories[0]!.replacedBy,memories[1]!.id);
+  assert.throws(()=>updateMemories(memories,[{fact:'旧指令覆盖',key:'reminder',messageIds:['a']}],evidence,'owner',w.s.projects),/旧消息/);
+  memories=updateMemories(memories,[{fact:'删除提醒习惯',replaces:[memories[1]!.id!],forget:true,messageIds:['b']}],evidence,'owner',w.s.projects);
+  assert.equal(activeMemories(memories).length,0);assert.equal(memories.length,3);
+  memories=updateMemories(memories,[{fact:'项目约定',scope:local.id,messageIds:['b'],expiresAt:300}],evidence,'owner',w.s.projects);
+  assert.equal(activeMemories(memories,250).length,1);assert.equal(activeMemories(memories,301).length,0);
+  evidence.set('c',{...b,id:'c',time:250});
+  memories=updateMemories(memories,[{fact:'项目约定',scope:local.id,key:memories[3]!.key,messageIds:['c'],expiresAt:400}],evidence,'owner',w.s.projects);
+  assert.equal(activeMemories(memories,350).length,1);
+  assert.throws(()=>updateMemories(memories,[{fact:'无效替换',replaces:['missing'],messageIds:['b']}],evidence,'owner',w.s.projects),/引用无效/);
+});
+
+test('more than 200 memories survive storage and relevant old facts are selected', async t => {
+  const {assembleContext}=await import('../src/controller-context.js');
+  const {w,p}=await fixture(t);
+  p.controller!.memories=Array.from({length:250},(_,i)=>({id:String(i),fact:i===0?'重连测试必须保留串口日志':'日常规则'+i,messageIds:['m'+i]}));
+  await w.store.save();await w.store.load();
+  const project=w.controller.project!;
+  assert.equal(project.controller!.memories.length,250);
+  const input=assembleContext(w.s,project,[{...message('query'),text:'重连测试'}],[],[],6000);
+  assert.ok(input.memories.some(m=>m.id==='0'));assert.ok(Buffer.byteLength(JSON.stringify(input))<=6000);
+});
+
+for (const failure of ['create','commit'] as const) test(`session rotation resumes the same target after ${failure} interruption`, async t => {
+  const {w,p,host,starts}=await fixture(t);
+  p.chatSessionId='old'; w.controller.sessions.bind('old');
+  const rows=Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'用户已确定重连测试，尚未执行。待确认设备编号。'+i,time:Date.now()}));
+  const created=new Set<string>();let inject=true,calls=0;
+  host.controllerHistory=async id=>id==='old'?rows:[];
+  host.summarizeController=async()=> '目标：重连测试；状态：尚未执行；待确认：设备编号。';
+  host.createControllerSession=async(_a,id)=>{created.add(id);if(failure==='create'&&inject){inject=false;throw Error('process stopped after physical creation');}return id;};
+  const save=w.store.save.bind(w.store);
+  t.mock.method(w.store,'save',async()=>{calls++;if(failure==='commit'&&calls===3)throw Error('process stopped before pointer commit');return save();});
+  await assert.rejects(w.controller.sessions.maintain(new AbortController().signal),/process stopped/);
+  await w.store.load();
+  const pending=w.controller.project!.controller!.context!.rotation!;
+  assert.ok(pending);const target=pending.to;
+  await w.controller.sessions.maintain(new AbortController().signal);
+  const current=w.controller.project!;
+  assert.equal(current.chatSessionId,target);assert.equal(created.size,1);assert.equal(current.controller!.context!.rotation,undefined);
+  assert.equal(starts.length,0);
+  const checkpoint=current.controller!.context!.checkpoint!;
+  const archive=JSON.parse(await readFile(checkpoint.archive,'utf8'));
+  assert.deepEqual(archive,rows);assert.deepEqual(checkpoint.sourceIds,rows.map(r=>r.id));
+  const {digest}=await import('../src/controller-context.js');assert.equal(checkpoint.digest,digest(archive));
+  assert.ok(current.controller!.context!.sessions.find(s=>s.id==='old')!.archivedAt);
+});
+
+test('failed or cancelled summarization leaves the original session usable and archived', async t=>{
+  const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  const rows=[{id:'old:1',role:'user' as const,text:'原始目标',time:Date.now()}];
+  host.controllerHistory=async()=>rows;host.createControllerSession=async()=>{assert.fail('must not create before summary');};
+  host.summarizeController=async()=>{throw Error('summary failed');};
+  await assert.rejects(w.controller.sessions.maintain(new AbortController().signal,true),/summary failed/);
+  assert.equal(p.chatSessionId,'old');assert.equal(p.controller!.context!.rotation,undefined);
+  assert.deepEqual(await w.controller.sessions.archive.get('sessions','old'),rows);
+});
+
+test('native context boundary compacts before admission and refuses an irreducible oversized input',async t=>{
+  const {root}=await fixture(t);const handlers=new Map<string,any>();let surface:any[]=[{text:'old'.repeat(500)}],compacted=0;
+  const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'test',model:'test'}})}},compaction:{compactIfNeeded:async()=>{compacted++;surface=[{text:'compressed'}];}}},root,resolve('.'));
+  host.bindControllerContext('native',async()=>({text:'{"preferences":"先测试"}',limit:1000}));
+  const agent={id:'native',ctx:{tools:{restrict(){},guard(){}}},session:{deriveMessages:()=>surface}};
+  const next=()=>Promise.resolve({kind:'enter',messages:[{role:'user',content:[{type:'text',text:'继续'}]}]});
+  const result=await handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},next);
+  assert.equal(compacted,1);assert.ok(JSON.stringify(result.messages).includes('先测试'));
+  await assert.rejects(handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},()=>Promise.resolve({kind:'enter',messages:[{text:'大'.repeat(1000)}]})),/预算/);
+});
+
+test('native history keeps raw turns and compaction summaries but excludes machine context from user evidence',async t=>{
+  const {root}=await fixture(t);
+  const events=[
+    {seq:1,type:'turn/start',data:{}},
+    {seq:2,type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:'用户目标'}]}},
+    {seq:3,type:'user/message',data:{source:{kind:'user',rpcId:'controller:context'},content:[{type:'text',text:'机器状态'}]}},
+    {seq:4,type:'assistant/message',data:{message:{content:[{type:'text',text:'第二方案'}]}}},
+    {seq:5,type:'turn/end',data:{reason:{kind:'completed'}}},
+    {seq:6,type:'compaction/summary',data:{summary:[{type:'text',text:'压缩记录'}]}},
+  ];
+  const host=new DshHost({on:()=>{},sessionQuery:{observeSession:async()=>({events,[Symbol.dispose](){}})}},root,resolve('.'));
+  const rows=await host.controllerHistory('native');
+  assert.deepEqual(rows.filter(e=>e.input).map(e=>e.text),['用户目标']);
+  assert.ok(rows.some(e=>e.role==='assistant'&&e.text==='第二方案'));
+  assert.ok(rows.some(e=>e.role==='summary'&&e.text==='压缩记录'));
+});
+
+test('completed native inputs do not replay after rolling message pruning or restart',async t=>{
+  const {w,p,host}=await fixture(t);p.chatSessionId='native';w.controller.sessions.bind('native');
+  await w.controller.run('明确工作',undefined,'native:native:1');
+  w.s.messages=[];w.s.triaged=[];await w.store.save();await w.store.load();
+  host.control=async()=>{assert.fail('pruned native input repeated');};
+  await w.controller.run('明确工作',undefined,'native:native:1');
+  assert.ok(w.controller.project!.controller!.context!.completedInputs!.includes('native:native:1'));
+});
+
+test('expired business messages are archived before cleanup and can be recalled with original IDs',async t=>{
+  const {w,p,cli}=await fixture(t);
+  const old={...message('archived-evidence'),time:Date.now()-16*86400000,text:'重连测试的设备编号是 D42'};
+  w.s.messages=[old];w.s.chats=[];
+  await w.sync();
+  assert.ok(!w.s.messages.some(m=>m.id===old.id));
+  const rows=await w.controller.sessions.archive.searchMessages('重连测试',new Set());
+  assert.equal(rows[0]!.id,old.id);assert.equal(rows[0]!.text,old.text);
+});
+
+test('cancelled summary cannot switch sessions and damaged evidence prevents recovery',async t=>{
+  const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  host.controllerHistory=async()=>[{id:'old:1',role:'user',text:'原始目标',time:Date.now()}];
+  let created=0;host.createControllerSession=async(_a,id)=>{created++;throw Error('create interrupted');};
+  const abort=new AbortController();host.summarizeController=async()=>{abort.abort();return '摘要';};
+  await assert.rejects(w.controller.sessions.maintain(abort.signal,true));
+  assert.equal(created,0);assert.equal(p.chatSessionId,'old');
+  host.summarizeController=async()=> '摘要';
+  await assert.rejects(w.controller.sessions.maintain(new AbortController().signal,true),/create interrupted/);
+  const rotation=p.controller!.context!.rotation!;
+  await writeFile(rotation.checkpoint.archive,'[]');
+  await assert.rejects(w.controller.sessions.maintain(new AbortController().signal),/校验失败/);
+  assert.equal(created,1);assert.equal(p.chatSessionId,'old');
 });

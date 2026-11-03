@@ -27,6 +27,7 @@ export function ControllerPanel({
   const [preferences, setPreferences] = useState(c?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(c?.rules ?? []);
   const [draft, setDraft] = useState<DispatchRule>();
+  const memories = c?.memories.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > Date.now())) ?? [];
   const targets = s.projects.filter((x) => !x.controller);
   const save = () =>
     run(async () => {
@@ -118,13 +119,28 @@ export function ControllerPanel({
               />
             </label>
             <details>
-              <summary>已记住的习惯（{c?.memories.length ?? 0}）</summary>
-              {c?.memories.map((m, i) => (
-                <p key={i} title={m.messageIds.join(", ")}>
-                  {m.fact}
-                </p>
-              ))}
+              <summary>已记住的习惯（{memories.length}）</summary>
+              {memories.map((m, i) => <p key={m.id ?? i} title={m.messageIds.join(", ")}>{m.fact}</p>)}
+              <p className="section-description">可以在主控对话中纠正习惯、指定适用项目或要求停止使用某条记忆。</p>
+              <details><summary>记忆变更与来源</summary>
+                {c?.memories.map((m,i) => <p key={m.id ?? i} style={{overflowWrap:"anywhere"}}>
+                  {m.fact} · {m.status === "superseded" ? "已替代" : m.status === "forgotten" ? "已停用" : m.expiresAt && m.expiresAt <= Date.now() ? "已过期" : "有效"}
+                  <br/><small>来源：{m.messageIds.join("、")} {m.replacedBy ? `· 后续记录：${m.replacedBy}` : ""}</small>
+                </p>)}
+              </details>
             </details>
+            {!!c?.context?.sessions.length && <details>
+              <summary>历史会话与交接</summary>
+              <p className="section-description">每段原始对话均保留；当前工作状态和有效记忆会随新对话继续提供。</p>
+              {c.context.maintenanceError && <p className="inline-error">续接待重试：{c.context.maintenanceError}</p>}
+              {c.context.checkpoint && <blockquote style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
+                {c.context.checkpoint.summary}
+                <p className="section-description">总结来源：{c.context.checkpoint.sourceIds.length} 条记录 · {new Date(c.context.checkpoint.createdAt).toLocaleString()}</p>
+              </blockquote>}
+              {c.context.sessions.map((session,i)=><p key={session.id}><button onClick={()=>window.parent.postMessage({type:"amr-test-work/open-session",sessionId:session.id},window.location.origin)}>
+                {session.id === p?.chatSessionId ? "当前会话" : `历史会话 ${i+1}`}
+              </button> <small>{new Date(session.startedAt).toLocaleString()}</small></p>)}
+            </details>}
           </section>
           <section className="settings-card">
             <h2>自动派发规则</h2>

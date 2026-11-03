@@ -1,3 +1,5 @@
+import { ControllerArchive } from "./controller-archive.js";
+import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
 import { messageCutoff, conversationHistory } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
@@ -102,9 +104,9 @@ export class Workbench {
       this.bots.documentCommand(owner, cli, args),
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
-    host.onControllerMessage?.((id, text) => {
-      if (this.controller.project?.chatSessionId !== id) return;
-      void this.controller.run(text).catch(e => {
+    host.onControllerMessage?.((id, text, sourceId) => {
+      if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
+      void this.controller.run(text, undefined, sourceId ? "native:" + id + ":" + sourceId : undefined).catch(e => {
         this.event("triage", "主控对话整理失败", e.message);
         void this.store.save();
       });
@@ -1022,6 +1024,9 @@ export class Workbench {
             (p) => p.controller?.memories.flatMap((m) => m.messageIds) ?? [],
           ),
         ]);
+        const expiring = this.s.messages.filter(m => m.time < cutoff && !retained.has(m.id));
+        const controller = this.controller.project;
+        if (controller && expiring.length) await new ControllerArchive(controller.assistant.path).put("messages", "expired:" + digest(expiring), expiring);
         this.s.messages = this.s.messages.filter(
           (m) => m.time >= cutoff || retained.has(m.id),
         );

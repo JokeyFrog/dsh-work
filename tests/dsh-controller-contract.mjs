@@ -1,0 +1,53 @@
+// Installed DSH runtime, isolated in-memory session and synthetic model. No live account or requests.
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+const sdk=process.argv[2]??'/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules';
+const load=name=>import(pathToFileURL(join(sdk,'@deepseek-ai',name,'lib/index.js')));
+const {Context}=await load('cordis');
+const {Session}=await load('dsh-session');
+const {TokenMeter}=await load('dsh-token-meter');
+const {BasicCompactionEngine}=await load('dsh-compaction-basic');
+const {createUserMessage,createAssistantMessage}=await load('dsh-llm');
+await mkdir('.runtime/controller-context',{recursive:true});
+const root=await mkdtemp(resolve('.runtime/controller-context/sdk-contract-'));
+try {
+  const ctx=new Context();
+  ctx.provide('sessionProjections',{register(){}});
+  ctx.provide('llm',{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:'用户目标：验证重连；保留串口日志；待确认设备编号。'};yield {type:'finish',reason:{kind:'stop'}};}});
+  new TokenMeter(ctx);
+  const engine=new BasicCompactionEngine(ctx,{auto:false,headroomTokens:4096,maxTokens:1024});
+  const session=Session.create('contract-session');
+  for(let turn=1;turn<=8;turn++) {
+    session.append('turn/start',{turn});
+    session.append('step/start',{turn,step:1});
+    session.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:('验证重连，保留串口日志；待确认设备编号。').repeat(50)}]}),{surfaceOp:'append'});
+    session.append('assistant/message',{turn,step:1,stream:[],message:createAssistantMessage({source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'text',text:'第二方案：先确认设备编号再测试。'}]})},{surfaceOp:'append'});
+    session.append('step/end',{turn,step:1});
+    session.append('turn/end',{turn,reason:{kind:'completed'}});
+  }
+  const rawCount=session.snapshotEvents().length, before=JSON.stringify(session.deriveMessages()).length;
+  ctx.provide('sessions',{flush:async()=>{}});
+  const agent={id:session.id,ctx:{tools:{restrict(){},guard(){}}},session,options:{provider:'fixture',model:'fixture'},runMaintenance:async fn=>fn(new AbortController().signal)};
+  const result=await engine.compactNow(agent,new AbortController().signal);
+  assert.ok(result);assert.ok(JSON.stringify(session.deriveMessages()).length<before);
+  assert.ok(session.snapshotEvents().length>rawCount);assert.ok(session.snapshotEvents().some(e=>e.type==='compaction/summary'));
+  const persisted=join(root,'session.json');await writeFile(persisted,JSON.stringify({header:session.header,events:session.snapshotEvents()}));
+  const disk=JSON.parse(await readFile(persisted,'utf8'));const resumed=Session.create(session.id,disk.events,disk.header);
+  assert.deepEqual(resumed.deriveMessages(),session.deriveMessages());
+  await build({entryPoints:['src/dsh.ts'],outfile:join(root,'host.mjs'),bundle:true,platform:'node',format:'esm',packages:'external'});
+  const {DshHost}=await import(pathToFileURL(join(root,'host.mjs')));
+  const handlers=new Map();
+  const host=new DshHost({on:(name,fn)=>handlers.set(name,fn),llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}},sessionQuery:{observeSession:async()=>({events:resumed.snapshotEvents(),[Symbol.dispose](){}})}},root,resolve('.'));
+  const history=await host.controllerHistory(session.id);
+  assert.equal(history.filter(e=>e.input).length,8);
+  assert.ok(history.some(e=>e.role==='summary'));assert.ok(history.every(e=>e.time>0));
+  host.bindControllerContext(session.id,async()=>({text:'{"preferences":"保留串口日志","checkpoint":"第二方案"}',limit:10000}));
+  const admitted=await handlers.get('agent/pre-step')({agent:{...agent,session:resumed},signal:new AbortController().signal},async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'按第二方案继续'}]})]}));
+  for(const message of admitted.messages) resumed.append('user/message',message,{surfaceOp:'append'});
+  assert.match(JSON.stringify(resumed.deriveMessages()),/保留串口日志/);
+  assert.equal((await host.controllerHistory(session.id)).filter(e=>e.input).length,8);
+  console.log('PASS: installed DSH compaction, raw history preservation, persisted replay, native history adapter and shared context admission; synthetic model only');
+} finally {await rm(root,{recursive:true,force:true});}

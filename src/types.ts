@@ -1,3 +1,4 @@
+import type { MemoryFact, ControllerContextState, NativeEntry } from "./controller-context.js";
 import type { ControllerResult, DispatchRule } from "./controller-schema.js";
 export type Target =
   | { kind: "local"; workspaceId: string; name: string; path: string }
@@ -104,7 +105,8 @@ export interface ControllerState {
   phase: "idle" | "running" | "error";
   rules: DispatchRule[];
   preferences: string;
-  memories: { fact: string; messageIds: string[] }[];
+  memories: MemoryFact[];
+  context?: ControllerContextState;
 }
 export interface WorkProject {
   controller?: ControllerState;
@@ -296,7 +298,14 @@ export interface Host {
   ): Promise<string>;
   ensureControllerSession?(assistant: Assistant, sessionId: string | undefined, onSession: (id: string) => Promise<void>): Promise<string>;
   controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
-  onControllerMessage?(listener: (sessionId: string, text: string) => void): void;
+  onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;
+  controllerCapacity?(assistant: Assistant): Promise<number>;
+  controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
+  bindControllerContext?(sessionId: string, context: (query: string) => Promise<{ text: string; limit: number }>): void;
+  createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
+  summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
+  controllerNativeBudget?(assistant: Assistant): Promise<number>;
+  withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;
   control?(
     assistant: Assistant,
     prompt: string,

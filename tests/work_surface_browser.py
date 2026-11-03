@@ -13,6 +13,7 @@ parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
+parser.add_argument('--controller-context-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -65,6 +66,57 @@ with sync_playwright() as p:
             assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
             assert incoming['x'] < bubble['x'], (incoming, bubble)
         checks.append('own text and attachment aligned right; incoming avatar left')
+
+    if args.controller_context_only:
+        pointer = 'controller-session'
+        def context_fixture(route):
+            response = route.fetch()
+            value = response.json()
+            project = next(p for p in value['projects'] if p.get('controller'))
+            project['chatSessionId'] = pointer
+            if isinstance(project.get('controller'), dict):
+                project['controller']['memories'] = [
+                    {'id':'old','fact':'每天提醒','messageIds':['native:1'],'status':'superseded','replacedBy':'new'},
+                    {'id':'new','fact':'只在周五提醒','messageIds':['native:2'],'status':'active'}]
+                project['controller']['context'] = {
+                    'sessions':[{'id':'old-session','startedAt':1,'archivedAt':2},{'id':pointer,'startedAt':3}],
+                    'checkpoint':{'id':'checkpoint','summary':'目标：重连测试。待确认设备编号；尚未执行。','sourceIds':['old-session:1','old-session:2'],'createdAt':3,'archive':'fixture','digest':'fixture'}}
+            route.fulfill(response=response, json=value)
+        page.route('**/api/state', context_fixture)
+        page.route('**/api/navigation', context_fixture)
+        goto('controller')
+        page.get_by_text('已记住的习惯（1）', exact=True).click()
+        page.get_by_text('记忆变更与来源', exact=True).click()
+        expect(page.locator('.controller-page')).to_contain_text('已替代')
+        expect(page.locator('.controller-page')).to_contain_text('native:2')
+        page.get_by_text('历史会话与交接', exact=True).click()
+        expect(page.get_by_role('button', name='历史会话 1', exact=True)).to_be_visible()
+        expect(page.locator('blockquote')).to_contain_text('尚未执行')
+        fits('1920 context history'); shot('controller-context-desktop')
+        page.set_viewport_size({'width':390,'height':844})
+        fits('390 context history'); shot('controller-context-mobile')
+        page.set_viewport_size({'width':1920,'height':1080})
+        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        page.locator('.amr-controller').click()
+        expect(page.locator('main')).to_contain_text('controller-session')
+        pointer = 'controller-next'
+        expect(page.locator('main')).to_contain_text('controller-next', timeout=15000)
+        checks.append('active native conversation follows the durable rotation pointer')
+        # A selected business conversation must not be replaced by a controller rotation.
+        page.get_by_role("button", name="设备接入回归", exact=True).click()
+        page.get_by_role("button", name="已有执行对话", exact=True).click()
+        expect(page.locator('main')).to_contain_text('worker-session')
+        pointer = 'controller-third'
+        with page.expect_response('**/api/navigation', timeout=15000):
+            pass
+        expect(page.locator('main')).to_contain_text('worker-session')
+        checks.append('rotation preserves unrelated selected conversation')
+        shot('controller-context-native')
+        assert not errors, errors
+        (out / 'context-results.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
+        print(json.dumps({'passed':len(checks),'pageErrors':errors},ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.sidebar_init_only:
         for restart in range(3):

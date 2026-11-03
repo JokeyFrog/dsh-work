@@ -26,6 +26,11 @@ export const controllerResultSchema = z
       .array(
         z.object({
           fact: z.string().min(1).max(500),
+          key: z.string().min(1).max(120).optional(),
+          scope: z.string().min(1).max(100).optional(),
+          replaces: z.array(z.string().min(1)).max(20).optional(),
+          forget: z.boolean().optional(),
+          expiresAt: z.number().int().positive().optional(),
           messageIds: z.array(z.string()).min(1).max(10),
         }),
       )
