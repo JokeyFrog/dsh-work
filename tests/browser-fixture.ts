@@ -6,6 +6,8 @@ import { emptyState, Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { workProgress } from "../src/work-progress.js";
+import { normalizeMessages } from "../src/hiklink.js";
+import { attention } from "../src/inbox.js";
 import { projectRoute, binaryRoute } from "../src/project-http.js";
 import type { Target, State, Host } from "../src/types.js";
 import { build } from "esbuild";
@@ -247,6 +249,14 @@ const seed = () => {
   state.messages.find((m) => m.id === "qa:42")!.mentions = [
     state.account!.username,
   ];
+  state.messages.push(...normalizeMessages({ data: [
+    { seqId: 43, senderUid: state.account!.username, senderName: "当前用户", content: "收到，我来核对。\n" + "补充回归结果与失败用例。".repeat(24), gmtCreated: now },
+    { seqId: 44, senderUid: state.account!.username, senderName: "当前用户", msgType: "file", content: JSON.stringify({ fileId: "layout-file", name: "本轮回归结果.md", size: 2048 }), gmtCreated: now },
+  ] }, "qa", state.account!.username));
+  const broadcast = normalizeMessages({ data: [{ seqId: 21, senderUid: "alice", senderName: "通知发布人", content: "@所有人 请关注本轮回归通知", atWho: "all", gmtCreated: now - 7200000 }] }, "triage", state.account!.username)[0]!;
+  state.messages.push(broadcast);
+  const broadcastInbox = attention(state.chats.find(c => c.id === "triage")!, broadcast, state.account!.username);
+  if (broadcastInbox) state.inbox.push(broadcastInbox);
   state.coverage = "已按最近 30 天筛选";
   state.lastSync = now;
   state.lastSyncAdded = 3;

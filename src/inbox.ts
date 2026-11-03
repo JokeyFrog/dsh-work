@@ -9,7 +9,8 @@ export function attention(
   const kind =
     chat.kind === "direct"
       ? "direct"
-      : chat.kind === "group" && m.mentions?.includes(username)
+      : chat.kind === "group" &&
+          (m.mentions?.includes(username) || m.mentions?.includes("all"))
         ? "mention"
         : undefined;
   if (!kind) return;
@@ -33,6 +34,12 @@ export class InboxScanner {
   constructor(private cli: HiklinkPort) {}
   async sync(s: State) {
     if (!s.account) return;
+    if (s.inboxScanVersion !== 2) {
+      // Older scans omitted broadcasts even when a group was marked complete.
+      for (const chat of s.chats)
+        if (chat.kind === "group") delete s.inboxScans[chat.id];
+      s.inboxScanVersion = 2;
+    }
     const owner = s.account.username,
       cutoff = Date.now() - 30 * 86400000;
     s.inbox = s.inbox.filter(

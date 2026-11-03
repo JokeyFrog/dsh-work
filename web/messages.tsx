@@ -159,7 +159,7 @@ export function Messages({
             <div className="segmented">
               {[
                 ["all", "全部"],
-                ["mention", "@ 我"],
+                ["mention", "@ 我 / 所有人"],
                 ["direct", "私聊"],
               ].map(([k, n]) => (
                 <button
@@ -179,7 +179,7 @@ export function Messages({
                 <button
                   key={i.chatId}
                   className={"inbox-item " + (active === c.id ? "active" : "")}
-                  title={`${displayName(c)} · ${i.kind === "mention" ? "提及我" : "发给我"}${s.bindings.some((b) => b.chatId === c.id) ? " · 已关联项目" : ""}\n${i.kind === "mention" ? i.senderName + "：" : ""}${i.preview || "新消息"}`}
+                  title={`${displayName(c)} · ${i.kind === "mention" ? "提及我或所有人" : "发给我"}${s.bindings.some((b) => b.chatId === c.id) ? " · 已关联项目" : ""}\n${i.kind === "mention" ? i.senderName + "：" : ""}${i.preview || "新消息"}`}
                   onClick={() => open(c.id, i.seq)}
                 >
                   <span className={"avatar " + c.kind}>
@@ -204,7 +204,7 @@ export function Messages({
               <div className="empty">
                 <Inbox size={26} />
                 <h3>{s.inboxPending ? "正在查找相关消息" : "暂无相关消息"}</h3>
-                <small>群内 @ 我与收到的私聊</small>
+                <small>群内 @ 我、@ 所有人与收到的私聊</small>
               </div>
             )}
           </div>
@@ -273,7 +273,9 @@ export function Messages({
                       <div className="message-meta">
                         <b>{m.senderName}</b>
                         <time>{m.time ? time(m.time) : ""}</time>
-                        {m.mentions?.includes(s.account!.username) && (
+                        {m.mentions?.includes("all") ? (
+                          <span className="mention-label">@ 所有人</span>
+                        ) : m.mentions?.includes(s.account!.username) && (
                           <span className="mention-label">@ 我</span>
                         )}
                       </div>

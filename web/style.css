@@ -729,9 +729,21 @@ small,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.message.own {
+  flex-direction: row-reverse;
+}
+.message.own > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.message.own .message-meta {
+  justify-content: flex-end;
+}
 .message.own p {
   background: #eef4ff;
   border-color: #e1eaff;
+  border-radius: 9px 0 9px 9px;
 }
 .chat-footer {
   padding: 13px 20px;

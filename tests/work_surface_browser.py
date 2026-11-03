@@ -37,6 +37,18 @@ with sync_playwright() as p:
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
 
+    def message_alignment():
+        expect(page.locator('.message.own')).to_have_count(2)
+        incoming = page.locator('.message:not(.own) .message-avatar').first.bounding_box()
+        history = page.locator('.message-history').bounding_box()
+        for message in page.locator('.message.own').all():
+            avatar = message.locator('.message-avatar').bounding_box()
+            bubble = message.locator(':scope > div > p, .attachment-card').bounding_box()
+            assert avatar['x'] > history['x'] + history['width'] / 2, (history, avatar)
+            assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
+            assert incoming['x'] < bubble['x'], (incoming, bubble)
+        checks.append('own text and attachment aligned right; incoming avatar left')
+
     goto('controller')
     page.get_by_role('button', name='通道设置', exact=True).click()
     cards = page.locator('.settings-grid > .settings-card')
@@ -73,14 +85,23 @@ with sync_playwright() as p:
     expect(page.locator('.work-metrics > div')).to_have_count(6)
     expect(page.locator('.work-stages > li')).to_have_count(5)
     expect(page.locator('.message-composer textarea')).to_be_visible()
+    message_alignment()
     shot('messages-desktop'); fits('1920 messages')
     composer = page.locator('.message-composer').bounding_box()
     assert composer['y'] + composer['height'] <= 1080, composer
     checks.append('composer remains in desktop viewport')
+    page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
+    page.locator('.inbox-item').filter(has_text='问题排查讨论组').click()
+    expect(page.locator('.message .mention-label')).to_have_text('@ 所有人')
+    expect(page.locator('.message-history')).to_contain_text('请关注本轮回归通知')
+    shot('broadcast-mention-desktop')
+    checks.append('all mention visible in mention filter and opens matching history')
     for width, height in [(900, 900), (620, 900), (390, 844)]:
         page.set_viewport_size({'width': width, 'height': height})
         for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
             goto(view)
+            if view == 'messages':
+                message_alignment()
             fits(str(width) + ' ' + view)
             if view in ['messages', 'todos', 'controller']:
                 shot(view + '-' + str(width))

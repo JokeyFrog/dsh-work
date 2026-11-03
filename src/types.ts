@@ -199,6 +199,7 @@ export interface MessageReceipt {
 export interface State {
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];
+  inboxScanVersion?: number;
   inboxScans: Record<
     string,
     {
