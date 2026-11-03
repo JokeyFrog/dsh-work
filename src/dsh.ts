@@ -1,3 +1,4 @@
+import { inputBudget, tokenEstimate, OUTPUT_TOKENS, type NativeEntry } from "./controller-context.js";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join, dirname, sep } from "node:path";
@@ -16,27 +17,53 @@ export class DshHost implements Host {
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
   private controllerSessions = new Set<string>();
+  private nativeIds = new Map<string, string[]>();
+  private contextProviders = new Map<string, (query: string) => Promise<{ text: string; limit: number }>>();
   private nativeInputs = new Map<string, string[]>();
   private internalPrompts = new Set<string>();
-  private controllerListener?: (id: string, text: string) => void;
+  private controllerListener?: (id: string, text: string, sourceId?: string) => void;
   private recordListener?: (id: string) => void;
   constructor(
     private ctx: any,
     private root: string,
     private packageRoot: string,
   ) {
+    ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
+      const decision = await next();
+      const provider = this.contextProviders.get(agent.id);
+      if (!provider || decision.kind === "reject" || decision.messages.length === 0) return decision;
+      agent.ctx.tools.restrict({ allow: [] });
+      agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+      const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
+      const { text, limit: configuredLimit } = await provider(query);
+      const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
+      const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
+      const limit = Math.min(configuredLimit, inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS));
+      signal.throwIfAborted();
+      const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + text }] };
+      const messages = [...decision.messages, context];
+      const size = () => tokenEstimate([...(agent.session.deriveMessages()), ...messages]);
+      if (size() > limit && this.ctx.compaction)
+        await this.ctx.compaction.compactIfNeeded(agent, "context-overflow", signal);
+      if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
+      return { ...decision, messages };
+    });
     ctx.on("session/event", (session: any, event: any) => {
         if (this.controllerSessions.has(session.id)) {
           if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
-          const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^amr-(notice|hikbot|record):/.test(event.data.source?.rpcId ?? "");
+          const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
           if (event.type === "user/message" && event.data.source?.kind === "user" && !internal) {
             const text = (event.data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
-            if (text) this.nativeInputs.set(session.id, [...(this.nativeInputs.get(session.id) ?? []), text]);
+            if (text) {
+              this.nativeIds.set(session.id, [...(this.nativeIds.get(session.id) ?? []), String(event.seq ?? event.data.id ?? randomUUID())]);
+              this.nativeInputs.set(session.id, [...(this.nativeInputs.get(session.id) ?? []), text]);
+            }
           }
           if (event.type === "turn/end") {
-            const text = this.nativeInputs.get(session.id)?.join("\n");
+            const texts = this.nativeInputs.get(session.id) ?? [];
             this.nativeInputs.delete(session.id);
-            if (text && event.data.reason?.kind === "completed") this.controllerListener?.(session.id, text);
+            if (event.data.reason?.kind === "completed") texts.forEach((text, index) => this.controllerListener?.(session.id, text, this.nativeIds.get(session.id)?.[index]));
+            this.nativeIds.delete(session.id);
           }
         }
       if (!this.owned.has(session.id)) return;
@@ -250,8 +277,11 @@ export class DshHost implements Host {
     signal: AbortSignal,
   ) {
     const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
+    const full = instruction + "\n业务数据 JSON：\n" + prompt;
+    const limit = inputBudget(await this.controllerCapacity(assistant));
+    if (tokenEstimate(full) > limit) throw new Error("主控整理输入超过 token 预算");
     return controllerResultSchema.parse(await this.modelJson(assistant, [
-      { type: "text", text: instruction + "\n业务数据 JSON：\n" + prompt },
+      { type: "text", text: full },
     ], signal));
   }
   async readImage(assistant: Assistant, image: { bytes: Uint8Array; mime: string; name: string }, context: string, signal: AbortSignal) {
@@ -292,7 +322,7 @@ export class DshHost implements Host {
     bounded.throwIfAborted();
     try {
       for await (const chunk of await this.ctx.llm.stream({
-        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [],
+        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens: OUTPUT_TOKENS,
         messages: [{ id: randomUUID(), role: "user", source: { kind: "user" },
           content }],
       })) {
@@ -317,7 +347,6 @@ export class DshHost implements Host {
       throw e;
     }
   }
-  onControllerMessage(listener: (id: string, text: string) => void) { this.controllerListener = listener; }
   onControllerRecord(listener: (id: string) => void) { this.recordListener = listener; }
   async controllerRecords(id: string, afterSeq: number, generation?: string) {
     const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
@@ -328,6 +357,7 @@ export class DshHost implements Host {
       if (event.surfaceOp !== "append" || !["user/message", "assistant/message"].includes(event.type)) continue;
       const user = event.type === "user/message", message = user ? event.data : event.data.message;
       const rpc = message.source?.rpcId ?? "";
+      if (user && rpc.startsWith("controller-context:")) continue;
       // The original HikLink user message is already visible in that channel.
       const hiklink = user && rpc.startsWith("amr-hikbot:");
       if (hiklink && (!generation || rpc.startsWith(`amr-hikbot:${generation}:`))) continue;
@@ -345,6 +375,60 @@ export class DshHost implements Host {
     if (!session.snapshotEvents().some((e: any) => e.type === "user/message" && e.data.source?.rpcId === rpcId))
       session.append("user/message", { id: rpcId, role: "user", source: { kind: "user", rpcId }, content: [{ type: "text", text }] }, { surfaceOp: "append" });
     await this.ctx.sessions.flush(session);
+  }
+  onControllerMessage(listener: (id: string, text: string, sourceId?: string) => void) { this.controllerListener = listener; }
+  async controllerCapacity(assistant: Assistant) {
+    const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
+    if (!Number.isFinite(info.context?.contextWindow) || info.context.contextWindow <= 0) throw new Error("主控模型未声明有效上下文容量");
+    return info.context.contextWindow as number;
+  }
+  bindControllerContext(id: string, provider: (query: string) => Promise<{ text: string; limit: number }>) {
+    this.controllerSessions.add(id);
+    this.contextProviders.set(id, provider);
+  }
+  async controllerHistory(id: string): Promise<NativeEntry[]> {
+    const observation = await this.ctx.sessionQuery.observeSession(id, { signal: AbortSignal.timeout(ASSISTANT_TIMEOUT_MS), projectionMode: "none" });
+    try {
+    const entries: NativeEntry[] = [], pending: NativeEntry[] = [];
+    for (const event of observation.events) {
+      const data = event.data;
+      if (event.type === "turn/start") pending.length = 0;
+      if (event.type === "user/message" || event.type === "assistant/message" || event.type === "compaction/summary") {
+        const content = event.type === "assistant/message" ? data.message.content : event.type === "compaction/summary" ? data.summary : data.content;
+        const text = typeof content === "string" ? content : (content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
+        if (!text) continue;
+        const row: NativeEntry = { id: id + ":" + event.seq, role: event.type === "assistant/message" ? "assistant" : event.type === "compaction/summary" ? "summary" : "user", text, time: event.time ?? 0 };
+        if (event.type === "compaction/summary") row.sourceIds = (data.shadowedSeqs ?? []).map((seq: number) => id + ":" + seq);
+        if (event.type === "user/message" && data.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(data.source.rpcId ?? "") && !text.startsWith("工作进展：\n")) pending.push(row);
+        // Instruction/runtime projections are reconstructable state, not conversation evidence.
+        if (event.type !== "user/message" || data.source?.kind === "user" && !String(data.source.rpcId ?? "").startsWith("controller-context:")) entries.push(row);
+      }
+      if (event.type === "turn/end") { if (data.reason?.kind === "completed") for (const row of pending) row.input = true; pending.length = 0; }
+    }
+    return entries;
+    } finally { observation[Symbol.dispose](); }
+  }
+  async createControllerSession(assistant: Assistant, id: string) {
+    // The caller journals this identity before creation. DSH claims the same blank identity on retry.
+    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    if ("error" in resolved) {
+      const created = await this.ctx.sessionController.create({ workspaceId: assistant.workspaceId, sessionId: id });
+      if (created.sessionId !== id) throw new Error("宿主未复用已登记的续接会话，请核对交接记录");
+    }
+    return this.ensureControllerSession(assistant, id, async () => {});
+  }
+  async summarizeController(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal) {
+    const value = await this.modelJson(assistant, [{ type: "text", text: "总结这些对话证据。保留目标、决定、约束、未完成项、待确认问题及关键标识。区分用户决定与助手建议，不生成授权，不把建议写成完成。返回 JSON {\"summary\":\"总结\"}，summary 最多 1200 字符。\n" + JSON.stringify(entries) }], signal);
+    return z.object({ summary: z.string().min(1).max(1200) }).strict().parse(value).summary;
+  }
+  async controllerNativeBudget(assistant: Assistant) {
+    const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
+    return inputBudget(info.context?.contextWindow ?? 0, info.defaultMaxTokens ?? OUTPUT_TOKENS);
+  }
+  async withControllerMaintenance<T>(id: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>) {
+    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    if ("error" in resolved) throw resolved.error;
+    return resolved.agent.runMaintenance((maintenanceSignal: AbortSignal) => action(AbortSignal.any([signal, maintenanceSignal]))) as Promise<T>;
   }
   async ensureControllerSession(assistant: Assistant, id: string | undefined, save: (id: string) => Promise<void>) {
     if (!id) {

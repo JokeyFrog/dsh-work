@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "documents": {
+    "environment": "docs/environments/local-dsh.md",
+    "deployment": "docs/environments/local-dsh.md",
+    "runbook": "docs/environments/local-dsh.md",
+    "capability": "docs/environments/local-dsh.md"
+  },
+  "state_root": ".runtime/environment-operations",
+  "evidence_schema_version": "environment-evidence.v1",
+  "managed_by": "environment-operations"
+}

@@ -19,6 +19,11 @@ window.__ModuleLoader__.load({
       const showPage = (view, addProject = false, projectId) => { navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
         const s = await api("navigation");
+        const previousController = state.projects.find(p=>p.controller);
+        const nextController = s.projects.find(p=>p.controller);
+        if (state.mode === "amr" && previousController?.chatSessionId && nextController?.chatSessionId && previousController.chatSessionId !== nextController.chatSessionId && ctx.uiWorkspace.selection.getSnapshot().sessionId === previousController.chatSessionId) {
+          ctx.uiWorkspace.replaceMain(nextController.chatSessionId, new AbortController().signal, "preserve");
+        }
         publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0});
         return s;
       };

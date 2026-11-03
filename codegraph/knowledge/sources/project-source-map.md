@@ -13,6 +13,7 @@ updated: 2026-11-03
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md)、[侧栏初始化验证](../../../docs/verification/2026-11-03-sidebar-initialization.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；侧栏缓存修复经两次真实 DSH 重启及模式往返验证 |
 | 主控、工作记忆与派发 | [主控契约](../../../docs/controller.md)、[词汇表](../../../GLOSSARY.md)、[验证记录](../../../docs/verification/2026-11-03-controller.md)、[原生整合验证](../../../docs/verification/2026-11-03-native-controller.md)、[超时调度验证](../../../docs/verification/2026-11-03-controller-reliability.md) | current；本地回归与真实原生对话/历史整理已验证，worker 与对外发信未联调 |
+| 主控上下文、记忆与分段 | [上下文契约](../../../docs/controller-context.md)、[当前摘要](../current/controller-context.md)、[本地验证](../../../docs/verification/2026-11-03-controller-context.md) | current；本地合成模型、安装版 DSH 压缩/恢复契约与浏览器验证，未部署真实账号 |
 | 主控消息读图 | [当前摘要](../current/controller-images.md)、[验证记录](../../../docs/verification/2026-11-03-controller-images.md)、[本机生效](../../../docs/verification/2026-11-03-controller-images-activation.md) | current；本地回归、浏览器、SDK 契约通过；宿主原生图片库路径已修复，真实 DSH 后台 5 张图片读图成功，完整积压及逐图准确率未验收 |
 | 图片消息发送 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-image-message-send.md) | current；粘贴图片原生发送、发送前预览；真实消息结构只读核对，本地协议和浏览器验证，真实发信未联调 |
 | HikBot 集中网关与完整主控对话 | [当前摘要](../current/hikbot-platform-gateway.md)、[契约](../../../docs/hikbot-platform-gateway.md) | current；本地验证，尚未部署网关或签发真实 DSH 凭证 |

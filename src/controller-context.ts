@@ -1,0 +1,123 @@
+import { createHash } from "node:crypto";
+import type { Message, State, WorkProject } from "./types.js";
+
+export interface MemoryFact {
+  fact: string;
+  messageIds: string[];
+  id?: string;
+  key?: string;
+  scope?: string;
+  createdAt?: number;
+  expiresAt?: number;
+  status?: "active" | "superseded" | "forgotten";
+  replacedBy?: string;
+}
+export interface NativeEntry {
+  id: string;
+  role: "user" | "assistant" | "summary";
+  text: string;
+  time: number;
+  input?: boolean;
+  sourceIds?: string[];
+}
+export interface ContextCheckpoint {
+  id: string;
+  summary: string;
+  sourceIds: string[];
+  archive: string;
+  digest: string;
+  createdAt: number;
+}
+export interface ControllerContextState {
+  captureSince?: number;
+  completedInputs?: string[];
+  sessions: { id: string; startedAt: number; archivedAt?: number }[];
+  checkpoint?: ContextCheckpoint;
+  rotation?: { id: string; from: string; to: string; checkpoint: ContextCheckpoint; stage: "prepared" | "created" };
+  lastBudget?: { limit: number; estimated: number; omitted: Record<string, number> };
+  maintenanceError?: string;
+}
+export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+// Conservative UTF-8 byte estimate, including serialized framing; not a provider tokenizer.
+export const tokenEstimate = (value: unknown) => Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value), "utf8");
+export const OUTPUT_TOKENS = 8192;
+export function inputBudget(capacity = 32768, output = OUTPUT_TOKENS) {
+  const limit = Math.min(48000, Math.floor(capacity * .7) - output - 2048);
+  if (limit < 2048) throw new Error("主控模型上下文容量不足，请选择更大容量模型");
+  return limit;
+}
+export function contextState(p: WorkProject): ControllerContextState {
+  return p.controller!.context ??= { captureSince: Date.now(), sessions: p.chatSessionId ? [{ id: p.chatSessionId, startedAt: p.createdAt }] : [] };
+}
+export function activeMemories(facts: MemoryFact[], now = Date.now()) {
+  return facts.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > now));
+}
+export function migrateMemories(facts: MemoryFact[]) {
+  for (const m of facts) {
+    m.id ??= digest([m.fact, m.messageIds]).slice(0, 24);
+    m.status ??= "active";
+    m.scope ??= "user";
+    m.key ??= m.id;
+  }
+}
+export function updateMemories(facts: MemoryFact[], updates: (MemoryFact & { replaces?: string[]; forget?: boolean })[], evidence: Map<string, Message>, owner: string, projects: WorkProject[]) {
+  const next = structuredClone(facts); migrateMemories(next);
+  for (const update of updates) {
+    if (!update.messageIds.length || update.messageIds.some(id => { const m = evidence.get(id); return !m || (!m.own && m.senderId !== owner); })) throw new Error("工作习惯缺少用户本人证据");
+    const scope = update.scope ?? "user";
+    if (scope !== "user" && !projects.some(p => !p.controller && p.id === scope)) throw new Error("记忆适用范围无效");
+    const replaced = (update.replaces ?? []).map(id => next.find(m => m.id === id && m.scope === scope && m.status === "active"));
+    if (replaced.some(m => !m)) throw new Error("记忆替代引用无效");
+    const sameKey = update.key ? next.filter(m => m.key === update.key && m.scope === scope && m.status === "active") : [];
+    if (update.forget && !replaced.length && !sameKey.length) throw new Error("忘记记忆需要有效引用");
+    const sources = update.messageIds.map(id => evidence.get(id)!);
+    const timestamp = Math.max(...sources.map(m => m.time));
+    if ([...replaced, ...sameKey].some(m => (m!.createdAt ?? 0) > timestamp)) throw new Error("旧消息不能覆盖较新的工作记忆");
+    const id = digest([scope, update.fact, [...update.messageIds].sort(), update.forget ?? false]).slice(0, 24);
+    if (next.some(m => m.id === id)) continue;
+    if (!update.forget && !replaced.length && next.some(m => m.status === "active" && m.scope === scope && m.fact === update.fact && m.expiresAt === update.expiresAt && (!update.key || m.key === update.key))) continue;
+    for (const old of new Set([...replaced, ...sameKey])) { old!.status = update.forget ? "forgotten" : "superseded"; old!.replacedBy = id; }
+    next.push({ id, fact: update.fact, messageIds: update.messageIds, key: update.key ?? replaced[0]?.key ?? id, scope, createdAt: timestamp, expiresAt: update.expiresAt, status: update.forget ? "forgotten" : "active" });
+  }
+  return next;
+}
+export function relevance(text: string, query: string) {
+  const words = query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [];
+  return words.reduce((n, w) => n + Number(text.toLowerCase().includes(w)), 0);
+}
+export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], limit: number, queryOverride?: string) {
+  const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
+  const input = {
+    owner: s.account!.username, preferences: c.preferences,
+    newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
+    checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
+    existingTodos: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],
+    chats: s.chats.filter(chat => messages.some(m => m.chatId === chat.id)).map(({ id, name, kind }) => ({ id, name, kind })),
+    projects: s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name })),
+    omitted: {} as Record<string, number>,
+  };
+  // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
+  if (tokenEstimate(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
+  const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory", rows: T[]) => {
+    const target = input[key] as T[];
+    const before = tokenEstimate(input);
+    const quota = key === "existingTodos" ? Math.floor(limit * .35) : key === "conversation" ? Math.floor(limit * .2) : key === "memories" ? Math.floor(limit * .2) : limit;
+    for (const row of rows) {
+      target.push(row);
+      if (tokenEstimate(input) > limit - 512 || tokenEstimate(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
+    }
+  };
+  // Recent exchanges resolve pronouns; task identity precedes supporting background.
+  const recent = conversation.slice(-12);
+  const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
+  add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
+  const todos = s.todos.filter(t => !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
+    .map(t => ({ id: t.id, title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+  todos.sort((a,b) => (Number(["pending","running"].includes(b.state))*100 + relevance(JSON.stringify(b),query)) - (Number(["pending","running"].includes(a.state))*100 + relevance(JSON.stringify(a),query)));
+  add("existingTodos", todos);
+  add("memories", activeMemories(c.memories).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
+  add("history", history.toReversed()); input.history.reverse();
+  add("workHistory", s.runs.slice(0,30).map(r => ({ id:r.id, projectId:r.projectId, state:r.state, result:r.result?.slice(0,2000) })));
+  contextState(p).lastBudget = { limit, estimated: tokenEstimate(input), omitted: input.omitted };
+  return input;
+}

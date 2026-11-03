@@ -1,3 +1,6 @@
+import { ControllerSessions } from "./controller-sessions.js";
+import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
+import { ControllerArchive } from "./controller-archive.js";
 import { messageCutoff, conversationHistory } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
@@ -24,6 +27,7 @@ export class Controller {
   get project() {
     return this.w.s.projects.find((p) => p.controller);
   }
+  get sessions() { const p = this.project; if (!p) throw new Error("请先配置主控"); return new ControllerSessions(this.w, p); }
   async configure(input: {
     provider: string;
     model: string;
@@ -117,10 +121,12 @@ export class Controller {
         // Previously read history may have been pruned by the old first-run cutoff.
         for (const chat of w.s.chats.filter(x => ["direct", "group"].includes(x.kind))) delete w.s.cursors[chat.id];
       }
+      migrateMemories(p.controller!.memories);
       await w.store.save();
       if (w.host.ensureControllerSession) {
         await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
         p.chatSessionId = await w.host.ensureControllerSession(p.assistant, p.chatSessionId, async id => { p!.chatSessionId = id; await w.store.save(); });
+        this.sessions.bind(p.chatSessionId);
         await w.store.save();
       }
       return p;
@@ -142,6 +148,9 @@ export class Controller {
         }
         await writeFile(join(p.assistant.path, "AGENTS.md"), await readFile(join(this.w.packageRoot, "agent/controller-chat.md"), "utf8"), {mode: 0o600});
         p.chatSessionId = await this.w.host.ensureControllerSession!(p.assistant, p.chatSessionId, async id => {p.chatSessionId = id; await this.w.store.save();});
+        this.sessions.bind(p.chatSessionId);
+        for (const session of contextState(p).sessions) this.sessions.bind(session.id);
+        await this.w.store.save();
         if (p.controller!.phase === "error" && p.controller!.error === "上次整理中断，请在主控对话核对后重试") {
           // Extraction has no tools and validates the whole batch before saving.
           p.controller!.phase = "idle";
@@ -151,16 +160,24 @@ export class Controller {
       });
       signal.throwIfAborted();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
+      try { await this.sessions.maintain(signal); } catch (e) { contextState(p).maintenanceError = e instanceof Error ? e.message : "会话续接待重试"; }
+      // Accepted native user turns have durable source IDs; retry only inputs first seen by this version.
+      const entries = await this.sessions.history();
+      const state = contextState(p);
+      for (const entry of entries.filter(e => e.input && e.time >= (state.captureSince ?? Infinity))) {
+        const sourceId = "native:" + entry.id;
+        if (!state.completedInputs?.includes(sourceId) && !this.w.s.triaged.includes(sourceId)) await this.turn(signal, entry.text, undefined, sourceId);
+      }
       if (!p.controller!.greeted && p.chatSessionId && this.w.host.controllerNotice) {
         // Persist intent before prompting: an uncertain greeting is never sent twice.
         p.controller!.greeted = true;
         await this.w.store.save();
         await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
-          "你好，我是你的主控 Agent。将分批整理近 15 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以在这个唯一对话里补充背景和工作习惯。", signal);
+          "你好，我是你的主控 Agent。将分批整理近 15 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以通过这个主控入口补充背景和工作习惯，历史会话和交接总结会保留。", signal);
       }
     });
   }
-  run(text?: string, channel?: { projectId: string; appId: string }) {
+  run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string) {
     // Timer ticks are disposable; user inputs remain serialized and are never coalesced.
     if (!text && this.queued) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
@@ -168,13 +185,14 @@ export class Controller {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner)
         throw new Error("账号已变化，请重新发送");
-      return this.turn(signal, text, channel);
+      return this.turn(signal, text, channel, sourceId);
     });
   }
   private async turn(
     signal: AbortSignal,
     text?: string,
     channel?: { projectId: string; appId: string },
+    sourceId?: string,
   ) {
     const w = this.w,
       p = this.project,
@@ -193,9 +211,10 @@ export class Controller {
         Date.now() - (c.lastFinishedAt ?? c.lastRun ?? 0) < c.intervalSeconds * 1000)
     )
       return;
+    if (sourceId && (w.s.triaged.includes(sourceId) || contextState(p).completedInputs?.includes(sourceId))) return;
     const source: Message | undefined = text
-      ? {
-          id: randomUUID(),
+      ? w.s.messages.find(m => m.id === sourceId) ?? {
+          id: sourceId ?? randomUUID(),
           chatId: `bot:${p.id}`,
           seq: Date.now(),
           senderId: owner,
@@ -219,6 +238,7 @@ export class Controller {
       newMessages.splice(0, newMessages.length, ...batch);
     }
     if (!newMessages.length) {
+      await this.sessions.maintain(signal);
       await this.dispatchPending();
       return;
     }
@@ -228,7 +248,7 @@ export class Controller {
     c.error = undefined;
     c.noticeError = undefined;
     if (source) {
-      w.s.messages.push(source);
+      if (!w.s.messages.some(m => m.id === source.id)) w.s.messages.push(source);
     }
     try {
       await w.store.save();
@@ -236,29 +256,24 @@ export class Controller {
         if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, p.bot?.generation);
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       }
-      const chats = new Set(newMessages.map((m) => m.chatId));
-      const history = conversationHistory(w.s.messages, newMessages);
+      const archive = new ControllerArchive(p.assistant.path);
+      let history = conversationHistory(w.s.messages, newMessages);
+      const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
+      history.push(...retrieved.filter(m=>!w.s.blockedChatIds?.includes(m.chatId)));
+      history.sort((a,b)=>a.time-b.time);
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
       const incompleteChats = new Set(unread.map(m => m.chatId));
-      const existing = w.s.todos.filter(t => !w.isTodoBlocked(t)).map(({ target, ...todo }) => todo);
-      const input = {
-        owner,
-        chats: w.s.chats.filter(chat => chats.has(chat.id)).map(({id,name,kind}) => ({id,name,kind})),
-        newMessages,
-        history,
-        existingTodos: existing,
-        preferences: c.preferences,
-        memories: c.memories,
-        workHistory: w.s.runs.slice(0, 30).map((r) => ({
-          projectId: r.projectId,
-          state: r.state,
-          result: r.result?.slice(0, 2000),
-        })),
-        projects: w.s.projects
-          .filter((x) => !x.controller)
-          .map((x) => ({ id: x.id, name: x.name, target: x.target })),
-      };
+      const conversation = await this.sessions.history();
+      const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
+      const limit = await this.sessions.budget() - tokenEstimate(instructions) - 512;
+      let input;
+      while (true) {
+        try { input = assembleContext(w.s, p, newMessages, history, conversation, limit); break; }
+        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = conversationHistory(w.s.messages, newMessages); }
+      }
+      history = input.history;
+      await new ControllerArchive(p.assistant.path).put("messages", newMessages.map(m => m.id).join(":"), [...history, ...newMessages]);
       const result = controllerResultSchema.parse(
         await w.processMessages(newMessages, () => w.host.control!(
           p.assistant,
@@ -309,14 +324,8 @@ export class Controller {
           if (d.todoId && !old) throw new Error("主控更新引用无效");
           return { d, first, old };
         });
-        for (const memory of result.memories)
-          if (
-            memory.messageIds.some((id) => {
-              const m = evidence.get(id);
-              return !m || (!m.own && m.senderId !== owner);
-            })
-          )
-            throw new Error("工作习惯缺少用户本人证据");
+        if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
+        const memories = updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects);
         const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {
@@ -370,14 +379,12 @@ export class Controller {
           const notice = "主控待办记录\n" + changes.join("\n\n");
           result.answer += "\n\n" + notice;
         }
-        result.memories = result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)!.chatId)));
-        for (const memory of result.memories)
-          if (!c.memories.some((m) => m.fact === memory.fact))
-            c.memories.push(memory);
-        c.memories = c.memories.slice(-200);
+        c.memories = memories;
         w.s.triaged = [
           ...new Set([...w.s.triaged.filter(id => !unread.some(m => m.id === id)), ...newMessages.filter(m => !unread.includes(m)).map((m) => m.id)]),
         ];
+        const context = contextState(p);
+        context.completedInputs = [...new Set([...(context.completedInputs ?? []), ...newMessages.filter(m=>m.id.startsWith("native:") && w.s.triaged.includes(m.id)).map(m=>m.id)])];
         c.lastRun = Date.now();
         p.memory = JSON.stringify(
           { preferences: c.preferences, memories: c.memories },
@@ -406,6 +413,8 @@ export class Controller {
       await this.dispatchPending();
       await w.syncControllerConversation();
       await w.flushControllerNotices();
+      try { await this.sessions.maintain(signal); }
+      catch (e) { contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接失败，下轮恢复"; }
       c.phase = "idle";
       return result.answer;
     } catch (e) {
