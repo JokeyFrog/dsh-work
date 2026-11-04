@@ -488,12 +488,10 @@ export class Controller {
     }
   }
   advance() {
-    const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
-    return this.enqueue(async () => {
-      signal.throwIfAborted();
-      if (this.w.s.account?.username !== owner) return;
-      await this.dispatchPending();
-    });
+    this.w.controllerSignal.throwIfAborted();
+    // Handoff must not keep the UI busy behind a slow extraction request.
+    // Dispatch rechecks current identity, pause and capacity under w.serial.
+    return this.dispatchPending();
   }
   private async dispatchPending() {
     const p = this.project;

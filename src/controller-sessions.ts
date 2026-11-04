@@ -24,7 +24,8 @@ export class ControllerSessions {
         const policy = controllerMessagePolicy(this.w.s, m, this.p.id);
         return policy.canCreate;
       });
-      const input = assembleContext(this.w.s, this.p, [], history, entries, Math.min(limit - 1024, 7000), query);
+      const stateBudget = Math.min(limit - 1024, Math.max(7000, Math.floor(limit * .25)));
+      const input = assembleContext(this.w.s, this.p, [], history, entries, stateBudget, query);
       return { text: JSON.stringify(input), limit };
     });
   }

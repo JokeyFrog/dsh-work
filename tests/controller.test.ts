@@ -8,7 +8,7 @@ import { Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { DshHost } from "../src/dsh.js";
-import { contextState } from "../src/controller-context.js";
+import { contextState, inputBudget } from "../src/controller-context.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
 import type {
@@ -1708,8 +1708,9 @@ test('gateway introduces itself once per association, only when upstream is onli
   assert.equal(sent.length,1);
   assert.match(sent[0]!.text,/你好，我是 DSH 主控助理/);
   assert.equal(p.bot.introductionQueued,true);
-  const saved = new Store(w.store.root);await saved.load();
-  assert.equal(saved.state.projects.find(x=>x.id===p.id)!.bot!.introductionQueued,true);
+  await w.store.save();
+  const saved = JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8"));
+  assert.equal(saved.projects.find((x:WorkProject)=>x.id===p.id)!.bot!.introductionQueued,true);
   await w.reconnectGateways(); await settle();
   assert.equal(sent.length,1);
   p.bot = {...p.bot,generation:randomUUID(),introductionQueued:undefined};
@@ -1855,6 +1856,37 @@ test('native context does not recall unmentioned untracked group archives', asyn
   ]);
   const input=JSON.parse((await context('缓存转圈')).text);
   assert.deepEqual(input.history.map((m:Message)=>m.id),['archive-mentioned']);
+});
+
+test('native context remains usable after project memories are populated', async t => {
+  const {w,host,local}=await fixture(t);
+  local.profile={summary:'设备职责说明。'.repeat(800),sources:['README.md'],fingerprint:'native-profile',available:true,updatedAt:Date.now()};
+  let context!: (query:string)=>Promise<{text:string;limit:number}>;
+  host.bindControllerContext=(_id,callback)=>{context=callback;};
+  w.controller.sessions.bind('profile-context-session');
+  const result=await context('请调查设备编号');
+  const input=JSON.parse(result.text);
+  assert.ok(Buffer.byteLength(result.text)<=7000-512);
+  assert.equal(input.projects[0].id,local.id);
+  assert.ok(input.projects[0].description.startsWith('设备职责说明。'));
+  assert.ok(input.projects[0].description.length<local.profile.summary.length);
+});
+
+test('large-model context grows with declared capacity while reserving output and safety space', async t => {
+  const {w,host,local}=await fixture(t);
+  host.controllerCapacity=async()=>500000;
+  local.profile={summary:'设备职责说明。'.repeat(800),sources:['README.md'],fingerprint:'large-profile',available:true,updatedAt:Date.now()};
+  let context!: (query:string)=>Promise<{text:string;limit:number}>;
+  host.bindControllerContext=(_id,callback)=>{context=callback;};
+  w.controller.sessions.bind('large-context-session');
+  const result=await context('请调查设备编号');
+  assert.equal(result.limit,339760);
+  assert.ok(Buffer.byteLength(result.text)>7000,'large-model project context is not capped at 7 KB');
+  assert.ok(Buffer.byteLength(result.text)<=Math.floor(result.limit*.25)-512);
+  assert.equal(inputBudget(1000000),689760);
+  assert.equal(inputBudget(500000,32768),315184);
+  assert.equal(inputBudget(32768),12697);
+  assert.throws(()=>inputBudget(8192),/容量不足/);
 });
 
 test('one-week personal and broadcast mentions are the only group queue entries even with tracked work', async t => {
@@ -2121,6 +2153,31 @@ test("batch delegation is atomic, respects capacity, and pausing running work bl
   await w.setTodoAutoProgress([one!.id,two!.id],false);
   host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"ready",summary:"完成调查",questions:[],nextStep:"执行测试",evidence:["README.md"],checks:[]})});
   await w.monitor();await w.controller.advance();assert.equal(starts.length,1);
+});
+
+test("handoff and pause remain responsive while unrelated extraction is awaiting the model", async t => {
+  const {w,host,p,local,starts}=await fixture(t);p.controller!.historyImportedAt=0;
+  host.control=async(_a,prompt)=>{const m=JSON.parse(prompt).newMessages[0];return {...empty(),items:[draft(m,"one"),draft(m,"two")]};};
+  await w.controller.run("创建两项待办");
+  const ids=w.s.todos.map(todo=>todo.id), entered=deferred(), release=deferred();
+  host.control=async()=>{entered.resolve();await release.promise;return empty();};
+  const extraction=w.controller.run("另一个尚未完成的整理请求");await entered.promise;
+  const handoff=w.setTodoAutoProgress(ids,true);
+  let timer:ReturnType<typeof setTimeout> | undefined;
+  try {
+    const acknowledged=await Promise.race([handoff.then(()=>true),new Promise<boolean>(resolve=>{timer=setTimeout(()=>resolve(false),1000);})]);
+    assert.equal(acknowledged,true,"交办保存后不得占住界面等待无关模型请求");
+    await w.associateControllerTodo(ids[0]!,local.id);
+    assert.equal(starts.length,1,"手动关联也不等待后台提取");
+    await w.setTodoAutoProgress(ids,false);
+    assert.ok(w.s.todos.every(todo=>todo.autoAdvance===false));
+    const saved=JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8"));
+    assert.ok(saved.todos.every((todo:any)=>todo.autoAdvance===false));
+  } finally {
+    if(timer) clearTimeout(timer);
+    release.resolve();await Promise.allSettled([extraction,handoff]);
+  }
+  await w.controller.advance();assert.equal(starts.length,1,"先前排队或后续扫描不能撤销暂停");
 });
 
 test("a newly changed action requires renewed delegation instead of inheriting old permission",async t=>{

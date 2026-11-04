@@ -44,7 +44,7 @@ export const digest = (value: unknown) => createHash("sha256").update(JSON.strin
 export const tokenEstimate = (value: unknown) => Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value), "utf8");
 export const OUTPUT_TOKENS = 8192;
 export function inputBudget(capacity = 32768, output = OUTPUT_TOKENS) {
-  const limit = Math.min(48000, Math.floor(capacity * .7) - output - 2048);
+  const limit = Math.floor(capacity * .7) - output - 2048;
   if (limit < 2048) throw new Error("主控模型上下文容量不足，请选择更大容量模型");
   return limit;
 }
@@ -89,6 +89,7 @@ export function relevance(text: string, query: string) {
 }
 export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], limit: number, queryOverride?: string, projects?: { id: string; name: string; description?: string }[]) {
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
+  const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available }));
   const input = {
     owner: s.account!.username, preferences: c.preferences,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
@@ -96,11 +97,24 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
     existingTodos: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],
     chats: s.chats.filter(chat => messages.some(m => m.chatId === chat.id)).map(({ id, name, kind }) => ({ id, name, kind })),
-    projects: projects?.map(x => ({ ...x, description: x.description?.slice(0, Math.max(120, Math.floor(limit * .2 / Math.max(1, projects.length)))) })) ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available })),
+    projects: catalog.map(x => ({ ...x, description: undefined as string | undefined })),
     omitted: {} as Record<string, number>,
   };
   // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
   if (tokenEstimate(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
+  // Native chat and background extraction share a byte budget, including JSON escaping.
+  const descriptionBudget = Math.max(0, Math.floor(Math.min(limit * .2, limit - 512 - tokenEstimate(input)) / Math.max(1, catalog.length)) - 24);
+  catalog.forEach((project, i) => {
+    if (!project.description) return;
+    let description = "", size = 0;
+    for (const char of project.description) {
+      size += tokenEstimate(JSON.stringify(char)) - 2;
+      if (size > descriptionBudget) break;
+      description += char;
+    }
+    if (description) input.projects[i]!.description = description;
+    if (description !== project.description) input.omitted.projectDescriptions = (input.omitted.projectDescriptions ?? 0) + 1;
+  });
   const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory", rows: T[]) => {
     const target = input[key] as T[];
     const before = tokenEstimate(input);
