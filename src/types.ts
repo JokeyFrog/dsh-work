@@ -147,6 +147,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  contextComplexity?: import("./context-budget.js").ContextComplexity;
   autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
   followupAction?: Action;
   confirmedProject?: { id: string; action: Action; confirmedAt?: number };
@@ -320,6 +321,7 @@ export interface Host {
     onCreated: (id: string) => Promise<void>,
     textOnly?: boolean,
     readOnly?: boolean,
+    contextComplexity?: import("./context-budget.js").ContextComplexity,
   ): Promise<string>;
   observe(
     sessionId: string,
@@ -338,8 +340,9 @@ export interface Host {
   onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;
   controllerCapacity?(assistant: Assistant): Promise<number>;
+  countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
-  bindControllerContext?(sessionId: string, context: (query: string) => Promise<{ text: string; limit: number }>): void;
+  bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number }) => Promise<{ text: string; limit: number }>): void;
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
   controllerNativeBudget?(assistant: Assistant): Promise<number>;

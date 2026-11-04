@@ -1,6 +1,6 @@
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { ControllerSessions } from "./controller-sessions.js";
-import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
+import { assembleContext, contextState, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -299,11 +299,15 @@ export class Controller {
       const incompleteChats = new Set(unread.map(m => m.chatId));
       const conversation = await this.sessions.history();
       const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
-      const limit = await this.sessions.budget() - tokenEstimate(instructions) - 512;
+      const sessions = this.sessions;
+      const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
       const projects = await availableProjects(w);
       let input;
       while (true) {
-        try { input = assembleContext(w.s, p, newMessages, history, conversation, limit, undefined, projects); break; }
+        try {
+          const plan = sessions.allocation(newMessages.map(m => m.text).join("\n"), { newMessages, history }, ceiling, newMessages);
+          input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects); break;
+        }
         catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
       }
       history = input.history;
@@ -394,7 +398,7 @@ export class Controller {
                 steps: d.steps,
                 suggestion: d.suggestion,
                 recommendedProjectId: d.recommendedProjectId,
-                projectMatches: d.projectMatches, questions: d.questions, acceptance: d.acceptance,
+                projectMatches: d.projectMatches, questions: d.questions, acceptance: d.acceptance, contextComplexity: d.contextComplexity,
                 sourceQuestions: [],
                 routingCheckedAt: Date.now(),
                 needsClarification: d.needsClarification,

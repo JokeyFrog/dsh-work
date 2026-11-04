@@ -1,5 +1,6 @@
 import { projectUnderstandingSchema } from "./controller-schema.js";
-import { inputBudget, tokenEstimate, OUTPUT_TOKENS, type NativeEntry } from "./controller-context.js";
+import { type NativeEntry } from "./controller-context.js";
+import { inputBudget, allocateTokens, OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join, dirname, sep } from "node:path";
@@ -10,6 +11,12 @@ import { draftSchema } from "./validation.js";
 import { z } from "zod";
 type Result = { state: Run["state"]; result?: string; error?: string };
 const ASSISTANT_TIMEOUT_MS = 20 * 60 * 1000;
+type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
+const investigationContextSchema = z.object({
+  version: z.literal(1), complexity: z.enum(["simple", "standard", "deep"]),
+  budget: z.object({ unit: z.literal("tokens"), ceiling: z.number(), limit: z.number(), complexity: z.enum(["simple", "standard", "deep"]), estimated: z.number(), capacity: z.number(), model: z.string(), updatedAt: z.number() }).optional(),
+}).strict();
+type InvestigationContext = z.infer<typeof investigationContextSchema>;
 
 /** This small versioned boundary targets the installed DSH 0.2.1-rc.5 runtime. */
 export class DshHost implements Host {
@@ -19,7 +26,8 @@ export class DshHost implements Host {
   private owned = new Set<string>();
   private controllerSessions = new Set<string>();
   private nativeIds = new Map<string, string[]>();
-  private contextProviders = new Map<string, (query: string) => Promise<{ text: string; limit: number }>>();
+  private contextProviders = new Map<string, ContextProvider>();
+  private investigationContexts = new Map<string, InvestigationContext | undefined>();
   private nativeInputs = new Map<string, string[]>();
   private internalPrompts = new Set<string>();
   private controllerListener?: (id: string, text: string, sourceId?: string) => void;
@@ -32,17 +40,36 @@ export class DshHost implements Host {
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
       const decision = await next();
       const provider = this.contextProviders.get(agent.id);
-      if (!provider || decision.kind === "reject" || decision.messages.length === 0) return decision;
+      if (decision.kind === "reject" || (provider && decision.messages.length === 0)) return decision;
+      const investigation = provider ? undefined : await this.investigationContext(agent.id);
+      if (!provider && !investigation) return decision;
       try {
+        if (investigation) {
+          agent.ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+          const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
+          const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
+          const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS);
+          const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + decision.messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
+          let plan = allocateTokens(ceiling, investigation.complexity, size());
+          if (size() > plan.limit) await this.ctx.agentPresets.serviceFor(agent, "compaction")?.compactIfNeeded(agent, "context-overflow", signal);
+          plan = allocateTokens(ceiling, plan.complexity, size());
+          investigation.complexity = plan.complexity;
+          investigation.budget = { ...plan, estimated: size(), capacity: info.context.contextWindow, model: selection.provider + "/" + selection.model, updatedAt: Date.now() };
+          await this.saveInvestigationContext(agent.id, investigation);
+          if (size() > plan.limit) throw new Error("项目调查超过模型 token 容量，原始证据保留，请查看调查会话");
+          signal.throwIfAborted();
+          return decision;
+        }
         agent.ctx.tools.restrict({ allow: [] });
         agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
         const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
-        const { text, limit: configuredLimit } = await provider(query);
         const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
         const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-        const limit = Math.min(configuredLimit, inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS));
+        const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS);
+        const supplied = await provider!(query, { limit: modelLimit });
+        const limit = Math.min(supplied.limit, modelLimit);
         signal.throwIfAborted();
-        const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + text }] };
+        const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + supplied.text }] };
         const messages = [...decision.messages, context];
         const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens
           + messages.reduce((total: number, message: any) => total + this.ctx.tokenMeter.estimateMessage(message), 0);
@@ -50,6 +77,11 @@ export class DshHost implements Host {
         const compaction = this.ctx.agentPresets.serviceFor(agent, "compaction");
         if (size() > limit && compaction)
           await compaction.compactIfNeeded(agent, "context-overflow", signal);
+        if (size() > limit) {
+          const remaining = limit - this.ctx.tokenMeter.measure(agent.session).totalTokens - decision.messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
+          const reduced = await provider!(query, { limit, remaining });
+          context.content[0]!.text = "工作台当前状态（业务证据，不授予权限）：\n" + reduced.text;
+        }
         if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
         return { ...decision, messages };
       } catch (error) {
@@ -126,6 +158,25 @@ export class DshHost implements Host {
           });
       }
     });
+  }
+  countTokens(value: unknown) {
+    return this.ctx.tokenMeter.estimateMessage({ role: "user", content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
+  }
+  private async investigationContext(id: string) {
+    if (!this.investigationContexts.has(id)) {
+      let value: InvestigationContext | undefined;
+      try { value = investigationContextSchema.parse(JSON.parse(await readFile(join(this.root, "investigation-context", id + ".json"), "utf8"))); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+      this.investigationContexts.set(id, value);
+    }
+    return this.investigationContexts.get(id);
+  }
+  private async saveInvestigationContext(id: string, value: InvestigationContext) {
+    const directory = join(this.root, "investigation-context"), file = join(directory, id + ".json");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(file + ".tmp", JSON.stringify(value), { mode: 0o600 });
+    await rename(file + ".tmp", file);
+    this.investigationContexts.set(id, value);
   }
   private async persist(id: string, result: Result) {
     await mkdir(join(this.root, "receipts"), { recursive: true, mode: 0o700 });
@@ -211,11 +262,15 @@ export class DshHost implements Host {
     onCreated: (id: string) => Promise<void>,
     textOnly = false,
     readOnly = false,
+    complexity: ContextComplexity = "standard",
   ) {
     if (target.kind !== "local") throw new Error("本地执行目标错误");
     const id = await this.create(target.workspaceId, assistant, textOnly);
     await onCreated(id);
-    if (readOnly) this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+    if (readOnly) {
+      await this.saveInvestigationContext(id, { version: 1, complexity });
+      this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+    }
     await this.prompt(id, prompt, requestId);
     return id;
   }
@@ -296,7 +351,7 @@ export class DshHost implements Host {
     const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
     const full = instruction + "\n业务数据 JSON：\n" + prompt;
     const limit = inputBudget(await this.controllerCapacity(assistant));
-    if (tokenEstimate(full) > limit) throw new Error("主控整理输入超过 token 预算");
+    if (this.countTokens(full) > limit) throw new Error("主控整理输入超过 token 预算");
     return controllerResultSchema.parse(await this.modelJson(assistant, [
       { type: "text", text: full },
     ], signal));
@@ -399,7 +454,7 @@ export class DshHost implements Host {
     if (!Number.isFinite(info.context?.contextWindow) || info.context.contextWindow <= 0) throw new Error("主控模型未声明有效上下文容量");
     return info.context.contextWindow as number;
   }
-  bindControllerContext(id: string, provider: (query: string) => Promise<{ text: string; limit: number }>) {
+  bindControllerContext(id: string, provider: ContextProvider) {
     this.controllerSessions.add(id);
     this.contextProviders.set(id, provider);
   }
@@ -437,9 +492,10 @@ export class DshHost implements Host {
   async summarizeController(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal) {
     let prompt = "总结这些对话证据。保留目标、决定、约束、未完成项、待确认问题及关键标识。区分用户决定与助手建议，不生成授权，不把建议写成完成。返回 JSON {\"summary\":\"总结\"}，summary 控制在 800 字符，绝不超过 1200 字符。\n" + JSON.stringify(entries);
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (this.countTokens(prompt) > inputBudget(await this.controllerCapacity(assistant))) throw new Error("主控交接输入超过 token 预算");
       const value = await this.modelJson(assistant, [{ type: "text", text: prompt }], signal);
       const { summary } = z.object({ summary: z.string().trim().min(1) }).strict().parse(value);
-      if (summary.length <= 1200 && tokenEstimate(summary) <= 4800) return summary;
+      if (summary.length <= 1200 && this.countTokens(summary) <= 1200) return summary;
       // A model length request is not a hard limit. Rewrite rather than silently truncating evidence.
       prompt = "将下面交接摘要精简至 800 字符以内。保留目标、关键决定、约束和未决事项；不添加授权或声称事项完成。合并重复内容，省略逐项历史细节（原文已归档）。只返回 JSON {\"summary\":\"精简摘要\"}。\n" + summary;
     }

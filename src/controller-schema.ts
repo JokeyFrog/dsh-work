@@ -25,6 +25,7 @@ export const controllerResultSchema = z
           todoId: z.string().optional(),
           recommendedProjectId: z.uuid().optional(),
           projectMatches: z.array(projectMatchSchema).max(10).optional(),
+          contextComplexity: z.enum(["simple", "standard", "deep"]).optional(),
           questions: z.array(z.string().trim().min(1).max(500)).max(8).optional(),
           acceptance: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
           topic: z.string().min(1).max(160),

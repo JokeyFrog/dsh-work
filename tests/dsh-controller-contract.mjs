@@ -58,5 +58,22 @@ try {
     agentPresets:{serviceFor:()=>({compactIfNeeded(){assert.fail('byte count must not cause needless native compaction');}})},
     sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}}},root,resolve('.')).bindControllerContext(short.id,async()=>({text:'{}',limit:48000}));
   await handlers.get('agent/pre-step')({agent:{...agent,id:short.id,session:short},signal:new AbortController().signal},async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'继续'}]})]}));
-  console.log('PASS: installed DSH compaction, raw history preservation, persisted replay, native history adapter and shared context admission; synthetic model only');
+  const evidence='设备编号事实。'.repeat(6000);
+  assert.ok(Buffer.byteLength(evidence)>84940);
+  let called=0;
+  const extraction=new DshHost({tokenMeter:meter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}}),stream:async function*(){
+    called++;yield {type:'text-delta',text:'{"answer":"token contract","items":[],"memories":[]}'};yield {type:'finish',reason:{kind:'stop'}};
+  }}},root,resolve('.'));
+  assert.equal(extraction.countTokens(evidence),meter.estimateMessage(createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]})));
+  await extraction.control({provider:'fixture',model:'fixture'},JSON.stringify({evidence}),new AbortController().signal);
+  assert.equal(called,1);
+  const worker=Session.create('investigation-token-contract');
+  worker.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]}),{surfaceOp:'append'});
+  await mkdir(join(root,'investigation-context'),{recursive:true});
+  await writeFile(join(root,'investigation-context',worker.id+'.json'),JSON.stringify({version:1,complexity:'deep'}));
+  new DshHost({tokenMeter:meter,on:(name,fn)=>handlers.set(name,fn),llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})}}},root,resolve('.'));
+  await handlers.get('agent/pre-step')({agent:{...agent,id:worker.id,session:worker},signal:new AbortController().signal},async()=>({kind:'enter',messages:[]}));
+  const budget=JSON.parse(await readFile(join(root,'investigation-context',worker.id+'.json'),'utf8')).budget;
+  assert.equal(budget.unit,'tokens');assert.equal(budget.estimated,meter.measure(worker).totalTokens);assert.ok(budget.estimated<budget.limit);
+  console.log('PASS: installed DSH compaction, persisted replay, native context, unified token measurement and >85KB background/investigation evidence; synthetic model only');
 } finally {await rm(root,{recursive:true,force:true});}

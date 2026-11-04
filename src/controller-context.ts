@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Message, State, WorkProject } from "./types.js";
 import { controllerMessagePolicy } from "./message-context.js";
+import { fitText, type TokenCounter, type ContextComplexity } from "./context-budget.js";
 
 export interface MemoryFact {
   fact: string;
@@ -36,18 +37,10 @@ export interface ControllerContextState {
   checkpoint?: ContextCheckpoint;
   summaryProgress?: { id: string; offset: number; total: number; updatedAt: number };
   rotation?: { id: string; from: string; to: string; checkpoint: ContextCheckpoint; stage: "prepared" | "created" };
-  lastBudget?: { limit: number; estimated: number; omitted: Record<string, number> };
+  lastBudget?: { unit: "tokens"; limit: number; ceiling: number; complexity: ContextComplexity; estimated: number; omitted: Record<string, number> };
   maintenanceError?: string;
 }
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-// Conservative UTF-8 byte estimate, including serialized framing; not a provider tokenizer.
-export const tokenEstimate = (value: unknown) => Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value), "utf8");
-export const OUTPUT_TOKENS = 8192;
-export function inputBudget(capacity = 32768, output = OUTPUT_TOKENS) {
-  const limit = Math.floor(capacity * .7) - output - 2048;
-  if (limit < 2048) throw new Error("主控模型上下文容量不足，请选择更大容量模型");
-  return limit;
-}
 export function contextState(p: WorkProject): ControllerContextState {
   return p.controller!.context ??= { captureSince: Date.now(), sessions: p.chatSessionId ? [{ id: p.chatSessionId, startedAt: p.createdAt }] : [] };
 }
@@ -87,7 +80,8 @@ export function relevance(text: string, query: string) {
   const words = query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [];
   return words.reduce((n, w) => n + Number(text.toLowerCase().includes(w)), 0);
 }
-export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], limit: number, queryOverride?: string, projects?: { id: string; name: string; description?: string }[]) {
+export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[]) {
+  const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available }));
   const input = {
@@ -101,38 +95,33 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     omitted: {} as Record<string, number>,
   };
   // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
-  if (tokenEstimate(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
-  // Native chat and background extraction share a byte budget, including JSON escaping.
-  const descriptionBudget = Math.max(0, Math.floor(Math.min(limit * .2, limit - 512 - tokenEstimate(input)) / Math.max(1, catalog.length)) - 24);
-  catalog.forEach((project, i) => {
-    if (!project.description) return;
-    let description = "", size = 0;
-    for (const char of project.description) {
-      size += tokenEstimate(JSON.stringify(char)) - 2;
-      if (size > descriptionBudget) break;
-      description += char;
-    }
-    if (description) input.projects[i]!.description = description;
-    if (description !== project.description) input.omitted.projectDescriptions = (input.omitted.projectDescriptions ?? 0) + 1;
-  });
+  if (count(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
   const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory", rows: T[]) => {
     const target = input[key] as T[];
-    const before = tokenEstimate(input);
+    const before = count(input);
     const quota = key === "existingTodos" ? Math.floor(limit * .35) : key === "conversation" ? Math.floor(limit * .2) : key === "memories" ? Math.floor(limit * .2) : limit;
     for (const row of rows) {
       target.push(row);
-      if (tokenEstimate(input) > limit - 512 || tokenEstimate(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
+      if (count(input) > limit - 512 || count(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
     }
   };
   const linkedIds = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
   const todos = s.todos.filter(t => !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
-    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, contextComplexity: t.contextComplexity, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can
   // shrink the message batch; it must never mark a follow-up handled without them.
   input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));
-  if (tokenEstimate(input) > limit - 512) throw new Error("本轮关联待办超过上下文预算，尚未处理，请缩小批次或使用更大容量模型");
+  if (count(input) > limit - 512) throw new Error("本轮关联待办超过上下文预算，尚未处理，请缩小批次或使用更大容量模型");
   // Durable user preferences must not be starved by a long conversation or a large todo list.
   add("memories", activeMemories(c.memories).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
+  // Project descriptions use remaining tokens after required work and preferences.
+  const descriptionBudget = Math.max(0, Math.floor(Math.min(limit * .2, limit - 512 - count(input)) / Math.max(1, catalog.length)) - 24);
+  catalog.forEach((project, i) => {
+    if (!project.description) return;
+    const description = fitText(project.description, descriptionBudget, text => count(JSON.stringify(text)));
+    if (description) input.projects[i]!.description = description;
+    if (description !== project.description) input.omitted.projectDescriptions = (input.omitted.projectDescriptions ?? 0) + 1;
+  });
   // Recent exchanges resolve pronouns; task identity precedes supporting background.
   const recent = conversation.slice(-12);
   const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
@@ -142,6 +131,6 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   add("history", history.toReversed()); input.history.reverse();
   add("existingTodos", todos.filter(t => !linkedIds.has(t.id)));
   add("workHistory", s.runs.slice(0,30).map(r => ({ id:r.id, projectId:r.projectId, state:r.state, result:r.result?.slice(0,2000) })));
-  contextState(p).lastBudget = { limit, estimated: tokenEstimate(input), omitted: input.omitted };
+  contextState(p).lastBudget = { unit: "tokens", limit, ceiling: budget.ceiling, complexity: budget.complexity, estimated: count(input), omitted: input.omitted };
   return input;
 }

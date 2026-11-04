@@ -1,21 +1,31 @@
 import { isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
-import type { WorkProject } from "./types.js";
+import type { Message, WorkProject } from "./types.js";
 import { ControllerArchive } from "./controller-archive.js";
-import { assembleContext, contextState, digest, inputBudget, tokenEstimate, type NativeEntry, type ContextCheckpoint } from "./controller-context.js";
+import { assembleContext, contextState, digest, relevance, type NativeEntry, type ContextCheckpoint } from "./controller-context.js";
+import { inputBudget, allocateTokens, contextComplexity } from "./context-budget.js";
 
 export class ControllerSessions {
   constructor(private w: Workbench, private p: WorkProject) {}
   get archive() { return new ControllerArchive(this.p.assistant.path); }
   async budget() { return inputBudget(await this.w.host.controllerCapacity?.(this.p.assistant)); }
+  count = (value: unknown) => {
+    if (!this.w.host.countTokens) throw new Error("当前宿主未提供 token 计量");
+    return this.w.host.countTokens(value);
+  };
+  allocation(query: string, evidence: unknown, ceiling: number, messages: Message[] = []) {
+    const linked = new Set(messages.flatMap(m => controllerMessagePolicy(this.w.s, m, this.p.id).updateTodoIds));
+    const tasks = this.w.s.todos.filter(t => linked.has(t.id) || relevance(JSON.stringify(t), query) > 0);
+    return allocateTokens(ceiling, contextComplexity(query, tasks), this.count({ evidence, tasks, preferences: this.p.controller!.preferences }));
+  }
   bind(id: string) {
     const owner = this.w.s.account?.username;
     const state = contextState(this.p);
     if (!state.sessions.some(s => s.id === id)) state.sessions.push({ id, startedAt: Date.now() });
-    this.w.host.bindControllerContext?.(id, async (query) => {
+    this.w.host.bindControllerContext?.(id, async (query, available) => {
       if (owner !== this.w.s.account?.username || this.w.s.paused) throw new Error("账号或主控状态已变化");
-      const limit = await this.w.host.controllerNativeBudget?.(this.p.assistant) ?? await this.budget();
+      const limit = available?.limit ?? await this.w.host.controllerNativeBudget?.(this.p.assistant) ?? await this.budget();
       const entries = await this.history(false);
       query ||= entries.slice(-2).map(e=>e.text).join("\n");
       const recalled = await this.archive.searchMessages(query, new Set());
@@ -24,8 +34,9 @@ export class ControllerSessions {
         const policy = controllerMessagePolicy(this.w.s, m, this.p.id);
         return policy.canCreate;
       });
-      const stateBudget = Math.min(limit - 1024, Math.max(7000, Math.floor(limit * .25)));
-      const input = assembleContext(this.w.s, this.p, [], history, entries, stateBudget, query);
+      const plan = this.allocation(query, { query, history, recent: entries.slice(-12) }, limit - 1024);
+      if (available?.remaining !== undefined) plan.limit = Math.min(plan.limit, available.remaining - 128);
+      const input = assembleContext(this.w.s, this.p, [], history, entries, { ...plan, count: this.count }, query);
       return { text: JSON.stringify(input), limit };
     });
   }
@@ -56,20 +67,21 @@ export class ControllerSessions {
     const pieces = entries.filter(e => !covered.has(e.id)).flatMap(entry =>
       (entry.text.match(/[\s\S]{1,1000}/g) ?? [""]).map(text => ({ ...entry, text })));
     const progress = await this.archive.get<{ offset: number; summary: string; digest: string }>("checkpoints", "progress:" + id);
-    if (progress && (progress.digest !== evidence.digest || !Number.isInteger(progress.offset) || progress.offset < 0 || progress.offset > pieces.length || typeof progress.summary !== "string" || tokenEstimate(progress.summary) > 4800)) throw new Error("未完成总结的进度校验失败");
+    if (progress && (progress.digest !== evidence.digest || !Number.isInteger(progress.offset) || progress.offset < 0 || progress.offset > pieces.length || typeof progress.summary !== "string" || this.count(progress.summary) > 1200)) throw new Error("未完成总结的进度校验失败");
     let offset = progress?.offset ?? 0, summary = progress?.summary ?? prior?.summary ?? "";
     state.summaryProgress = { id, offset, total: pieces.length, updatedAt: Date.now() };
     state.maintenanceError = undefined;
     await this.w.store.save();
-    const limit = Math.min(await this.budget() - 2000, 30000);
+    const limit = allocateTokens(await this.budget() - 1000, "deep").limit;
     while (offset < pieces.length) {
       signal.throwIfAborted();
       const batch: NativeEntry[] = [];
       let end = offset;
-      while (end < pieces.length && (!batch.length || tokenEstimate([...batch, pieces[end]]) <= limit - 5000)) batch.push(pieces[end++]!);
+      while (end < pieces.length && this.count([...batch, pieces[end]]) <= limit - 1200) batch.push(pieces[end++]!);
+      if (!batch.length) throw new Error("单条交接证据超过 token 预算，原始记录保留");
       const prefix: NativeEntry[] = summary ? [{ id: "previous-summary", role: "summary", text: summary, time: 0 }] : [];
       summary = await this.w.host.summarizeController!(this.p.assistant, [...prefix, ...batch], signal);
-      if (!summary.trim() || tokenEstimate(summary) > 4800) throw new Error("交接总结为空或过长");
+      if (!summary.trim() || this.count(summary) > 1200) throw new Error("交接总结为空或过长");
       signal.throwIfAborted();
       offset = end;
       await this.archive.put("checkpoints", "progress:" + id, { offset, summary, digest: evidence.digest });
@@ -93,7 +105,7 @@ export class ControllerSessions {
       ? host.withControllerMaintenance(id, signal, action) : action(signal);
     const history = await locked(async lockedSignal => { lockedSignal.throwIfAborted(); assertCurrent(); return this.history(); });
     const active = history.filter(e => e.id.startsWith(id + ":"));
-    const needed = tokenEstimate(active) > await this.budget() || active.filter(e => e.role === "assistant").length >= 40;
+    const needed = this.count(active) > await this.budget();
     if (!state.rotation && !state.summaryProgress && !force && !needed) {
       if (state.maintenanceError) { state.maintenanceError = undefined; await this.w.store.save(); }
       return;

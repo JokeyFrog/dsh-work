@@ -7,6 +7,7 @@ import type { Todo, Run } from "./types.js";
 import { projectUnderstandingSchema } from "./controller-schema.js";
 import { queueSourceClarification } from "./source-clarification.js";
 import { matchesRule } from "./controller.js";
+import { contextComplexity } from "./context-budget.js";
 
 export const MATCH_THRESHOLD = .9;
 export const MATCH_MARGIN = .15;
@@ -156,7 +157,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     try {
       run.sessionId = await w.host.start(run.target, target.assistant, prompt, run.requestId, async id => {
         run.sessionId = id; await w.store.save();
-      }, false, phase === "investigate");
+      }, false, phase === "investigate", contextComplexity(t.title + "\n" + t.detail, [t]));
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";

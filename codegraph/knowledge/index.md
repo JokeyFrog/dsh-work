@@ -8,7 +8,7 @@ updated: 2026-11-02
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
 - 主控：[当前契约](../../docs/controller.md)、[开发记录](history/20261103-controller.md)。
-- 主控上下文：[当前摘要](current/controller-context.md)、[开发记录](history/20261103-controller-context.md)。
+- 主控上下文：[当前摘要](current/controller-context.md)、[开发记录](history/20261103-controller-context.md)、[token 自适应更新](history/20261104-token-context.md)。
 - 主控读图：[当前能力](current/controller-images.md)、[开发记录](history/20261103-controller-images.md)。
 - Work 界面与个人请求：[当前摘要](current/work-surface.md)、[开发记录](history/20261103-work-optimization.md)。
 - HikLink 登录恢复：[当前能力](current/hiklink-auth.md)。

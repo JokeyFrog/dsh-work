@@ -8,7 +8,8 @@ import { Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { DshHost } from "../src/dsh.js";
-import { contextState, inputBudget } from "../src/controller-context.js";
+import { contextState } from "../src/controller-context.js";
+import { inputBudget, allocateTokens, contextComplexity } from "../src/context-budget.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
 import type {
@@ -52,6 +53,8 @@ const empty = (): ControllerResult => ({
   items: [],
   memories: [],
 });
+const countTokens = (value: unknown) => Math.ceil((typeof value === "string" ? value : JSON.stringify(value)).length / 4) + 8;
+const tokenMeter = { estimateMessage: (message: any) => message.content.reduce((sum: number, b: any) => sum + Math.ceil((b.text ?? JSON.stringify(b)).length / 4) + 4, 4) };
 const deferred = () => {
   let resolve!: () => void;
   const promise = new Promise<void>(r => { resolve = r; });
@@ -66,6 +69,7 @@ async function fixture(t: any) {
   const starts: { textOnly?: boolean; prompt: string }[] = [];
   const host: Host = {
     available: true,
+    countTokens,
     projects: async () => [
       { id: "local", name: "本地测试", path: "/example/test" },
     ],
@@ -627,7 +631,7 @@ test("changing the HikBot binding during a controller turn discards its result",
 
 test("background extraction uses the selected model without creating visible sessions", async t => {
   const {root, p} = await fixture(t);
-  const ctx = {on: () => {}, llm: {resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* (input: any) {
+  const ctx = {tokenMeter,on: () => {}, llm: {resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* (input: any) {
     assert.equal(input.model, "test-model");
     assert.deepEqual(input.tools, []);
     yield {type:"text-delta", text:JSON.stringify(empty())};
@@ -693,7 +697,7 @@ test("native user input is processed once, internal notices and cancelled turns 
 
 test("model transport diagnostics expose the failure code and redact credential values", async t => {
   const {root,p}=await fixture(t);
-  const host=new DshHost({on:()=>{},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){
+  const host=new DshHost({tokenMeter,on:()=>{},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){
     yield {type:'finish',reason:{kind:'error',failure:{code:'TRANSPORT',message:'Connection error. token=private-value'}}};
   }}},root,resolve('.'));
   await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),e=>{
@@ -904,7 +908,7 @@ test("extraction tolerates the old two-minute limit, aborts at twenty minutes, a
     return timer.signal;
   });
   let entered = deferred();
-  const host = new DshHost({on:()=>{}, llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* ({signal}: {signal:AbortSignal}) {
+  const host = new DshHost({tokenMeter,on:()=>{}, llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream: async function* ({signal}: {signal:AbortSignal}) {
     entered.resolve();
     await new Promise<void>((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), {once:true});
@@ -1387,10 +1391,10 @@ test('shared context carries assistant proposals and stable native inputs across
 test('context budget bounds growing tasks and splits batches without losing pending sources', async t => {
   const {w,p,host} = await fixture(t);
   host.controllerCapacity=async()=>32768;
-  w.s.messages=Array.from({length:20},(_,i)=>({...message('large-'+i),text:'重连验证'.repeat(150)}));
+  w.s.messages=Array.from({length:20},(_,i)=>({...message('large-'+i),text:'重连验证'.repeat(1500)}));
   const submitted:string[]=[];
   host.control=async(_a,json)=>{
-    assert.ok(Buffer.byteLength(json)<13000);
+    assert.ok(countTokens(json)<13000);
     const input=JSON.parse(json);submitted.push(...input.newMessages.map((m:Message)=>m.id));return empty();
   };
   await w.controller.run();
@@ -1400,7 +1404,7 @@ test('context budget bounds growing tasks and splits batches without losing pend
   await w.controller.run();
   assert.equal(new Set(submitted).size,submitted.length);
   assert.ok(w.s.messages.length===20);
-  await assert.rejects(w.controller.run('巨大输入'.repeat(10000)),/预算/);
+  await assert.rejects(w.controller.run('巨大输入'.repeat(20000)),/预算/);
   assert.equal(w.s.triaged.length,submitted.length);
 });
 
@@ -1432,14 +1436,14 @@ test('more than 200 memories survive storage and relevant old facts are selected
   await w.store.save();await w.store.load();
   const project=w.controller.project!;
   assert.equal(project.controller!.memories.length,250);
-  const input=assembleContext(w.s,project,[{...message('query'),text:'重连测试'}],[],[],6000);
-  assert.ok(input.memories.some(m=>m.id==='0'));assert.ok(Buffer.byteLength(JSON.stringify(input))<=6000);
+  const input=assembleContext(w.s,project,[{...message('query'),text:'重连测试'}],[],[],{limit:6000,ceiling:6000,complexity:"standard",count:countTokens});
+  assert.ok(input.memories.some(m=>m.id==='0'));assert.ok(countTokens(input)<=6000);
 });
 
 for (const failure of ['create','commit'] as const) test(`session rotation resumes the same target after ${failure} interruption`, async t => {
   const {w,p,host,starts}=await fixture(t);
   p.chatSessionId='old'; w.controller.sessions.bind('old');
-  const rows=Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'用户已确定重连测试，尚未执行。待确认设备编号。'+i,time:Date.now()}));
+  const rows=Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'用户已确定重连测试，尚未执行。待确认设备编号。'.repeat(70)+i,time:Date.now()}));
   const created=new Set<string>();let inject=true,calls=0;
   host.controllerHistory=async id=>id==='old'?rows:[];
   host.summarizeController=async()=> '目标：重连测试；状态：尚未执行；待确认：设备编号。';
@@ -1555,7 +1559,7 @@ test('merged controller excludes machine context and channel echoes from native 
 
 test('real-model overlong handoff summaries are rewritten within budget with bounded retries', async t => {
   const {root,p}=await fixture(t);let calls=0;let oversized=false;
-  const host=new DshHost({on(){},llm:{stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify({summary:oversized||calls===1?'长'.repeat(1300):'目标仍未执行，待确认；原文已归档。'})};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:32768}}),stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify({summary:oversized||calls===1?'长'.repeat(1300):'目标仍未执行，待确认；原文已归档。'})};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
   assert.equal(await host.summarizeController(p.assistant,[],new AbortController().signal),'目标仍未执行，待确认；原文已归档。');
   assert.equal(calls,2);calls=0;oversized=true;
   await assert.rejects(host.summarizeController(p.assistant,[],new AbortController().signal),/连续超出长度预算/);
@@ -1596,7 +1600,7 @@ test('slow summaries release the native maintenance lock and archive turns arriv
 
 test('summary progress resumes completed batches from the same verified snapshot after interruption', async t => {
   const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
-  const rows=Array.from({length:8},(_,i)=>({id:'old:'+i,role:'user' as const,text:(i===0?'START ':'')+'证据'.repeat(1500),time:1}));
+  const rows=Array.from({length:8},(_,i)=>({id:'old:'+i,role:'user' as const,text:(i===0?'START ':'')+'证据'.repeat(3000),time:1}));
   let calls=0,started=0,fail=true;
   host.summarizeController=async(_a,entries)=>{calls++;if(entries.some(x=>x.text.includes('START')))started++;if(calls===2&&fail)throw Error('interrupted summary');return '目标待确认，尚未执行';};
   await assert.rejects(w.controller.sessions.checkpoint(rows,new AbortController().signal),/interrupted/);
@@ -1609,7 +1613,7 @@ test('summary progress resumes completed batches from the same verified snapshot
 test('controller accepts another input while the handoff model is still summarizing', async t => {
   const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
   const started=deferred(),release=deferred();
-  host.controllerHistory=async id=>id==='old'?Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'旧对话'+i,time:1})):[];
+  host.controllerHistory=async id=>id==='old'?Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'旧对话'.repeat(500)+i,time:1})):[];
   host.summarizeController=async()=>{started.resolve();await release.promise;return '旧对话已归档，工作待确认';};
   host.createControllerSession=async(_a,id)=>id;
   try {
@@ -1624,8 +1628,8 @@ test('relevant durable memory is admitted before verbose conversation and unrela
   p.controller!.memories=[{id:'preference',fact:'CTX 验收证据先青色再橙色',messageIds:['native:source']}];
   p.controller!.context={sessions:[],checkpoint:{id:'cp',summary:'背景'.repeat(450),sourceIds:[],archive:'fixture',digest:'fixture',createdAt:1}};
   const conversation=Array.from({length:12},(_,i)=>({id:'entry:'+i,role:'assistant' as const,text:'历史讨论'.repeat(300),time:i}));
-  const input=assembleContext(w.s,p,[],[],conversation,7000,'CTX 验收');
-  assert.ok(input.memories.some(m=>m.id==='preference'));assert.ok(Buffer.byteLength(JSON.stringify(input))<=7000);
+  const input=assembleContext(w.s,p,[],[],conversation,{limit:7000,ceiling:7000,complexity:"standard",count:countTokens},'CTX 验收');
+  assert.ok(input.memories.some(m=>m.id==='preference'));assert.ok(countTokens(input)<=7000);
 });
 
 test('DSH maintenance waits for active native work and respects cancellation before locking', async t => {
@@ -1866,7 +1870,7 @@ test('native context remains usable after project memories are populated', async
   w.controller.sessions.bind('profile-context-session');
   const result=await context('请调查设备编号');
   const input=JSON.parse(result.text);
-  assert.ok(Buffer.byteLength(result.text)<=7000-512);
+  assert.ok(countTokens(result.text)<=w.controller.project!.controller!.context!.lastBudget!.limit-512);
   assert.equal(input.projects[0].id,local.id);
   assert.ok(input.projects[0].description.startsWith('设备职责说明。'));
   assert.ok(input.projects[0].description.length<local.profile.summary.length);
@@ -1875,18 +1879,81 @@ test('native context remains usable after project memories are populated', async
 test('large-model context grows with declared capacity while reserving output and safety space', async t => {
   const {w,host,local}=await fixture(t);
   host.controllerCapacity=async()=>500000;
-  local.profile={summary:'设备职责说明。'.repeat(800),sources:['README.md'],fingerprint:'large-profile',available:true,updatedAt:Date.now()};
+  local.profile={summary:'设备职责说明。'.repeat(40000),sources:['README.md'],fingerprint:'large-profile',available:true,updatedAt:Date.now()};
   let context!: (query:string)=>Promise<{text:string;limit:number}>;
   host.bindControllerContext=(_id,callback)=>{context=callback;};
   w.controller.sessions.bind('large-context-session');
   const result=await context('请调查设备编号');
   assert.equal(result.limit,339760);
-  assert.ok(Buffer.byteLength(result.text)>7000,'large-model project context is not capped at 7 KB');
-  assert.ok(Buffer.byteLength(result.text)<=Math.floor(result.limit*.25)-512);
+  assert.ok(Buffer.byteLength(result.text)>84940,'project context is not capped at 85 KB');
+  const normal=w.controller.project!.controller!.context!.lastBudget!;
+  assert.equal(normal.unit,"tokens");assert.ok(countTokens(result.text)<=normal.limit-512);
+  const deep=await context('深入分析跨模块根因');
+  assert.ok(deep.text.length>result.text.length);assert.ok(w.controller.project!.controller!.context!.lastBudget!.limit>normal.limit);
   assert.equal(inputBudget(1000000),689760);
   assert.equal(inputBudget(500000,32768),315184);
   assert.equal(inputBudget(32768),12697);
   assert.throws(()=>inputBudget(8192),/容量不足/);
+});
+
+test('background extraction admits Unicode evidence by tokens rather than UTF-8 bytes', async t => {
+  const {w,host,p,root}=await fixture(t);
+  const source='设备编号事实。'.repeat(5000);
+  assert.ok(Buffer.byteLength(source)>84940);assert.ok(countTokens(source)<inputBudget(32768));
+  let calls=0;
+  const dsh=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:32768}}),stream:async function* (input:any){
+    calls++;assert.match(input.messages[0].content[0].text,/设备编号事实/);
+    yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};
+  }}},root,resolve('.'));
+  host.control=(...args)=>dsh.control(...args);
+  await w.controller.run(source);
+  assert.equal(calls,1);assert.equal(p.controller!.context!.lastBudget!.unit,'tokens');
+  assert.ok(p.controller!.context!.lastBudget!.estimated<=p.controller!.context!.lastBudget!.limit);
+});
+
+test('complexity and evidence demand scale allocation within each model ceiling', () => {
+  const ceiling=inputBudget(500000);
+  const simple=allocateTokens(ceiling,contextComplexity('查编号'));
+  const standard=allocateTokens(ceiling,contextComplexity('调查设备故障'));
+  const deep=allocateTokens(ceiling,contextComplexity('跨模块根因分析'));
+  assert.ok(simple.limit<standard.limit && standard.limit<deep.limit);
+  assert.equal(contextComplexity('分析',[{contextComplexity:'deep'}]),'deep');
+  assert.ok(allocateTokens(ceiling,'simple',220000).limit>standard.limit);
+  assert.equal(allocateTokens(ceiling,'simple',500000).limit,ceiling);
+  assert.ok(allocateTokens(inputBudget(1000000),'deep').limit>deep.limit);
+  for(const invalid of [NaN,Infinity,0,-1]) assert.throws(()=>inputBudget(invalid),/容量/);
+});
+
+test('short native conversations do not rotate merely because they contain forty replies', async t => {
+  const {w,p,host}=await fixture(t);p.chatSessionId='many-short-turns';w.controller.sessions.bind(p.chatSessionId);
+  host.controllerCapacity=async()=>500000;
+  host.controllerHistory=async()=>Array.from({length:60},(_,i)=>({id:p.chatSessionId+':'+i,role:'assistant' as const,text:'已收到',time:i}));
+  host.createControllerSession=async()=>{assert.fail('short turns still fit');};
+  host.summarizeController=async()=>{assert.fail('no premature summary');};
+  await w.controller.sessions.maintain(new AbortController().signal);
+  assert.equal(p.chatSessionId,'many-short-turns');
+});
+
+test('investigation token allocation grows on tool-only steps and survives restart and model changes', async t => {
+  const {root,local}=await fixture(t);const handlers=new Map<string,any>();
+  let pressure=10000,capacity=500000,compact=true,compactions=0;
+  const allowed:string[][]=[];
+  const agent={id:'investigation-budget',session:{},ctx:{tools:{restrict:({allow}:{allow:string[]})=>allowed.push(allow)}}};
+  const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},
+    tokenMeter:{...tokenMeter,measure:()=>({totalTokens:pressure})},
+    llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'}),resolveModelInfo:async()=>({context:{contextWindow:capacity}})},
+    agentPresets:{serviceFor:()=>({compactIfNeeded:async()=>{compactions++;if(compact)pressure=40000;}})},
+    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{selectForNextRequest:()=>{},selectionFor:()=>({current:{provider:'test',model:'test-model'}})}}};
+  const dsh=new DshHost(ctx,root,resolve('.'));
+  await dsh.start(local.target,local.assistant,'只读调查','request',async()=>{},false,true,'simple');
+  const step=()=>handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},async()=>({kind:'enter',messages:[]}));
+  const saved=async()=>JSON.parse(await readFile(join(root,'investigation-context',agent.id+'.json'),'utf8'));
+  await step();const first=await saved();assert.equal(first.budget.unit,'tokens');assert.equal(first.complexity,'simple');
+  pressure=200000;await step();const grown=await saved();assert.ok(grown.budget.limit>first.budget.limit);assert.equal(grown.complexity,'deep');
+  new DshHost(ctx,root,resolve('.'));capacity=131072;pressure=90000;
+  await step();const smaller=await saved();assert.equal(smaller.budget.ceiling,inputBudget(capacity));assert.ok(smaller.budget.estimated<=smaller.budget.limit);assert.equal(compactions,1);
+  compact=false;pressure=100000;await assert.rejects(step(),/调查超过模型 token 容量/);
+  assert.ok(allowed.every(tools=>JSON.stringify(tools)===JSON.stringify(['read','glob','grep'])));
 });
 
 test('one-week personal and broadcast mentions are the only group queue entries even with tracked work', async t => {
