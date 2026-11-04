@@ -20,6 +20,7 @@ updated: 2026-11-04
 |---|---|
 | `pnpm test` | 203/203 通过，包含来源隔离、自动调查、批量交办、暂停及新增预算回归 |
 | `pnpm run typecheck` | 通过 |
+| 并行提交 591965f 合入后再次 `pnpm test`、`pnpm run typecheck` | 209/209 及类型检查通过；本次 token 实现源码保持一致 |
 | 隔离源码副本运行 TypeScript `--noEmit`、`node scripts/build.mjs` | 通过，宿主、客户端、界面和原生登录组件完整构建 |
 | 隔离副本 `node --import tsx --test tests/*.test.ts tests/*.test.mjs` | 203/203 通过 |
 | `ELECTRON_RUN_AS_NODE=1 <DSH executable> tests/dsh-controller-contract.mjs` | 已安装 SDK 的 tokenMeter、真实 Session/压缩、后台及调查 >85KB 证据准入通过；模型为合成响应 |
@@ -36,7 +37,7 @@ updated: 2026-11-04
 
 部署前 127 项待办、2 条已结束运行、4 个项目、0 条回复；没有执行中的 worker，也没有交办中的事项。重启后原 ID 全部保留，最初配置摘要一致。后台实际持久状态已为 unit=tokens，Grok 本轮自动分配约 28.8 万 tokens、估算使用约 7.4 万。随后用户因 Grok 额度耗尽切到 Gemini；主控重新按 100 万容量计算，后台复杂问题分配 585043 tokens、估算 74370。隔离验收项目的执行模型同步切到 gemini-3.8-flash-high。
 
-部署后观察到另一个工作流程更新了 dist/app.js；本次后台 lib/index.js 摘要保持一致，界面变更不纳入本次提交或验收结论。
+验收期间另一个工作流程更新了 dist/app.js；调查使用的宿主构建摘要记录如下。调查结束后并行提交 591965f 又更新了工作台交互相关宿主与界面产物，磁盘宿主摘要变为 f94831137c6906bae9cc5e682e20f537a9992061f646ddf72bcc9fd2d0cd366c；已核对本次全部 9 份实现源码与测试副本一致。并行变更不纳入本次提交或独立验收结论，额外构建信息保存在 post-parallel-build.json。
 
 ## 真实验收结果与边界
 
