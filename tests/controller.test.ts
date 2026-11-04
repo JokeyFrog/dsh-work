@@ -644,6 +644,8 @@ test("background extraction uses the selected model without creating visible ses
 
 test("configuration creates one native session, greets once, imports history without automatic execution", async t => {
   const {w, host, p, starts, rule} = await fixture(t);
+  host.controllerHistory = async () => [];
+  host.createControllerSession = async (_a, id) => id;
   let creates=0, greetings=0;
   host.ensureControllerSession = async (_a,id,save) => { if (!id) {creates++; await save("native");} return id ?? "native"; };
   host.controllerNotice = async () => {greetings++;};
@@ -907,6 +909,8 @@ test("interval ticks during a slow turn are skipped while manual inputs remain o
 
 test("notification failure preserves successful extraction and the next scheduled scan", async t => {
   const {w, host, p} = await fixture(t);
+  host.controllerHistory = async () => [];
+  host.createControllerSession = async (_a, id) => id;
   let now = Date.now(), calls = 0;
   t.mock.method(Date, 'now', () => now);
   p.chatSessionId = 'native';
@@ -2408,4 +2412,116 @@ test("learned style reaches worker questions, preserving source recipient and de
   assert.equal(args[args.indexOf("--at") + 1], "alice");
   assert.equal(args[args.indexOf("--chat-no") + 1], "group");
   await w.monitor(); assert.equal(sends.length, 1);
+});
+
+test('backlogged batches summarize and archive the previous session before processing each forty messages', async t => {
+  const { w, p, host } = await fixture(t);
+  p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
+  host.controllerBudget = async () => inputBudget(500000);
+  const rows = new Map<string, any[]>([['previous', [{ id: 'previous:1', role: 'assistant', text: '上轮目标：重连测试', time: 1 }]]]);
+  const created: string[] = [], processed: string[] = [], notices: string[] = [];
+  host.controllerHistory = async id => rows.get(id) ?? [];
+  host.summarizeController = async (_a, entries) => {
+    assert.ok(entries.some(e => e.text.includes('重连测试')));
+    return '重连测试待确认设备，未执行';
+  };
+  host.createControllerSession = async (_a, id) => { created.push(id); rows.set(id, []); return id; };
+  host.controllerNotice = async (_a, id, text) => {
+    notices.push(id); rows.get(id)!.push({ id: id + ':1', role: 'assistant', text: text + '重连测试', time: Date.now() });
+  };
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    assert.notEqual(p.chatSessionId, 'previous', 'must rotate even below token budget');
+    assert.equal(created.length, processed.length / 40 + 1);
+    assert.ok(input.checkpoint.summary.includes('重连测试'));
+    assert.deepEqual(input.conversation, [], 'summarized dialogue must not be replayed into the next batch');
+    assert.equal(input.newMessages.length, 40);
+    processed.push(...input.newMessages.map((m: Message) => m.id));
+    return empty();
+  };
+  w.s.messages = Array.from({ length: 80 }, (_, i) => ({ ...message('batch-' + i), seq: i + 1 }));
+  await w.controller.run();
+  p.controller!.lastFinishedAt = 0;
+  await w.controller.run();
+  assert.equal(new Set(processed).size, 80);
+  assert.deepEqual(notices, created);
+  assert.ok(contextState(p).sessions.find(s => s.id === 'previous')!.archivedAt);
+  assert.ok(contextState(p).sessions.find(s => s.id === created[0])!.archivedAt);
+  assert.equal((await w.controller.sessions.archive.get<any[]>('sessions', 'previous'))![0].id, 'previous:1');
+  p.controller!.lastFinishedAt = 0;
+  await w.controller.run();
+  await (w.controller as any).maintenance;
+  assert.equal(created.length, 2, 'idle scans must not create empty sessions');
+});
+
+test('failed batch handoff leaves messages pending and resumes its target after restart', async t => {
+  const { w, p, host } = await fixture(t);
+  p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
+  host.controllerHistory = async id => id === 'previous' ? [{ id: 'previous:1', role: 'user', text: '原始目标', time: 1 }] : [];
+  let failSummary = true, failCreate = true, controls = 0;
+  const targets = new Set<string>();
+  host.summarizeController = async () => { if (failSummary) throw Error('summary unavailable'); return '目标未完成'; };
+  host.createControllerSession = async (_a, id) => { targets.add(id); if (failCreate) throw Error('create unavailable'); return id; };
+  host.control = async () => { controls++; return empty(); };
+  w.s.messages = Array.from({ length: 40 }, (_, i) => message('retry-batch-' + i));
+  await assert.rejects(w.controller.run(), /summary unavailable/);
+  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0); assert.equal(p.chatSessionId, 'previous');
+  assert.match(contextState(p).maintenanceError!, /summary unavailable/);
+  await w.controller.run(); // Failure must observe the normal scan interval.
+  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
+  failSummary = false; p.controller!.lastFinishedAt = 0;
+  await assert.rejects(w.controller.run(), /create unavailable/);
+  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
+  await w.store.load(); failCreate = false;
+  w.controller.project!.controller!.lastFinishedAt = 0;
+  await w.controller.run();
+  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 40); assert.equal(targets.size, 1);
+  await (w.controller as any).maintenance;
+});
+
+test('batch handoff waits outside the input queue and coalesces timer ticks', async t => {
+  const { w, p, host } = await fixture(t);
+  p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
+  const started = deferred(), release = deferred();
+  host.controllerHistory = async id => id === 'previous' ? [{ id: 'previous:1', role: 'assistant', text: '旧进展', time: 1 }] : [];
+  let creates = 0;
+  host.summarizeController = async () => { started.resolve(); await release.promise; return '旧进展交接'; };
+  host.createControllerSession = async (_a, id) => { creates++; return id; };
+  w.s.messages = Array.from({ length: 40 }, (_, i) => message('waiting-batch-' + i));
+  const pending = w.controller.run();
+  try {
+    await started.promise;
+    await w.controller.run();
+    assert.equal(w.s.triaged.length, 0);
+    await Promise.race([w.controller.run('补充用户说明'), new Promise((_, reject) => setTimeout(() => reject(Error('input blocked behind batch summary')), 1000))]);
+    assert.ok(w.s.messages.some(m => m.text === '补充用户说明' && w.s.triaged.includes(m.id)));
+    assert.equal(w.s.triaged.length, 1);
+  } finally { release.resolve(); await pending; await (w.controller as any).maintenance; }
+  assert.equal(creates, 1);
+});
+
+test('a fresh empty session admits a partial batch without another handoff', async t => {
+  const { w, p, host } = await fixture(t);
+  p.chatSessionId = 'empty'; w.controller.sessions.bind('empty');
+  host.controllerHistory = async () => [];
+  host.summarizeController = async () => { assert.fail('empty session has no summary'); };
+  host.createControllerSession = async () => { assert.fail('empty session must be reused'); };
+  w.s.messages = [message('single-new-message')];
+  await w.controller.run(); await (w.controller as any).maintenance;
+  assert.deepEqual(w.s.triaged, ['single-new-message']);
+  assert.equal(p.chatSessionId, 'empty');
+});
+
+test('batch handoff refuses unsupported hosts and cancellation without consuming messages', async t => {
+  const { w, p, host } = await fixture(t);
+  p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
+  w.s.messages = [message('unconsumed')];
+  host.control = async () => { assert.fail('batch must wait for handoff'); };
+  await assert.rejects(w.controller.run(), /不支持主控批次交接/);
+  p.controller!.lastFinishedAt = 0;
+  host.controllerHistory = async id => id === 'previous' ? [{ id: 'previous:1', role: 'user', text: '旧对话', time: 1 }] : [];
+  host.createControllerSession = async () => { assert.fail('cancelled handoff must not create'); };
+  host.summarizeController = async () => { w.stop(); return '已归档'; };
+  await assert.rejects(w.controller.run(), /abort/i);
+  assert.equal(p.chatSessionId, 'previous'); assert.deepEqual(w.s.triaged, []);
 });

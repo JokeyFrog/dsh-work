@@ -97,16 +97,20 @@ export class ControllerSessions {
     const evidence = await this.archive.get<NativeEntry[]>("sessions", "checkpoint:" + checkpoint.id);
     if (!evidence || digest(evidence) !== checkpoint.digest || digest(evidence.map(e=>e.id)) !== digest(checkpoint.sourceIds)) throw new Error("交接总结的原始证据缺失或校验失败");
   }
-  async maintain(signal: AbortSignal, force = false) {
+  async maintain(signal: AbortSignal, force: boolean | "batch" = false) {
     const p = this.p, state = contextState(p), host = this.w.host, owner = this.w.s.account?.username, id = p.chatSessionId;
     const assertCurrent = () => { signal.throwIfAborted(); if (this.w.s.account?.username !== owner || this.w.s.paused || !this.w.s.projects.includes(p) || p.chatSessionId !== id) throw new Error("主控交接已取消"); };
-    if (!id || !host.controllerHistory || !host.createControllerSession) return;
+    if (!id) return;
+    if (!host.controllerHistory || !host.createControllerSession) {
+      if (force === "batch") throw new Error("当前宿主不支持主控批次交接，消息保持待处理");
+      return;
+    }
     const locked = <T>(action: (lockedSignal: AbortSignal) => Promise<T>) => host.withControllerMaintenance
       ? host.withControllerMaintenance(id, signal, action) : action(signal);
     const history = await locked(async lockedSignal => { lockedSignal.throwIfAborted(); assertCurrent(); return this.history(); });
     const active = history.filter(e => e.id.startsWith(id + ":"));
-    const needed = this.count(active) > await this.budget();
-    if (!state.rotation && !state.summaryProgress && !force && !needed) {
+    const needed = force === "batch" ? active.length > 0 : force || this.count(active) > await this.budget();
+    if (!state.rotation && !state.summaryProgress && !needed) {
       if (state.maintenanceError) { state.maintenanceError = undefined; await this.w.store.save(); }
       return;
     }

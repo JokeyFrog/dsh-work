@@ -135,8 +135,10 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     if (description !== project.description) input.omitted.projectDescriptions = (input.omitted.projectDescriptions ?? 0) + 1;
   });
   // Recent exchanges resolve pronouns; task identity precedes supporting background.
-  const recent = conversation.slice(-12);
-  const retrieved = conversation.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
+  const summarized = new Set(contextState(p).checkpoint?.sourceIds ?? []);
+  const uncovered = conversation.filter(e => !summarized.has(e.id));
+  const recent = uncovered.slice(-12);
+  const retrieved = uncovered.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
   add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
   todos.sort((a,b) => (Number(["pending","running"].includes(b.state))*100 + relevance(JSON.stringify(b),query)) - (Number(["pending","running"].includes(a.state))*100 + relevance(JSON.stringify(a),query)));
   // The mention's surrounding replies precede unrelated optional tasks.

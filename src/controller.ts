@@ -31,18 +31,23 @@ export class Controller {
   }
   get sessions() { const p = this.project; if (!p) throw new Error("请先配置主控"); return new ControllerSessions(this.w, p); }
   private maintenance?: Promise<void>;
-  private maintain(signal: AbortSignal) {
-    if (this.maintenance) return;
+  private batch?: Promise<string | undefined>;
+  private maintain(signal: AbortSignal, mode: false | "batch" = false) {
+    if (this.maintenance) return this.maintenance;
     const p = this.project;
     if (!p) return;
-    this.maintenance = this.sessions.maintain(signal).catch(async e => {
-      if (signal.aborted) return;
-      contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接待重试";
-      await this.w.store.save();
+    this.maintenance = this.sessions.maintain(signal, mode).catch(async e => {
+      if (!signal.aborted) {
+        contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接待重试";
+        await this.w.store.save();
+      }
+      throw e;
     }).finally(() => {
       this.maintenance = undefined;
     });
+    // Background checks report their error in state; batch admission also awaits it.
     void this.maintenance.catch(() => {});
+    return this.maintenance;
   }
   async configure(input: {
     provider: string;
@@ -197,14 +202,38 @@ export class Controller {
   }
   run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string) {
     // Timer ticks are disposable; user inputs remain serialized and are never coalesced.
-    if (!text && this.queued) return Promise.resolve(undefined);
+    if (!text && (this.queued || this.batch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
-    return this.enqueue(() => {
+    const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner)
         throw new Error("账号已变化，请重新发送");
       return this.turn(signal, text, channel, sourceId);
     });
+    if (text) return run();
+    // Wait outside the input queue: native/HikBot inputs remain usable while a
+    // backlog batch waits for its predecessor's durable handoff.
+    this.batch = (async () => {
+      const p = this.project, c = p?.controller;
+      if (p && c?.enabled && !this.w.s.paused &&
+          Date.now() - (c.lastFinishedAt ?? c.lastRun ?? 0) >= c.intervalSeconds * 1000 &&
+          pendingMessages(this.w.s, { controllerId: p.id, since: c.since }).some(imageRetryReady)) {
+        try {
+          while (this.maintenance) await this.maintenance;
+          signal.throwIfAborted();
+          if (this.project !== p || this.w.s.account?.username !== owner) throw new Error("主控交接已取消");
+          await this.maintain(signal, "batch");
+        } catch (e) {
+          if (this.project === p && this.w.s.account?.username === owner && !signal.aborted) {
+            c.lastFinishedAt = Date.now();
+            await this.w.store.save();
+          }
+          throw e;
+        }
+      }
+      return run();
+    })().finally(() => { this.batch = undefined; });
+    return this.batch;
   }
   private async turn(
     signal: AbortSignal,
