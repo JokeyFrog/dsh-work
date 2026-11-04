@@ -1,5 +1,14 @@
 import { z } from "zod";
 import { draftSchema, policySchema } from "./validation.js";
+export const projectUnderstandingSchema = z.object({
+  summary: z.string().trim().min(1).max(1000),
+  responsibilities: z.array(z.string().trim().min(1).max(300)).max(12),
+  keywords: z.array(z.string().trim().min(1).max(100)).max(20),
+}).strict();
+export const projectMatchSchema = z.object({
+  projectId: z.uuid(), score: z.number().min(0).max(1),
+  reason: z.string().trim().min(1).max(1000), messageIds: z.array(z.string()).min(1).max(10),
+}).strict();
 export const dispatchRuleSchema = policySchema
   .omit({ autoReply: true, autoExecute: true })
   .extend({
@@ -15,6 +24,9 @@ export const controllerResultSchema = z
         draftSchema.shape.items.element.extend({
           todoId: z.string().optional(),
           recommendedProjectId: z.uuid().optional(),
+          projectMatches: z.array(projectMatchSchema).max(10).optional(),
+          questions: z.array(z.string().trim().min(1).max(500)).max(8).optional(),
+          acceptance: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
           topic: z.string().min(1).max(160),
           steps: z.array(z.string().min(1).max(500)).max(12),
           suggestion: z.string().max(2000),

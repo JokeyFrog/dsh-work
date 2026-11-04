@@ -1,11 +1,12 @@
+import { finishProgression, refreshProjectProfiles } from "./controller-progression.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
-import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isGroupMention } from "./message-context.js";
+import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
+import { mkdir, copyFile, writeFile, readFile, rm } from "node:fs/promises";
 import { join, relative, isAbsolute, basename } from "node:path";
 import { Store, emptyState, migrateState } from "./store.js";
 import {
@@ -529,10 +530,36 @@ export class Workbench {
         memory,
       };
       this.s.projects.push(p);
+      await refreshProjectProfiles(this);
       this.associateInternal(p, input.chatIds);
       this.event("confirm", "项目已创建", p.name, p.id);
       await this.store.save();
       return p;
+    });
+  }
+  async removeProject(id: string) {
+    return this.serial(async () => {
+      this.requireLogin();
+      const p = this.project(id);
+      if (p.controller) throw new Error("主控不能作为业务项目移除");
+      if (p.bot) throw new Error("请先解除项目 Bot 绑定");
+      if (this.s.runs.some(r => r.projectId === id && ["queued", "running", "unknown"].includes(r.state)))
+        throw new Error("项目仍有执行中或结果不确定的任务，请先处理执行记录");
+      const memoryPath = relative(join(this.store.root, "projects"), p.assistant.path);
+      if (memoryPath && !memoryPath.startsWith("..") && !isAbsolute(memoryPath))
+        await rm(join(p.assistant.path, "MEMORY.md"), { force: true });
+      this.s.projects = this.s.projects.filter(x => x.id !== id);
+      this.s.bindings = this.s.bindings.filter(b => b.projectId !== id);
+      for (const t of this.s.todos.filter(t => t.projectId === id && t.state === "pending")) {
+        if (t.controllerId) {
+          const controller = this.project(t.controllerId);
+          t.projectId = controller.id; t.target = structuredClone(controller.target);
+          delete t.progression; delete t.routingCheckedAt;
+        } else { t.state = "dismissed"; }
+      }
+      await refreshProjectProfiles(this);
+      this.event("confirm", "项目已移除，对应项目记忆与推荐已清理", p.name);
+      await this.store.save();
     });
   }
   private associateInternal(project: WorkProject, chatIds: string[]) {
@@ -1134,7 +1161,7 @@ export class Workbench {
               const ids = new Set(this.s.messages.map((m) => m.id));
               for (const m of messages) {
                 if (isBotMessage(this.s, m) || m.time < Math.max(cutoff, this.s.chatResumedAt?.[binding.chatId] ?? 0) || m.seq <= cursor || m.seq > end || ids.has(m.id)) continue;
-                if (this.s.chats.some(c => c.id === m.chatId && c.kind === "group") && !isGroupMention(m, this.s.account.username)) continue;
+                if (this.s.chats.some(c => c.id === m.chatId && c.kind === "group") && !isGroupMention(m, this.s.account.username) && !isClarificationReply(this.s, m)) continue;
                 this.s.messages.push(m);
                 ids.add(m.id);
                 added++;
@@ -1363,6 +1390,7 @@ export class Workbench {
       await this.validateTarget(target.target);
       todo.projectId = target.id;
       todo.target = structuredClone(target.target);
+      if (todo.progression) delete todo.progression.autoProjectId;
       await this.store.save();
     });
   }
@@ -1469,6 +1497,7 @@ export class Workbench {
       };
       this.s.runs.unshift(run);
       for (const t of group) {
+        delete t.progression;
         t.state = "running";
         t.runId = run.id;
       }
@@ -1561,6 +1590,12 @@ export class Workbench {
           : await this.cloud.observe(run.sessionId!);
       if (result.state === "running") continue;
       Object.assign(run, result);
+      if (run.progression) {
+        finishProgression(this, run);
+        await this.store.save();
+        continue;
+      }
+
       const project = this.s.projects.find((p) => p.id === run.projectId);
       if (project && result.state !== "unknown") {
         project.memory = (

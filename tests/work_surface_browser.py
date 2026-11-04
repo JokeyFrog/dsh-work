@@ -17,6 +17,7 @@ parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
+parser.add_argument('--auto-progress-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -47,6 +48,46 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.auto_progress_only:
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        snapshot['seenTodoIds'] = [todo['id'] for todo in snapshot['todos']]
+        todo = next(t for t in snapshot['todos'] if t.get('controllerId'))
+        project = next(p for p in snapshot['projects'] if not p.get('controller'))
+        todo.update(projectMatches=[{'projectId': project['id'], 'score': .96, 'reason': '设备接入与重连属于该项目职责', 'messageIds': todo['messageIds']}],
+                    questions=['请确认需要验证的设备型号'], acceptance=['重连测试通过'], needsClarification=True,
+                    progression={'phase': 'waiting', 'inputKey': 'fixture', 'summary': '已定位重连接口，缺少设备型号', 'nextStep': '回答后继续项目调查', 'evidence': ['src/reconnect.ts:10']})
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        received = []
+        page.route('**/amr-test-work/api/controller/clarify', lambda route: (received.append(route.request.post_data_json), route.fulfill(json={'ok': True})))
+        goto('todos')
+        page.locator('.controller-turn > summary').click()
+        expect(page.get_by_label('自动推进')).to_contain_text('96%')
+        expect(page.get_by_label('自动推进')).to_contain_text('需要你回答')
+        page.get_by_label('补充回答').fill('设备型号 A')
+        page.get_by_role('button', name='补充并继续推进').click()
+        expect(page.get_by_label('补充回答')).to_have_value('')
+        assert received == [{'id': todo['id'], 'answer': '设备型号 A'}]
+        fits('auto progress desktop'); shot('auto-progress-desktop')
+        goto('controller')
+        expect(page.get_by_label('高匹配度自动推进')).to_have_value('investigate')
+        page.get_by_label('高匹配度自动推进').select_option('execute')
+        fits('auto progress settings'); shot('auto-progress-settings')
+        project['profile'] = {'summary': 'README.md: 负责设备接入测试', 'sources': ['README.md'], 'fingerprint': 'fixture', 'updatedAt': int(time.time()*1000), 'available': True,
+                              'understanding': {'summary': '设备接入与回归验证', 'responsibilities': ['设备重连验证'], 'keywords': ['设备']}}
+        removed = []
+        page.route('**/amr-test-work/api/projects/remove', lambda route: (removed.append(route.request.post_data_json), route.fulfill(json={'ok': True})))
+        goto('project-settings&project=' + project['id'])
+        expect(page.get_by_text('设备接入与回归验证', exact=True)).to_be_visible()
+        page.get_by_role('button', name='移除项目', exact=True).click()
+        fits('project memory lifecycle'); shot('project-memory-lifecycle')
+        page.get_by_role('button', name='确认移除项目', exact=True).click()
+        assert removed == [{'id': project['id']}]
+
+        assert not errors, errors
+        print('PASS: match explanation, questions, clarification submission, execution settings, console and layout')
+        browser.close()
+        sys.exit(0)
 
     if args.todo_time_only:
         snapshot = page.request.get(base + '/amr-test-work/api/state').json()

@@ -1,3 +1,4 @@
+import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, migrateMemories, updateMemories, tokenEstimate } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
@@ -46,6 +47,7 @@ export class Controller {
     provider: string;
     model: string;
     enabled: boolean;
+    autoProgress?: "off" | "investigate" | "execute";
     intervalSeconds: number;
     maxWorkers: number;
     preferences: string;
@@ -122,6 +124,7 @@ export class Controller {
       p.assistant.model = input.model;
       Object.assign(p.controller!, {
         enabled: input.enabled,
+        autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
         intervalSeconds: input.intervalSeconds,
         maxWorkers: input.maxWorkers,
         preferences: input.preferences,
@@ -238,12 +241,19 @@ export class Controller {
           own: false,
         }
       : undefined;
-    const newMessages = source
+    await refreshProjectProfiles(w, true);
+    let newMessages = source
       ? [source]
       : pendingMessages(w.s, { controllerId: p.id, since: c.since })
           .filter(imageRetryReady)
           .sort((a, b) => b.time - a.time || b.seq - a.seq)
           .slice(0, 40);
+    let routingReview: Todo | undefined;
+    if (!newMessages.length && c.autoProgress !== "off") {
+      const pending = w.s.todos.find(t => t.controllerId === p.id && t.state === "pending" && !t.routingCheckedAt && !w.isTodoBlocked(t));
+      routingReview = pending;
+      if (pending) newMessages = w.s.messages.filter(m => pending.messageIds.includes(m.id) && controllerMessagePolicy(w.s, m, p.id).canCreate).slice(-10);
+    }
     if (!newMessages.length) {
       this.maintain(signal);
       await this.dispatchPending();
@@ -290,9 +300,10 @@ export class Controller {
       const conversation = await this.sessions.history();
       const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
       const limit = await this.sessions.budget() - tokenEstimate(instructions) - 512;
+      const projects = await availableProjects(w);
       let input;
       while (true) {
-        try { input = assembleContext(w.s, p, newMessages, history, conversation, limit); break; }
+        try { input = assembleContext(w.s, p, newMessages, history, conversation, limit, undefined, projects); break; }
         catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
       }
       history = input.history;
@@ -330,6 +341,9 @@ export class Controller {
             throw new Error("主控待办来源无效");
           if (d.recommendedProjectId && !w.s.projects.some(project => project.id === d.recommendedProjectId && !project.controller))
             throw new Error("主控推荐项目无效");
+          if (new Set(d.projectMatches?.map(m => m.projectId)).size !== (d.projectMatches?.length ?? 0) ||
+            d.projectMatches?.some(m => !projects.some(p => p.id === m.projectId) || m.messageIds.some(id => !d.messageIds.includes(id))))
+            throw new Error("项目匹配证据或候选无效");
           const first = sources[0]!;
           if (incompleteChats.has(first.chatId)) {
             d.needsClarification = true;
@@ -348,7 +362,7 @@ export class Controller {
           const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
           if (!incoming.some(m => {
             const policy = controllerMessagePolicy(w.s, m!, p.id);
-            return policy.canCreate;
+            return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id) && old.progression?.phase === "waiting");
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           return { d, first, old };
         });
@@ -358,6 +372,7 @@ export class Controller {
         // without turning it into a new processing trigger.
         const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds)]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
+        if (routingReview) routingReview.routingCheckedAt = Date.now();
         const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {
@@ -371,6 +386,7 @@ export class Controller {
                 if (before !== JSON.stringify(old)) changes.push(`补充历史来源 ${old.id.slice(0, 8)} · ${old.title}`);
                 continue;
               }
+              if (old.progression && d.needsClarification) old.progression.phase = "waiting";
               Object.assign(old, {
                 title: d.title,
                 detail: d.detail,
@@ -378,6 +394,8 @@ export class Controller {
                 steps: d.steps,
                 suggestion: d.suggestion,
                 recommendedProjectId: d.recommendedProjectId,
+                projectMatches: d.projectMatches, questions: d.questions, acceptance: d.acceptance,
+                routingCheckedAt: Date.now(),
                 needsClarification: d.needsClarification,
                 messageIds: [...new Set([...old.messageIds, ...d.messageIds])],
                 controllerId: p.id,
@@ -404,6 +422,8 @@ export class Controller {
           changes.push(`新增待办 ${id.slice(0, 8)} · ${d.title}\n建议：${d.suggestion}\n步骤：${d.steps.join("；")}`);
           w.s.todos.push({
             ...d,
+            routingCheckedAt: Date.now(),
+            requestMessageIds: [...d.messageIds], requestAction: d.action,
             id,
             chatId: first.chatId,
             senderId: first.senderId,
@@ -487,6 +507,13 @@ export class Controller {
         const source = this.w.s.messages.find(m => m.id === id);
         return !source || source.time < p.controller!.historyImportedAt!;
       })) continue;
+      try {
+        if (await advanceTodo(this.w, todo)) continue;
+      } catch (e) {
+        this.w.event("execute", "自动推进待处理", e instanceof Error ? e.message : "推进失败", p.id);
+        continue;
+      }
+      if (todo.progression) continue;
       const rule = p.controller.rules.find((r) =>
         matchesRule(r, todo, this.w.s.messages),
       );
@@ -512,9 +539,12 @@ export class Controller {
   }
 }
 export function matchesRule(r: DispatchRule, t: Todo, messages: Message[]) {
-  const sources = t.messageIds.map((id) => messages.find((m) => m.id === id));
+  const sources = (t.requestMessageIds ?? t.messageIds).map((id) => messages.find((m) => m.id === id));
+  const sameScope = !t.requestMessageIds || (t.requestAction === t.action &&
+    t.requestMessageIds.every(id => t.messageIds.includes(id)) &&
+    t.messageIds.every(id => messages.some(m => m.id === id && m.chatId === t.chatId)));
   return (
-    r.enabled &&
+    r.enabled && sameScope &&
     t.needsClarification === false &&
     r.expiresAt > Date.now() &&
     r.chatIds.includes(t.chatId) &&

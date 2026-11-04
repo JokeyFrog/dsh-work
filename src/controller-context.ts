@@ -87,7 +87,7 @@ export function relevance(text: string, query: string) {
   const words = query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [];
   return words.reduce((n, w) => n + Number(text.toLowerCase().includes(w)), 0);
 }
-export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], limit: number, queryOverride?: string) {
+export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], limit: number, queryOverride?: string, projects?: { id: string; name: string; description?: string }[]) {
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const input = {
     owner: s.account!.username, preferences: c.preferences,
@@ -96,7 +96,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
     existingTodos: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],
     chats: s.chats.filter(chat => messages.some(m => m.chatId === chat.id)).map(({ id, name, kind }) => ({ id, name, kind })),
-    projects: s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name })),
+    projects: projects?.map(x => ({ ...x, description: x.description?.slice(0, Math.max(120, Math.floor(limit * .2 / Math.max(1, projects.length)))) })) ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available })),
     omitted: {} as Record<string, number>,
   };
   // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
@@ -112,7 +112,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   };
   const linkedIds = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
   const todos = s.todos.filter(t => !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
-    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, acceptance: t.acceptance, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can
   // shrink the message batch; it must never mark a follow-up handled without them.
   input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));

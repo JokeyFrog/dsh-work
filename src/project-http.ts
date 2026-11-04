@@ -41,6 +41,7 @@ export async function projectRoute(
           provider: text,
           model: text,
           enabled: z.boolean(),
+          autoProgress: z.enum(["off", "investigate", "execute"]).optional(),
           intervalSeconds: z.number().int().min(30).max(3600),
           maxWorkers: z.number().int().min(1).max(10).default(3),
           preferences: z.string().max(10000),
@@ -55,6 +56,13 @@ export async function projectRoute(
     });
     return project;
   }
+  if (route === "controller/clarify") {
+    const v = z.object({ id: text, answer: text.max(8000) }).strict().parse(input);
+    const todo = w.s.todos.find(t => t.id === v.id && t.controllerId === w.controller.project?.id && t.state === "pending");
+    if (!todo) throw new Error("待办状态已变化，请刷新后重试");
+    await w.controller.run(`补充待办 ${todo.id}（${todo.title}）的回答：\n${v.answer}`);
+    return { ok: true };
+  }
   if (route === "controller/dispatch" || route === "controller/associate") {
     const v = z
       .object({ id: text, targetProjectId: z.uuid() })
@@ -65,6 +73,10 @@ export async function projectRoute(
     return { ok: true };
   }
   const idSchema = z.object({ id: z.uuid() }).strict();
+  if (route === "projects/remove") {
+    await w.removeProject(idSchema.parse(input).id);
+    return { ok: true };
+  }
   if (route === "projects/create")
     return w.createProject(
       z

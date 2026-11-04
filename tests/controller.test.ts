@@ -1159,7 +1159,9 @@ for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
 
 test('image batch limit defers excess evidence and backfills images triaged before vision support', async t => {
   const {w, host, cli} = await fixture(t);
-  const images = Array.from({length:10}, (_,i)=>imageMessage('image-'+i));
+  host.controllerCapacity = async () => 65536; // Image-limit test includes project catalog and routing instructions.
+  const imageTime = Date.now();
+  const images = Array.from({length:10}, (_,i)=>({...imageMessage('image-'+i), time:imageTime}));
   const text = message('new-text');
   w.s.messages = [...images, text]; w.s.triaged = [images[0]!.id];
   cli.call = async args => {await writeFile(args[args.indexOf('--output')+1]!, png); return {};};
@@ -1910,4 +1912,126 @@ test('queue count stays responsive with thousands of messages and tracked todos'
   const start=performance.now();
   assert.equal(w.progress.waitingMessages,4000);
   assert.ok(performance.now()-start<1000,'queue counting must not repeatedly resolve todo provenance');
+});
+
+test("high-confidence open-project routing investigates, asks, resumes and verifies without manual assignment", async t => {
+  const { w, host, p, local, starts } = await fixture(t);
+  p.controller!.autoProgress = "execute";
+  p.controller!.historyImportedAt = 0;
+  const m = message("auto-source"); w.s.messages.push(m);
+  const modes: boolean[] = [];
+  const start = host.start;
+  host.start = (...args) => { modes.push(!!args[6]); return start(...args); };
+  host.control = async () => ({ ...empty(), items: [{ ...draft(m), acceptance: ["重连测试通过"],
+    projectMatches: [{projectId:local.id,score:.96,reason:"设备测试归属本地测试项目",messageIds:[m.id]}] }] });
+  await w.controller.run();
+  const todo = w.s.todos[0]!;
+  assert.equal(todo.projectId, local.id); assert.equal(todo.progression?.phase, "investigating");
+  assert.deepEqual(modes, [true]);
+  const report = (status:string, questions:string[]=[]) => ({status,summary:"检查了重连实现",questions,nextStep:questions.length?"请确认设备型号":"执行重连测试",evidence:["src/reconnect.ts:10"],checks:status==="completed"?[{criterion:"重连测试通过",passed:true,evidence:"本地测试通过"}]:[]});
+  host.observe = async () => ({state:"done",result:"AMR_RESULT\n"+JSON.stringify(report("needs_info",["设备型号是什么？"]))});
+  await w.monitor();
+  assert.equal(todo.state,"pending"); assert.equal(todo.progression?.phase,"waiting");
+  p.controller!.lastFinishedAt=0; await w.controller.run();
+  assert.equal(starts.length,1,"waiting does not relaunch itself");
+  host.control = async (_a,prompt) => {
+    const data=JSON.parse(prompt), reply=data.newMessages[0];
+    return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"设备型号 A，验证重连",questions:[],acceptance:["重连测试通过"],projectMatches:[{projectId:local.id,score:.96,reason:"仍为原设备项目",messageIds:[reply.id]}]}]};
+  };
+  await w.controller.run("设备型号 A");
+  assert.equal(starts.length,2); assert.equal(todo.progression?.phase,"investigating");
+  host.observe = async () => ({state:"done",result:"AMR_RESULT\n"+JSON.stringify(report("ready"))});
+  await w.monitor(); p.controller!.lastFinishedAt=0; await w.controller.run();
+  assert.equal(starts.length,3); assert.equal(todo.progression?.phase,"executing");
+  assert.deepEqual(modes,[true,true,false]);
+  host.observe = async () => ({state:"done",result:"AMR_RESULT\n"+JSON.stringify(report("completed"))});
+  await w.monitor(); assert.equal(todo.state,"done"); assert.equal(todo.progression?.phase,"verified");
+  assert.equal(w.s.replies.length,0,"automatic progress never sends a group reply");
+});
+
+test("routing requires high score, margin and a currently open target", async t => {
+  const { w, host, p, local, starts } = await fixture(t);
+  p.controller!.historyImportedAt=0;
+  const other={...structuredClone(local),id:randomUUID(),name:"另一个项目"};w.s.projects.push(other);
+  let score=.89, runner=.2;
+  host.control=async (_a,prompt)=>{const m=JSON.parse(prompt).newMessages[0];return {...empty(),items:[{...draft(m,m.id),projectMatches:[{projectId:local.id,score,reason:"本地设备测试",messageIds:[m.id]},{projectId:other.id,score:runner,reason:"候选",messageIds:[m.id]}]}]};};
+  await w.controller.run("低匹配");assert.equal(starts.length,0);
+  score=.95;runner=.9;await w.controller.run("两个项目接近");assert.equal(starts.length,0);
+  host.projects=async()=>[];
+  host.control=async (_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).projects,[]);return empty();};
+  await w.controller.run("项目已经关闭");assert.equal(starts.length,0);
+});
+
+test("project memory refreshes from bounded files, pauses on close, and is cleaned on removal", async t => {
+  const { refreshProjectProfiles } = await import("../src/controller-progression.js");
+  const { w, host, local, p, root } = await fixture(t);
+  local.target={kind:"local",workspaceId:"local",path:root,name:local.name};
+  host.projects=async()=>[{id:"local",name:local.name,path:root}];
+  await writeFile(join(root,"README.md"),"# 设备测试\n负责设备重连与通信回归。");
+  await refreshProjectProfiles(w);
+  assert.match(local.profile!.summary,/设备重连/);assert.deepEqual(local.profile!.sources,["README.md"]);
+  const fingerprint=local.profile!.fingerprint;
+  await writeFile(join(root,"README.md"),"# 新职责\n负责调度回归。");await refreshProjectProfiles(w);
+  assert.notEqual(local.profile!.fingerprint,fingerprint);
+  host.projects=async()=>[];await refreshProjectProfiles(w);assert.equal(local.profile!.available,false);
+  const m=message("cleanup");w.s.messages.push(m);
+  w.s.todos.push({...draft(m),id:"cleanup",chatId:m.chatId,senderId:m.senderId,senderName:m.senderName,target:local.target,projectId:local.id,controllerId:p.id,state:"pending",createdAt:Date.now(),recommendedProjectId:local.id,projectMatches:[{projectId:local.id,score:.96,reason:"对应项目",messageIds:[m.id]}]});
+  await w.removeProject(local.id);
+  assert.ok(!w.s.projects.includes(local));assert.equal(w.s.todos[0]!.projectId,p.id);
+  assert.equal(w.s.todos[0]!.recommendedProjectId,undefined);assert.deepEqual(w.s.todos[0]!.projectMatches,[]);
+  assert.match(await readFile(join(root,"README.md"),"utf8"),/新职责/,"source files preserved");
+});
+
+test("worker completion without acceptance evidence requires review and is not relaunched", async t => {
+  const { w, host, p, local, starts }=await fixture(t);p.controller!.historyImportedAt=0;
+  host.control=async (_a,prompt)=>{const m=JSON.parse(prompt).newMessages[0];return {...empty(),items:[{...draft(m),acceptance:["测试通过"],projectMatches:[{projectId:local.id,score:.99,reason:"设备测试",messageIds:[m.id]}]}]};};
+  await w.controller.run("测试设备");host.observe=async()=>({state:"done",result:"我已完成"});await w.monitor();
+  assert.equal(w.s.todos[0]!.state,"failed");assert.equal(w.s.todos[0]!.progression?.phase,"review");
+  p.controller!.lastFinishedAt=0;await w.controller.run();assert.equal(starts.length,1);
+});
+
+test("clarification replies only update a waiting task and cannot create unrelated work", async t => {
+  const { w, host, p, local }=await fixture(t);p.controller!.historyImportedAt=0;
+  const m=message("question-source");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),projectMatches:[{projectId:local.id,score:.99,reason:"设备测试职责",messageIds:[m.id]}]}]});
+  await w.controller.run();
+  host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"needs_info",summary:"需要设备型号",questions:["型号？"],nextStep:"回答型号",evidence:["README.md"],checks:[]})});
+  await w.monitor();
+  const todo=w.s.todos[0]!;
+  const reply={...message("ordinary-reply"),mentions:[],text:"型号 A",time:Date.now()+1};w.s.messages.push(reply);
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.messagePolicies[0].canCreate,false);assert.ok(input.messagePolicies[0].updateTodoIds.includes(todo.id));return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"型号 A"}]};};
+  p.controller!.lastFinishedAt=0;await w.controller.run();
+  assert.equal(w.s.todos.length,1);assert.equal(todo.detail,"型号 A");assert.ok(w.s.triaged.includes(reply.id));
+});
+
+test("DSH investigation restricts real tools before delivering its prompt", async t => {
+  const { root, local }=await fixture(t);
+  let allowed:string[]|undefined;
+  const agent={ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:()=>{}}}};
+  const ctx:any={on:()=>{},agents:{get:()=>agent},llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"})},sessionController:{create:async()=>({sessionId:"read-only-worker"}),agents:{selectForNextRequest:()=>{}},prompt:async()=>{assert.deepEqual(allowed,["read","glob","grep"]);}}};
+  const host=new DshHost(ctx,root,resolve("."));
+  await host.start(local.target,local.assistant,"调查","request",async()=>{},false,true);
+});
+
+test("project understanding is sourced, refreshed on description change, and reused between scans", async t => {
+  const { refreshProjectProfiles }=await import("../src/controller-progression.js");
+  const { w, host, local, root }=await fixture(t);
+  local.target={kind:"local",workspaceId:"local",path:root,name:local.name};
+  host.projects=async()=>[{id:"local",name:local.name,path:root}];
+  let calls=0;
+  host.describeProject=async(_a,description)=>{calls++;assert.match(description,/README.md/);return {summary:"设备测试",responsibilities:["重连验证"],keywords:["设备","重连"]};};
+  await writeFile(join(root,"README.md"),"负责设备重连验证");
+  await refreshProjectProfiles(w,true);await refreshProjectProfiles(w,true);assert.equal(calls,1);
+  assert.deepEqual(local.profile!.understanding!.responsibilities,["重连验证"]);
+  await writeFile(join(root,"README.md"),"负责设备重连与调度验证");await refreshProjectProfiles(w,true);assert.equal(calls,2);
+});
+
+test("dispatch rules bind authorization to original request while same-chat clarification supplies evidence", async t => {
+  const { w, local, rule }=await fixture(t);const m=message("original");
+  const reply={...message("reply"),senderId:"bob",text:"设备型号 A",mentions:[]};
+  const todo={...draft(m),id:"t",chatId:m.chatId,senderId:m.senderId,senderName:m.senderName,target:local.target,state:"pending" as const,createdAt:Date.now(),messageIds:[m.id,reply.id],requestMessageIds:[m.id],requestAction:"test" as const};
+  assert.equal(matchesRule(rule(),todo,[m,reply]),true);
+  assert.equal(matchesRule(rule(),{...todo,action:"change"},[m,reply]),false);
+  assert.equal(matchesRule(rule(),todo,[m,{...reply,chatId:"another"}]),false);
+  w.s.messages.push(m,reply);
 });

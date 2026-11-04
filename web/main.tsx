@@ -1,3 +1,4 @@
+import { ProjectMemory } from "./todo-progression.js";
 import { ControllerPanel, ControllerTodo } from "./controller.js";
 import React, {
   useEffect,
@@ -1486,6 +1487,7 @@ function ProjectExecutionSettings({
   return (
     <>
       <div className="settings-grid">
+        <ProjectMemory project={p} run={run}/>
         <section className="settings-card">
           <h2>
             <Workflow size={18} />

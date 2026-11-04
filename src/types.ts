@@ -94,6 +94,7 @@ export interface ProjectBot {
   generation?: string;
 }
 export interface ControllerState {
+  autoProgress?: "off" | "investigate" | "execute";
   enabled: boolean;
   since: number;
   historyImportedAt?: number;
@@ -112,6 +113,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
+  profile?: { summary: string; sources: string[]; fingerprint: string; updatedAt: number; available: boolean; understanding?: { summary: string; responsibilities: string[]; keywords: string[] }; attemptedAt?: number; error?: string };
   controller?: ControllerState;
   id: string;
   name: string;
@@ -145,6 +147,13 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  requestMessageIds?: string[];
+  requestAction?: Action;
+  projectMatches?: import("zod").infer<typeof import("./controller-schema.js").projectMatchSchema>[];
+  questions?: string[];
+  acceptance?: string[];
+  routingCheckedAt?: number;
+  progression?: { phase: "investigating" | "waiting" | "ready" | "executing" | "verified" | "review"; inputKey: string; summary?: string; evidence?: string[]; nextStep?: string; autoProjectId?: string };
   recommendedProjectId?: string;
   controllerId?: string;
   topic?: string;
@@ -168,6 +177,7 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
+  progression?: { phase: "investigate" | "execute"; inputKey: string; score: number; reason: string };
   dispatch?: { controllerId: string; rule: DispatchRule };
   id: string;
   todoIds: string[];
@@ -304,6 +314,7 @@ export interface Host {
     requestId: string,
     onCreated: (id: string) => Promise<void>,
     textOnly?: boolean,
+    readOnly?: boolean,
   ): Promise<string>;
   observe(
     sessionId: string,
@@ -328,6 +339,7 @@ export interface Host {
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
   controllerNativeBudget?(assistant: Assistant): Promise<number>;
   withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  describeProject?(assistant: Assistant, description: string, signal: AbortSignal): Promise<{ summary: string; responsibilities: string[]; keywords: string[] }>;
   control?(
     assistant: Assistant,
     prompt: string,
