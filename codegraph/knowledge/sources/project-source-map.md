@@ -8,7 +8,7 @@ updated: 2026-11-04
 
 | 范围 | 来源 | 状态与边界 |
 |---|---|---|
-| 功能、安装、现有限制 | [README](../../../README.md) | current；真实联调边界按其中说明 |
+| 功能、安装、现有限制 | [README](../../../README.md)、[本机部署契约](../../../docs/environments/local-dsh.md)、[插件列表验收](../../../docs/verification/2026-11-04-plugin-list.md) | current；插件 bundle 安装与原生列表已验证，真实联调边界按其中说明 |
 | 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md)、[侧栏初始化验证](../../../docs/verification/2026-11-03-sidebar-initialization.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；侧栏缓存修复经两次真实 DSH 重启及模式往返验证 |

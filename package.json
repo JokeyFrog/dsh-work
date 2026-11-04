@@ -17,11 +17,15 @@
     "vendor",
     "docs",
     "README.md",
+    "cordis.patch.yml",
     "scripts/install.mjs",
     "scripts/uninstall.mjs",
     "assets"
   ],
   "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",

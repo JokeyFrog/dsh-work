@@ -21,6 +21,7 @@ const backup = join(
 );
 await readFile(join(root, "lib/index.js"));
 await readFile(join(root, "dist/index.html"));
+await readFile(join(root, "cordis.patch.yml"));
 await mkdir(backup, { recursive: true, mode: 0o700 });
 for (const file of ["package.json", "cordis.patch.yml"]) {
   await copyFile(join(profile, file), join(backup, file));
@@ -29,6 +30,28 @@ for (const file of ["package.json", "cordis.patch.yml"]) {
 const pkg = JSON.parse(await readFile(join(profile, "package.json"), "utf8"));
 const nodeModules = join(profile, "node_modules"),
   link = join(nodeModules, "dsh-amr-test-work");
+const legacy =
+  "\n# HikWork local plugin\n- insert:\n    - id: hikwork\n      name: dsh-hikwork\n";
+const block =
+  "\n# amr-test-work local plugin\n- insert:\n    - id: amr-test-work\n      name: dsh-amr-test-work\n";
+let patch = await readFile(join(profile, "cordis.patch.yml"), "utf8");
+for (const [id, generated] of [["hikwork", legacy], ["amr-test-work", block]]) {
+  if (!patch.includes("id: " + id)) continue;
+  const offset = patch.indexOf(generated);
+  const next = offset < 0 ? undefined : patch.slice(offset + generated.length)
+    .split("\n").find(line => line.trim() && !line.trimStart().startsWith("#"));
+  // An indented continuation belongs to the old entry; never discard its config.
+  if (offset < 0 || (next && /^\s/.test(next)))
+    throw new Error("插件加载配置已被手动修改，请先核对后迁移，避免丢失配置");
+  patch = patch.replace(generated, "");
+}
+pkg.dependencies ??= {};
+pkg.dependencies["dsh-amr-test-work"] = "link:" + root;
+pkg.dsh ??= {};
+pkg.dsh.profile ??= {};
+pkg.dsh.profile.bundles ??= [];
+if (!pkg.dsh.profile.bundles.includes("dsh-amr-test-work"))
+  pkg.dsh.profile.bundles.push("dsh-amr-test-work");
 await mkdir(nodeModules, { recursive: true });
 try {
   if (
@@ -40,17 +63,6 @@ try {
   if (e.code === "ENOENT") await symlink(root, link, "dir");
   else throw e;
 }
-const legacy =
-  "\n# HikWork local plugin\n- insert:\n    - id: hikwork\n      name: dsh-hikwork\n";
-const block =
-  "\n# amr-test-work local plugin\n- insert:\n    - id: amr-test-work\n      name: dsh-amr-test-work\n";
-let patch = await readFile(join(profile, "cordis.patch.yml"), "utf8");
-if (patch.includes("id: hikwork") && !patch.includes(legacy))
-  throw new Error("旧插件配置已被手动修改，请先核对安装配置");
-patch = patch.replace(legacy, "");
-if (!patch.includes("id: amr-test-work")) patch += block;
-pkg.dependencies ??= {};
-pkg.dependencies["dsh-amr-test-work"] = "link:" + root;
 const oldLink = join(nodeModules, "dsh-hikwork"),
   oldRoot = join(dirname(root), "hikwork-dsh-plugin");
 try {

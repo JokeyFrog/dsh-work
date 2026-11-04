@@ -36,7 +36,7 @@ npm run build
 npm run install:dsh
 ```
 
-退出并重新打开 DSH。安装脚本在 `~/.dsh/profiles/desktop` 建立插件链接，备份原配置到 `.runtime/install-backups/`，兼容旧包名称迁移。移动源码目录后需再次安装。
+退出并重新打开 DSH。安装脚本在 `~/.dsh/profiles/desktop` 建立插件链接，通过 `dsh.profile.bundles` 启用包内 `cordis.patch.yml`，使插件显示在原生“插件 → 已安装插件”列表。原来的直接加载块会迁移移除，避免重复加载；其他配置和数据保留，原配置备份到 `.runtime/install-backups/`，兼容旧包名称迁移。移动源码目录后需再次安装。
 
 打包后的 `.tgz` 可解压到固定目录，在 `package` 内运行 `npm install --omit=dev`、`npm run install:dsh`。包内包含构建结果与 macOS SSO 窗口程序。本机无需重复安装。
 

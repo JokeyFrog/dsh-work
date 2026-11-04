@@ -28,7 +28,10 @@ const patchFile = join(profile, "cordis.patch.yml"),
   patch = await readFile(patchFile, "utf8");
 const block =
   "\n# amr-test-work local plugin\n- insert:\n    - id: amr-test-work\n      name: dsh-amr-test-work\n";
-if (patch.includes("id: amr-test-work") && !patch.includes(block))
+const offset = patch.indexOf(block);
+const next = offset < 0 ? undefined : patch.slice(offset + block.length)
+  .split("\n").find(line => line.trim() && !line.trimStart().startsWith("#"));
+if (patch.includes("id: amr-test-work") && (offset < 0 || (next && /^\s/.test(next))))
   throw new Error(
     "插件配置已被手动修改；请在 DSH 插件页移除 amr-test-work，避免覆盖其他配置。",
   );
@@ -37,6 +40,10 @@ await rename(patchFile + ".tmp", patchFile);
 const pkg = JSON.parse(await readFile(join(profile, "package.json"), "utf8"));
 if (pkg.dependencies?.["dsh-amr-test-work"] === "link:" + root) {
   delete pkg.dependencies["dsh-amr-test-work"];
+  if (pkg.dsh?.profile?.bundles)
+    pkg.dsh.profile.bundles = pkg.dsh.profile.bundles.filter(
+      name => name !== "dsh-amr-test-work",
+    );
   await writeFile(
     join(profile, "package.json"),
     JSON.stringify(pkg, null, 2) + "\n",

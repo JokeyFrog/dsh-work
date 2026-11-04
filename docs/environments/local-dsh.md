@@ -21,6 +21,8 @@ updated: 2026-11-04
 
 安装使用 `pnpm run install:dsh`；已有链接必须指向当前仓库。构建前备份旧 `lib/`、`dist/`、`agent/`；正常退出且确认后端退出后，备份上述持久目录和 profile（保留符号链接）。备份只存于 Git 忽略的 `.runtime/environment-operations/<release>/`，目录 0700、文件 0600，凭据内容不进入验证报告。
 
+插件包通过 `dsh.bundle.patch` 声明根目录 `cordis.patch.yml`，安装脚本将 `dsh-amr-test-work` 加入 desktop profile 的 `dsh.profile.bundles`。旧版安装脚本生成的直接加载块迁移移除；自定义过的旧加载块中止迁移，避免丢失配置。其他 profile 设置与数据保留。验收同时检查原生“已安装插件”卡片、启用状态及组合后的唯一加载实例；仅 Work 入口可见不足以证明插件列表登记成功。回归入口为 `tests/dsh-plugin-contract.mjs`，使用安装的 Electron/DSH SDK 与隔离 profile。
+
 ## 执行与验收
 
 1. 核对当前分支、提交、链接、运行进程及无执行中的 worker；记录授权、组件清单、保留项和回滚副本。
