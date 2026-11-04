@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs, { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { join, resolve } from "node:path";
+import { Store } from "../src/store.js";
+
+async function fixture(t: any) {
+  const parent = resolve(".runtime/tests/store");
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, "run-"));
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
+test("overlapping Store loads do not steal each other's pending state file", async t => {
+  const root = await fixture(t);
+  const rename = fs.rename;
+  let arrivals = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+    if (++arrivals === 2) release();
+    await ready;
+    return rename(...args);
+  });
+  syncBuiltinESMExports();
+  const results = await Promise.allSettled([new Store(root).load(), new Store(root).load()]);
+  assert.deepEqual(results.map(r => r.status), ["fulfilled", "fulfilled"]);
+  assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).version, 2);
+  assert.deepEqual(await readdir(root), ["state.json"]);
+});
+
+test("overlapping writers publish their own complete snapshot", async t => {
+  const root = await fixture(t);
+  const stores = [new Store(root), new Store(root)];
+  stores[0].state.cloudUrl = "a".repeat(100000);
+  stores[1].state.cloudUrl = "b";
+  const expected = stores.map(s => JSON.stringify(s.state));
+  const published: string[] = [];
+  const rename = fs.rename;
+  let arrivals = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+    if (++arrivals === 2) release();
+    await ready;
+    published.push(await readFile(args[0], "utf8"));
+    return rename(...args);
+  });
+  syncBuiltinESMExports();
+  const results = await Promise.allSettled(stores.map(s => s.save()));
+  assert.deepEqual(results.map(r => r.status), ["fulfilled", "fulfilled"]);
+  assert.deepEqual(published.sort(), expected.sort());
+  assert.ok(expected.includes(await readFile(join(root, "state.json"), "utf8")));
+});
+
+test("one Store keeps save order and private file permissions", async t => {
+  const root = await fixture(t);
+  const store = new Store(root);
+  const saves = Array.from({ length: 30 }, (_, i) => {
+    store.state.cloudUrl = String(i);
+    return store.save();
+  });
+  await Promise.all(saves);
+  assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).cloudUrl, "29");
+  assert.equal((await stat(join(root, "state.json"))).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(root), ["state.json"]);
+});
+
+test("failed replacement preserves prior state, cleans up and allows the next save", async t => {
+  const root = await fixture(t);
+  const store = new Store(root);
+  await store.load();
+  const before = await readFile(join(root, "state.json"), "utf8");
+  const rename = fs.rename;
+  t.mock.method(fs, "rename", async () => { throw new Error("replacement failed"); });
+  syncBuiltinESMExports();
+  store.state.cloudUrl = "next";
+  await assert.rejects(store.save(), /replacement failed/);
+  assert.equal(await readFile(join(root, "state.json"), "utf8"), before);
+  assert.deepEqual(await readdir(root), ["state.json"]);
+  t.mock.method(fs, "rename", rename);
+  syncBuiltinESMExports();
+  await store.save();
+  assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).cloudUrl, "next");
+});

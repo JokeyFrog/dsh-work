@@ -16,3 +16,7 @@ updated: 2026-11-04
 ## 本机 DSH 插件安装
 
 DeepSeek Harness 0.2.1-rc.5 的原生插件列表按 bundle 枚举；只有依赖链接和直接 Cordis 加载配置时，插件可以运行但不进入已安装列表。本项目通过 [包声明](../../../package.json) 的 `dsh.bundle.patch` 与 [bundle 补丁](../../../cordis.patch.yml) 接入；[安装脚本](../../../scripts/install.mjs) 迁移旧直接加载块并登记 profile bundle，避免重复加载。[卸载脚本](../../../scripts/uninstall.mjs) 同时移除该选择并保留数据。真实列表、配置组合、重复安装和保留边界由 [SDK 契约](../../../tests/dsh-plugin-contract.mjs) 与 [本机重启记录](../../../docs/verification/2026-11-04-plugin-list.md) 验证。
+
+## 状态文件写入
+
+[Store](../../../src/store.ts) 的保存队列只属于单个实例；每次保存必须使用独立临时文件，再原子替换 state.json，避免重叠实例共享临时路径造成 ENOENT 或快照混写。当前实现使用 UUID、wx 和 0600 权限，失败后清理本次临时文件并继续传播错误；不提供跨实例业务事务合并。并发快照、顺序、权限及失败恢复由[回归测试](../../../tests/store.test.ts)覆盖。2026-11-04 本机崩溃与恢复的范围见[验证报告](../../../docs/verification/2026-11-04-dsh-state-crash.md)；现场恢复只处理有完整备份且已核对的尾部残留，不对损坏文件默认截断或自动回退。

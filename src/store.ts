@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { defaultAssistantName } from "./project-names.js";
 import type { State } from "./types.js";
@@ -92,8 +93,14 @@ export class Store {
       .catch(() => {})
       .then(async () => {
         const file = join(this.root, "state.json");
-        await writeFile(file + ".tmp", snapshot, { mode: 0o600 });
-        await rename(file + ".tmp", file);
+        // Reloads can overlap Store instances; their queues do not share ownership.
+        const temporary = file + "." + randomUUID() + ".tmp";
+        try {
+          await writeFile(temporary, snapshot, { mode: 0o600, flag: "wx" });
+          await rename(temporary, file);
+        } finally {
+          await rm(temporary, { force: true });
+        }
       });
     this.tail = next;
     return next;

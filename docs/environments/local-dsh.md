@@ -35,3 +35,5 @@ updated: 2026-11-04
 ## 已观测的桌面启动问题
 
 2026-11-04 本机重复重启后出现 `desktop welcome: Web authentication failed`。宿主为不同监听端口生成不同名称的 dsh-auth-* Cookie，已有 71 条本机 Cookie 形成约 16KB 请求头。停机备份 Cookie 数据库后，仅清理 127.0.0.1 的旧握手记录，重新启动恢复，账号和 profile 保持原样。见[部署记录](../verification/2026-11-04-followup-deployment.md)。这是本次有备份的局部恢复，不是常规清理授权；再次出现时先核对日志及 Cookie 元数据，不输出值、不直接清理账号凭据或整个用户目录。
+
+2026-11-04 16:25 的宿主崩溃为 Store 保存共享 state.json.tmp 时发生 ENOENT/rename，实际正式文件还残留 113 字节尾部内容。修复改用每次保存独立临时文件；停机备份后只保留当前完整 JSON 主体，安装重启及页面验收通过，见[恢复记录](../verification/2026-11-04-dsh-state-crash.md)。此类恢复必须核对原文件、完整主体、记录 ID 和保留证据，不能按本例对其他损坏文件自动截断或覆盖旧备份。
