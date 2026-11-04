@@ -67,8 +67,8 @@ window.__ModuleLoader__.load({
       }
       function Tabs() {
         const mode = useMode().mode;
-        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"inline-flex",alignItems:"center",gap:2,padding:3,background:"var(--dsw-alias-interactive-bg-hover, #f0f2f5)",border:"1px solid var(--dsw-alias-border-l4, #e2e5eb)",borderRadius:20,WebkitAppRegion:"no-drag"}},
-          ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:16,padding:"4px 16px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #1d2129)":"var(--dsw-alias-label-tertiary, #86909c)",boxShadow:mode===id?"0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.04)":"none",background:mode===id?"var(--dsw-alias-bg-base, #ffffff)":"transparent"}},label)));
+        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",width:132,alignItems:"center",gap:2,padding:2,background:"var(--dsw-alias-bg-module-platform, #f5f6f7)",border:0,borderRadius:"var(--dsw-radius-md,12px)",WebkitAppRegion:"no-drag"}},
+          ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:".5px solid "+(mode===id?"var(--dsw-alias-border-l3,#0000001f)":"transparent"),borderRadius:"var(--dsw-radius-sm,8px)",height:28,padding:"0 12px",cursor:"pointer",font:"400 14px/20px var(--dsw-font-family, system-ui)",fontWeight:mode===id?600:400,color:mode===id?"var(--dsw-alias-label-primary, #0f1115)":"var(--dsw-alias-label-tertiary, #86909c)",background:mode===id?"var(--dsw-alias-bg-layer-3, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
         const {view,account,addProject,mode,projectId} = useMode();
@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
           h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:6,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
       }
       ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
@@ -132,11 +132,11 @@ window.__ModuleLoader__.load({
                 ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},
                     h("style",null,`button:has(.amr-todo-marker){position:relative;${props.collapsed ? "" : "padding-right:48px!important"}}`),
                     h(IconChecklistOutlineRegular,{size:options.size ?? 16}),
-                    h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"#de493e",color:"white",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:11,lineHeight:"20px",textAlign:"center"}},newTodos))
+                    h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"var(--dsw-alias-state-error-primary,#de493e)",color:"#fff",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:12,lineHeight:"20px",textAlign:"center"}},newTodos))
                 : menuIcons[selection?.only] ? h(menuIcons[selection.only],{size:options.size ?? 16}) : null)
               : mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
-              h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{border:0,background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
-              account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
+              h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
+              account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });
         }
@@ -176,16 +176,16 @@ window.__ModuleLoader__.load({
         const matches = text => String(text ?? "").toLowerCase().includes(query.trim().toLowerCase());
         return h("section",{className:"amr-project-tree","aria-label":"项目工作区"},
           h("style",null,`
-            .amr-project-tree{padding:8px;flex:1;min-height:0;overflow:auto;color:var(--dsw-alias-label-primary,#263246);font:13px system-ui}
-            .amr-project-tree *{box-sizing:border-box}.amr-project-tree header{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#7d8795);margin-bottom:8px}
+            .amr-project-tree{padding:8px;flex:1;min-height:0;overflow:auto;color:var(--dsw-alias-label-primary,#263246);font:14px/22px var(--dsw-font-family,system-ui)}
+            .amr-project-tree *{box-sizing:border-box}.amr-project-tree header{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#7d8795);margin-bottom:8px;font-size:12px;line-height:18px}
             .amr-project-heading button,.amr-project-tree>header>button,.amr-controller{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;text-align:left}
-            .amr-project-tree>header>button,.amr-controller{border-radius:var(--dsw-radius-md,8px);padding:6px 8px;max-width:100%}
+            .amr-project-tree>header>button,.amr-controller{border-radius:var(--dsw-radius-md,12px);padding:6px 8px;max-width:100%}
             .amr-controller{display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 8px;font-size:14px;line-height:20px}
             .amr-controller svg{flex:none;width:16px;height:16px;color:var(--dsw-alias-label-tertiary,#7d8795)}
             .amr-controller span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .amr-project-tree>header>button:hover,.amr-controller:hover{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
-            .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
-            .amr-project-heading{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,8px)}
+            .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:var(--dsw-radius-md,12px);min-height:36px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
+            .amr-project-heading{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,12px)}
             .amr-project-heading:hover,.amr-project-heading:focus-within,.amr-project-heading[data-active]{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
             .amr-project-heading .amr-project-name{flex:1;min-width:0;font-size:14px;font-weight:400;line-height:20px;padding:7px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .amr-project-heading .amr-project-toggle,.amr-project-heading .amr-project-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:20px;padding:0;color:var(--dsw-alias-label-tertiary,#7d8795)}
@@ -195,9 +195,9 @@ window.__ModuleLoader__.load({
             .amr-project-actions{display:inline-flex;align-items:center;gap:15px;visibility:hidden}
             .amr-project-heading:hover .amr-project-actions,.amr-project-heading:focus-within .amr-project-actions,.amr-project-actions[data-open]{visibility:visible}
             .amr-project-heading button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:2px;border-radius:3px}
-            .amr-project-summary{display:flex;flex-direction:column;gap:8px;max-width:320px;font:12px/1.5 system-ui;color:#cfd3d6}
-            .amr-project-summary strong{font-size:14px;color:#fff;overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
-            .amr-project-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border-top:1px solid #ffffff30;padding-top:8px}
+            .amr-project-summary{display:flex;flex-direction:column;gap:8px;max-width:320px;font:12px/18px var(--dsw-font-family,system-ui);color:var(--dsw-alias-label-secondary,#61666b)}
+            .amr-project-summary strong{font-size:14px;color:var(--dsw-alias-label-primary,#0f1115);overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
+            .amr-project-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border-top:1px solid var(--dsw-alias-border-l2,#0000001a);padding-top:8px}
             @media(hover:none){.amr-project-actions{visibility:visible}}@media(prefers-reduced-motion:reduce){.amr-project-heading .amr-project-chevron{transition:none}}
             .amr-project-contents{padding-left:12px}
             .amr-project-native>div{height:auto!important;min-height:0!important}.amr-project-native>div>div:first-child{display:none}.amr-project-native [role=tree]{padding:0}

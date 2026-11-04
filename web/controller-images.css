@@ -2,7 +2,7 @@
   flex-basis: 100%;
   min-width: 0;
   max-width: 100%;
-  font-size: 12px;
+  font-size: var(--work-font-caption);
   overflow-wrap: anywhere;
 }
 .image-reading > summary { cursor: pointer; }
@@ -21,7 +21,7 @@
   justify-content: center;
   align-items: center;
   padding: 16px;
-  background: #0f172a08;
+  background: var(--surface-muted);
   max-height: calc(85vh - 70px);
   overflow: auto;
 }
@@ -30,7 +30,7 @@
   max-height: calc(85vh - 100px);
   object-fit: contain;
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--shadow);
 }
 dialog:has(.image-preview-modal-body) {
   width: min(900px, calc(100vw - 32px));

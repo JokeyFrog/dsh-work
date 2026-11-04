@@ -20,9 +20,12 @@ parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
 parser.add_argument('--todo-actions-only', action='store_true')
+parser.add_argument('--styles-only', action='store_true')
+parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS for native visual comparison')
+parser.add_argument('--native-controls-css', help='Locally extracted DSH frontend CSS for native visual comparison')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
-out = Path('.runtime/verification/work-surface')
+out = Path('.runtime/verification/ui-style' if args.styles_only else '.runtime/verification/work-surface')
 out.mkdir(parents=True, exist_ok=True)
 checks = []
 
@@ -50,6 +53,129 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.styles_only:
+        def typography(scope):
+            result = scope.locator('body').evaluate('''body => {
+              const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+              const inspect = (selector, size) => [...body.querySelectorAll(selector)].filter(visible).flatMap(el => {
+                const actual = getComputedStyle(el).fontSize;
+                return actual === size ? [] : [{text: el.textContent.slice(0, 60), actual, expected: size}];
+              });
+              return {buttons: inspect('button, .button, .upload-button, .todo-more > summary', '14px'),
+                      labels: inspect('label:not(.upload-button), legend', '13px'),
+                      fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', '14px'),
+                      badges: inspect('.badge, .todo-process-mode span', '12px')};
+            }''')
+            assert all(not failures for failures in result.values()), result
+
+        for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings',
+                     'project-settings&project=11111111-1111-4111-8111-111111111111']:
+            goto(view)
+            typography(page)
+            fits('1920 style ' + view)
+            if view in ['messages', 'controller', 'todos', 'documents', 'settings']:
+                shot('style-' + view)
+            if view == 'documents':
+                expect(page.locator('.upload-button input')).to_have_css('opacity', '0')
+        checks.append('all ten plugin pages share 14px actions, 13px form labels and 12px status pills')
+
+        goto('todos')
+        page.get_by_role('checkbox', name='全选当前可处理事项').check()
+        page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog).to_be_visible()
+        expect(dialog.locator('.todo-process-mode label').first).to_have_css('display', 'flex')
+        expect(dialog.locator('.todo-process-mode label').first).to_have_css('flex-direction', 'row')
+        typography(page)
+        back = dialog.get_by_role('button', name='返回', exact=True)
+        back.focus()
+        back.press('Tab')
+        page.keyboard.press('Shift+Tab')
+        assert back.evaluate('e => getComputedStyle(e).outlineStyle') == 'solid'
+        shot('style-batch-dialog')
+        page.get_by_role('button', name='返回', exact=True).click()
+        checks.append('batch dialog labels/actions share the same scale and keyboard focus remains visible')
+
+        for width, height in [(900, 900), (620, 900), (390, 844)]:
+            page.set_viewport_size({'width': width, 'height': height})
+            for view in ['messages', 'controller', 'todos', 'documents', 'settings']:
+                goto(view)
+                typography(page)
+                fits(str(width) + ' readable controls ' + view)
+            shot('style-settings-' + str(width))
+        page.set_viewport_size({'width': 1920, 'height': 1080})
+
+        # Reuse installed DSH CSS as an independent reference when supplied.
+        # No native code, credentials, services or live environment writes.
+        native_css = ''
+        if args.native_theme_css and args.native_controls_css:
+            native_css = Path(args.native_theme_css).read_text() + '\n' + Path(args.native_controls_css).read_text()
+        else:
+            native_css = 'body{--dsw-font-family:system-ui;--dsw-radius-md:12px;--dsw-alias-button-primary-fill:#0f1115;--dsw-alias-label-primary-foreground:#fff;--dsw-alias-bg-base:#fff;--dsw-alias-bg-layer-2:#fff;--dsw-alias-bg-layer-3:#fff}'
+
+        def styled_shell(route):
+            response = route.fetch()
+            route.fulfill(response=response, body=response.text().replace('<style>', '<style>' + native_css, 1))
+        page.route('**/shell', styled_shell)
+        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        frame = page.frame_locator('iframe')
+        expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
+        page.get_by_role('button', name='更多', exact=True).click()
+        page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
+        expect(frame.get_by_role('button', name='保存配置', exact=True)).to_be_visible()
+        typography(frame)
+        action = frame.get_by_role('button', name='保存配置', exact=True)
+        fields = ['fontSize', 'lineHeight', 'borderRadius', 'height', 'backgroundColor', 'color']
+        def appearance(locator):
+            return locator.evaluate('(e, fields) => Object.fromEntries(fields.map(k=>[k,getComputedStyle(e)[k]]))', fields)
+        if args.native_theme_css and args.native_controls_css:
+            page.evaluate('''() => {
+              const ref = document.createElement('button'); ref.id = 'native-style-reference';
+              ref.className = '_button_1rv3m_2 _md_1rv3m_23 _primary_1rv3m_36';
+              ref.textContent = '原生按钮'; ref.style.position = 'fixed'; ref.style.left = '-10000px';
+              document.body.append(ref);
+            }''')
+            native = page.locator('#native-style-reference')
+            assert appearance(action) == appearance(native), (appearance(action), appearance(native))
+            checks.append('production primary action matches the installed DSH Button md computed styles')
+        shot('style-host-light')
+        light = appearance(action)
+        page.evaluate("document.body.setAttribute('data-ds-dark-theme', '')")
+        expect(frame.locator('html')).to_have_attribute('data-ds-dark-theme', '')
+        if args.native_theme_css and args.native_controls_css:
+            expect(action).to_have_css('background-color', appearance(native)['backgroundColor'])
+            assert appearance(action) == appearance(native), (appearance(action), appearance(native))
+            assert appearance(action)['backgroundColor'] != light['backgroundColor']
+        shot('style-host-dark')
+        page.evaluate("document.body.style.setProperty('--dsw-alias-button-primary-fill', '#765432'); document.body.style.fontFamily='monospace'")
+        expect(action).to_have_css('background-color', 'rgb(118, 84, 50)')
+        expect(action).to_have_css('font-family', 'monospace')
+        page.evaluate("document.body.style.removeProperty('--dsw-alias-button-primary-fill'); document.body.style.removeProperty('font-family'); document.body.removeAttribute('data-ds-dark-theme')")
+        expect(frame.locator('html')).not_to_have_attribute('data-ds-dark-theme', '')
+        expect(action).to_have_css('background-color', light['backgroundColor'])
+        checks.append('iframe follows host light/dark theme, font changes, token overrides and removal without reload')
+        page.get_by_role('tab', name='DSH', exact=True).click()
+        page.get_by_role('tab', name='Work', exact=True).click()
+        expect(frame.locator('.work-overview')).to_be_visible()
+        expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
+        assert page.get_by_role('tab', name='Work', exact=True).evaluate('e=>getComputedStyle(e).fontSize') == '14px'
+        mode_tabs = page.get_by_role('tablist', name='工作模式')
+        bounds = mode_tabs.bounding_box()
+        assert bounds['height'] == 32 and bounds['y'] == 8, bounds
+        for _ in range(3):
+            page.get_by_role('tab', name='DSH', exact=True).click()
+            assert mode_tabs.bounding_box() == bounds
+            page.get_by_role('tab', name='Work', exact=True).click()
+            assert mode_tabs.bounding_box() == bounds
+        shot('style-compact-mode-tabs')
+        checks.append('DSH/Work controls retain 14px text in a 32px strip, 8px top clearance and stable bounds across three round trips')
+        assert not errors, errors
+        (out / 'style-results.json').write_text(json.dumps({'checks': checks, 'pageErrors': errors,
+            'nativeCssCompared': bool(args.native_theme_css and args.native_controls_css)}, ensure_ascii=False, indent=2))
+        print(json.dumps({'passed': len(checks), 'pageErrors': errors, 'evidence': str(out)}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.todo_actions_only:
         import copy

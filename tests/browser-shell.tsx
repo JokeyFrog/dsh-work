@@ -10,7 +10,7 @@ function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => () => clearTimeout(timer.current), []);
   return <div onMouseEnter={() => {timer.current = setTimeout(() => setOpen(true), openDelayMs);}} onMouseLeave={() => {clearTimeout(timer.current);setOpen(false);}}>
-    {anchor}{open && !disabled && <div role="tooltip" style={{position:"fixed",left:285,top:450,zIndex:100,background:"#252528",padding:16,borderRadius:12,boxShadow:"0 8px 30px #0003"}}>{content}</div>}
+    {anchor}{open && !disabled && <div role="tooltip" style={{position:"fixed",left:285,top:450,zIndex:100,background:"var(--dsw-alias-bg-layer-3,#fff)",padding:16,borderRadius:12,boxShadow:"0 8px 30px #0003"}}>{content}</div>}
   </div>;
 }
 const primitiveFixture = {
@@ -87,7 +87,7 @@ function NativeSidebar(props: any) {
   const [moreOpen,setMoreOpen] = useState(false);
   const entries=props.usePanels((x:any)=>x), unpinned=props.useEntryPins((x:any)=>x);
 
-  return <aside aria-label="宿主侧栏" style={{ width: props.collapsed ? 72 : 280, flexShrink: 0, padding: 12, borderRight: "1px solid #e5eaf1", background: "#f8f9fb" }}>
+  return <aside aria-label="宿主侧栏" style={{ width: props.collapsed ? 72 : 280, flexShrink: 0, padding: 12, borderRight: "1px solid var(--dsw-alias-border-l2,#e5eaf1)", background: "var(--dsw-alias-bg-base,#f8f9fb)", color: "var(--dsw-alias-label-primary,#263246)" }}>
     <button onClick={props.toggleSidebar} aria-label="收起或展开侧栏">☰</button>
     <h2>deepseek</h2>
     <button onClick={props.startSession}>{props.t("session.new")}</button>

@@ -48,6 +48,7 @@ import type {
 } from "../src/types.js";
 import type { CloudCatalog } from "../src/cloud.js";
 import "./style.css";
+import { followHostTheme } from "./theme.js";
 import { api, type Snapshot, type Catalog } from "./ui.js";
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
@@ -58,6 +59,7 @@ import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
+followHostTheme();
 type View =
   | "projects"
   | "controller"
