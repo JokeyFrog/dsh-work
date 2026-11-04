@@ -1250,7 +1250,7 @@ export class Workbench {
       }
     }
   }
-  async history(chatId: string, aroundSeq?: number) {
+  async history(chatId: string, aroundSeq?: number, window?: { before: number; after: number }) {
     this.requireLogin();
     if (
       !this.s.chats.some((c) => c.id === chatId) &&
@@ -1261,7 +1261,7 @@ export class Workbench {
       return this.s.messages.filter(m => m.chatId === chatId).sort((a, b) => a.seq - b.seq).slice(-100);
     const r = await this.cli.call(["im", "detail", "--chat-no", chatId]);
     const latest = Number(r.data?.msgCurrSeq ?? r.data?.maxId ?? 0);
-    const end = aroundSeq ? Math.min(latest, aroundSeq + 30) : latest;
+    const end = aroundSeq ? Math.min(latest, aroundSeq + (window?.after ?? 30)) : latest;
     if (!end) return [];
     return normalizeMessages(
       await this.cli.call([
@@ -1270,7 +1270,7 @@ export class Workbench {
         "--chat-no",
         chatId,
         "--begin-seq",
-        String(Math.max(1, end - 99)),
+        String(Math.max(1, window && aroundSeq ? aroundSeq - window.before : end - 99)),
         "--end-seq",
         String(end),
       ]),
@@ -1281,7 +1281,7 @@ export class Workbench {
   async triage() {
     if (!this.s.account || this.s.paused) return;
     if (this.controller.project?.controller?.enabled) {
-      await this.controller.run();
+      await this.controller.drain();
       return;
     }
     const signal = this.abort.signal;

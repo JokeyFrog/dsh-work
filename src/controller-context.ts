@@ -32,15 +32,19 @@ export interface ContextCheckpoint {
   createdAt: number;
 }
 export interface ControllerContextState {
+  messageRetries?: Record<string, { attempts: number; nextAttemptAt: number; error: string }>;
+  selectionCount?: number;
+  completedRound?: { sourceId: string; sessionId: string; summary: string; record: string; archive: string };
   captureSince?: number;
   completedInputs?: string[];
   styleProcessed?: string[];
-  sessions: { id: string; startedAt: number; archivedAt?: number }[];
+  sessions: { id: string; startedAt: number; archivedAt?: number; checkpoint?: ContextCheckpoint }[];
   checkpoint?: ContextCheckpoint;
   summaryProgress?: { id: string; offset: number; total: number; updatedAt: number };
   rotation?: { id: string; from: string; to: string; checkpoint: ContextCheckpoint; stage: "prepared" | "created" };
   lastBudget?: { unit: "tokens"; limit: number; ceiling: number; complexity: ContextComplexity; estimated: number; omitted: Record<string, number> };
   maintenanceError?: string;
+  maintenanceRetryAt?: number;
 }
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export function contextState(p: WorkProject): ControllerContextState {
@@ -135,7 +139,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     if (description !== project.description) input.omitted.projectDescriptions = (input.omitted.projectDescriptions ?? 0) + 1;
   });
   // Recent exchanges resolve pronouns; task identity precedes supporting background.
-  const summarized = new Set(contextState(p).checkpoint?.sourceIds ?? []);
+  const summarized = new Set([...(contextState(p).checkpoint?.sourceIds ?? []), ...contextState(p).sessions.flatMap(s => s.checkpoint?.sourceIds ?? [])]);
   const uncovered = conversation.filter(e => !summarized.has(e.id));
   const recent = uncovered.slice(-12);
   const retrieved = uncovered.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);

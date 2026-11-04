@@ -10,8 +10,7 @@ export function imageRetryReady(m: Message) {
 // Read new evidence first, then recent same-chat history. Only summaries enter
 // workspace state; raw bytes use FileTransfers and the host attachment store.
 export async function readControllerImages(w: Workbench, assistant: Assistant, owner: string,
-  messages: Message[], history: Message[], signal: AbortSignal) {
-  let remaining = 8, bytesLeft = 20 * 1024 * 1024;
+  messages: Message[], history: Message[], signal: AbortSignal, budget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 }) {
   const evidence = [...history, ...messages];
   const resumedAt = new Map(evidence.map(m => [m.chatId, w.s.chatResumedAt?.[m.chatId]]));
   const assertCurrent = (m: Message) => {
@@ -25,11 +24,11 @@ export async function readControllerImages(w: Workbench, assistant: Assistant, o
     if (a?.kind !== "image" || a.reading?.state === "read") continue;
     assertCurrent(m);
     if (!imageRetryReady(m)) continue;
-    if (!remaining || !bytesLeft) {
+    if (!budget.remaining || !budget.bytesLeft) {
       a.reading = { state: "deferred", detail: "本轮图片读取额度已用完，尚未读取", attemptedAt: Date.now() };
       continue;
     }
-    remaining--;
+    budget.remaining--;
     let stage: "download_failed" | "recognition_failed" = "download_failed";
     let reading: NonNullable<typeof a.reading>;
     try {
@@ -37,14 +36,14 @@ export async function readControllerImages(w: Workbench, assistant: Assistant, o
       w.files.register(owner, a);
       await w.files.download(owner, a.key);
       assertCurrent(m);
-      if (a.size <= 10 * 1024 * 1024 && a.size > bytesLeft) {
+      if (a.size <= 10 * 1024 * 1024 && a.size > budget.bytesLeft) {
         a.reading = { state: "deferred", detail: "本轮图片读取大小额度不足，尚未读取", attemptedAt: Date.now() };
         continue;
       }
       stage = "recognition_failed";
-      const image = await w.files.preview(owner, a.key, Math.min(bytesLeft, 10 * 1024 * 1024));
+      const image = await w.files.preview(owner, a.key, Math.min(budget.bytesLeft, 10 * 1024 * 1024));
       assertCurrent(m);
-      bytesLeft -= image.bytes.length;
+      budget.bytesLeft -= image.bytes.length;
       if (!w.host.readImage) throw new Error("当前宿主不支持图片识别");
       const context = JSON.stringify({
         owner, messageId: m.id,

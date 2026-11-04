@@ -1,9 +1,10 @@
+import { retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { ControllerSessions } from "./controller-sessions.js";
-import { assembleContext, contextState, migrateMemories, updateMemories } from "./controller-context.js";
+import { assembleContext, contextState, digest, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { styleSamples, styleSampleKey, updateCommunicationStyle } from "./communication-style.js";
-import { messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
+import { messageTurn, messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,9 +37,11 @@ export class Controller {
     if (this.maintenance) return this.maintenance;
     const p = this.project;
     if (!p) return;
+    if (!mode && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
     this.maintenance = this.sessions.maintain(signal, mode).catch(async e => {
       if (!signal.aborted) {
         contextState(p).maintenanceError = e instanceof Error ? e.message : "会话交接待重试";
+        contextState(p).maintenanceRetryAt = Date.now() + 30000;
         await this.w.store.save();
       }
       throw e;
@@ -200,39 +203,68 @@ export class Controller {
       this.maintain(signal);
     });
   }
+  private nextMessages() {
+    const p = this.project;
+    if (!p?.controller?.enabled) return [];
+    const state = contextState(p);
+    const rows = pendingMessages(this.w.s, { controllerId: p.id, since: p.controller.since })
+      .filter(m => imageRetryReady(m) && Date.now() >= (state.messageRetries?.[m.id]?.nextAttemptAt ?? 0))
+      .sort((a, b) => b.time - a.time || b.seq - a.seq || a.id.localeCompare(b.id));
+    // Three recent inputs, then the oldest eligible input: priority without starvation.
+    const eligible = new Set(rows.map(m => m.id));
+    const ordered = (state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : rows;
+    for (const seed of ordered) {
+      const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
+      if (messages.length) return messages;
+    }
+    return [];
+  }
+  async drain() {
+    for (let n = 0; n < 8; n++) {
+      if (this.queued || this.batch || this.w.s.paused || !this.project?.controller?.enabled) return;
+      const messages = this.nextMessages();
+      try { await this.run(); }
+      catch (e) {
+        if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
+      }
+      if (this.project && contextState(this.project).maintenanceError) return;
+      if (!messages.length || !this.nextMessages().length) return;
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  }
   run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string) {
-    // Timer ticks are disposable; user inputs remain serialized and are never coalesced.
     if (!text && (this.queued || this.batch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
+    const incoming = text ? undefined : this.nextMessages();
+    const anchor = incoming?.[0];
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
-      if (this.w.s.account?.username !== owner)
-        throw new Error("账号已变化，请重新发送");
-      return this.turn(signal, text, channel, sourceId);
+      if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
+      return this.turn(signal, text, channel, sourceId, incoming);
     });
     if (text) return run();
-    // Wait outside the input queue: native/HikBot inputs remain usable while a
-    // backlog batch waits for its predecessor's durable handoff.
     this.batch = (async () => {
-      const p = this.project, c = p?.controller;
-      if (p && c?.enabled && !this.w.s.paused &&
-          Date.now() - (c.lastFinishedAt ?? c.lastRun ?? 0) >= c.intervalSeconds * 1000 &&
-          pendingMessages(this.w.s, { controllerId: p.id, since: c.since }).some(imageRetryReady)) {
-        try {
-          while (this.maintenance) await this.maintenance;
-          signal.throwIfAborted();
-          if (this.project !== p || this.w.s.account?.username !== owner) throw new Error("主控交接已取消");
-          await this.maintain(signal, "batch");
-        } catch (e) {
-          if (this.project === p && this.w.s.account?.username === owner && !signal.aborted) {
-            c.lastFinishedAt = Date.now();
-            await this.w.store.save();
-          }
-          throw e;
-        }
+      const p = this.project;
+      if (p && anchor && !this.w.s.paused) {
+        if ((contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
+        while (this.maintenance) await this.maintenance;
+        signal.throwIfAborted();
+        if (this.project !== p || this.w.s.account?.username !== owner) throw new Error("主控交接已取消");
+        await this.maintain(signal, "batch");
       }
       return run();
-    })().finally(() => { this.batch = undefined; });
+    })().catch(async e => {
+      const p = this.project;
+      if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
+        const state = contextState(p), retries = state.messageRetries ??= {};
+        for (const message of incoming!) {
+          const attempts = (retries[message.id]?.attempts ?? 0) + 1;
+          retries[message.id] = { attempts, nextAttemptAt: Date.now() + Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)), error: e instanceof Error ? e.message : "消息整理失败" };
+        }
+        await this.w.store.save();
+      }
+      throw e;
+    }).finally(() => { this.batch = undefined; });
     return this.batch;
   }
   private async turn(
@@ -240,10 +272,12 @@ export class Controller {
     text?: string,
     channel?: { projectId: string; appId: string },
     sourceId?: string,
+    incoming?: Message[],
   ) {
     const w = this.w,
       p = this.project,
-      c = p?.controller;
+      c = p?.controller,
+      anchor = incoming?.[0];
     w.requireLogin();
     if (!p || !c) throw new Error("请先配置主控 Agent");
     const sameChannel = () =>
@@ -252,8 +286,9 @@ export class Controller {
     if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
     if (w.s.paused) throw new Error("工作台已暂停");
     const owner = w.s.account!.username;
+    if (anchor && incoming!.some(source => !pendingMessages(w.s, { controllerId: p.id, since: c.since }).some(m => m.id === source.id))) return;
     if (
-      !text &&
+      !text && !anchor &&
       (!c.enabled ||
         Date.now() - (c.lastFinishedAt ?? c.lastRun ?? 0) < c.intervalSeconds * 1000)
     )
@@ -271,13 +306,9 @@ export class Controller {
           own: false,
         }
       : undefined;
-    await refreshProjectProfiles(w, true);
-    let newMessages = source
-      ? [source]
-      : pendingMessages(w.s, { controllerId: p.id, since: c.since })
-          .filter(imageRetryReady)
-          .sort((a, b) => b.time - a.time || b.seq - a.seq)
-          .slice(0, 40);
+    await refreshProjectProfiles(w, !anchor);
+    let newMessages = source ? [source] : incoming ?? [];
+    if (anchor) contextState(p).selectionCount = (contextState(p).selectionCount ?? 0) + 1;
     let routingReview: Todo | undefined;
     if (!newMessages.length && c.autoProgress !== "off") {
       const pending = w.s.todos.find(t => t.controllerId === p.id && t.state === "pending" && !t.routingCheckedAt && !w.isTodoBlocked(t));
@@ -285,7 +316,7 @@ export class Controller {
       if (pending) newMessages = w.s.messages.filter(m => pending.messageIds.includes(m.id) && controllerMessagePolicy(w.s, m, p.id).canCreate).slice(-10);
     }
     let conversation = newMessages.length ? [] : await this.sessions.history();
-    let samples = styleSamples(w.s, p, conversation, newMessages);
+    let samples = anchor ? [] : styleSamples(w.s, p, conversation, newMessages);
     if (!newMessages.length && !samples.length) {
       this.maintain(signal);
       await this.dispatchPending();
@@ -306,62 +337,76 @@ export class Controller {
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       }
       const archive = new ControllerArchive(p.assistant.path);
-      // Expand only around admitted group mentions. Background replies remain
-      // evidence, never independent inbox/processing entries.
-      const expanded: Message[] = [];
-      const covered = new Map<string, number[]>();
-      for (const anchor of newMessages) {
-        if (!w.s.chats.some(chat => chat.id === anchor.chatId && chat.kind === "group")) continue;
-        if (covered.get(anchor.chatId)?.some(seq => seq === anchor.seq)) continue;
-        expanded.push(...await w.history(anchor.chatId, anchor.seq));
-        covered.set(anchor.chatId, [...(covered.get(anchor.chatId) ?? []), anchor.seq]);
+      const projects = await availableProjects(w);
+      let history: Message[] = [];
+      let result: import("./controller-schema.js").ControllerResult;
+      let round: Awaited<ReturnType<typeof retrieveControllerRound>> | undefined;
+      if (anchor) {
+        round = await retrieveControllerRound(w, p, newMessages, signal);
+        result = round.result;
+        history = round.history;
+        if (result.deferred) throw new Error(result.answer || "本条消息证据不足，稍后重试");
+        await archive.put("messages", anchor.id, [...newMessages, ...history]);
+      } else {
+        // Expand only around admitted group mentions. Background replies remain
+        // evidence, never independent inbox/processing entries.
+        const expanded: Message[] = [];
+        const covered = new Map<string, number[]>();
+        for (const anchor of newMessages) {
+          if (!w.s.chats.some(chat => chat.id === anchor.chatId && chat.kind === "group")) continue;
+          if (covered.get(anchor.chatId)?.some(seq => seq === anchor.seq)) continue;
+          expanded.push(...await w.history(anchor.chatId, anchor.seq));
+          covered.set(anchor.chatId, [...(covered.get(anchor.chatId) ?? []), anchor.seq]);
+        }
+        const historyForBatch = () => conversationHistory(
+          [...new Map([...expanded, ...w.s.messages].map(m => [m.id, m])).values()]
+            .filter(m => !isBotMessage(w.s, m) && (!w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "group") ||
+              (m.time >= groupMessageCutoff() && newMessages.some(n => n.chatId === m.chatId && m.seq >= Math.max(1, n.seq - 69) && m.seq <= n.seq + 30)))), newMessages,
+        );
+        history = historyForBatch();
+        const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
+        history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
+          w.s.chats.some(c => c.id === m.chatId && c.kind === "direct")));
+        history.sort((a,b)=>a.time-b.time);
+        await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
+        const incompleteChats = new Set([...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read").map(m => m.chatId));
+        if (newMessages.length) conversation = await this.sessions.history();
+        samples = styleSamples(w.s, p, conversation, [...history, ...newMessages])
+          .filter(m => !incompleteChats.has(m.chatId));
+        const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
+        const sessions = this.sessions;
+        const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
+
+        let input;
+        while (true) {
+          try {
+            const plan = sessions.allocation(newMessages.map(m => m.text).join("\n"), { newMessages, history }, ceiling, newMessages);
+            input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects, samples); break;
+          }
+          catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
+        }
+        history = input.history;
+        samples = input.styleSamples;
+        if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
+          c.phase = "idle";
+          this.maintain(signal);
+          await this.dispatchPending();
+          return;
+        }
+        await new ControllerArchive(p.assistant.path).put("messages", [...newMessages, ...samples].map(m => m.id).join(":"), [...history, ...newMessages, ...samples]);
+        result = controllerResultSchema.parse(
+          await w.processMessages(newMessages, () => w.host.control!(
+            p.assistant,
+            JSON.stringify(input),
+            signal,
+          )),
+        );
+        // Native/chat turns already have a visible answer. Extraction should only
+        // add another notice when it changed work state or found missing evidence.
+        if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
-      const historyForBatch = () => conversationHistory(
-        [...new Map([...expanded, ...w.s.messages].map(m => [m.id, m])).values()]
-          .filter(m => !isBotMessage(w.s, m) && (!w.s.chats.some(chat => chat.id === m.chatId && chat.kind === "group") ||
-            (m.time >= groupMessageCutoff() && newMessages.some(n => n.chatId === m.chatId && m.seq >= Math.max(1, n.seq - 69) && m.seq <= n.seq + 30)))), newMessages,
-      );
-      let history = historyForBatch();
-      const retrieved = await archive.searchMessages(newMessages.map(m=>m.text).join("\n"), new Set([...newMessages,...history].map(m=>m.id)));
-      history.push(...retrieved.filter(m=>!isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
-        w.s.chats.some(c => c.id === m.chatId && c.kind === "direct")));
-      history.sort((a,b)=>a.time-b.time);
-      await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
       const incompleteChats = new Set(unread.map(m => m.chatId));
-      if (newMessages.length) conversation = await this.sessions.history();
-      samples = styleSamples(w.s, p, conversation, [...history, ...newMessages])
-        .filter(m => !incompleteChats.has(m.chatId));
-      const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
-      const sessions = this.sessions;
-      const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
-      const projects = await availableProjects(w);
-      let input;
-      while (true) {
-        try {
-          const plan = sessions.allocation(newMessages.map(m => m.text).join("\n"), { newMessages, history }, ceiling, newMessages);
-          input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects, samples); break;
-        }
-        catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
-      }
-      history = input.history;
-      samples = input.styleSamples;
-      if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
-        c.phase = "idle";
-        this.maintain(signal);
-        await this.dispatchPending();
-        return;
-      }
-      await new ControllerArchive(p.assistant.path).put("messages", [...newMessages, ...samples].map(m => m.id).join(":"), [...history, ...newMessages, ...samples]);
-      const result = controllerResultSchema.parse(
-        await w.processMessages(newMessages, () => w.host.control!(
-          p.assistant,
-          JSON.stringify(input),
-          signal,
-        )),
-      );
-      // Native/chat turns already have a visible answer. Extraction should only
-      // add another notice when it changed work state or found missing evidence.
       let notifyResult = newMessages.length > 0 && !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
       signal.throwIfAborted();
       await w.serial(async () => {
@@ -376,6 +421,10 @@ export class Controller {
           throw new Error("消息来源群的屏蔽设置已变化，本轮结果未写入");
         if (samples.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
           throw new Error("表达样本来源群的屏蔽设置已变化，本轮结果未写入");
+        round?.assertCurrent();
+        for (const [id, version] of round?.versions ?? []) {
+          if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
+        }
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -493,6 +542,18 @@ export class Controller {
           result.answer += "\n\n" + notice;
         }
         notifyResult ||= changes.length > 0 || JSON.stringify(memories) !== JSON.stringify(c.memories) || unread.length > 0;
+        if (anchor && round) {
+          const saved = await archive.put("rounds", anchor.id, {
+            sourceId: anchor.id, sourceIds: newMessages.map(m => m.id), chatId: anchor.chatId, time: Date.now(), summary: round.summary,
+            todoIds: validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean),
+            input: round.input, result,
+          });
+          if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
+            sourceId: anchor.id, sessionId: p.chatSessionId, summary: round.summary,
+            record: `**消息处理**\n\n${result.answer}\n\n交接：${round.summary}`, archive: saved.path,
+          };
+          if (contextState(p).messageRetries) for (const m of newMessages) delete contextState(p).messageRetries![m.id];
+        }
         c.memories = memories;
         contextState(p).styleProcessed = [...new Set([...(contextState(p).styleProcessed ?? []), ...samples.map(styleSampleKey)])];
         w.s.triaged = [
@@ -515,7 +576,7 @@ export class Controller {
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
-      if (notifyResult && p.chatSessionId && w.host.controllerNotice && result.answer) {
+      if (!anchor && notifyResult && p.chatSessionId && w.host.controllerNotice && result.answer) {
         try {
           await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
         } catch (e) {
@@ -528,7 +589,7 @@ export class Controller {
       await this.dispatchPending();
       await w.syncControllerConversation();
       await w.flushControllerNotices();
-      this.maintain(signal);
+      this.maintain(signal, anchor ? "batch" : false);
       c.phase = "idle";
       return result.answer;
     } catch (e) {

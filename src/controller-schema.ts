@@ -17,9 +17,28 @@ export const dispatchRuleSchema = policySchema
     targetProjectId: z.uuid(),
     allowTools: z.boolean(),
   });
+export const contextRequestSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("around"), messageId: z.string().min(1), before: z.number().int().min(0).max(30), after: z.number().int().min(0).max(15) }).strict(),
+  z.object({ kind: z.literal("search"), scope: z.enum(["messages", "todos", "projects", "rounds", "memories"]), query: z.string().trim().min(2).max(200), chatId: z.string().optional(), offset: z.number().int().min(0).max(100).optional() }).strict(),
+  z.object({ kind: z.literal("todo"), id: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("project"), id: z.string().min(1) }).strict(),
+]);
+export type ContextRequest = z.infer<typeof contextRequestSchema>;
+export const evidenceAspects = ["conversation", "history", "todos", "projects", "execution", "preferences", "attachments", "conflicts"] as const;
+const evidenceCheckSchema = z.object({
+  status: z.enum(["checked", "not_needed", "needs_clarification"]),
+  reason: z.string().trim().min(1).max(500),
+  sourceIds: z.array(z.string().min(1)).max(20),
+}).strict();
+export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
 export const controllerResultSchema = z
   .object({
     answer: z.string().max(8000),
+    contextRequests: z.array(contextRequestSchema).max(3).optional(),
+    handoff: z.string().trim().min(1).max(1200).optional(),
+    deferred: z.boolean().optional(),
+    coverage: evidenceCoverageSchema.optional(),
+    messageDecisions: z.array(z.object({ messageId: z.string().min(1), status: z.enum(["handled", "no_action", "deferred"]), reason: z.string().trim().min(1).max(300) }).strict()).max(8).optional(),
     communicationStyles: z.array(communicationStyleSchema).max(4).optional(),
     items: z
       .array(

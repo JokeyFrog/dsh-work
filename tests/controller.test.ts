@@ -11,6 +11,7 @@ import { DshHost } from "../src/dsh.js";
 import { communicationStyle, contextState } from "../src/controller-context.js";
 import { updateCommunicationStyle } from "../src/communication-style.js";
 import { inputBudget, allocateTokens, contextComplexity } from "../src/context-budget.js";
+import { evidenceAspects, evidenceCoverageSchema } from "../src/controller-schema.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
 import type {
@@ -51,6 +52,7 @@ const draft = (m: Message, topic = "reconnect") => ({
 });
 const empty = (): ControllerResult => ({
   answer: "已整理",
+  coverage: evidenceCoverageSchema.parse(Object.fromEntries(evidenceAspects.map(key => [key, {status:"not_needed",reason:"合成场景已给出明确输入，无此方面的待查事实",sourceIds:[]}]))),
   items: [],
   memories: [],
 });
@@ -65,6 +67,20 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const imageMessage = (id: string): Message => ({ ...message(id), text: "", attachment: {
   key: "im:" + id, source: "im", kind: "image", name: "截图.png", size: png.length, fileId: id,
 } });
+// Script the model's explicit read requests before its final business response.
+function askFor(host: Host, requests: (input: any) => NonNullable<ControllerResult["contextRequests"]>) {
+  const finish = host.control!;
+  host.control = async (assistant, prompt, signal) => {
+    const input = JSON.parse(prompt);
+    if (input.mode === "message-turn") {
+      const done = new Set(input.retrieval.responses.map((r: any) => JSON.stringify(r.request)));
+      const remaining = requests(input).filter(q => !done.has(JSON.stringify(q)));
+      if (remaining.length) return { ...empty(), contextRequests: remaining.slice(0, 3) };
+    }
+    return finish(assistant, prompt, signal);
+  };
+}
+const around = (input: any): NonNullable<ControllerResult["contextRequests"]> => [{kind:"around",messageId:input.newMessages[0].id,before:30,after:15}];
 async function fixture(t: any) {
   const root = await mkdtemp(join(tmpdir(), "controller-"));
   const starts: { textOnly?: boolean; prompt: string }[] = [];
@@ -102,6 +118,7 @@ async function fixture(t: any) {
   t.after(async () => {
     w.stop();
     while (w.s.triageActive) await new Promise(r => setImmediate(r));
+    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).batch].filter(Boolean));
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
@@ -195,6 +212,7 @@ test("controller is singleton; concurrent UI and HikBot turns reuse one persiste
 
 test("history enriches one todo, independent tasks from one message survive, completed work stays closed", async (t) => {
   const { w, host, p } = await fixture(t);
+  let now=Date.now();t.mock.method(Date,"now",()=>now);
   const a = message("a");
   w.s.messages.push(a);
   host.control = async () => ({
@@ -206,27 +224,29 @@ test("history enriches one todo, independent tasks from one message survive, com
   const first = w.s.todos[0]!,
     b = message("b", "private");
   w.s.chats.push({ ...w.s.chats[0]!, id: "private", kind: "direct" });
-  w.s.messages.push(b);
+  w.s.messages.push(b);now+=3000;
   host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
-    assert.equal(input.existingTodos.length, 2);
+    assert.equal(input.existingTodos.length, 1);
     return {
       ...empty(),
       items: [{ ...draft(b), todoId: first.id, detail: "补充固件版本" }],
     };
   };
+  askFor(host, () => [{kind:"todo",id:first.id}]);
   p.controller!.lastFinishedAt = 0;
   await w.controller.run();
   assert.equal(w.s.todos.length, 2);
   assert.equal(first.detail, "补充固件版本");
   assert.deepEqual(first.messageIds, ["a", "b"]);
   first.state = "done";
-  w.s.messages.push(message("c", "private"));
+  w.s.messages.push(message("c", "private"));now+=3000;
   p.controller!.lastFinishedAt = 0;
   host.control = async () => ({
     ...empty(),
     items: [{ ...draft(message("c", "private")), todoId: first.id }],
   });
+  askFor(host, () => [{kind:"todo",id:first.id}]);
   await w.controller.run();
   assert.equal(first.state, "done");
   assert.equal(w.s.todos.length, 2);
@@ -243,7 +263,7 @@ test("all model output is validated before committing any todo or habit; failed 
   await assert.rejects(w.controller.run(), /来源无效/);
   assert.equal(w.s.todos.length, 0);
   assert.equal(w.s.triaged.length, 0);
-  p.controller!.lastFinishedAt = 0;
+  p.controller!.lastFinishedAt = 0; contextState(p).messageRetries = {}; contextState(p).maintenanceRetryAt=0;
   host.control = async () => ({
     ...empty(),
     items: [draft(a)],
@@ -759,13 +779,12 @@ test('personal mentions and direct messages are included ahead of a group histor
   const {w,host,p} = await fixture(t);
   w.s.chats.push({...w.s.chats[0]!,id:'direct',kind:'direct'});
   w.s.messages = Array.from({length:80},(_,i)=>({...message('group:'+i),time:Date.now()-10000+i}));
-  w.s.messages.push({...message('direct:1','direct')}, {...message('mention:1'),mentions:['owner']});
-  let input:any;
-  host.control=async (_a,prompt)=>{input=JSON.parse(prompt);return empty();};
-  await w.controller.run();
-  assert.ok(input.newMessages.some((m:any)=>m.id==='direct:1'));
-  assert.ok(input.newMessages.some((m:any)=>m.id==='mention:1'));
-  assert.equal(input.chats.find((c:any)=>c.id==='direct').kind,'direct');
+  w.s.messages.push({...message('direct:1','direct'),time:Date.now()-4000}, {...message('mention:1'),mentions:['owner']});
+  const inputs:any[]=[];
+  host.control=async(_a,prompt)=>{inputs.push(JSON.parse(prompt));return empty();};
+  await w.controller.run();await w.controller.run();
+  assert.deepEqual(inputs.map(input=>input.newMessages[0].id).sort(),['direct:1','mention:1']);
+  assert.ok(inputs.every(input=>input.newMessages.length===1));
 });
 
 test('HikBot input reaches the native controller conversation before extraction can fail', async t => {
@@ -829,22 +848,22 @@ test('overview reports actual controller batches, excludes ineligible messages, 
   assert.equal(w.progress.totalMessages,49);
   assert.equal(w.progress.waitingMessages,45);
   host.control = async () => {
-    assert.equal(w.progress.processingMessages,40);
-    assert.equal(w.progress.waitingMessages,5);
+    assert.equal(w.progress.processingMessages,1);
+    assert.equal(w.progress.waitingMessages,44);
     return empty();
   };
   await w.controller.run();
   assert.equal(w.progress.processingMessages,0);
-  assert.equal(w.progress.waitingMessages,5);
+  assert.equal(w.progress.waitingMessages,44);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>{
-    assert.equal(w.progress.processingMessages,5);
-    assert.equal(w.progress.waitingMessages,0);
+    assert.equal(w.progress.processingMessages,1);
+    assert.equal(w.progress.waitingMessages,43);
     throw Error('fixture extraction failed');
   };
   await assert.rejects(w.controller.run(),/fixture extraction failed/);
   assert.equal(w.progress.processingMessages,0);
-  assert.equal(w.progress.waitingMessages,5);
+  assert.equal(w.progress.waitingMessages,44);
   w.s.account=undefined;
   assert.equal(w.progress.totalMessages,0);
   assert.equal(w.progress.waitingMessages,0);
@@ -901,51 +920,42 @@ test("interval ticks during a slow turn are skipped while manual inputs remain o
   assert.equal(skippedWhileRunning, true, 'timer ticks must not join the queue');
   assert.deepEqual(inputs, ['first', 'second']);
   await w.controller.run();
-  assert.equal(inputs.length, 2);
+  assert.equal(inputs.length, 3);
   now += 30000;
   await w.controller.run();
   assert.equal(inputs.length, 3);
 });
 
-test("notification failure preserves successful extraction and the next scheduled scan", async t => {
-  const {w, host, p} = await fixture(t);
-  host.controllerHistory = async () => [];
-  host.createControllerSession = async (_a, id) => id;
-  let now = Date.now(), calls = 0;
-  t.mock.method(Date, 'now', () => now);
-  p.chatSessionId = 'native';
-  host.control = async () => { calls++; return empty(); };
-  host.controllerNotice = async () => {
-    assert.equal(p.controller!.phase, 'running');
-    await assert.rejects(w.controller.configure(config), /正在整理/);
-    throw new Error('notice unavailable');
-  };
-  w.s.messages.push(message('notice-first'));
-  await w.controller.run();
-  assert.equal(p.controller!.phase, 'idle');
-  assert.equal(p.controller!.error, undefined);
-  assert.deepEqual(w.s.triaged, ['notice-first']);
-  assert.ok(w.s.events.some(e => e.title === '主控进展通知未送达'));
-  w.s.messages.push(message('notice-next'));
-  now += 30000;
-  await w.controller.run();
-  assert.equal(calls, 2);
+test("record failure preserves successful extraction and retries the journal before the next source", async t => {
+  const {w,host,p}=await fixture(t);p.chatSessionId='native';w.controller.sessions.bind('native');
+  const rows=new Map<string,any[]>([['native',[]]]);let calls=0,fail=true;
+  host.controllerHistory=async id=>rows.get(id)??[];
+  host.createControllerSession=async(_a,id)=>{rows.set(id,[]);return id;};
+  host.controllerRecord=async(id,text,key)=>{if(fail)throw Error('record unavailable');const list=rows.get(id)!;if(!list.some(e=>e.key===key))list.push({id:id+':1',key,text,role:'user',time:1});};
+  host.control=async()=>{calls++;return empty();};
+  w.s.messages=[message('notice-first')];await w.controller.run();
+  await assert.rejects((w.controller as any).maintenance,/record unavailable/);
+  assert.deepEqual(w.s.triaged,['notice-first']);assert.equal(calls,1);
+  fail=false;contextState(p).maintenanceRetryAt=0;w.s.messages.push(message('notice-next'));
+  await w.controller.run();await (w.controller as any).maintenance;
+  assert.equal(calls,2);assert.equal(new Set(w.s.triaged).size,2);
 });
 
 test("history is chronological and does not duplicate new messages", async t => {
   const {w, host} = await fixture(t);
-  const history = Array.from({length: 205}, (_, i) => ({...message('old-'+i), time:Date.now() - 1000 + i}));
+  const history = Array.from({length: 205}, (_, i) => ({...message('old-'+i), time:Date.now() - 1000 + i,seq:i+1}));
   w.s.messages = [...history].reverse();
   w.s.triaged = history.map(m => m.id);
-  w.s.messages.push(message('new'));
+  w.s.messages.push({...message('new'),seq:206});
   host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
     assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['new']);
-    assert.ok(input.history.length > 0 && input.history.length <= 200);
+    assert.ok(input.history.length > 0 && input.history.length <= 30);
     assert.deepEqual(input.history.map((m:Message) => m.id), history.slice(-input.history.length).map(m => m.id));
     assert.ok(!input.history.some((m:Message) => m.id === "new"));
     return empty();
   };
+  askFor(host, around);
   await w.controller.run();
 });
 
@@ -1056,13 +1066,15 @@ test("rolling seven-day group window excludes expired backlog and retained evide
   const boundary = {...message('boundary'), time:now - 7 * 86400000};
   w.s.messages = [old, boundary, message('recent')];
   assert.equal(w.progress.waitingMessages, 2);
+  const seen:string[]=[];
   host.control = async (_a, prompt) => {
     const input = JSON.parse(prompt);
-    assert.deepEqual(input.newMessages.map((m:Message) => m.id), ['recent', 'boundary']);
+    assert.equal(input.newMessages.length,1);seen.push(input.newMessages[0].id);
     assert.deepEqual(input.history, []);
     return empty();
   };
-  await w.controller.run();
+  await w.controller.drain();
+  assert.deepEqual(seen,['recent','boundary']);
   w.s.triaged = [];
   now += 1;
   assert.equal(w.progress.waitingMessages, 1);
@@ -1100,7 +1112,7 @@ test("controller discards in-flight results after block even if group is immedia
   await w.setChatBlocked("group", true);
   await w.setChatBlocked("group", false);
   gate.resolve();
-  await assert.rejects(running, /屏蔽设置已变化/);
+  await assert.rejects(running, /屏蔽.*已变化/);
   assert.equal(w.s.todos.length, 0);
 });
 
@@ -1158,14 +1170,16 @@ test('controller downloads real image bytes and combines same-chat history befor
     assert.equal(image.mime, 'image/png');
     const data = JSON.parse(context);
     assert.equal(data.messageId, m.id);
-    assert.equal(data.messages.find((x: Message) => x.id === old.id).text, old.text);
+    assert.ok(data.messages.some((x: Message) => x.id === m.id));
     assert.ok(!context.includes('unrelated'));
     return {state:'read', detail:'截图日志：E42 重连超时 5000 ms；结合前文属于断线恢复失败'};
   };
   host.control = async (_a, prompt) => {
     assert.match(prompt, /E42 重连超时 5000 ms/);
+    assert.ok(JSON.parse(prompt).history.some((row:Message) => row.id===old.id));
     return {...empty(), items:[{...draft(m), detail:m.attachment!.reading!.detail}]};
   };
+  askFor(host, around);
   await w.controller.run();
   assert.equal(w.s.todos[0]!.needsClarification, false);
   assert.ok(w.s.triaged.includes(m.id));
@@ -1174,6 +1188,7 @@ test('controller downloads real image bytes and combines same-chat history befor
   assert.ok(!JSON.stringify(state).includes(png.toString('base64')));
   w.s.messages.push(message('followup')); p.controller!.lastFinishedAt = 0;
   host.control = async (_a,prompt) => { assert.match(prompt,/E42/); return empty(); };
+  askFor(host, around);
   await w.controller.run();
   assert.equal(downloads,1); assert.equal(reads,1);
 });
@@ -1181,7 +1196,7 @@ test('controller downloads real image bytes and combines same-chat history befor
 for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
   test(`image ${failure} failure is explicit, remains unprocessed, blocks automatic dispatch and does not stop text triage`, async t => {
     const {w, host, cli, p, rule, starts} = await fixture(t);
-    const m = imageMessage('broken'), text = message('text-request');
+    const m = imageMessage('broken'), text = {...message('text-request'),time:Date.now()+1,seq:2};
     w.s.messages = [m, text]; p.controller!.rules = [rule()];
     cli.call = async args => {
       if (failure === 'download') throw Error('图片已过期');
@@ -1194,6 +1209,7 @@ for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
       assert.match(prompt, /download_failed|recognition_failed/);
       return {...empty(), items:[draft(text)]};
     };
+    askFor(host, around);
     const answer = await w.controller.run();
     assert.match(answer!,/图片读取未完成/);
     assert.equal(m.attachment!.reading!.state, failure === 'download' ? 'download_failed' : 'recognition_failed');
@@ -1203,14 +1219,16 @@ for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
     assert.equal(reads, ['download','format'].includes(failure) ? 0 : 1);
     p.controller!.lastFinishedAt = 0;
     host.control = async () => { throw Error('must respect failed-image cooldown'); };
-    await w.controller.run();
+    askFor(host, around);
+  await w.controller.run();
     // Retry after cooldown, with the same download cache and message evidence.
     m.attachment!.reading!.attemptedAt -= 300001;
     cli.call = async args => { await writeFile(args[args.indexOf('--output')+1]!, png); return {}; };
     if (failure !== 'format') {
       host.readImage = async () => ({state:'read',detail:'重试成功：E42'});
       host.control = async () => empty();
-      await w.controller.run();
+      askFor(host, around);
+  await w.controller.run();
       assert.ok(w.s.triaged.includes(m.id)); assert.equal(m.attachment!.reading!.state,'read');
     }
   });
@@ -1221,17 +1239,17 @@ test('image batch limit defers excess evidence and backfills images triaged befo
   host.controllerBudget = async () => inputBudget(65536); // Image-limit test includes project catalog and routing instructions.
   const imageTime = Date.now();
   const images = Array.from({length:10}, (_,i)=>({...imageMessage('image-'+i), time:imageTime}));
-  const text = message('new-text');
+  const text = {...message('new-text'),time:imageTime+1};
   w.s.messages = [...images, text]; w.s.triaged = [images[0]!.id];
   cli.call = async args => {await writeFile(args[args.indexOf('--output')+1]!, png); return {};};
   let reads=0;
   host.readImage = async () => { reads++; return {state:'read',detail:'已看到截图'}; };
   host.control = async () => empty();
+  askFor(host, around);
   await w.controller.run();
   assert.equal(reads,8);
-  assert.equal(images[0]!.attachment!.reading!.state,'read');
-  assert.equal(images[9]!.attachment!.reading!.state,'deferred');
-  assert.ok(!w.s.triaged.includes(images[9]!.id));
+  assert.equal(images.filter(m=>m.attachment!.reading!.state==='deferred').length,2);
+  assert.ok(images.filter(m=>m.attachment!.reading!.state==='deferred').every(m=>!w.s.triaged.includes(m.id)));
   assert.ok(w.s.triaged.includes(text.id));
 });
 
@@ -1244,6 +1262,7 @@ test('read historical image is supplied to main controller with the follow-up te
   cli.call = async args => {await writeFile(args[args.indexOf('--output')+1]!,png); return {};};
   host.readImage = async (_a,_i,context) => {assert.match(context,/new-text/);return {state:'read',detail:'历史图 E42'};};
   host.control = async (_a,prompt) => {assert.equal(JSON.parse(prompt).history[0].attachment.reading.detail,'历史图 E42');return empty();};
+  askFor(host, around);
   await w.controller.run();
 });
 
@@ -1305,10 +1324,11 @@ test('oversized image metadata is refused before download, while forged small si
 
 test('incomplete image evidence does not become memory or stop valid text processing', async t=>{
   const {w,host,cli,p}=await fixture(t);
-  const m=imageMessage('failed-memory'), text={...message('owner-text'),senderId:'owner'};
+  const m=imageMessage('failed-memory'), text={...message('owner-text'),senderId:'owner',time:Date.now()+1};
   w.s.messages=[m,text];
   cli.call=async()=>{throw Error('expired');};
   host.control=async()=>({...empty(),memories:[{fact:'inferred from unavailable image',messageIds:[text.id]}]});
+  askFor(host, around);
   await w.controller.run();
   assert.equal(p.controller!.memories.length,0); assert.ok(w.s.triaged.includes(text.id));
 });
@@ -1820,6 +1840,7 @@ test('group clarification from multiple speakers updates the same todo and clear
   w.s.messages.push(reply,anchor);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>({...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[question.id,reply.id,anchor.id],detail:reply.text,steps:['按现有流程使用'],suggestion:'信息已补齐',needsClarification:false}]});
+  askFor(host, input => [...around(input), {kind:"todo",id:original.id}]);
   await w.controller.run();
   assert.equal(w.s.todos.length,1);
   assert.equal(original.detail,reply.text);
@@ -1839,6 +1860,7 @@ test('older backlog cannot overwrite a newer clarification or duplicate its todo
   w.s.messages.push(old);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>({...empty(),items:[{...draft(old),todoId:todo.id,detail:'是否支持尚不清楚',needsClarification:true}]});
+  askFor(host, input => [...around(input), {kind:"todo",id:todo.id}]);
   await w.controller.run();
   assert.equal(w.s.todos.length,1);
   assert.equal(todo.detail,'已确认分批生成');
@@ -1873,9 +1895,10 @@ test('tracked group followup receives original todo despite 121 unrelated tasks 
   host.control=async(_a,prompt)=>{
     const input=JSON.parse(prompt);
     assert.ok(input.existingTodos.some((todo:any)=>todo.id===original.id),'linked todo must be loaded');
-    assert.deepEqual(input.messagePolicies.find((row:any)=>row.messageId===anchor.id).updateTodoIds,[original.id]);
+    assert.equal(input.existingTodos.length,1);
     return {...empty(),items:[{...draft(reply),todoId:original.id,messageIds:[anchor.id,reply.id],detail:reply.text,needsClarification:true}]};
   };
+  askFor(host, input => [...around(input), {kind:"todo",id:original.id}]);
   await w.controller.run();
   assert.equal(w.s.todos.length,122);
   assert.equal(original.detail,reply.text);
@@ -1902,18 +1925,18 @@ test('linked todo that cannot fit is left pending instead of silently omitted', 
   const reply=message('large-followup');w.s.messages.push(reply);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>{throw Error('must not call model with missing todo');};
-  await assert.rejects(w.controller.run(),/关联待办超过上下文预算/);
+  askFor(host, () => [{kind:'todo',id:w.s.todos[0]!.id}]);
+  await assert.rejects(w.controller.run(),/取证超过上下文预算/);
   assert.ok(!w.s.triaged.includes(reply.id));
 });
 
 test('structured mentions admit owner and broadcasts but exclude names in plain text', async t => {
   const {w,host}=await fixture(t);
   w.s.messages=[{...message('owner-mention'),mentions:['owner']},{...message('all-mention'),mentions:['all']},{...message('plain-name'),mentions:[],text:'@owner @所有人 杰哥'}];
-  host.control=async(_a,prompt)=>{
-    assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['all-mention','owner-mention']);
-    return empty();
-  };
-  await w.controller.run();
+  const submitted:string[]=[];
+  host.control=async(_a,prompt)=>{const rows=JSON.parse(prompt).newMessages;assert.equal(rows.length,1);submitted.push(rows[0].id);return empty();};
+  await w.controller.drain();
+  assert.deepEqual(submitted.sort(),['all-mention','owner-mention']);
   assert.ok(!w.s.triaged.includes('plain-name'));
 });
 
@@ -2033,8 +2056,10 @@ test('one-week personal and broadcast mentions are the only group queue entries 
     {...message('expired'),time:now-7*86400000-1}, {...message('expired-all'),mentions:['all'],time:now-7*86400000-1}, {...message('anchor'),time:now});
   assert.equal(w.progress.waitingMessages,2);
   p.controller!.lastFinishedAt=0;
-  host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).newMessages.map((m:Message)=>m.id).sort(),['anchor','broadcast']);return empty();};
-  await w.controller.run();
+  const submitted:string[]=[];
+  host.control=async(_a,prompt)=>{const rows=JSON.parse(prompt).newMessages;assert.equal(rows.length,1);submitted.push(rows[0].id);return empty();};
+  await w.controller.drain();
+  assert.deepEqual(submitted.sort(),['anchor','broadcast']);
 });
 
 test('mention expands bounded remote group context without queuing background replies', async t => {
@@ -2057,19 +2082,21 @@ test('mention expands bounded remote group context without queuing background re
     assert.ok(reply,'group context must be fetched around the mention');
     return {...empty(),items:[{...draft(anchor),todoId:original.id,messageIds:[anchor.id,reply.id],detail:reply.text}]};
   };
+  askFor(host, input => [...around(input), {kind:"todo",id:original.id}]);
   await w.controller.run();
-  assert.ok(calls.some(args=>args.includes('--begin-seq')&&args.includes('31')&&args.includes('130')));
+  assert.ok(calls.some(args=>args.includes('--begin-seq')&&args.includes('70')&&args.includes('115')));
   assert.equal(w.progress.waitingMessages,0);
   assert.equal(w.s.todos.length,1);
   assert.equal(original.detail,"建议分批返回，仍需验证");
   assert.ok(w.s.messages.some(m=>m.seq===101 && original.messageIds.includes(m.id)));
 });
 
-test('failed mention context expansion leaves anchor pending without calling the model', async t => {
+test('failed mention context expansion leaves anchor pending after the model requests context', async t => {
   const {w,host}=await fixture(t);
   w.s.messages.push(message('fetch-fails'));
   w.history=async()=>{throw Error('context unavailable');};
   host.control=async()=>{throw Error('must wait for context');};
+  askFor(host, around);
   await assert.rejects(w.controller.run(),/context unavailable/);
   assert.equal(w.progress.waitingMessages,1);
   assert.deepEqual(w.s.triaged,[]);
@@ -2096,6 +2123,7 @@ test("high-confidence open-project routing investigates, asks, resumes and verif
   host.start = (...args) => { modes.push(!!args[6]); return start(...args); };
   host.control = async () => ({ ...empty(), items: [{ ...draft(m), acceptance: ["重连测试通过"],
     projectMatches: [{projectId:local.id,score:.96,reason:"设备测试归属本地测试项目",messageIds:[m.id]}] }] });
+  askFor(host, () => [{kind:"project",id:local.id}]);
   await w.controller.run();
   const todo = w.s.todos[0]!;
   await w.setTodoAutoProgress([todo.id], true);
@@ -2167,13 +2195,15 @@ test("clarification replies only update a waiting task and cannot create unrelat
   const { w, host, p, local }=await fixture(t);p.controller!.historyImportedAt=0;
   const m=message("question-source");w.s.messages.push(m);
   host.control=async()=>({...empty(),items:[{...draft(m),projectMatches:[{projectId:local.id,score:.99,reason:"设备测试职责",messageIds:[m.id]}]}]});
+  askFor(host, () => [{kind:"project",id:local.id}]);
   await w.controller.run();
   host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"needs_info",summary:"需要设备型号",questions:["型号？"],nextStep:"回答型号",evidence:["README.md"],checks:[]})});
   await w.monitor();
   const todo=w.s.todos[0]!;
   await w.setTodoAutoProgress([todo.id], true);
   const reply={...message("ordinary-reply"),mentions:[],text:"型号 A",time:Date.now()+1};w.s.messages.push(reply);
-  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.messagePolicies[0].canCreate,false);assert.ok(input.messagePolicies[0].updateTodoIds.includes(todo.id));return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"型号 A"}]};};
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.messagePolicies[0].canCreate,false);assert.equal(input.existingTodos[0].id,todo.id);return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"型号 A"}]};};
+  askFor(host, () => [{kind:"todo",id:todo.id}]);
   p.controller!.lastFinishedAt=0;await w.controller.run();
   assert.equal(w.s.todos.length,1);assert.equal(todo.detail,"型号 A");assert.ok(w.s.triaged.includes(reply.id));
 });
@@ -2218,6 +2248,7 @@ async function clarificationFixture(t: any) {
   host.control=async()=>({...empty(),items:[{...draft(m),acceptance:["重连测试通过"],projectMatches:[{projectId:local.id,score:.97,reason:"设备重连职责",messageIds:[m.id]}]}]});
   const sends:string[][]=[];
   cli.call=async args=>{if(args[0]==="im" && args[1]==="send") sends.push(args);return {errcode:0};};
+  askFor(host, () => [{kind:"project",id:local.id}]);
   await w.controller.run();
   const todo=w.s.todos[0]!;
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"已找到重连实现",questions:["请确认设备型号？","是否允许调整测试范围？"],sourceQuestions:["请确认设备型号？"],nextStep:"等待型号和范围确认",evidence:["src/reconnect.ts:10"],checks:[]})});
@@ -2237,6 +2268,7 @@ test("default preparation investigates but does not send questions or execute ch
   await w.monitor();await w.monitor();assert.equal(sends.length,1);
   host.control=async(_a,prompt)=>{const reply=JSON.parse(prompt).newMessages[0];return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"设备 A，按原范围测试",acceptance:["重连测试通过"],questions:[],projectMatches:[{projectId:todo.projectId!,score:.97,reason:"原项目",messageIds:[reply.id]}]}]};};
   w.s.messages.push({...message("answer-from-source"),text:"设备 A，按原范围",mentions:[],time:Date.now()+10});
+  askFor(host, () => [{kind:"todo",id:todo.id},{kind:"project",id:todo.projectId!}]);
   w.controller.project!.controller!.lastFinishedAt=0;await w.controller.run();
   assert.equal(starts.length,2);assert.equal(w.s.todos.length,1);
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"已澄清",questions:[],sourceQuestions:[],nextStep:"测试重连",evidence:["来源回复与代码"],checks:[]})});
@@ -2396,6 +2428,7 @@ test("learned style reaches worker questions, preserving source recipient and de
   host.control = async () => ({ ...empty(), items: [{ ...draft(m), acceptance: ["重连测试通过"], projectMatches: [{ projectId: local.id, score: .97, reason: "重连职责", messageIds: [m.id] }] }] });
   const sends: string[][] = [];
   cli.call = async args => { if (args[1] === "send") sends.push(args); return { errcode: 0 }; };
+  askFor(host, () => [{kind:"project",id:local.id}]);
   await w.controller.run();
   assert.match(starts[0]!.prompt, /直接、平和，少用客套开场/);
   assert.match(starts[0]!.prompt, /每次集中问清楚/);
@@ -2414,44 +2447,29 @@ test("learned style reaches worker questions, preserving source recipient and de
   await w.monitor(); assert.equal(sends.length, 1);
 });
 
-test('backlogged batches summarize and archive the previous session before processing each forty messages', async t => {
+test('each queued message has an independent archived round and never replays the global checkpoint', async t => {
   const { w, p, host } = await fixture(t);
   p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
   host.controllerBudget = async () => inputBudget(500000);
-  const rows = new Map<string, any[]>([['previous', [{ id: 'previous:1', role: 'assistant', text: '上轮目标：重连测试', time: 1 }]]]);
-  const created: string[] = [], processed: string[] = [], notices: string[] = [];
+  const rows = new Map<string, any[]>([['previous', [{ id: 'previous:1', role: 'assistant', text: '上轮目标', time: 1 }]]]);
+  const processed:string[] = [], created:string[]=[];
+  let summaries=0;
   host.controllerHistory = async id => rows.get(id) ?? [];
-  host.summarizeController = async (_a, entries) => {
-    assert.ok(entries.some(e => e.text.includes('重连测试')));
-    return '重连测试待确认设备，未执行';
+  host.summarizeController = async () => { summaries++;return '原对话已归档'; };
+  host.createControllerSession = async (_a,id) => {created.push(id);rows.set(id,[]);return id;};
+  host.controllerRecord = async (id,text,key) => {const entries=rows.get(id)!;if(!entries.some(e=>e.key===key))entries.push({id:id+':'+entries.length,key,text,role:'user',time:Date.now()});};
+  host.controllerNotice = async () => {assert.fail('background results need no second model response');};
+  host.control = async (_a,json) => {
+    const input=JSON.parse(json);assert.equal(input.newMessages.length,1);assert.equal(input.checkpoint,undefined);
+    assert.deepEqual(input.history,[]);assert.deepEqual(input.conversation,[]);
+    processed.push(input.newMessages[0].id);return {...empty(),handoff:'本条无待办变更'};
   };
-  host.createControllerSession = async (_a, id) => { created.push(id); rows.set(id, []); return id; };
-  host.controllerNotice = async (_a, id, text) => {
-    notices.push(id); rows.get(id)!.push({ id: id + ':1', role: 'assistant', text: text + '重连测试', time: Date.now() });
-  };
-  host.control = async (_a, json) => {
-    const input = JSON.parse(json);
-    assert.notEqual(p.chatSessionId, 'previous', 'must rotate even below token budget');
-    assert.equal(created.length, processed.length / 40 + 1);
-    assert.ok(input.checkpoint.summary.includes('重连测试'));
-    assert.deepEqual(input.conversation, [], 'summarized dialogue must not be replayed into the next batch');
-    assert.equal(input.newMessages.length, 40);
-    processed.push(...input.newMessages.map((m: Message) => m.id));
-    return empty();
-  };
-  w.s.messages = Array.from({ length: 80 }, (_, i) => ({ ...message('batch-' + i), seq: i + 1 }));
-  await w.controller.run();
-  p.controller!.lastFinishedAt = 0;
-  await w.controller.run();
-  assert.equal(new Set(processed).size, 80);
-  assert.deepEqual(notices, created);
-  assert.ok(contextState(p).sessions.find(s => s.id === 'previous')!.archivedAt);
-  assert.ok(contextState(p).sessions.find(s => s.id === created[0])!.archivedAt);
-  assert.equal((await w.controller.sessions.archive.get<any[]>('sessions', 'previous'))![0].id, 'previous:1');
-  p.controller!.lastFinishedAt = 0;
-  await w.controller.run();
-  await (w.controller as any).maintenance;
-  assert.equal(created.length, 2, 'idle scans must not create empty sessions');
+  w.s.messages=Array.from({length:3},(_,i)=>({...message('single-'+i),seq:i+1}));
+  await w.controller.drain();await (w.controller as any).maintenance;
+  assert.equal(new Set(processed).size,3);assert.equal(summaries,1,'completed rounds reuse the model handoff');
+  assert.equal(created.length,4);assert.equal(contextState(p).completedRound,undefined);
+  assert.equal(contextState(p).sessions.filter(s=>s.archivedAt).length,4);
+  for(const id of processed) assert.equal((await w.controller.sessions.archive.get<any>('rounds',id))!.sourceId,id);
 });
 
 test('failed batch handoff leaves messages pending and resumes its target after restart', async t => {
@@ -2469,13 +2487,13 @@ test('failed batch handoff leaves messages pending and resumes its target after 
   assert.match(contextState(p).maintenanceError!, /summary unavailable/);
   await w.controller.run(); // Failure must observe the normal scan interval.
   assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
-  failSummary = false; p.controller!.lastFinishedAt = 0;
+  failSummary = false; p.controller!.lastFinishedAt = 0; contextState(p).messageRetries = {}; contextState(p).maintenanceRetryAt=0;
   await assert.rejects(w.controller.run(), /create unavailable/);
   assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
   await w.store.load(); failCreate = false;
-  w.controller.project!.controller!.lastFinishedAt = 0;
+  w.controller.project!.controller!.lastFinishedAt = 0; contextState(w.controller.project!).messageRetries = {}; contextState(w.controller.project!).maintenanceRetryAt=0;
   await w.controller.run();
-  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 40); assert.equal(targets.size, 1);
+  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 1); assert.equal(targets.size, 1);
   await (w.controller as any).maintenance;
 });
 
@@ -2518,10 +2536,133 @@ test('batch handoff refuses unsupported hosts and cancellation without consuming
   w.s.messages = [message('unconsumed')];
   host.control = async () => { assert.fail('batch must wait for handoff'); };
   await assert.rejects(w.controller.run(), /不支持主控批次交接/);
-  p.controller!.lastFinishedAt = 0;
+  p.controller!.lastFinishedAt = 0; contextState(p).messageRetries = {}; contextState(p).maintenanceRetryAt=0;
   host.controllerHistory = async id => id === 'previous' ? [{ id: 'previous:1', role: 'user', text: '旧对话', time: 1 }] : [];
   host.createControllerSession = async () => { assert.fail('cancelled handoff must not create'); };
   host.summarizeController = async () => { w.stop(); return '已归档'; };
   await assert.rejects(w.controller.run(), /abort/i);
   assert.equal(p.chatSessionId, 'previous'); assert.deepEqual(w.s.triaged, []);
+});
+
+test('single-message evidence is requested explicitly and only its anchor is acknowledged', async t => {
+  const {w,p,host,local}=await fixture(t);
+  host.control=async(_a,json)=>({...empty(),items:[draft(JSON.parse(json).newMessages[0])]});
+  await w.controller.run('重连测试事项');
+  const todo=w.s.todos[0]!;
+  const anchor={...message('focus'),seq:100,time:Date.now()+2,text:'设备 D42 仍有问题，参照前面的回复'};
+  const nearby={...message('nearby'),seq:99,mentions:[],text:'D42 固件 2.0，重连超时'};
+  const noise={...message('unrelated'),seq:900,time:Date.now()+1,text:'完全无关的采购计划'};
+  w.s.messages.push(anchor,noise);
+  w.history=async(id,seq,window)=>{assert.equal(id,'group');assert.equal(seq,100);assert.deepEqual(window,{before:3,after:2});return [nearby,noise];};
+  const shapes:number[]=[];
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);shapes.push(input.retrieval.responses.length);
+    assert.equal(input.newMessages.length,1);assert.ok(!json.includes('完全无关的采购计划'));
+    if(!input.retrieval.responses.length){
+      assert.deepEqual(input.history,[]);assert.deepEqual(input.existingTodos,[]);assert.deepEqual(input.projects,[]);assert.equal(input.checkpoint,undefined);
+      return {...empty(),contextRequests:[{kind:'around',messageId:anchor.id,before:3,after:2},{kind:'search',scope:'todos',query:'reconnect'},{kind:'search',scope:'projects',query:'本地测试'}]};
+    }
+    if(!input.existingTodos.length) return {...empty(),contextRequests:[{kind:'todo',id:todo.id},{kind:'project',id:local.id}]};
+    assert.equal(input.history[0].id,nearby.id);assert.ok(input.projects[0].description);assert.equal(input.existingTodos[0].id,todo.id);
+    return {...empty(),handoff:'D42 固件 2.0，重连问题未解决，待测试',items:[{...draft(anchor),todoId:todo.id,messageIds:[anchor.id,nearby.id],detail:'D42 固件 2.0 重连待测试'}]};
+  };
+  await w.controller.run();
+  assert.deepEqual(shapes,[0,3,5]);assert.equal(w.s.todos.length,1);assert.match(todo.detail,/D42/);
+  assert.ok(w.s.triaged.includes(anchor.id));assert.ok(!w.s.triaged.includes(noise.id));assert.ok(!w.s.triaged.includes(nearby.id));
+  const round=await w.controller.sessions.archive.get<any>('rounds',anchor.id);
+  assert.equal(Object.keys(round.result.coverage).length,8);assert.equal(round.input.newMessages.length,1);
+  assert.ok(!JSON.stringify(round).includes(noise.text));
+});
+
+test('coverage must account for all eight aspects with genuine evidence before commit', async t => {
+  const {w,p,host}=await fixture(t);w.s.messages=[message('coverage-anchor')];
+  const bad=[
+    {...empty(),coverage:undefined},
+    {...empty(),coverage:{...empty().coverage!,history:{status:'checked' as const,reason:'已查历史',sourceIds:['invented-source']}}},
+    {...empty(),coverage:{...empty().coverage!,conflicts:{status:'needs_clarification' as const,reason:'两个版本矛盾',sourceIds:[]}}},
+  ];
+  for(const result of bad){host.control=async()=>result;contextState(p).messageRetries={};await assert.rejects(w.controller.run());assert.deepEqual(w.s.triaged,[]);}
+  host.control=async()=>({...empty(),coverage:{...empty().coverage!,preferences:{status:'checked',reason:'已核对本轮明确偏好',sourceIds:['preferences']}}});
+  contextState(p).messageRetries={};await w.controller.run();assert.deepEqual(w.s.triaged,['coverage-anchor']);
+});
+
+test('invalid evidence citations get one bounded correction without committing rejected output', async t => {
+  const {w,host}=await fixture(t);const anchor=message('correct-coverage');w.s.messages=[anchor];let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    assert.ok(Array.isArray(input.messagePolicies[0].updateTodoIds));
+    if(calls===1)return {...empty(),items:[draft(anchor,'rejected')],coverage:{...empty().coverage!,history:{status:'checked',reason:'错误引用',sourceIds:['invented']}}};
+    assert.match(input.validationFeedback[0],/history.*invented/);
+    assert.equal(w.s.todos.length,0);assert.deepEqual(w.s.triaged,[]);
+    return {...empty(),coverage:{...empty().coverage!,conversation:{status:'checked',reason:'已核对入口',sourceIds:[anchor.id]}}};
+  };
+  await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,0);assert.deepEqual(w.s.triaged,[anchor.id]);
+});
+
+test('bounded retrieval cannot mutate state, repeat queries or read unknown message anchors', async t => {
+  const {w,p,host}=await fixture(t);w.s.messages=[message('bounded')];let reads=0,calls=0;
+  w.history=async()=>{reads++;return [];};
+  host.control=async()=>({...empty(),contextRequests:[{kind:'around',messageId:'forged',before:1,after:0}]});
+  await assert.rejects(w.controller.run(),/已读取/);assert.equal(reads,0);
+  contextState(p).messageRetries={};
+  host.control=async()=>({...empty(),contextRequests:[{kind:'search',scope:'messages',query:'无结果'}]});
+  await assert.rejects(w.controller.run(),/重复取证/);
+  contextState(p).messageRetries={};
+  host.control=async()=>{calls++;return {...empty(),contextRequests:[{kind:'search',scope:'todos',query:'第'+calls+'项'}]};};
+  await assert.rejects(w.controller.run(),/次数已达上限/);assert.equal(calls,5);assert.deepEqual(w.s.triaged,[]);assert.equal(w.s.todos.length,0);
+});
+
+test('draining yields single messages, skips a failed source and gives old backlog a turn', async t => {
+  const {w,p,host}=await fixture(t);const now=Date.now();
+  w.s.messages=Array.from({length:6},(_,i)=>({...message('fair-'+i),time:now+i,seq:i+1}));
+  const seen:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.newMessages.length,1);const id=input.newMessages[0].id;seen.push(id);if(id==='fair-5')throw Error('isolated failure');return empty();};
+  await w.controller.drain();
+  assert.deepEqual(seen.slice(0,4),['fair-5','fair-4','fair-3','fair-0']);assert.equal(seen.length,6);
+  assert.equal(w.s.triaged.length,5);assert.ok(contextState(p).messageRetries!['fair-5']!.nextAttemptAt>Date.now());
+  await w.controller.drain();assert.equal(seen.length,6);
+});
+
+test('a todo changed after evidence retrieval is not overwritten by a stale result', async t => {
+  const {w,p,host}=await fixture(t);
+  host.control=async(_a,json)=>({...empty(),items:[draft(JSON.parse(json).newMessages[0])]});await w.controller.run('建立待办');
+  const todo=w.s.todos[0]!,anchor=message('stale-anchor');w.s.messages.push(anchor);
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);
+    if(!input.existingTodos.length)return {...empty(),contextRequests:[{kind:'todo',id:todo.id}]};
+    todo.detail='用户刚刚更新的结论';
+    return {...empty(),items:[{...draft(anchor),todoId:todo.id,detail:'旧结论'}]};
+  };
+  await assert.rejects(w.controller.run(),/状态已变化/);assert.equal(todo.detail,'用户刚刚更新的结论');assert.ok(!w.s.triaged.includes(anchor.id));
+});
+
+test('consecutive private speech is one input with an explicit disposition for every message', async t => {
+  const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';const now=Date.now();
+  w.s.messages=[{...message('speech-1'),time:now-8000,seq:1,text:'设备 D42 有故障'}, {...message('speech-2'),time:now-4000,seq:2,text:'请测试重连；另外请整理版本说明'}];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.deepEqual(input.newMessages.map((m:Message)=>m.id),['speech-1','speech-2']);
+    return {...empty(),items:[{...draft(input.newMessages[0]),messageIds:['speech-1','speech-2']},draft(input.newMessages[1],'release-notes')],messageDecisions:input.newMessages.map((m:Message)=>({messageId:m.id,status:'handled',reason:'已归入本轮待办'}))};};
+  await w.controller.run();assert.equal(w.s.todos.length,2);assert.deepEqual(w.s.triaged,['speech-1','speech-2']);
+});
+
+test('private speech boundaries honor quiet time, owner replies, sender changes, pause and size', async t => {
+  const {messageTurn}=await import('../src/message-context.js');const {w}=await fixture(t);w.s.chats[0]!.kind='direct';const now=Date.now();
+  const row=(id:string,seq:number,time:number,own=false,senderId='alice')=>({...message(id),seq,time,own,senderId});
+  w.s.messages=[row('a',1,now-8000),row('b',2,now-1000)];
+  let eligible=new Set(w.s.messages.map(m=>m.id));
+  assert.deepEqual(messageTurn(w.s,w.s.messages[0]!,eligible,countTokens,now),[]);
+  assert.equal(messageTurn(w.s,w.s.messages[1]!,eligible,countTokens,now+3000).length,2);
+  w.s.messages.push(row('owner',3,now,true,'owner'),row('c',4,now+1),row('other',5,now+2,false,'bob'));
+  eligible=new Set(w.s.messages.map(m=>m.id));
+  assert.deepEqual(messageTurn(w.s,w.s.messages[0]!,eligible,countTokens,now).map(m=>m.id),['a','b']);
+  assert.deepEqual(messageTurn(w.s,w.s.messages[3]!,eligible,countTokens,now+4000).map(m=>m.id),['c']);
+  w.s.messages=[row('early',1,now-60000),row('late',2,now-4000)];eligible=new Set(w.s.messages.map(m=>m.id));
+  assert.deepEqual(messageTurn(w.s,w.s.messages[1]!,eligible,countTokens,now).map(m=>m.id),['late']);
+  w.s.messages=Array.from({length:10},(_,i)=>row('long-'+i,i+1,now-5000+i));eligible=new Set(w.s.messages.map(m=>m.id));
+  assert.equal(messageTurn(w.s,w.s.messages[9]!,eligible,countTokens,now).length,8);
+});
+
+test('private speech cannot silently acknowledge an omitted constituent message', async t => {
+  const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';
+  w.s.messages=[{...message('part-a'),time:Date.now()-5000,seq:1},{...message('part-b'),time:Date.now()-4000,seq:2}];
+  host.control=async()=>empty();await assert.rejects(w.controller.run(),/逐条说明/);assert.deepEqual(w.s.triaged,[]);
 });

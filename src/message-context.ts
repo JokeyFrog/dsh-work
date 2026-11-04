@@ -6,6 +6,21 @@ export const isGroupMention = (m: Message, owner: string | undefined) =>
   !m.own && Boolean(owner && (m.mentions?.includes(owner) || m.mentions?.includes("all"))) && m.time >= groupMessageCutoff();
 export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 86400000;
 
+// A transport turn is consecutive speech, never a classification of its topics.
+export function messageTurn(s: State, anchor: Message, eligible: Set<string>, count: (value: unknown) => number, now = Date.now()) {
+  if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct") || anchor.own || anchor.senderId === s.account?.username) return [anchor];
+  const timeline = s.messages.filter(m => m.chatId === anchor.chatId).sort((a, b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
+  const index = timeline.findIndex(m => m.id === anchor.id);
+  const same = (m: Message, previous: Message) => eligible.has(m.id) && !m.own && m.senderId === anchor.senderId && Math.abs(m.time - previous.time) <= 20000;
+  let first = index, last = index;
+  while (first > 0 && same(timeline[first - 1]!, timeline[first]!)) first--;
+  // Start from the earliest unsent part; long speech is split without dropping messages.
+  last = first;
+  while (last + 1 < timeline.length && last - first + 1 < 8 && same(timeline[last + 1]!, timeline[last]!) && count(timeline.slice(first, last + 2)) <= 6000) last++;
+  if (last === timeline.length - 1 && now - timeline[last]!.time < 3000) return [];
+  return timeline.slice(first, last + 1);
+}
+
 export function isClarificationReply(s: State, m: Message): boolean {
   if (m.time < groupMessageCutoff() || isBotMessage(s, m)) return false;
   return s.todos.some(t => t.autoAdvance === true && t.controllerId && t.state === "pending" && t.progression?.phase === "waiting" &&

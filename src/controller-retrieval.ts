@@ -1,0 +1,184 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Workbench } from "./workbench.js";
+import type { Message, Todo, WorkProject } from "./types.js";
+import { controllerResultSchema, evidenceCoverageSchema, type ContextRequest } from "./controller-schema.js";
+import { ControllerArchive } from "./controller-archive.js";
+import { ControllerSessions } from "./controller-sessions.js";
+import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
+import { controllerMessagePolicy, groupMessageCutoff, isBotMessage } from "./message-context.js";
+import { availableProjects } from "./controller-progression.js";
+import { readControllerImages } from "./controller-images.js";
+
+// This is an evidence reader, not a topic classifier. Only the model decides
+// whether a source concerns an existing todo or several independent requests.
+export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal) {
+  const deadline = AbortSignal.timeout(180000);
+  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline])); }
+  catch (error) {
+    if (deadline.aborted && !signal.aborted) throw new Error("单条消息取证超过 3 分钟，消息保留待处理", { cause: error });
+    throw error;
+  }
+}
+
+async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal) {
+  const anchor = messages[0]!;
+  const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
+  const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
+  const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
+  const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
+  const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
+  const limit = Math.min(24000, ceiling);
+  const input = {
+    mode: "message-turn" as const, owner, preferences: controller.preferences,
+    communicationStyle: communicationStyle(controller.memories),
+    newMessages: messages, history: [] as Message[], conversation: [],
+    messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
+    existingTodos: [] as Todo[], todoCandidates: [] as object[], projects: [] as { id: string; name: string; description?: string; sources?: string[] }[],
+    memories: [] as object[], workHistory: [] as object[], roundSummaries: [] as object[], styleSamples: [] as Message[],
+    chats: w.s.chats.filter(c => c.id === anchor.chatId).map(({ id, name, kind }) => ({ id, name, kind })),
+    validationFeedback: [] as string[],
+    retrieval: { remainingRounds: 4, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
+  };
+  const resumes = new Map<string, number | undefined>([[anchor.chatId, w.s.chatResumedAt?.[anchor.chatId]]]);
+  const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
+    w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
+    (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
+      (m.time >= groupMessageCutoff() && (m.chatId === anchor.chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
+      throw new Error("主控取证已取消");
+    for (const [id, resumed] of resumes) if (w.s.blockedChatIds?.includes(id) || w.s.chatResumedAt?.[id] !== resumed)
+      throw new Error("取证来源的屏蔽状态已变化");
+  };
+  const checkBudget = () => {
+    const estimated = sessions.count(input);
+    contextState(p).lastBudget = { unit: "tokens", limit, ceiling, complexity: "standard", estimated, omitted: {} };
+    if (estimated > limit) throw new Error("单条消息取证超过上下文预算，保留待处理；请缩小取证范围");
+  };
+  const addMessages = async (rows: Message[]) => {
+    const known = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id)]);
+    const added = rows.filter(m => allowed(m) && !known.has(m.id));
+    for (const row of added) {
+      if (!row.attachment) continue;
+      const cached = w.s.messages.find(m => m.attachment?.key === row.attachment!.key)?.attachment?.reading;
+      if (cached) row.attachment.reading = cached;
+    }
+    for (const row of added) resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]);
+    input.history.push(...added);
+    checkBudget();
+    // The aggregate history preserves the existing per-round image cap.
+    await readControllerImages(w, p.assistant, owner, messages, input.history, signal, imageBudget);
+    checkBudget();
+    assertCurrent();
+  };
+  const request = async (q: ContextRequest) => {
+    assertCurrent();
+    let count = 0, nextOffset: number | undefined;
+    if (q.kind === "around") {
+      const m = [...messages, ...input.history].find(m => m.id === q.messageId);
+      if (!m || !allowed(m)) throw new Error("前后文必须围绕本轮已读取且可访问的消息");
+      const rows = await w.history(m.chatId, m.seq, { before: q.before, after: q.after });
+      assertCurrent();
+      const selected = [...new Map([...w.s.messages, ...rows].filter(r => r.chatId === m.chatId && r.seq >= m.seq - q.before && r.seq <= m.seq + q.after).map(r => [r.id, r])).values()].sort((a, b) => a.seq - b.seq).slice(-(q.before + q.after + 1));
+      count = selected.filter(allowed).length;
+      await addMessages(selected);
+    } else if (q.kind === "todo") {
+      const todo = w.s.todos.find(t => t.id === q.id && !w.isTodoBlocked(t));
+      if (!todo) throw new Error("待办不存在或不可访问");
+      resumes.set(todo.chatId, w.s.chatResumedAt?.[todo.chatId]);
+      versions.set(todo.id, digest(todo));
+      input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), structuredClone(todo)];
+      input.workHistory = w.s.runs.filter(r => input.existingTodos.some(t => r.todoIds.includes(t.id))).slice(-5);
+      count = 1;
+    } else if (q.kind === "project") {
+      const project = (await availableProjects(w)).find(p => p.id === q.id);
+      if (!project) throw new Error("项目不存在或已关闭");
+      input.projects = [...input.projects.filter(p => p.id !== project.id), project]; count = 1;
+    } else {
+      const offset = q.offset ?? 0;
+      const page = <T>(rows: T[]) => { nextOffset = rows.length > offset + 5 ? offset + 5 : undefined; const selected = rows.slice(offset, offset + 5); count = selected.length; return selected; };
+      const rank = <T>(rows: T[]) => rows.filter(r => relevance(JSON.stringify(r), q.query) > 0).sort((a, b) => relevance(JSON.stringify(b), q.query) - relevance(JSON.stringify(a), q.query));
+      if (q.scope === "messages") {
+        const recalled = await archive.searchMessages(q.query, new Set(), 120);
+        const rows = rank([...new Map([...recalled, ...w.s.messages].filter(m => allowed(m) && (!q.chatId || m.chatId === q.chatId)).map(m => [m.id, m])).values()]);
+        await addMessages(page(rows));
+      } else if (q.scope === "todos") {
+        const rows = rank(w.s.todos.filter(t => !w.isTodoBlocked(t) && (!q.chatId || t.chatId === q.chatId)).map(t => ({ id: t.id, title: t.title, topic: t.topic, state: t.state, chatId: t.chatId })));
+        input.todoCandidates.push(...page(rows));
+      } else if (q.scope === "projects") {
+        const rows = rank(await availableProjects(w));
+        for (const row of page(rows)) if (!input.projects.some(p => p.id === row.id)) input.projects.push({ id: row.id, name: row.name });
+      } else if (q.scope === "rounds") {
+        const rows = (await archive.searchRounds(q.query)).filter(r => w.s.triaged.includes(r.sourceId) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
+        for (const row of page(rows)) { resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]); input.roundSummaries.push(row); }
+      } else {
+        input.memories.push(...page(rank(activeMemories(controller.memories).filter(m => !m.style))));
+      }
+    }
+    assertCurrent();
+    input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset });
+    checkBudget();
+  };
+  assertCurrent(); checkBudget();
+  await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
+  const requested = new Set<string>();
+  for (let round = 0; round <= 4; round++) {
+    assertCurrent(); checkBudget();
+    const result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal)));
+    assertCurrent();
+    if (!result.contextRequests?.length) {
+      const coverage = evidenceCoverageSchema.parse(result.coverage);
+      const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
+        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle"]);
+      for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.todoCandidates]) {
+        if ("id" in row && typeof row.id === "string") ids.add(row.id);
+        if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
+      }
+      const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {
+        const unknown = check.sourceIds.filter(id => !ids.has(id));
+        return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
+          : check.status === "checked" && !check.sourceIds.length ? [`coverage.${aspect} 标为 checked 但没有来源；请引用本轮实际证据，不适用时说明理由并使用 not_needed`] : [];
+      });
+      if (invalid.length) {
+        // One correction stays inside the existing call, token and time budgets.
+        // Never accept a fabricated citation or repeat the same opaque failure forever.
+        if (round < 4 && !input.validationFeedback.length) {
+          input.validationFeedback = invalid;
+          continue;
+        }
+        throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
+      }
+      if (Object.values(coverage).some(c => c.status === "needs_clarification") && !result.deferred &&
+          (!result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length)))
+        throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
+      if (messages.length > 1) {
+        const decisions = result.messageDecisions ?? [];
+        if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
+            decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
+        if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
+        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories].some(item => item.messageIds.includes(d.messageId))))
+          throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
+      }
+      for (const item of result.items) {
+        if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
+        if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
+      }
+      if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
+      const summary = result.handoff ?? result.answer;
+      if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
+      return { result, input, history: input.history, versions, summary, assertCurrent };
+    }
+    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.deferred) throw new Error("取证请求不能同时提交工作结果");
+    if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
+    input.retrieval.remainingRounds--;
+    for (const q of result.contextRequests) {
+      const key = JSON.stringify(q);
+      if (requested.has(key)) throw new Error("重复取证未增加证据，消息保留待处理");
+      requested.add(key);
+      await request(q);
+    }
+  }
+  throw new Error("主控取证未完成");
+}

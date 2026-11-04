@@ -43,16 +43,19 @@ export class ControllerSessions {
   async history(persist = true) {
     const rows: NativeEntry[] = [];
     for (const session of contextState(this.p).sessions) {
-      const stored = await this.archive.get<NativeEntry[]>("sessions", session.id) ?? [];
-      const current = this.w.host.controllerHistory ? await this.w.host.controllerHistory(session.id) : [];
-      const merged = [...new Map([...stored, ...current].map(e => [e.id, e])).values()];
-      if (persist && current.length) await this.archive.put("sessions", session.id, merged);
-      rows.push(...merged);
+      rows.push(...await this.sessionHistory(session.id, persist));
     }
     return rows;
   }
-  async checkpoint(entries: NativeEntry[], signal: AbortSignal): Promise<ContextCheckpoint> {
-    if (!this.w.host.summarizeController) throw new Error("当前宿主不支持主控交接总结");
+  private async sessionHistory(id: string, persist = true) {
+    const stored = await this.archive.get<NativeEntry[]>("sessions", id) ?? [];
+    const current = this.w.host.controllerHistory ? await this.w.host.controllerHistory(id) : [];
+    const merged = [...new Map([...stored, ...current].map(e => [e.id, e])).values()];
+    if (persist && current.length) await this.archive.put("sessions", id, merged);
+    return merged;
+  }
+  async checkpoint(entries: NativeEntry[], signal: AbortSignal, independent = false, readySummary?: string): Promise<ContextCheckpoint> {
+    if (!readySummary && !this.w.host.summarizeController) throw new Error("当前宿主不支持主控交接总结");
     const state = contextState(this.p);
     // Resume the exact archived snapshot even if new turns arrived while the model was working.
     if (state.summaryProgress) {
@@ -63,16 +66,16 @@ export class ControllerSessions {
     const id = digest(entries), previous = await this.archive.get<ContextCheckpoint>("checkpoints", id);
     if (previous) { await this.verify(previous); return previous; }
     const evidence = await this.archive.put("sessions", "checkpoint:" + id, entries);
-    const prior = state.checkpoint, covered = new Set(prior?.sourceIds ?? []);
+    const prior = independent ? undefined : state.checkpoint, covered = new Set(prior?.sourceIds ?? []);
     const pieces = entries.filter(e => !covered.has(e.id)).flatMap(entry =>
       (entry.text.match(/[\s\S]{1,1000}/g) ?? [""]).map(text => ({ ...entry, text })));
     const progress = await this.archive.get<{ offset: number; summary: string; digest: string }>("checkpoints", "progress:" + id);
     if (progress && (progress.digest !== evidence.digest || !Number.isInteger(progress.offset) || progress.offset < 0 || progress.offset > pieces.length || typeof progress.summary !== "string" || this.count(progress.summary) > 1200)) throw new Error("未完成总结的进度校验失败");
-    let offset = progress?.offset ?? 0, summary = progress?.summary ?? prior?.summary ?? "";
+    let offset = progress?.offset ?? (readySummary ? pieces.length : 0), summary = progress?.summary ?? readySummary ?? prior?.summary ?? "";
     state.summaryProgress = { id, offset, total: pieces.length, updatedAt: Date.now() };
     state.maintenanceError = undefined;
     await this.w.store.save();
-    const limit = allocateTokens(await this.budget() - 1000, "deep").limit;
+    const limit = Math.min(12000, allocateTokens(await this.budget() - 1000, "deep").limit);
     while (offset < pieces.length) {
       signal.throwIfAborted();
       const batch: NativeEntry[] = [];
@@ -107,15 +110,26 @@ export class ControllerSessions {
     }
     const locked = <T>(action: (lockedSignal: AbortSignal) => Promise<T>) => host.withControllerMaintenance
       ? host.withControllerMaintenance(id, signal, action) : action(signal);
-    const history = await locked(async lockedSignal => { lockedSignal.throwIfAborted(); assertCurrent(); return this.history(); });
+    const round = state.completedRound?.sessionId === id ? state.completedRound : undefined;
+    const history = await locked(async lockedSignal => {
+      lockedSignal.throwIfAborted(); assertCurrent();
+      if (round) {
+        const evidence = await this.archive.get<{ summary: string; sourceId: string }>("rounds", round.sourceId);
+        if (!evidence || evidence.summary !== round.summary || evidence.sourceId !== round.sourceId) throw new Error("消息回合归档校验失败");
+        if (!host.controllerRecord) throw new Error("当前宿主不支持保存消息处理记录");
+        await host.controllerRecord(id, round.record, "round:" + round.sourceId);
+      }
+      return this.sessionHistory(id);
+    });
     const active = history.filter(e => e.id.startsWith(id + ":"));
-    const needed = force === "batch" ? active.length > 0 : force || this.count(active) > await this.budget();
+    const needed = round || (force === "batch" ? active.length > 0 : force || this.count(active) > await this.budget());
     if (!state.rotation && !state.summaryProgress && !needed) {
       if (state.maintenanceError) { state.maintenanceError = undefined; await this.w.store.save(); }
       return;
     }
     // Remote summarization must not hold the Agent maintenance lock or the controller input queue.
-    const checkpoint = state.rotation?.checkpoint ?? await this.checkpoint(history, signal);
+    const readySummary = round && history.length && history.every(e => e.text === round.record) ? round.summary : undefined;
+    const checkpoint = state.rotation?.checkpoint ?? await this.checkpoint(history, signal, true, readySummary);
     assertCurrent();
     state.checkpoint = checkpoint;
     state.summaryProgress = undefined;
@@ -124,7 +138,7 @@ export class ControllerSessions {
       const assertLocked = () => { lockedSignal.throwIfAborted(); assertCurrent(); };
       assertLocked();
       // Preserve turns that finished during summarization; they remain independently retrievable.
-      await this.history();
+      await this.sessionHistory(id);
       assertLocked();
       if (!state.rotation) {
         state.rotation = { id: randomUUID(), from: id, to: "session-" + randomUUID(), checkpoint, stage: "prepared" };
@@ -144,10 +158,12 @@ export class ControllerSessions {
       await this.archive.put("handoffs", rotation.id, { ...rotation, stage: "ready", completedAt: Date.now() });
       assertLocked();
       const old = state.sessions.find(s => s.id === rotation.from);
-      if (old) old.archivedAt = Date.now();
+      if (old) { old.archivedAt = Date.now(); old.checkpoint = checkpoint; }
       p.chatSessionId = next;
       state.rotation = undefined;
       state.maintenanceError = undefined;
+      state.maintenanceRetryAt = undefined;
+      if (round) state.completedRound = undefined;
       await this.w.store.save();
     });
   }
