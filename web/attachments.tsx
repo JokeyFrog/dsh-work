@@ -9,14 +9,18 @@ import {
 } from "lucide-react";
 import type { Attachment } from "../src/types.js";
 import { api, binary, type Snapshot, type RunAction } from "./ui.js";
+import { Modal } from "./modal.js";
+
 export function BlobImage({
   route,
   alt,
   className,
+  onClick,
 }: {
   route?: string;
   alt: string;
   className?: string;
+  onClick?: () => void;
 }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
@@ -37,7 +41,15 @@ export function BlobImage({
       if (url) URL.revokeObjectURL(url);
     };
   }, [route]);
-  return src ? <img src={src} alt={alt} className={className} /> : null;
+  return src ? (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      onClick={onClick}
+      style={onClick ? { cursor: "zoom-in" } : undefined}
+    />
+  ) : null;
 }
 export const sizeText = (n: number) =>
   n >= 1048576
@@ -57,9 +69,16 @@ export function AttachmentCard({
   run: RunAction;
 }) {
   const [pending, setPending] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
   const reading = s.messages.find(m => m.attachment?.key === a.key)?.attachment?.reading ?? a.reading;
+  const previewRoute =
+    "files/preview?key=" +
+    encodeURIComponent(a.key) +
+    "&v=" +
+    (d?.downloadedAt ?? "");
+
   return (
     <div
       className={
@@ -69,15 +88,25 @@ export function AttachmentCard({
     >
       {downloaded && a.kind === "image" && (
         <BlobImage
-          route={
-            "files/preview?key=" +
-            encodeURIComponent(a.key) +
-            "&v=" +
-            d.downloadedAt
-          }
+          route={previewRoute}
           alt={a.name}
           className="attachment-preview"
+          onClick={() => setZoomed(true)}
         />
+      )}
+      {zoomed && (
+        <Modal
+          title={d?.name ?? a.name}
+          onClose={() => setZoomed(false)}
+        >
+          <div className="image-preview-modal-body">
+            <BlobImage
+              route={previewRoute}
+              alt={a.name}
+              className="image-preview-large"
+            />
+          </div>
+        </Modal>
       )}
       <div className="attachment-info">
         {a.kind === "image" ? <ImageIcon size={22} /> : <File size={22} />}

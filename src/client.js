@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
     function install(ctx) {
       const listeners = new Set();
-      let state = { mode: "dsh", view: "controller", projects: [], account: undefined }, previous;
+      let state = { mode: "dsh", view: "messages", projects: [], account: undefined }, previous;
       let navigation = 0;
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
       const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
         if (mode === "amr") {
           previous = {panel:ctx.layout.panelInfo.getSnapshot().activePanelId, ...ctx.uiWorkspace.selection.getSnapshot()};
           publish({mode});
-          showPage("controller");
+          showPage("messages");
           void refresh().catch(()=>{});
         } else {
           navigation++;
@@ -62,8 +62,8 @@ window.__ModuleLoader__.load({
       }
       function Tabs() {
         const mode = useMode().mode;
-        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"flex",gap:2,padding:4,background:"var(--dsw-alias-bg-base, #eef1f6)",borderRadius:12,WebkitAppRegion:"no-drag"}},
-          ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:9,padding:"6px 20px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #242424)":"#767676",boxShadow:mode===id?"0 1px 4px #00000012":"none",background:mode===id?"var(--dsw-alias-bg-base, white)":"transparent"}},label)));
+        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"inline-flex",alignItems:"center",gap:2,padding:3,background:"var(--dsw-alias-interactive-bg-hover, #f0f2f5)",border:"1px solid var(--dsw-alias-border-l4, #e2e5eb)",borderRadius:20,WebkitAppRegion:"no-drag"}},
+          ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:0,borderRadius:16,padding:"4px 16px",cursor:"pointer",font:"600 12px system-ui",color:mode===id?"var(--dsw-alias-text-primary, #1d2129)":"var(--dsw-alias-label-tertiary, #86909c)",boxShadow:mode===id?"0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.04)":"none",background:mode===id?"var(--dsw-alias-bg-base, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
         const {view,account,addProject,mode,projectId} = useMode();

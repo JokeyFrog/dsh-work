@@ -132,32 +132,30 @@ export function Messages({
   };
   return (
     <>
-      <div className="inbox-heading">
-        <div>
-          <h1>消息</h1>
-          <span>{s.inbox?.length ?? 0} 个相关会话</span>
-          {s.inboxPending ? (
-            <small>正在索引 {s.inboxPending} 个会话</small>
-          ) : null}
-        </div>
-        <button onClick={() => setDrawer(true)}>
-          <PanelRightOpen size={15} />
-          全部会话 <small>{s.chats.length}</small>
-        </button>
-      </div>
       {s.inboxError && (
         <p className="inline-error">收件箱更新未完成：{s.inboxError}</p>
       )}
       <section className="message-panel inbox-panel">
         <div className="chat-list">
           <div className="list-toolbar">
-            <div className="search">
-              <Search size={15} />
-              <input
-                placeholder="搜索相关消息"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
+            <div className="inbox-search-row">
+              <div className="search">
+                <Search size={15} />
+                <input
+                  placeholder="搜索相关消息"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn-all-chats"
+                title={`查看全部会话（共 ${s.chats.length} 个）`}
+                onClick={() => setDrawer(true)}
+              >
+                <PanelRightOpen size={14} />
+                全部会话 <small>{s.chats.length}</small>
+              </button>
             </div>
             <div className="segmented">
               {[

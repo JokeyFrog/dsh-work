@@ -7,3 +7,32 @@
 }
 .image-reading > summary { cursor: pointer; }
 .image-reading > p { margin: 8px 0; white-space: pre-wrap; }
+
+.attachment-preview {
+  cursor: zoom-in;
+  transition: opacity 0.15s ease;
+}
+.attachment-preview:hover {
+  opacity: 0.92;
+}
+
+.image-preview-modal-body {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  background: #0f172a08;
+  max-height: calc(85vh - 70px);
+  overflow: auto;
+}
+.image-preview-large {
+  max-width: 100%;
+  max-height: calc(85vh - 100px);
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+dialog:has(.image-preview-modal-body) {
+  width: min(900px, calc(100vw - 32px));
+}
+
