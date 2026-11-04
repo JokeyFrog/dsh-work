@@ -10,14 +10,30 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * Locate vendor binary for current platform
  */
 export function getVendorBinaryPath() {
-  const isWin = process.platform === "win32";
-  const binaryName = isWin ? "HikLink-cli.exe" : "HikLink-cli-darwin-x64";
-  const candidates = [
-    path.join(__dirname, "..", "bin", "vendor", binaryName),
-    path.join(__dirname, "vendor", binaryName),
+  const platform = process.platform;
+  let binaryNames = [];
+  if (platform === "win32") {
+    binaryNames = ["HikLink-cli.exe"];
+  } else if (platform === "darwin") {
+    // macOS 支持原生 arm64 二进制（若存在）或 x64 二进制（通过 Rosetta 2 执行）
+    binaryNames =
+      process.arch === "arm64"
+        ? ["HikLink-cli-darwin-arm64", "HikLink-cli-darwin-x64"]
+        : ["HikLink-cli-darwin-x64"];
+  } else if (platform === "linux") {
+    binaryNames = ["HikLink-cli-linux-x64", "HikLink-cli-linux"];
+  }
+
+  const baseDirs = [
+    path.join(__dirname, "..", "bin", "vendor"),
+    path.join(__dirname, "vendor"),
   ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+
+  for (const name of binaryNames) {
+    for (const dir of baseDirs) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }

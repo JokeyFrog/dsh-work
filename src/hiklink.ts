@@ -249,7 +249,12 @@ export class Hiklink implements HiklinkPort {
                 "permission",
               ),
             );
-          if (/86|CPU|ENOEXEC|架构/.test(err))
+          if (
+            process.platform === "darwin" &&
+            /(?:Bad CPU type|EBADARCH|ENOEXEC|architecture|86.*Rosetta|架构)/i.test(
+              err,
+            )
+          )
             return reject(
               new IntegrationError(
                 "认证程序与本机架构不兼容，需要原生认证程序或 Rosetta",
