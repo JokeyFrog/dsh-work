@@ -1,7 +1,25 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile, rename, chmod } from "node:fs/promises";
-import { join } from "node:path";
+import { join, dirname, basename } from "node:path";
 import type { Attachment, Chat, Message } from "./types.js";
+
+function resolveNodeExecutable(execPath: string = process.execPath): string {
+  if (process.platform === "win32") {
+    const base = basename(execPath).toLowerCase();
+    if (base.startsWith("node")) return execPath;
+    const dshDir = dirname(execPath);
+    const candidates = [
+      join(dshDir, "resources", "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe"),
+      join(dshDir, "resources", "runtime", "bin", "node.exe"),
+      join(dshDir, "node.exe"),
+    ];
+    for (const c of candidates) {
+      if (existsSync(c)) return c;
+    }
+  }
+  return execPath;
+}
 
 export class IntegrationError extends Error {
   constructor(
@@ -149,11 +167,14 @@ export function literalArgs(args: string[]): string[] {
   return result;
 }
 export class Hiklink implements HiklinkPort {
+  public node: string;
   constructor(
     public root: string,
     public packageRoot: string,
-    public node = process.execPath,
-  ) {}
+    node = process.execPath,
+  ) {
+    this.node = resolveNodeExecutable(node);
+  }
   async call(args: string[], env: Record<string, string> = {}) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     return new Promise<any>((resolve, reject) => {

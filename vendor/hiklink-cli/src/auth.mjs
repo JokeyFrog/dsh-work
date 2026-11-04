@@ -67,6 +67,7 @@ export function execVendor(args, options = {}) {
     const child = spawn(binaryPath, args, {
       cwd,
       env,
+      windowsHide: true,
       stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     if (options.input !== undefined) child.stdin.end(options.input);
@@ -216,6 +217,7 @@ exit 1
 `;
 
     const ps = spawn("powershell", ["-NoProfile", "-Command", script], {
+      windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
 

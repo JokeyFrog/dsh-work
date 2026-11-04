@@ -2903,6 +2903,7 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .work-stage.active .pixel-agent { background: var(--link); animation: hop 1s steps(2,end) infinite; }
 .work-stage.has-error b, .work-stage.has-error small { color: var(--warning); }
 .work-stage.has-error .pixel-agent { background: var(--warning); cursor: pointer; }
+.work-stage .pixel-agent-wrapper[tabindex] { cursor: pointer; }
 .work-stage .pixel-agent-popover {
   position: absolute;
   bottom: calc(100% + 8px);
