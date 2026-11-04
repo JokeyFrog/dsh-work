@@ -67,6 +67,41 @@ try {
   assert.equal(extraction.countTokens(evidence),meter.estimateMessage(createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]})));
   await extraction.control({provider:'fixture',model:'fixture'},JSON.stringify({evidence}),new AbortController().signal);
   assert.equal(called,1);
+  const {Config:ModelConfig,apply:applyModels}=await load('dsh-llm-pi-ai');
+  let adapter;
+  applyModels({fiber:{},inject(){},on(){},get:name=>name==='credentials'?{resolve:async()=>({value:'fixture-key'})}:undefined,
+    logger:{warn(){},error(){}},llm:{registerConfigurableProviders:()=>({replace(){}}),registerModelDiscovery(){},
+      registerAdapter:(_routes,value)=>{adapter=value;return {replace(){}};}}},
+    ModelConfig({providers:{fixture:{api:'openai-responses',baseURL:'https://fixture.invalid/v1',apiKeyEnv:'FIXTURE_API_KEY',transport:'sse',
+      models:[64000,32768].map(maxTokens=>({id:'configured-'+maxTokens,contextWindow:1000000,maxTokens}))}}}));
+  const originalFetch=globalThis.fetch, wireLimits=[];
+  globalThis.fetch=async(url,options)=>{
+    assert.equal(String(url),'https://fixture.invalid/v1/responses');
+    const request=JSON.parse(options.body);wireLimits.push(request.max_output_tokens);
+    const text='{"answer":"configured output","items":[],"memories":[]}';
+    const part={type:'output_text',text,annotations:[]};
+    const item={id:'msg_fixture',type:'message',role:'assistant',status:'completed',content:[part]};
+    const events=[
+      {type:'response.created',response:{id:'resp_fixture',status:'in_progress',output:[]}},
+      {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress',content:[]}},
+      {type:'response.content_part.added',output_index:0,content_index:0,part:{...part,text:''}},
+      {type:'response.output_text.delta',output_index:0,content_index:0,delta:text},
+      {type:'response.output_text.done',output_index:0,content_index:0,text},
+      {type:'response.content_part.done',output_index:0,content_index:0,part},
+      {type:'response.output_item.done',output_index:0,item},
+      {type:'response.completed',response:{id:'resp_fixture',status:'completed',output:[item],usage:{input_tokens:100,output_tokens:20,total_tokens:120}}},
+    ];
+    return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+  };
+  try {
+    const configuredHost=new DshHost({tokenMeter:meter,on(){},llm:{resolveModelInfo:(provider,model)=>adapter.resolveModel(provider,model),stream:request=>adapter.stream(request)}},root,resolve('.'));
+    for(const maxTokens of [64000,32768]) {
+      const assistant={provider:'fixture',model:'configured-'+maxTokens};
+      assert.equal(await configuredHost.controllerBudget(assistant),700000-maxTokens-2048);
+      assert.equal((await configuredHost.control(assistant,'{}',new AbortController().signal)).answer,'configured output');
+    }
+    assert.deepEqual(wireLimits,[64000,32768]);
+  } finally {globalThis.fetch=originalFetch;}
   const worker=Session.create('investigation-token-contract');
   worker.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]}),{surfaceOp:'append'});
   await mkdir(join(root,'investigation-context'),{recursive:true});
@@ -75,5 +110,5 @@ try {
   await handlers.get('agent/pre-step')({agent:{...agent,id:worker.id,session:worker},signal:new AbortController().signal},async()=>({kind:'enter',messages:[]}));
   const budget=JSON.parse(await readFile(join(root,'investigation-context',worker.id+'.json'),'utf8')).budget;
   assert.equal(budget.unit,'tokens');assert.equal(budget.estimated,meter.measure(worker).totalTokens);assert.ok(budget.estimated<budget.limit);
-  console.log('PASS: installed DSH compaction, persisted replay, native context, unified token measurement and >85KB background/investigation evidence; synthetic model only');
+  console.log('PASS: installed DSH compaction, persisted replay, native context, token measurement, configured 64000/32768 output on the Responses wire and >85KB evidence; synthetic model only');
 } finally {await rm(root,{recursive:true,force:true});}

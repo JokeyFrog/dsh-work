@@ -1,7 +1,7 @@
 export type TokenCounter = (value: unknown) => number;
 export type ContextComplexity = "simple" | "standard" | "deep";
-export const OUTPUT_TOKENS = 8192;
-export function inputBudget(capacity = 32768, output = OUTPUT_TOKENS) {
+export const DEFAULT_OUTPUT_TOKENS = 8192;
+export function inputBudget(capacity = 32768, output = DEFAULT_OUTPUT_TOKENS) {
   if (!Number.isFinite(capacity) || capacity <= 0 || !Number.isFinite(output) || output < 0)
     throw new Error("模型未声明有效上下文容量或输出预算");
   const limit = Math.floor(capacity * .7) - output - 2048;

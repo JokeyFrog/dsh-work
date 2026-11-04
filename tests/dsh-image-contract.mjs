@@ -10,6 +10,7 @@ const load = name => import(pathToFileURL(join(sdk, name, "lib/index.js")));
 const { Context } = await load("@deepseek-ai/cordis");
 const { LocalAttachmentStore } = await load("@deepseek-ai/dsh-attachment-local");
 const { contentHasImage, projectImagesForTextModel } = await load("@deepseek-ai/dsh-llm");
+const { TokenMeter } = await load("@deepseek-ai/dsh-token-meter");
 await mkdir(".runtime", { recursive: true });
 const root = await mkdtemp(resolve(".runtime/controller-image-contract-"));
 try {
@@ -17,15 +18,19 @@ try {
   await build({ entryPoints: ["src/dsh.ts"], outfile, bundle: true, platform: "node", format: "esm", packages: "external" });
   const { DshHost } = await import(pathToFileURL(outfile));
   const attachments = new LocalAttachmentStore(new Context(), { dshHome: root });
+  const meterContext = new Context();
+  meterContext.provide("sessionProjections", { register() {} });
+  const tokenMeter = new TokenMeter(meterContext);
   const bytes = await readFile("assets/bot-avatars/2.png");
   let submitted = false;
-  const host = new DshHost({ on: () => {}, attachments, llm: {
-    resolveModelInfo: async () => ({ inputModalities: ["text", "image"] }),
+  const host = new DshHost({ on: () => {}, attachments, tokenMeter, llm: {
+    resolveModelInfo: async () => ({ inputModalities: ["text", "image"], context: { contextWindow: 1000000 }, defaultMaxTokens: 64000 }),
     stream: async function* (input) {
       submitted = true;
       const content = input.messages[0].content;
       assert.ok(contentHasImage(content));
       assert.deepEqual(input.tools, []);
+      assert.equal(input.maxTokens, 64000);
       const ref = content[1].attachment;
       assert.match(ref.attachmentId, /^sha256:/);
       const stored = await attachments.readImage(ref, input.signal);

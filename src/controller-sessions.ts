@@ -9,7 +9,7 @@ import { inputBudget, allocateTokens, contextComplexity } from "./context-budget
 export class ControllerSessions {
   constructor(private w: Workbench, private p: WorkProject) {}
   get archive() { return new ControllerArchive(this.p.assistant.path); }
-  async budget() { return inputBudget(await this.w.host.controllerCapacity?.(this.p.assistant)); }
+  async budget() { return await this.w.host.controllerBudget?.(this.p.assistant) ?? inputBudget(); }
   count = (value: unknown) => {
     if (!this.w.host.countTokens) throw new Error("当前宿主未提供 token 计量");
     return this.w.host.countTokens(value);
@@ -25,7 +25,7 @@ export class ControllerSessions {
     if (!state.sessions.some(s => s.id === id)) state.sessions.push({ id, startedAt: Date.now() });
     this.w.host.bindControllerContext?.(id, async (query, available) => {
       if (owner !== this.w.s.account?.username || this.w.s.paused) throw new Error("账号或主控状态已变化");
-      const limit = available?.limit ?? await this.w.host.controllerNativeBudget?.(this.p.assistant) ?? await this.budget();
+      const limit = available?.limit ?? await this.budget();
       const entries = await this.history(false);
       query ||= entries.slice(-2).map(e=>e.text).join("\n");
       const recalled = await this.archive.searchMessages(query, new Set());

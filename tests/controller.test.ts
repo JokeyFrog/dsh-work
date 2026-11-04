@@ -696,6 +696,51 @@ test("native user input is processed once, internal notices and cancelled turns 
   assert.deepEqual(input,['用户补充']);
 });
 
+test("controller structured requests inherit the current DSH model output setting", async t => {
+  const {root,p}=await fixture(t);
+  let configured: number | undefined = 64000;
+  const dsh=new DshHost({tokenMeter,on(){},llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:1000000},defaultMaxTokens:configured}),
+    stream:async function* (input:any){
+      assert.equal(input.maxTokens,configured ?? 8192);
+      assert.deepEqual(input.tools,[]);
+      yield {type:'text-delta',text:JSON.stringify(empty())};
+      yield {type:'finish',reason:{kind:'stop'}};
+    },
+  }},root,resolve('.'));
+  for (const maxTokens of [64000,32768,undefined]) {
+    configured=maxTokens;
+    await dsh.control(p.assistant,'{}',new AbortController().signal);
+  }
+});
+
+test("configured output is reserved when assembling and sending controller context", async t => {
+  const {root,w,p,host}=await fixture(t);
+  let configured=64000;
+  let calls=0;
+  const dsh=new DshHost({tokenMeter,on(){},llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:1000000},defaultMaxTokens:configured}),
+    stream:async function* (){
+      calls++;
+      yield {type:'text-delta',text:JSON.stringify(empty())};
+      yield {type:'finish',reason:{kind:'stop'}};
+    },
+  }},root,resolve('.'));
+  host.controllerBudget=assistant=>dsh.controllerBudget(assistant);
+  host.control=(...args)=>dsh.control(...args);
+  await w.controller.run('请深入分析跨模块根因');
+  assert.equal(p.controller!.context!.lastBudget!.ceiling,inputBudget(1000000,64000)-dsh.countTokens(await readFile('agent/controller.md','utf8'))-512);
+  configured=32768;
+  assert.equal(await w.controller.sessions.budget(),inputBudget(1000000,32768));
+  configured=64000;
+  const boundary=new DshHost({on(){},tokenMeter:{estimateMessage:()=>inputBudget(1000000,64000)+1},llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:1000000},defaultMaxTokens:configured}),
+    stream:async function* (){assert.fail('input must leave space for the configured output');},
+  }},root,resolve('.'));
+  await assert.rejects(boundary.control(p.assistant,'{}',new AbortController().signal),/超过 token 预算/);
+  assert.equal(calls,1);
+});
+
 test("model transport diagnostics expose the failure code and redact credential values", async t => {
   const {root,p}=await fixture(t);
   const host=new DshHost({tokenMeter,on:()=>{},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){
@@ -770,7 +815,7 @@ test('workbench logout removes the current OA identity and bot credentials', asy
 
 test('overview reports actual controller batches, excludes ineligible messages, and releases failed batches', async t => {
   const { w, host, p } = await fixture(t);
-  host.controllerCapacity = async () => 65536;
+  host.controllerBudget = async () => inputBudget(65536);
   w.s.messages = [
     ...Array.from({length:45},(_,i)=>message('queued-'+i)),
     {...message('already'), text:'已整理'},
@@ -1169,7 +1214,7 @@ for (const failure of ['download', 'format', 'model', 'unreadable'] as const) {
 
 test('image batch limit defers excess evidence and backfills images triaged before vision support', async t => {
   const {w, host, cli} = await fixture(t);
-  host.controllerCapacity = async () => 65536; // Image-limit test includes project catalog and routing instructions.
+  host.controllerBudget = async () => inputBudget(65536); // Image-limit test includes project catalog and routing instructions.
   const imageTime = Date.now();
   const images = Array.from({length:10}, (_,i)=>({...imageMessage('image-'+i), time:imageTime}));
   const text = message('new-text');
@@ -1213,8 +1258,8 @@ for (const change of ['logout','block'] as const) {
 test('DSH sends admitted durable image content to an image-capable model with context and no tools', async t => {
   const {root,p}=await fixture(t);
   const ref={attachmentId:'sha256:fixture',mediaType:'image/png',width:1,height:1,bytes:png.length};
-  const ctx={on:()=>{}, attachments:{saveImages:async (images:any[])=>{assert.deepEqual(images[0].data,png);assert.equal(images[0].mediaType,'image/png');return [ref];}},
-    llm:{resolveModelInfo:async()=>({inputModalities:['text','image']}),stream:async function* (input:any){
+  const ctx={tokenMeter,on:()=>{}, attachments:{saveImages:async (images:any[])=>{assert.deepEqual(images[0].data,png);assert.equal(images[0].mediaType,'image/png');return [ref];}},
+    llm:{resolveModelInfo:async()=>({inputModalities:['text','image'],context:{contextWindow:131072}}),stream:async function* (input:any){
       assert.deepEqual(input.tools,[]); assert.equal(input.model,p.assistant.model);
       assert.equal(input.messages[0].content[1].type,'image');
       assert.deepEqual(input.messages[0].content[1].attachment,ref);
@@ -1236,7 +1281,7 @@ for(const modalities of [undefined,['text']]) {
 
 test('DSH rejects malformed image recognition results',async t=>{
   const {root,p}=await fixture(t);
-  const host=new DshHost({on:()=>{},attachments:{saveImages:async()=>[{}]},llm:{resolveModelInfo:async()=>({inputModalities:['image']}),stream:async function*(){
+  const host=new DshHost({tokenMeter,on:()=>{},attachments:{saveImages:async()=>[{}]},llm:{resolveModelInfo:async()=>({inputModalities:['image'],context:{contextWindow:131072}}),stream:async function*(){
     yield {type:'text-delta',text:'{"state":"read","detail":""}'};yield {type:'finish',reason:{kind:'stop'}};
   }}},root,resolve('.'));
   await assert.rejects(host.readImage(p.assistant,{bytes:png,mime:'image/png',name:'a.png'},'{}',new AbortController().signal));
@@ -1408,7 +1453,7 @@ test('shared context carries assistant proposals and stable native inputs across
 
 test('context budget bounds growing tasks and splits batches without losing pending sources', async t => {
   const {w,p,host} = await fixture(t);
-  host.controllerCapacity=async()=>32768;
+  host.controllerBudget=async()=>inputBudget(32768);
   w.s.messages=Array.from({length:20},(_,i)=>({...message('large-'+i),text:'重连验证'.repeat(1500)}));
   const submitted:string[]=[];
   host.control=async(_a,json)=>{
@@ -1897,7 +1942,7 @@ test('native context remains usable after project memories are populated', async
 
 test('large-model context grows with declared capacity while reserving output and safety space', async t => {
   const {w,host,local}=await fixture(t);
-  host.controllerCapacity=async()=>500000;
+  host.controllerBudget=async()=>inputBudget(500000);
   local.profile={summary:'设备职责说明。'.repeat(40000),sources:['README.md'],fingerprint:'large-profile',available:true,updatedAt:Date.now()};
   let context!: (query:string)=>Promise<{text:string;limit:number}>;
   host.bindControllerContext=(_id,callback)=>{context=callback;};
@@ -1945,7 +1990,7 @@ test('complexity and evidence demand scale allocation within each model ceiling'
 
 test('short native conversations do not rotate merely because they contain forty replies', async t => {
   const {w,p,host}=await fixture(t);p.chatSessionId='many-short-turns';w.controller.sessions.bind(p.chatSessionId);
-  host.controllerCapacity=async()=>500000;
+  host.controllerBudget=async()=>inputBudget(500000);
   host.controllerHistory=async()=>Array.from({length:60},(_,i)=>({id:p.chatSessionId+':'+i,role:'assistant' as const,text:'已收到',time:i}));
   host.createControllerSession=async()=>{assert.fail('short turns still fit');};
   host.summarizeController=async()=>{assert.fail('no premature summary');};

@@ -339,13 +339,12 @@ export interface Host {
   controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
   onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;
-  controllerCapacity?(assistant: Assistant): Promise<number>;
+  controllerBudget?(assistant: Assistant): Promise<number>;
   countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
   bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number }) => Promise<{ text: string; limit: number }>): void;
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
-  controllerNativeBudget?(assistant: Assistant): Promise<number>;
   withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;
   describeProject?(assistant: Assistant, description: string, signal: AbortSignal): Promise<{ summary: string; responsibilities: string[]; keywords: string[] }>;
   control?(

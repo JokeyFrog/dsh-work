@@ -1,6 +1,6 @@
 import { projectUnderstandingSchema } from "./controller-schema.js";
 import { type NativeEntry } from "./controller-context.js";
-import { inputBudget, allocateTokens, OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
+import { inputBudget, allocateTokens, DEFAULT_OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join, dirname, sep } from "node:path";
@@ -48,7 +48,7 @@ export class DshHost implements Host {
           agent.ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
           const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
           const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-          const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS);
+          const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
           const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + decision.messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
           let plan = allocateTokens(ceiling, investigation.complexity, size());
           if (size() > plan.limit) await this.ctx.agentPresets.serviceFor(agent, "compaction")?.compactIfNeeded(agent, "context-overflow", signal);
@@ -65,7 +65,7 @@ export class DshHost implements Host {
         const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
         const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
         const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-        const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? OUTPUT_TOKENS);
+        const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
         const supplied = await provider!(query, { limit: modelLimit });
         const limit = Math.min(supplied.limit, modelLimit);
         signal.throwIfAborted();
@@ -350,8 +350,6 @@ export class DshHost implements Host {
   ) {
     const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
     const full = instruction + "\n业务数据 JSON：\n" + prompt;
-    const limit = inputBudget(await this.controllerCapacity(assistant));
-    if (this.countTokens(full) > limit) throw new Error("主控整理输入超过 token 预算");
     return controllerResultSchema.parse(await this.modelJson(assistant, [
       { type: "text", text: full },
     ], signal));
@@ -393,10 +391,12 @@ export class DshHost implements Host {
     const bounded = AbortSignal.any([signal, timeout]);
     bounded.throwIfAborted();
     try {
+      const { maxTokens, inputTokens } = await this.modelLimits(assistant, bounded);
+      const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content };
+      if (this.ctx.tokenMeter.estimateMessage(message) > inputTokens) throw new Error("主控整理输入超过 token 预算");
       for await (const chunk of await this.ctx.llm.stream({
-        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens: OUTPUT_TOKENS,
-        messages: [{ id: randomUUID(), role: "user", source: { kind: "user" },
-          content }],
+        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens,
+        messages: [message],
       })) {
         bounded.throwIfAborted();
         if (chunk.type === "text-delta") answer += chunk.text;
@@ -446,10 +446,13 @@ export class DshHost implements Host {
     await this.ctx.sessions.flush(session);
   }
   onControllerMessage(listener: (id: string, text: string, sourceId?: string) => void) { this.controllerListener = listener; }
-  async controllerCapacity(assistant: Assistant) {
-    const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
-    if (!Number.isFinite(info.context?.contextWindow) || info.context.contextWindow <= 0) throw new Error("主控模型未声明有效上下文容量");
-    return info.context.contextWindow as number;
+  private async modelLimits(assistant: Assistant, signal?: AbortSignal) {
+    const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model, signal);
+    const maxTokens = info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS;
+    return { maxTokens, inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens) };
+  }
+  async controllerBudget(assistant: Assistant) {
+    return (await this.modelLimits(assistant)).inputTokens;
   }
   bindControllerContext(id: string, provider: ContextProvider) {
     this.controllerSessions.add(id);
@@ -489,7 +492,6 @@ export class DshHost implements Host {
   async summarizeController(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal) {
     let prompt = "总结这些对话证据。保留目标、决定、约束、未完成项、待确认问题及关键标识。区分用户决定与助手建议，不生成授权，不把建议写成完成。返回 JSON {\"summary\":\"总结\"}，summary 控制在 800 字符，绝不超过 1200 字符。\n" + JSON.stringify(entries);
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (this.countTokens(prompt) > inputBudget(await this.controllerCapacity(assistant))) throw new Error("主控交接输入超过 token 预算");
       const value = await this.modelJson(assistant, [{ type: "text", text: prompt }], signal);
       const { summary } = z.object({ summary: z.string().trim().min(1) }).strict().parse(value);
       if (summary.length <= 1200 && this.countTokens(summary) <= 1200) return summary;
@@ -497,10 +499,6 @@ export class DshHost implements Host {
       prompt = "将下面交接摘要精简至 800 字符以内。保留目标、关键决定、约束和未决事项；不添加授权或声称事项完成。合并重复内容，省略逐项历史细节（原文已归档）。只返回 JSON {\"summary\":\"精简摘要\"}。\n" + summary;
     }
     throw new Error("交接总结连续超出长度预算，保留原会话，下轮重试");
-  }
-  async controllerNativeBudget(assistant: Assistant) {
-    const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
-    return inputBudget(info.context?.contextWindow ?? 0, info.defaultMaxTokens ?? OUTPUT_TOKENS);
   }
   async withControllerMaintenance<T>(id: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>) {
     const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
