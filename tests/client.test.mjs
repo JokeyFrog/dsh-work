@@ -5,6 +5,8 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
 const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true,account:{username:'oa-user'}};
+const iconFixture = Object.fromEntries(['IconQueueOutlineRegular','IconChecklistOutlineRegular','IconAgentPresetOutlineRegular',
+  'IconClockOutlineRegular','IconAlarmClockOutlineRegular','IconDeliverDocRegular','IconApiOutlineRegular','IconSettingsOutlineRegular'].map(name=>[name,name]));
 function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSidebar = false) {
   const native = ()=>{}, workspace = ()=>{};
   const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
@@ -25,7 +27,7 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
     effect:fn=>cleanup.push(fn()),
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip"}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
@@ -147,15 +149,19 @@ test('mode switch retains the same visible anchor when leaving a Work page', asy
   assert.equal(dsh.children[0].type, work.children[0].type);
 });
 
-test('Work removes menu glyphs and forwards native slot selection after returning to DSH',async()=>{
+test('Work uses native menu icons at the requested size and forwards DSH slot selection',async()=>{
   const f=fixture();f.queue[0]();await tick();
   const calls=[], renderSlot=(...args)=>{calls.push(args);return 'native';};
   let sidebar=f.entries.sidebar[0].component({...props,renderSlot});
-  assert.equal(sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'messages'}),null);
+  const icon = sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'messages'});
+  assert.equal(icon.type,'IconQueueOutlineRegular');
+  assert.equal(icon.props.size,16);
   sidebar.props.renderSlot('sidebar.brand.mark',{size:24},{fallback:'brand'});
   assert.deepEqual(calls[0],['sidebar.brand.mark',{size:24},{fallback:'brand'}]);
   sidebar=f.entries.sidebar[0].component({...props,collapsed:true,renderSlot});
-  assert.equal(sidebar.props.renderSlot('sidebar.panellist',{size:18},{only:'messages'}).children[0],'消息');
+  const collapsedIcon = sidebar.props.renderSlot('sidebar.panellist',{size:18},{only:'messages'});
+  assert.equal(collapsedIcon.type,icon.type);
+  assert.equal(collapsedIcon.props.size,18);
   f.tabs()[0].props.onClick();
   sidebar=f.entries.sidebar[0].component({...props,renderSlot});
   sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'plugins'});

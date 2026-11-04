@@ -2,6 +2,7 @@
 import React, { useSyncExternalStore, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { MessageCircle, ListTodo, Orbit, Clock, AlarmClock, FileText, Plug, Settings } from "lucide-react";
 
 const h = React.createElement;
 // Public DSH primitive contract substitutes; production resolves these from the host.
@@ -13,10 +14,14 @@ function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   </div>;
 }
 const primitiveFixture = {
-  MenuItemButton: ({children,onSelect,current}:any) => <button role="menuitem" aria-current={current ? "page" : undefined} onClick={onSelect}>{children}</button>,
+  MenuItemButton: ({children,icon,onSelect,current}:any) => <button role="menuitem" aria-current={current ? "page" : undefined} onClick={onSelect} style={{display:"flex",alignItems:"center",gap:8}}>{icon}{children}</button>,
   HoverCard, HoverCardGroup: ({children}: any) => <>{children}</>,
   Tooltip: ({children}: any) => <>{children}</>,
   Menu: ({anchor,open,items=[],onSelect,children}: any) => <>{anchor}{open && <div role="menu" style={{position:"absolute",zIndex:100,background:"white",padding:8}}>{children}{items.map((item:any) => <button role="menuitem" key={item.id} onClick={() => onSelect(item.id)}>{item.label}</button>)}</div>}</>,
+  ...Object.fromEntries(Object.entries({IconQueueOutlineRegular:MessageCircle, IconChecklistOutlineRegular:ListTodo,
+    IconAgentPresetOutlineRegular:Orbit, IconClockOutlineRegular:Clock, IconAlarmClockOutlineRegular:AlarmClock,
+    IconDeliverDocRegular:FileText, IconApiOutlineRegular:Plug, IconSettingsOutlineRegular:Settings})
+    .map(([name,Icon]) => [name, (props:any) => <Icon {...props} strokeWidth={1} aria-hidden="true"/>])),
   ...Object.fromEntries(["IconFolderOpenRegular","IconFolderCloseRegular","IconTriangleRightFillRegular","IconNewChatOutlineRegular","IconEllipsisOutlineRegular"].map(name => [name, (props:any) => <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d={name.includes("Folder") ? "M3 7h7l2 3h9v10H3z" : name.includes("Triangle") ? "m9 5 7 7-7 7" : name.includes("Ellipsis") ? "M4 12h2m5 0h2m5 0h2" : "M14 4H4v16h16V10M10 14 21 3"}/></svg>])),
 };
 const listeners = new Set<() => void>();
@@ -88,7 +93,7 @@ function NativeSidebar(props: any) {
     <button onClick={props.startSession}>{props.t("session.new")}</button>
     <nav aria-label="工作导航" style={{ marginTop: 20 }}>
       {entries.filter((e:any)=>!unpinned.includes(e.id)).map(({ id, label }: any) => <button key={id} aria-label={label} onClick={() => props.selectPanel(id)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: 12, textAlign: "left", border: 0, background: "transparent" }}>
-        <span aria-hidden="true">{props.renderSlot("sidebar.panellist", { size: 16 }, { only: id })}</span>
+        <span aria-hidden="true">{props.renderSlot("sidebar.panellist", { size: props.collapsed ? 18 : 16 }, { only: id })}</span>
         {!props.collapsed && <span>{label}</span>}
       </button>)}
       {props.useEntryActions((x:any)=>x) && <primitiveFixture.Menu open={moreOpen} anchor={<button aria-label="更多" aria-expanded={moreOpen} onClick={()=>setMoreOpen(v=>!v)}>更多</button>}>

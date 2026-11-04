@@ -495,6 +495,12 @@ with sync_playwright() as p:
         sys.exit(0)
 
     if args.sidebar_init_only:
+        def controller_navigation(route):
+            response = route.fetch()
+            value = response.json()
+            next(project for project in value['projects'] if project.get('controller'))['chatSessionId'] = 'controller-session'
+            route.fulfill(response=response, json=value)
+        page.route('**/amr-test-work/api/navigation', controller_navigation)
         for restart in range(3):
             page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
             navigation = page.get_by_role('navigation', name='工作导航')
@@ -511,8 +517,47 @@ with sync_playwright() as p:
             page.get_by_role('button', name='消息', exact=True).click()
             page.frame_locator('iframe').locator('.work-overview').wait_for()
             checks.append('cold mount %s: cached sidebar takes over without collapse; 3 mode round trips and message navigation pass' % restart)
+        for label in ['消息', '待办事项']:
+            icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
+            expect(icon).to_be_visible()
+            assert icon.bounding_box()['width'] == 16
+            expect(icon).to_have_attribute('aria-hidden', 'true')
+        controller = page.locator('.amr-controller')
+        expect(controller.locator('svg')).to_be_visible()
+        expect(controller).to_have_accessible_name('主控 Agent')
+        folder = page.locator('.amr-project-folder').first
+        project_name = page.locator('.amr-project-name').first
+        assert abs(controller.locator('svg').bounding_box()['x'] - folder.bounding_box()['x']) < 1
+        assert abs(controller.locator('span').bounding_box()['x'] - project_name.bounding_box()['x']) < 1
+        assert controller.bounding_box()['height'] == 34
+        shot('sidebar-icons')
+        navigation.get_by_role('button', name='更多', exact=True).click()
+        for item in page.get_by_role('menuitem').all():
+            expect(item.locator('svg')).to_be_visible()
+        assert page.get_by_role('menuitem').count() == 6
+        shot('sidebar-icons-more')
+        page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
+        expect(page.frame_locator('iframe').get_by_role('heading', name='主控 Agent', exact=True)).to_be_visible()
+        controller.click()
+        expect(page.locator('main')).to_contain_text('controller-session')
+        checks.append('native icon slots and More icons render; controller icon aligns with folders and opens native chat')
+        page.request.post(base + '/amr-test-work/api/fixture/add-todo', data={})
+        badge = page.locator('.amr-todo-badge')
+        expect(badge).to_be_visible(timeout=10000)
+        expect(navigation.get_by_role('button', name='待办事项', exact=True).locator('svg')).to_be_visible()
+        page.get_by_role('button', name='收起或展开侧栏').click()
+        for label in ['消息', '待办事项']:
+            icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
+            expect(icon).to_be_visible()
+            assert icon.bounding_box()['width'] == 18
+        expect(badge).to_be_visible()
+        shot('sidebar-icons-collapsed')
+        page.get_by_role('button', name='收起或展开侧栏').click()
+        checks.append('expanded and collapsed menus preserve icons with unseen todo badge')
+        fits('1920 sidebar icons')
         shot('sidebar-initialization')
         assert not errors, errors
+        (out / 'sidebar-results.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
         print(json.dumps({'passed':len(checks),'pageErrors':errors}, ensure_ascii=False))
         browser.close()
         sys.exit(0)
@@ -785,7 +830,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('menuitem', name=label, exact=True)).to_have_attribute('aria-current','page')
     navigation.get_by_role('button', name='更多', exact=True).click()
     checks.append('only messages and todos stay outside More; project management removed; all six folded pages open and preserve active state')
-    expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(0)
+    expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(2)
     for _ in range(3):
         page.get_by_role('tab', name='DSH', exact=True).click()
         expect(tabs).to_have_count(1)
@@ -797,11 +842,11 @@ with sync_playwright() as p:
     page.frame_locator('iframe').locator('.work-overview').wait_for()
     page.get_by_role('button', name='收起或展开侧栏').click()
     assert tabs.bounding_box() == before
-    expect(page.get_by_role('button', name='消息', exact=True)).to_contain_text('消息')
+    expect(navigation.get_by_role('button', name='消息', exact=True).locator('svg')).to_be_visible()
     page.get_by_role('button', name='收起或展开侧栏').click()
     assert tabs.bounding_box() == before
     shot('host-shell-messages')
-    checks.append('host contract: one persistent switch, 3 round trips stable, collapse/expand stable, native glyphs restored only in DSH')
+    checks.append('host contract: one persistent switch, 3 round trips stable, collapse/expand preserves Work icons, native DSH glyphs restored')
     # New items accumulate outside the list, survive reload, and clear only on entry.
     badge = page.locator('.amr-todo-badge')
     expect(badge).to_have_count(0)

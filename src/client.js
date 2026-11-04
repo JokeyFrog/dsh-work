@@ -3,7 +3,12 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react"), h = React.createElement;
     const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, IconFolderOpenRegular, IconFolderCloseRegular,
-      IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
+      IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
+      IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
+      IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
+    const menuIcons = {messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
+      runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
+      bots:IconApiOutlineRegular, settings:IconSettingsOutlineRegular};
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "messages", projects: [], account: undefined }, previous;
@@ -121,14 +126,14 @@ window.__ModuleLoader__.load({
             startSession: mode==="amr"?()=>void openController():props.startSession,
             selectPanel: mode==="amr"?showPage:props.selectPanel,
             renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist.actions"
-              ? options.entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
+              ? options.entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
               : mode==="amr" && name==="sidebar.panellist"
               ? (selection?.only === "todos" && newTodos > 0
                 ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},
                     h("style",null,`button:has(.amr-todo-marker){position:relative;${props.collapsed ? "" : "padding-right:48px!important"}}`),
-                    props.collapsed && h("span",{style:{fontSize:11}},"待办"),
+                    h(IconChecklistOutlineRegular,{size:options.size ?? 16}),
                     h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"#de493e",color:"white",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:11,lineHeight:"20px",textAlign:"center"}},newTodos))
-                : props.collapsed ? h("span",{style:{fontSize:11}},entries.find(e=>e.id===selection?.only)?.label.slice(0,2)) : null)
+                : menuIcons[selection?.only] ? h(menuIcons[selection.only],{size:options.size ?? 16}) : null)
               : mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{border:0,background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{border:0,background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
@@ -175,6 +180,9 @@ window.__ModuleLoader__.load({
             .amr-project-tree *{box-sizing:border-box}.amr-project-tree header{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#7d8795);margin-bottom:8px}
             .amr-project-heading button,.amr-project-tree>header>button,.amr-controller{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;text-align:left}
             .amr-project-tree>header>button,.amr-controller{border-radius:var(--dsw-radius-md,8px);padding:6px 8px;max-width:100%}
+            .amr-controller{display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 8px;font-size:14px;line-height:20px}
+            .amr-controller svg{flex:none;width:16px;height:16px;color:var(--dsw-alias-label-tertiary,#7d8795)}
+            .amr-controller span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .amr-project-tree>header>button:hover,.amr-controller:hover{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
             .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
             .amr-project-heading{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,8px)}
@@ -197,7 +205,7 @@ window.__ModuleLoader__.load({
           h("header",null,h("span",null,"项目"),h("button",{onClick:props.requestAddWorkspace,"aria-label":"添加项目",title:"添加项目"},"＋")),
           h("input",{ref:search,type:"search",value:query,onChange:e=>setQuery(e.target.value),placeholder:"搜索项目或对话","aria-label":"搜索项目或对话"}),
           h(HoverCardGroup,null,...props.projects.map(p=>{
-            if (p.controller) return matches("主控 Agent") ? h("button",{className:"amr-controller",key:p.id ?? "controller",onClick:props.openController},"主控 Agent") : null;
+            if (p.controller) return matches("主控 Agent") ? h("button",{className:"amr-controller",key:p.id ?? "controller",onClick:props.openController},h(IconAgentPresetOutlineRegular,{size:16}),h("span",null,"主控 Agent")) : null;
             const ids = new Set(workspaces.items.filter(w=>w.workspaceId===p.assistant.workspaceId || (p.target.kind==="local" && w.workspaceId===p.target.workspaceId)).flatMap(w=>w.sessionIds));
             const projectMatch = matches(p.name);
             const rows = sessions.ids.filter(id=>ids.has(id) && (projectMatch || matches(sessions.byId[id]?.title)));
