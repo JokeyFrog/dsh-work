@@ -8,6 +8,7 @@ import { projectUnderstandingSchema } from "./controller-schema.js";
 import { queueSourceClarification } from "./source-clarification.js";
 import { matchesRule } from "./controller.js";
 import { contextComplexity } from "./context-budget.js";
+import { progressNotice } from "./controller-output.js";
 
 export const MATCH_THRESHOLD = .9;
 export const MATCH_MARGIN = .15;
@@ -163,7 +164,9 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";
       t.state = "failed"; t.progression.phase = "review";
     }
-    w.queueControllerNotice(`run:${run.id}:start`, `${t.title}\n${target.name} · ${phase === "investigate" ? "进入项目只读调查" : "开始执行与验证"}\n${confirmed ? "用户指派" : `匹配 ${Math.round(match.score * 100)}%`}：${match.reason}`);
+    w.queueControllerNotice(`run:${run.id}:start`, progressNotice(t.title,
+      run.state === "running" ? phase === "investigate" ? "正在只读调查" : "正在执行与验证" : "启动未完成",
+      `项目：${target.name}`, run.error));
     await w.store.save();
   });
   return true;
@@ -196,5 +199,8 @@ export function finishProgression(w: Workbench, run: Run) {
     t.progression.nextStep = e instanceof Error ? e.message : "结果需要核对";
   }
   if (t.state === "pending") queueSourceClarification(w, t, run);
-  w.queueControllerNotice(`run:${run.id}:progression`, `${t.title}\n${t.progression.summary ?? "本轮需核对"}\n${t.questions?.join("\n") ?? ""}\n下一步：${t.progression.nextStep ?? "查看执行记录"}`);
+  const status = { verified: "已验证", ready: "调查完成", waiting: "等待补充信息", review: "结果待核对" };
+  w.queueControllerNotice(`run:${run.id}:progression`, progressNotice(t.title,
+    status[t.progression.phase as keyof typeof status] ?? "本轮已结束", t.progression.summary,
+    t.progression.nextStep ?? "查看执行记录", t.questions));
 }

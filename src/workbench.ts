@@ -1,4 +1,5 @@
 import { finishProgression, refreshProjectProfiles } from "./controller-progression.js";
+import { channelChunks, progressNotice } from "./controller-output.js";
 import { currentSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
@@ -220,12 +221,12 @@ export class Workbench {
       const cursors = cursor?.generation === b.generation ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
       // Archived segments may finish queued input after rotation, or be reopened by the user.
       for (const id of new Set([...(p.controller?.context?.sessions.map(s => s.id) ?? []), sessionId])) {
-        const result = await this.host.controllerRecords(id, cursors[id] ?? -1, b.generation);
+        const result = await this.host.controllerRecords(id, cursors[id] ?? -1);
         if (p.bot !== b || this.s.account?.username !== owner || (this.s.paused && !initial)) return;
         // Every new association starts here; only reconnects replay unseen events.
         for (const record of initial ? [] : result.records) {
-          const label = record.role === "user" ? record.source === "hiklink" ? "我 · HikLink" : "我 · DSH" : record.role === "assistant" ? "主控" : "主控记录";
-          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `${label}\n${record.text}`, false);
+          const label = record.role === "assistant" ? "主控" : "进展";
+          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `**${label}**\n\n${record.text.trim()}`, false);
         }
         cursors[id] = result.afterSeq;
       }
@@ -241,12 +242,12 @@ export class Workbench {
     const p = this.controller.project, b = p?.bot;
     if (!p || b?.mode !== "local" || !b.generation) return;
     const notices = this.s.channelNotices ??= [];
-    // Split, never truncate, long conversation messages at the transport boundary.
-    for (let offset = 0; offset < text.length; offset += 16000) {
+    // Keep the local record intact. Outbound Markdown fits the gateway frame.
+    for (const { offset, text: part } of native ? [{ offset: 0, text }] : channelChunks(text)) {
       const key = `${b.generation}:${id}:${offset}`;
       if (notices.some(n => n.id === key)) continue;
       notices.push({ id: key, projectId: p.id, appId: b.appId, generation: b.generation,
-        native, text: text.slice(offset, offset + 16000), state: "pending", createdAt: Date.now() });
+        native, text: part, state: "pending", createdAt: Date.now() });
     }
   }
   async flushControllerNotices() {
@@ -823,7 +824,7 @@ export class Workbench {
         if (state === "online") void (async () => {
           if (!binding.introductionQueued) {
             const introduction = p.controller
-              ? "你好，我是 DSH 主控助理，已通过平台网关连接此通道。\n从现在开始，你在 DSH 或这里的对话和主控工作记录会同步展示；关联前的历史不会补发。任务执行仍需按工作台规则确认。"
+              ? "**主控已连接**\n\n这里展示主控回复和工作进展。DSH 中你的输入只保留在本地；你也可以在这里直接与主控对话。\n\n任务执行仍按工作台的交办规则推进。"
               : "你好，我是 DSH 项目助理，已通过平台网关连接此通道。\n你可以在这里发送消息，或使用 /todos 查看待办、/status 查看进度；关联前的历史不会补发。任务执行仍需按工作台规则确认。";
             await gateway.send(introduction, "association:" + binding.generation);
             if (p.bot !== binding) return;
@@ -1577,7 +1578,7 @@ export class Workbench {
         for (const t of group) t.state = "failed";
       }
       if (group.some(t => t.controllerId === this.controller.project?.id))
-        this.queueControllerNotice(`run:${run.id}:start`, `主控执行记录 · ${run.id.slice(0, 8)}\n${group.map(t => t.title).join("；")}\n${run.state === "running" ? "已派发执行" : "启动未完成"} · ${project?.name ?? run.target.name}${run.error ? "\n" + run.error : ""}`);
+        this.queueControllerNotice(`run:${run.id}:start`, progressNotice(group.map(t => t.title).join("；"), run.state === "running" ? "已派发执行" : "启动未完成", project?.name ?? run.target.name, run.error));
       await this.store.save();
     }
     await this.flushControllerNotices();
@@ -1640,7 +1641,8 @@ export class Workbench {
       for (const todo of this.s.todos.filter((t) => t.runId === run.id))
         todo.state = result.state === "done" ? "done" : "failed";
       if (this.s.todos.some(t => t.runId === run.id && t.controllerId === this.controller.project?.id)) {
-        this.queueControllerNotice(`run:${run.id}:${result.state}`, `主控执行记录 · ${run.id.slice(0, 8)}\n${result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败"}\n${(result.result ?? result.error ?? "请查看执行对话").slice(0, 6000)}`);
+        const titles = this.s.todos.filter(t => t.runId === run.id).map(t => t.title).join("；");
+        this.queueControllerNotice(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
         await this.store.save();
         await this.flushControllerNotices();
       }

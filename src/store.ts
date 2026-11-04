@@ -65,6 +65,17 @@ export class Store {
     }
     for (const message of this.state.outgoingMessages ?? [])
       if (message.state === "sending") message.state = "unknown";
+    // Retire unsent DSH input from the old mirror policy, including continuation
+    // chunks whose first chunk was already queued. Keep delivered receipts intact.
+    const privateInputs = new Set((this.state.channelNotices ?? [])
+      .filter(n => n.id.includes(":conversation:") && n.text.startsWith("我 · DSH\n"))
+      .map(n => n.id.replace(/:\d+$/, "")));
+    for (const notice of this.state.channelNotices ?? []) {
+      if (notice.state === "pending" && privateInputs.has(notice.id.replace(/:\d+$/, ""))) {
+        notice.state = "cancelled";
+        notice.text = "";
+      }
+    }
     // Delivery and dispatch can have succeeded before a crash. Never blindly retry a write.
     for (const reply of this.state.replies)
       if (reply.state === "sending") reply.state = "unknown";

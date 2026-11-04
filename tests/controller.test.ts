@@ -1301,16 +1301,15 @@ test('controller channel input includes todo records in its reply; old notices c
   assert.equal(w.s.channelNotices?.[0]?.state,'cancelled');
 });
 
-test('full controller conversation mirrors user and assistant text, survives restart, and fences transfers', async t => {
+test('controller replies retain Markdown and complete content across restart and fenced transfers', async t => {
   const {w,host,p,root}=await fixture(t);
   p.chatSessionId='native';
   p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
-  const records: {seq:number; role:'user'|'assistant'|'record';text:string}[]=[];
+  const records: {seq:number; role:'assistant'|'record';text:string}[]=[];
   host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)?.seq ?? afterSeq,records:records.filter(r=>r.seq>afterSeq)});
   await w.syncControllerConversation();
   records.push(
-    {seq:1,role:'user',text:'只聊一下设计，不新增待办'},
-    {seq:3,role:'assistant',text:'完整回答\n'+'long reply '.repeat(4000)},
+    {seq:3,role:'assistant',text:'**完整回答**\n\n'+'long reply '.repeat(4000)},
   );
   const sent:{text:string;key:string}[]=[];
   let online=false;
@@ -1323,21 +1322,21 @@ test('full controller conversation mirrors user and assistant text, survives res
   w.store.state=disk.state;
   online=true;
   await w.syncControllerConversation();await w.flushControllerNotices();await w.flushControllerNotices();
-  assert.equal(sent.length,4);
-  assert.equal(sent.map(s=>s.text).join(''), '我 · DSH\n'+records[0]!.text+'主控\n'+records[1]!.text);
-  assert.equal(new Set(sent.map(s=>s.key)).size,4);
+  assert.ok(sent.length>1 && sent.every(s=>s.text.length<=3000));
+  assert.equal(sent.map(s=>s.text).join(''), '**主控**\n\n'+records[0]!.text.trim());
+  assert.equal(new Set(sent.map(s=>s.key)).size,sent.length);
   records.push({seq:4,role:'assistant',text:'重启之后的新回复'});
   await w.syncControllerConversation();await w.flushControllerNotices();
-  assert.equal(sent.at(-1)!.text,'主控\n重启之后的新回复');
+  assert.equal(sent.at(-1)!.text,'**主控**\n\n重启之后的新回复');
   const rebound=w.controller.project!;
-  online=false;records.push({seq:5,role:'user',text:'转移前尚未发送'});
+  online=false;records.push({seq:5,role:'assistant',text:'转移前尚未发送'});
   await w.syncControllerConversation();
   rebound.bot={...rebound.bot!,generation:randomUUID()};
   await w.flushControllerNotices();
   assert.equal(w.s.channelNotices!.at(-1)!.state,'cancelled');
 });
 
-test('DSH transcript projection hides transport prompts and HikLink echoes but preserves complete replies', async t => {
+test('DSH channel projection excludes every user input and internal prompt while advancing its cursor', async t => {
   const {root}=await fixture(t);
   const event=(seq:number,type:string,data:any)=>({seq,type,data,surfaceOp:'append'});
   const user=(text:string,rpcId:string)=>({role:'user',source:{kind:'user',rpcId},content:[{type:'text',text}]});
@@ -1348,12 +1347,17 @@ test('DSH transcript projection hides transport prompts and HikLink echoes but p
     event(4,'user/message',user('工作进展：\n新增待办\n请简短说明当前进展和需要我确认的内容。','amr-notice:1')),
     event(5,'assistant/message',{message:{content:[{type:'text',text:'待办建议'}]}}),
     {...event(6,'user/message',user('压缩后的隐藏提示','compaction')),surfaceOp:'replace'},
+    event(7,'user/message',user('旧绑定输入','amr-hikbot:old-generation:1')),
+    event(8,'user/message',user('**调查完成**\n\n需要用户确认预期值','amr-record:run:1')),
+    event(9,'user/message',user('只有输入，没有回复','ui:private')),
   ];
   const host=new DshHost({on(){},sessionController:{agents:{resolveAgent:async()=>({agent:{session:{snapshotEvents:(from:number)=>events.filter(e=>e.seq>=from)}}})}}},root,resolve('.'));
   const result=await host.controllerRecords('native',-1);
-  assert.deepEqual(result.records.map(r=>[r.role,r.text]),[['user','DSH提问'],['assistant','DSH实际回答'],['assistant','通道实际回答'],['record','新增待办'],['assistant','待办建议']]);
-  assert.equal(result.afterSeq,6);
-  assert.equal((await host.controllerRecords('native',6)).records.length,0);
+  assert.deepEqual(result.records.map(r=>[r.role,r.text]),[['assistant','DSH实际回答'],['assistant','通道实际回答'],['assistant','待办建议'],['record','**调查完成**\n\n需要用户确认预期值']]);
+  assert.equal(result.afterSeq,9);
+  assert.equal((await host.controllerRecords('native',9)).records.length,0);
+  const onlyInput=await host.controllerRecords('native',8);
+  assert.equal(onlyInput.afterSeq,9);assert.deepEqual(onlyInput.records,[]);
 });
 
 test('HikLink controller replies use the same native transcript without a second synthetic reply', async t => {
@@ -1368,7 +1372,20 @@ test('HikLink controller replies use the same native transcript without a second
   const msg={id:'stable-id',session:'owner',sender:'owner',text:'早上好',unsupported:false};
   await w.syncControllerConversation();
   await w.onBotMessage(p.id,msg);await w.onBotMessage(p.id,msg);await w.monitor();
-  assert.deepEqual(sent,['主控\n实际回答：早上好','主控记录\n已整理']);
+  assert.deepEqual(sent,['**主控**\n\n实际回答：早上好']);
+});
+
+test('native extraction stays silent after an answer unless it changes tasks or memories', async t => {
+  const {w,host,p}=await fixture(t);p.chatSessionId='native';
+  const notices:string[]=[];host.controllerNotice=async(_a,_id,text)=>{notices.push(text);};
+  await w.controller.run('纯展示验收',undefined,'native:s:1');
+  assert.deepEqual(notices,[]);assert.ok(w.s.triaged.includes('native:s:1'));
+  host.control=async(_a,json)=>({...empty(),items:[draft(JSON.parse(json).newMessages[0])]});
+  await w.controller.run('记录测试诉求，等待指派',undefined,'native:s:2');
+  assert.equal(notices.length,1);assert.match(notices[0]!,/新增待办/);
+  host.control=async(_a,json)=>({...empty(),memories:[{fact:'偏好简短进展',messageIds:[JSON.parse(json).newMessages[0].id]}]});
+  await w.controller.run('请记住我的汇报习惯',undefined,'native:s:3');
+  assert.equal(notices.length,2);assert.equal(p.controller!.memories.length,1);
 });
 
 test('shared context carries assistant proposals and stable native inputs across retries', async t => {
@@ -1553,8 +1570,8 @@ test('merged controller excludes machine context and channel echoes from native 
   for(const event of events) handlers.get('session/event')({id:'session'},event);
   assert.deepEqual(captured,['ui:1']);
   assert.deepEqual((await host.controllerHistory('session')).filter(x=>x.input).map(x=>x.text),['ui:1']);
-  const mirrored=await host.controllerRecords('session',-1,'g');
-  assert.deepEqual(mirrored.records.map(x=>x.text),['ui:1','amr-notice:1','amr-record:1']);
+  const mirrored=await host.controllerRecords('session',-1);
+  assert.deepEqual(mirrored.records.map(x=>x.text),['amr-record:1']);
 });
 
 test('real-model overlong handoff summaries are rewritten within budget with bounded retries', async t => {
@@ -1680,7 +1697,7 @@ test('each new channel association skips existing segments but reconnects retain
   w.s.paused = false;
   records.get('current')!.push({seq:4,role:'assistant',text:'new while offline'});
   await w.syncControllerConversation();
-  assert.deepEqual(w.s.channelNotices!.map(n=>n.text), ['主控\nnew while offline']);
+  assert.deepEqual(w.s.channelNotices!.map(n=>n.text), ['**主控**\n\nnew while offline']);
   await w.syncControllerConversation();
   assert.equal(w.s.channelNotices!.length,1);
   p.bot.generation = randomUUID();
@@ -1689,7 +1706,7 @@ test('each new channel association skips existing segments but reconnects retain
   records.get('current')!.push({seq:5,role:'assistant',text:'new after transfer'});
   await w.syncControllerConversation();
   assert.equal(w.s.channelNotices!.length,2);
-  assert.equal(w.s.channelNotices![1]!.text,'主控\nnew after transfer');
+  assert.equal(w.s.channelNotices![1]!.text,'**主控**\n\nnew after transfer');
 });
 
 
@@ -1710,7 +1727,8 @@ test('gateway introduces itself once per association, only when upstream is onli
   online = true;
   await w.reconnectGateways(); await settle();
   assert.equal(sent.length,1);
-  assert.match(sent[0]!.text,/你好，我是 DSH 主控助理/);
+  assert.match(sent[0]!.text,/\*\*主控已连接\*\*/);
+  assert.match(sent[0]!.text,/DSH 中你的输入只保留在本地/);
   assert.equal(p.bot.introductionQueued,true);
   await w.store.save();
   const saved = JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8"));

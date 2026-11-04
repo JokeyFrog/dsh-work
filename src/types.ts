@@ -335,7 +335,7 @@ export interface Host {
   ensureControllerSession?(assistant: Assistant, sessionId: string | undefined, onSession: (id: string) => Promise<void>): Promise<string>;
   controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
   controllerChat?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal, generation?: string): Promise<void>;
-  controllerRecords?(sessionId: string, afterSeq: number, generation?: string): Promise<{ afterSeq: number; records: { seq: number; role: "user" | "assistant" | "record"; text: string; source?: "hiklink" }[] }>;
+  controllerRecords?(sessionId: string, afterSeq: number): Promise<{ afterSeq: number; records: { seq: number; role: "assistant" | "record"; text: string }[] }>;
   controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
   onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;

@@ -13,6 +13,7 @@ export const inject = [
   "workspaceRegistry",
   "sessionController",
   "sessionQuery",
+  "sessions",
   "agentPresets",
   "tokenMeter",
   "agents",

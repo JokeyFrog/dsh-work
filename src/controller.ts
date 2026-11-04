@@ -319,6 +319,9 @@ export class Controller {
           signal,
         )),
       );
+      // Native/chat turns already have a visible answer. Extraction should only
+      // add another notice when it changed work state or found missing evidence.
+      let notifyResult = !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
       signal.throwIfAborted();
       await w.serial(async () => {
         if (
@@ -406,7 +409,7 @@ export class Controller {
                 controllerId: p.id,
                 topic: old.topic ?? d.topic,
               });
-              if (before !== JSON.stringify(old)) changes.push(`更新待办 ${old.id.slice(0, 8)} · ${old.title}`);
+              if (before !== JSON.stringify(old)) changes.push(`- 更新待办：${old.title}`);
             }
             continue;
           }
@@ -424,7 +427,7 @@ export class Controller {
             )
           )
             continue;
-          changes.push(`新增待办 ${id.slice(0, 8)} · ${d.title}\n建议：${d.suggestion}\n步骤：${d.steps.join("；")}`);
+          changes.push(`- 新增待办：${d.title}`);
           w.s.todos.push({
             ...d,
             routingCheckedAt: Date.now(),
@@ -441,9 +444,10 @@ export class Controller {
           });
         }
         if (changes.length) {
-          const notice = "主控待办记录\n" + changes.join("\n\n");
+          const notice = "**待办变化**\n\n" + changes.join("\n");
           result.answer += "\n\n" + notice;
         }
+        notifyResult ||= changes.length > 0 || JSON.stringify(memories) !== JSON.stringify(c.memories) || unread.length > 0;
         c.memories = memories;
         w.s.triaged = [
           ...new Set([...w.s.triaged.filter(id => !unread.some(m => m.id === id)), ...newMessages.filter(m => !unread.includes(m)).map((m) => m.id)]),
@@ -465,7 +469,7 @@ export class Controller {
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
-      if (p.chatSessionId && w.host.controllerNotice && result.answer) {
+      if (notifyResult && p.chatSessionId && w.host.controllerNotice && result.answer) {
         try {
           await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
         } catch (e) {

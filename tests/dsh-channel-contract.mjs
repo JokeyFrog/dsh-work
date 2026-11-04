@@ -6,16 +6,37 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 const sdk = process.argv[2] ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules';
 const {Session} = await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-session/lib/index.js')));
+const {Context} = await import(pathToFileURL(join(sdk,'@deepseek-ai/cordis/lib/index.js')));
 await mkdir('.runtime',{recursive:true});
 const root=await mkdtemp(resolve('.runtime/channel-contract-'));
 try {
   const outfile=join(root,'host.mjs');
   await build({entryPoints:['src/dsh.ts'],outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
+  const pluginFile=join(root,'plugin.mjs');
+  await build({entryPoints:['src/index.ts'],outfile:pluginFile,bundle:true,platform:'node',format:'esm',packages:'external'});
+  const {inject}=await import(pathToFileURL(pluginFile));
   const {DshHost}=await import(pathToFileURL(outfile));
   const session=Session.create('channel-contract');
   let flushed=0;
   const ctx={on(){},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
-  const host=new DshHost(ctx,root,resolve('.'));
+  // Services must be owned by a sibling plugin. Root-owned services and plain
+  // objects bypass Cordis's dependency gate and hide missing production injects.
+  const runtime=new Context();
+  const services=await runtime.plugin({name:'contract-services',apply(provider){
+    for(const name of new Set([...inject,'sessions'])) provider.provide(name,ctx[name]??{});
+  }});
+  let brokenHost;
+  const missingDependency=await runtime.plugin({name:'missing-session-injection',inject:inject.filter(name=>name!=='sessions'),apply(scoped){
+    brokenHost=new DshHost(scoped,root,resolve('.'));
+  }});
+  await assert.rejects(brokenHost.controllerRecord(session.id,'主控执行完成：实际记录','run:1'),/cannot get property "sessions" without inject/);
+  assert.equal(session.deriveMessages().length,1,'the original failure happens after append but before flush');
+  assert.equal(flushed,0);
+  await missingDependency.dispose();
+  let host;
+  const consumer=await runtime.plugin({name:'contract-workbench',inject,apply(scoped){
+    host=new DshHost(scoped,root,resolve('.'));
+  }});
   await host.controllerRecord(session.id,'主控执行完成：实际记录','run:1');
   await host.controllerRecord(session.id,'主控执行完成：实际记录','run:1');
   assert.equal(session.deriveMessages().length,1);
@@ -27,5 +48,22 @@ try {
   ctx.sessionController.agents.resolveAgent=async()=>({agent:{session:restored}});
   assert.equal((await host.controllerRecords(session.id,-1)).records.length,1);
   assert.equal(flushed,2);
-  console.log('PASS: real DSH append, visible conversation projection, stable record identity, restore and cursor replay');
+  await consumer.dispose();
+  await assert.rejects(host.controllerRecord(session.id,'不得写入已卸载插件','run:2'),/inactive context/);
+  assert.equal(restored.deriveMessages().length,1);
+  const reloaded=await runtime.plugin({name:'reloaded-workbench',inject,apply(scoped){
+    host=new DshHost(scoped,root,resolve('.'));
+  }});
+  await host.controllerRecord(session.id,'主控执行完成：实际记录','run:1');
+  assert.equal(restored.deriveMessages().length,1,'pending record survives reload without duplication');
+  assert.equal(flushed,3);
+  restored.append('user/message',{id:'private-input',role:'user',source:{kind:'user',rpcId:'ui:private'},content:[{type:'text',text:'DSH-PRIVATE-CONTRACT'}]},{surfaceOp:'append'});
+  restored.append('user/message',{id:'internal-notice',role:'user',source:{kind:'user',rpcId:'amr-notice:contract'},content:[{type:'text',text:'内部通知提示词'}]},{surfaceOp:'append'});
+  const projected=await host.controllerRecords(session.id,-1);
+  assert.deepEqual(projected.records.map(r=>r.text),['主控执行完成：实际记录']);
+  assert.equal(projected.afterSeq,restored.snapshotEvents().at(-1).seq);
+  assert.ok(restored.deriveMessages().some(m=>m.content.some(b=>b.text==='DSH-PRIVATE-CONTRACT')),'private input remains in local native history');
+  await reloaded.dispose();
+  await services.dispose();
+  console.log('PASS: real Cordis dependency recovery, append/flush, idempotent reload, private DSH input retained locally and excluded from channel');
 } finally { await rm(root,{recursive:true,force:true}); }
