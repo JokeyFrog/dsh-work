@@ -112,7 +112,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   };
   const linkedIds = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
   const todos = s.todos.filter(t => !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
-    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, acceptance: t.acceptance, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+    .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can
   // shrink the message batch; it must never mark a follow-up handled without them.
   input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));

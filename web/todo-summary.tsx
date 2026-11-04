@@ -12,6 +12,7 @@ export function TodoSummary({ todo, messages, children }: { todo: Todo; messages
     <span className="todo-caption">
       <strong>{todo.title}</strong>
       <span className={"badge " + (todo.state === "pending" ? "amber" : todo.state === "done" ? "green" : "")}>{states[todo.state]}</span>
+      <span className="muted">{todo.autoAdvance === true ? "主控跟进中" : todo.autoAdvance === false ? "跟进已暂停" : "主控准备"}</span>
       {children && <span className="muted">{children}</span>}
     </span>
     {sourceTime === undefined ? <span className="todo-time">来源时间未知</span> :

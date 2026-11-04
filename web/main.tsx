@@ -606,7 +606,7 @@ function Todos({
     .filter((t) => filter === "all" || t.state === filter)
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
-  const selectable = items.filter(t => t.state === "pending");
+  const selectable = items.filter(t => ["pending", "running"].includes(t.state));
   const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
     <div className="todo-page">
@@ -614,11 +614,11 @@ function Todos({
         <div>
           <span className="eyebrow">ACTION ITEMS</span>
           <h1>待办事项</h1>
-          <p>核对消息来源和执行目标后，选择需要处理的事项。</p>
+          <p>主控先匹配项目并只读调查。确认交办后，自动联系来源澄清并推进当前事项。</p>
         </div>
         <button
           className="primary"
-          disabled={!selected.length}
+          disabled={!selected.length || selected.some(id => s.todos.find(t=>t.id===id)?.state !== "pending")}
           onClick={() => onExecute(selected)}
         >
           <Play size={15} />
@@ -662,8 +662,12 @@ function Todos({
             onChange={e => setSelected(e.target.checked ? selectable.slice(0, 100).map(t => t.id) : [])} />
           全选 · 已选 {selected.length} 项{selectable.length > 100 ? "（每批最多 100 项）" : ""}
         </label>
+        {selected.length > 0 && <div className="action-group">
+          <button onClick={()=>run(async()=>{await api("todos/auto-progress",{ids:selected,enabled:true});setSelected([]);})}>批量交给主控跟进</button>
+          <button onClick={()=>run(async()=>{await api("todos/auto-progress",{ids:selected,enabled:false});setSelected([]);})}>批量暂停跟进</button>
+        </div>}
         {selected.length > 0 && (
-          <button
+          <button disabled={selected.some(id => s.todos.find(t=>t.id===id)?.state !== "pending")}
             onClick={() =>
               run(async () => {
                 await api("dismiss", { ids: selected });
@@ -683,7 +687,7 @@ function Todos({
         ) : (
           items.map((t) => t.controllerId ? (
             <article className="todo-card controller-todo-card" key={t.id}>
-              <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={t.state !== "pending" || (selected.length >= 100 && !selected.includes(t.id))}
+              <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
                 checked={selected.includes(t.id)} onChange={() => setSelected(toggle(selected, t.id))} />
               <ControllerTodo todo={t} s={s} run={run} />
             </article>
@@ -692,7 +696,7 @@ function Todos({
               <input
                 type="checkbox"
                 aria-label={"选择待办 " + t.title}
-                disabled={t.state !== "pending" || (selected.length >= 100 && !selected.includes(t.id))}
+                disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
                 checked={selected.includes(t.id)}
                 onChange={() => setSelected(toggle(selected, t.id))}
               />
@@ -868,7 +872,7 @@ function Runs({
                       <p>{x.at.map((a) => "@" + a).join(" ")}</p>
                     </div>
                     <Badge>{statusLabels[x.state]}</Badge>
-                    {x.state === "draft" && (
+                    {x.state === "draft" && !x.clarification && (
                       <button
                         onClick={() => setReply({ id: x.id, text: x.text })}
                       >

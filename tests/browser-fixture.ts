@@ -333,7 +333,7 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, false, input);
     } else if (route === "dismiss") {

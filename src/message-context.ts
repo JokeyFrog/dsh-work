@@ -8,9 +8,9 @@ export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 8
 
 export function isClarificationReply(s: State, m: Message): boolean {
   if (m.time < groupMessageCutoff() || isBotMessage(s, m)) return false;
-  return s.todos.some(t => t.controllerId && t.state === "pending" && t.progression?.phase === "waiting" &&
+  return s.todos.some(t => t.autoAdvance === true && t.controllerId && t.state === "pending" && t.progression?.phase === "waiting" &&
     t.chatId === m.chatId && (m.senderId === t.senderId || m.senderId === s.account?.username) &&
-    m.time > (s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
+    m.time > (s.replies.filter(r => r.clarification?.todoId === t.id && r.sentAt).at(-1)?.sentAt ?? s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
 }
 
 // Group follow-ups are evidence for existing work, not permission to create work.

@@ -24,7 +24,6 @@ export function ControllerPanel({
   const selectedModel = model || (catalog.models[0] ? modelKey(catalog.models[0].provider,catalog.models[0].id) : "");
   const [enabled, setEnabled] = useState(c?.enabled ?? true),
     [interval, setInterval] = useState(c?.intervalSeconds ?? 60);
-  const [autoProgress, setAutoProgress] = useState(c?.autoProgress ?? "investigate");
   const [maxWorkers, setMaxWorkers] = useState(c?.maxWorkers ?? 3);
   const [preferences, setPreferences] = useState(c?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(c?.rules ?? []);
@@ -39,7 +38,7 @@ export function ControllerPanel({
         provider: m.provider,
         model: m.id,
         enabled,
-        autoProgress,
+        autoProgress: enabled ? "investigate" : "off",
         intervalSeconds: interval,
         maxWorkers,
         preferences,
@@ -112,14 +111,7 @@ export function ControllerPanel({
               />
               定时整理所有新消息
             </label>
-            <label>高匹配度自动推进
-              <select value={autoProgress} onChange={e=>setAutoProgress(e.target.value as "off" | "investigate" | "execute")}>
-                <option value="off">关闭，保留已有派发规则</option>
-                <option value="investigate">自动进入项目只读调查</option>
-                <option value="execute">自动调查并执行明确的本地工作</option>
-              </select>
-            </label>
-            <p className="section-description">仅匹配插件中已添加且当前打开的本地项目。评分至少 90%，领先第二候选至少 15 个百分点；缺少信息时先调查，再集中提问。自动执行包含本地修改与测试，部署和对外发信仍需单独确认。</p>
+            <p className="section-description">主控默认匹配已打开项目并只读调查。需要联系来源或实际修改时，在待办中一键“交给主控跟进”，支持批量交办；不需要配置匹配阈值或发信规则。归属不清时手动指派，当前事项之外的行动再确认。</p>
             <label>
               我的工作习惯
               <textarea
@@ -156,7 +148,7 @@ export function ControllerPanel({
           <section className="settings-card">
             <h2>自动派发规则</h2>
             <p className="section-description">仅对已授权且全部匹配的事项生效。其他事项在待办中确认。</p>
-            {!rules.length && <div className="rules-empty"><b>暂未配置自动派发</b><p>高匹配度事项按左侧自动推进设置处理；其他事项保留推荐，等待确认。</p></div>}
+            {!rules.length && <div className="rules-empty"><b>暂未配置自动派发</b><p>主控会先准备，交办后按当前事项跟进；这里的规则只用于已有特殊执行场景。</p></div>}
             {rules.map((r) => (
               <div className="linked-chat" key={r.id}>
                 <span>
@@ -387,7 +379,7 @@ export function ControllerTodo({
         {s.projects.find((p) => p.id === t.projectId && !p.controller)?.name}
       </TodoSummary>
       <p>{t.detail}</p>
-      <TodoProgression todo={t} projects={s.projects} run={run}/>
+      <TodoProgression todo={t} projects={s.projects} replies={s.replies} run={run}/>
       <details className="todo-guidance">
         <summary>{t.needsClarification ? "待澄清 · 处理建议" : "处理建议与步骤"}</summary>
       {t.steps?.length ? (
@@ -442,7 +434,7 @@ export function ControllerTodo({
             {t.recommendedProjectId && <small className="muted">主控推荐：{targets.find(p=>p.id===t.recommendedProjectId)?.name ?? "项目已不可用"} · 可修改</small>}
           </label>
           <div className="action-group">
-          <button type="button" disabled={!targetProjectId} onClick={()=>run(async()=>{await api("controller/associate",{id:t.id,targetProjectId});})}>关联目标项目</button>
+          <button type="button" disabled={!targetProjectId} onClick={()=>run(async()=>{await api("controller/associate",{id:t.id,targetProjectId});})}>指派并跟进</button>
           <button className="primary" disabled={!targetProjectId}>确认派发并执行</button>
           <button
             className="quiet-button"

@@ -395,6 +395,7 @@ export class Controller {
                 suggestion: d.suggestion,
                 recommendedProjectId: d.recommendedProjectId,
                 projectMatches: d.projectMatches, questions: d.questions, acceptance: d.acceptance,
+                sourceQuestions: [],
                 routingCheckedAt: Date.now(),
                 needsClarification: d.needsClarification,
                 messageIds: [...new Set([...old.messageIds, ...d.messageIds])],
@@ -486,11 +487,19 @@ export class Controller {
       await w.store.save();
     }
   }
+  advance() {
+    const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
+    return this.enqueue(async () => {
+      signal.throwIfAborted();
+      if (this.w.s.account?.username !== owner) return;
+      await this.dispatchPending();
+    });
+  }
   private async dispatchPending() {
     const p = this.project;
     if (!p?.controller?.enabled || this.w.s.paused) return;
     for (const todo of this.w.s.todos.filter(
-      (t) => t.controllerId === p.id && t.state === "pending" && !this.w.isTodoBlocked(t),
+      (t) => t.autoAdvance !== false && t.controllerId === p.id && t.state === "pending" && !this.w.isTodoBlocked(t),
     )) {
       const active = this.w.s.runs.filter((r) =>
         ["running", "queued", "unknown"].includes(r.state),
@@ -503,7 +512,7 @@ export class Controller {
         ).length >= p.controller.maxWorkers
       )
         break;
-      if (p.controller.historyImportedAt && todo.messageIds.some(id => {
+      if (todo.autoAdvance !== true && !todo.confirmedProject && p.controller.historyImportedAt && todo.messageIds.some(id => {
         const source = this.w.s.messages.find(m => m.id === id);
         return !source || source.time < p.controller!.historyImportedAt!;
       })) continue;
@@ -513,7 +522,7 @@ export class Controller {
         this.w.event("execute", "自动推进待处理", e instanceof Error ? e.message : "推进失败", p.id);
         continue;
       }
-      if (todo.progression) continue;
+      if (todo.progression || todo.autoAdvance !== true) continue;
       const rule = p.controller.rules.find((r) =>
         matchesRule(r, todo, this.w.s.messages),
       );

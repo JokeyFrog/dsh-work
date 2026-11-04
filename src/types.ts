@@ -147,6 +147,10 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
+  followupAction?: Action;
+  confirmedProject?: { id: string; action: Action; confirmedAt?: number };
+  sourceQuestions?: string[];
   requestMessageIds?: string[];
   requestAction?: Action;
   projectMatches?: import("zod").infer<typeof import("./controller-schema.js").projectMatchSchema>[];
@@ -191,6 +195,7 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
+  clarification?: { todoId: string; owner: string; contentKey: string; questions: string[] };
   id: string;
   runId: string;
   chatId: string;

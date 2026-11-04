@@ -1,4 +1,5 @@
 import { finishProgression, refreshProjectProfiles } from "./controller-progression.js";
+import { currentSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
@@ -554,7 +555,7 @@ export class Workbench {
         if (t.controllerId) {
           const controller = this.project(t.controllerId);
           t.projectId = controller.id; t.target = structuredClone(controller.target);
-          delete t.progression; delete t.routingCheckedAt;
+          delete t.progression; delete t.routingCheckedAt; delete t.confirmedProject;
         } else { t.state = "dismissed"; }
       }
       await refreshProjectProfiles(this);
@@ -1367,7 +1368,7 @@ export class Workbench {
     }
     const automatic = this.s.todos.filter(
       (t) =>
-        t.state === "pending" &&
+        t.autoAdvance === true && t.state === "pending" &&
         t.target.kind === "local" &&
         ["answer", "summarize"].includes(t.action) &&
         this.policyFor(t)?.autoExecute,
@@ -1381,7 +1382,7 @@ export class Workbench {
       );
   }
   async associateControllerTodo(id: string, targetProjectId: string) {
-    return this.serial(async () => {
+    await this.serial(async () => {
       this.requireLogin();
       const controller = this.controller.project;
       const todo = this.s.todos.find(t => t.id === id && t.controllerId === controller?.id);
@@ -1390,9 +1391,34 @@ export class Workbench {
       await this.validateTarget(target.target);
       todo.projectId = target.id;
       todo.target = structuredClone(target.target);
+      todo.confirmedProject = { id: target.id, action: todo.action, confirmedAt: Date.now() };
+      todo.autoAdvance = true; todo.followupAction = todo.action;
+      if (todo.progression?.autoProjectId && todo.progression.autoProjectId !== target.id) delete todo.progression;
       if (todo.progression) delete todo.progression.autoProjectId;
       await this.store.save();
     });
+    await this.controller.advance();
+  }
+  async setTodoAutoProgress(ids: string[], enabled: boolean) {
+    await this.serial(async () => {
+      this.requireLogin();
+      const controller = this.controller.project;
+      if (enabled && !controller) throw new Error("请先配置主控");
+      if (!ids.length || ids.length > 100 || new Set(ids).size !== ids.length) throw new Error("每批选择 1–100 个不同事项");
+      const todos = ids.map(id => this.s.todos.find(t => t.id === id));
+      if (todos.some(t => !t || (enabled && !["pending", "running"].includes(t.state)))) throw new Error("部分事项已结束或状态变化，请刷新");
+      for (const t of todos as Todo[]) {
+        t.autoAdvance = enabled;
+        if (!enabled) continue;
+        t.followupAction = t.action;
+        t.controllerId = controller!.id;
+        if (t.projectId && t.projectId !== controller!.id && t.progression?.autoProjectId !== t.projectId)
+          t.confirmedProject ??= { id:t.projectId, action:t.action };
+        t.requestMessageIds ??= [...t.messageIds]; t.requestAction ??= t.action;
+      }
+      await this.store.save();
+    });
+    if (enabled) await this.controller.advance();
   }
   async dispatchController(
     id: string,
@@ -1419,7 +1445,7 @@ export class Workbench {
         : undefined;
       if (
         ruleId &&
-        (this.isTodoBlocked(todo) || !p?.controller?.enabled ||
+        (todo.autoAdvance !== true || this.isTodoBlocked(todo) || !p?.controller?.enabled ||
           !rule ||
           !matchesRule(rule, todo, this.s.messages))
       )
@@ -1464,6 +1490,7 @@ export class Workbench {
     const groups = new Map<string, Todo[]>();
     const assignments = new Map<Todo, WorkProject>();
     for (const original of todos as Todo[]) {
+      if ((automatic || dispatch) && original.autoAdvance !== true) throw new Error("事项自动推进已关闭");
       if ((automatic || dispatch) && this.isTodoBlocked(original)) throw new Error("来源群已屏蔽");
       const chosen = targets[original.id];
       if (chosen && !original.controllerId) throw new Error("普通待办使用已关联的项目");
@@ -1642,10 +1669,18 @@ export class Workbench {
         if (
           !this.s.paused &&
           (chatId === `bot:${run.projectId}` ||
-            ts.every((t) => this.policyFor(t)?.autoReply))
+            ts.every((t) => t.autoAdvance === true && this.policyFor(t)?.autoReply))
         )
           await this.sendInternal(reply.id, reply.text);
       }
+    }
+    await this.flushSourceClarifications();
+  }
+  async flushSourceClarifications() {
+    for (const reply of this.s.replies.filter(r => r.clarification && r.state === "draft")) {
+      if (!await currentSourceClarification(this, reply)) continue;
+      try { await this.sendInternal(reply.id, reply.text); }
+      catch { this.event("reply", "澄清消息发送结果待核对", "请查看来源会话；系统不会自动重复发送", reply.clarification!.todoId); }
     }
   }
   async sendMessage(owner: string, chatId: string, requestId: string,
@@ -1689,6 +1724,7 @@ export class Workbench {
     const r = this.s.replies.find((r) => r.id === id);
     if (!r || r.state !== "draft")
       throw new Error("草稿已发送或状态不确定，请核对原会话");
+    if (r.clarification && !await currentSourceClarification(this, r)) throw new Error("澄清事项、自动推进开关或来源已变化");
     if (!r.at.length || r.at.some((a) => !a))
       throw new Error("缺少任务关联账号，无法发送");
     r.text = text;
@@ -1699,8 +1735,8 @@ export class Workbench {
         const gateway = this.gateways.get(r.chatId.slice(4));
         if (!gateway) throw new Error("HikBot 通道离线，请恢复通道后核对反馈");
         await gateway.send(text);
-      } else
-        await this.cli.call([
+      } else {
+        const response = await this.cli.call([
           "im",
           "send",
           "--chat-no",
@@ -1710,6 +1746,8 @@ export class Workbench {
           "--at",
           r.at.join(","),
         ]);
+        if (r.clarification && (!response || ![0, "0"].includes(response.errcode))) throw new Error("澄清发送回执不完整");
+      }
       r.state = "sent";
       r.sentAt = Date.now();
       this.event("reply", "反馈已发送");

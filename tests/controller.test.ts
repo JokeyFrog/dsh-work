@@ -285,6 +285,7 @@ test("automatic code/test dispatch uses existing local DSH worker, snapshots the
   p.controller!.rules = [rule()];
   host.control = async () => ({ ...empty(), items: [draft(a)] });
   await w.controller.run();
+  await w.setTodoAutoProgress(w.s.todos.map(t => t.id), true);
   assert.equal(starts.length, 1);
   assert.equal(starts[0]!.textOnly, false);
   assert.match(starts[0]!.prompt, /复现断线/);
@@ -345,6 +346,7 @@ test("automatic cloud dispatch requires tool permission and calls the existing c
   w.s.messages.push(a);
   host.control = async () => ({ ...empty(), items: [draft(a)] });
   await w.controller.run();
+  await w.setTodoAutoProgress(w.s.todos.map(t => t.id), true);
   assert.equal(calls, 1);
   assert.equal(starts.length, 0);
   assert.equal(w.s.runs[0]!.sessionId, "cloud-session");
@@ -374,7 +376,7 @@ test("rules revalidate every source and action; text-only rules retain real tool
   p.controller!.rules = [{ ...r, enabled: false }];
   await assert.rejects(w.dispatchController(todo.id, local.id, r.id), /已失效/);
   p.controller!.rules = [r];
-  await w.dispatchController(todo.id, local.id, r.id);
+  await w.setTodoAutoProgress([todo.id], true);
   assert.equal(starts[0]!.textOnly, true);
 });
 
@@ -389,6 +391,7 @@ test("worker capacity queues pending work and releases it after the previous res
     items: [draft(a), draft(a, "second")],
   });
   await w.controller.run();
+  await w.setTodoAutoProgress(w.s.todos.map(t => t.id), true);
   assert.equal(starts.length, 1);
   assert.equal(w.s.todos[1]!.state, "pending");
   host.observe = async () => ({ state: "done", result: "测试通过" });
@@ -724,7 +727,7 @@ test('HikBot input reaches the native controller conversation before extraction 
   assert.ok(notices.some(n=>n.includes('请检查私聊任务')));
 });
 
-test('recommended project survives extraction; association alone does not execute', async t => {
+test('manual assignment starts follow-up without requiring a model match', async t => {
   const {w,host,local,p,starts}=await fixture(t);
   host.control=async (_a,prompt)=>({...empty(),items:[{...draft(JSON.parse(prompt).newMessages[0]),recommendedProjectId:local.id}]});
   await w.controller.run('请测试重连');
@@ -733,8 +736,10 @@ test('recommended project survives extraction; association alone does not execut
   assert.equal(todo.projectId,p.id);
   await projectRoute(w,'controller/associate',false,{id:todo.id,targetProjectId:local.id});
   assert.equal(todo.projectId,local.id);
-  assert.equal(todo.state,'pending');
-  assert.equal(starts.length,0);
+  assert.equal(todo.state,'running');
+  assert.equal(todo.autoAdvance,true);
+  assert.equal(todo.confirmedProject?.id,local.id);
+  assert.equal(starts.length,1);
 });
 
 test('unknown recommended project cannot enter saved todos', async t => {
@@ -1926,6 +1931,7 @@ test("high-confidence open-project routing investigates, asks, resumes and verif
     projectMatches: [{projectId:local.id,score:.96,reason:"设备测试归属本地测试项目",messageIds:[m.id]}] }] });
   await w.controller.run();
   const todo = w.s.todos[0]!;
+  await w.setTodoAutoProgress([todo.id], true);
   assert.equal(todo.projectId, local.id); assert.equal(todo.progression?.phase, "investigating");
   assert.deepEqual(modes, [true]);
   const report = (status:string, questions:string[]=[]) => ({status,summary:"检查了重连实现",questions,nextStep:questions.length?"请确认设备型号":"执行重连测试",evidence:["src/reconnect.ts:10"],checks:status==="completed"?[{criterion:"重连测试通过",passed:true,evidence:"本地测试通过"}]:[]});
@@ -1998,6 +2004,7 @@ test("clarification replies only update a waiting task and cannot create unrelat
   host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"needs_info",summary:"需要设备型号",questions:["型号？"],nextStep:"回答型号",evidence:["README.md"],checks:[]})});
   await w.monitor();
   const todo=w.s.todos[0]!;
+  await w.setTodoAutoProgress([todo.id], true);
   const reply={...message("ordinary-reply"),mentions:[],text:"型号 A",time:Date.now()+1};w.s.messages.push(reply);
   host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.messagePolicies[0].canCreate,false);assert.ok(input.messagePolicies[0].updateTodoIds.includes(todo.id));return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"型号 A"}]};};
   p.controller!.lastFinishedAt=0;await w.controller.run();
@@ -2034,4 +2041,97 @@ test("dispatch rules bind authorization to original request while same-chat clar
   assert.equal(matchesRule(rule(),{...todo,action:"change"},[m,reply]),false);
   assert.equal(matchesRule(rule(),todo,[m,{...reply,chatId:"another"}]),false);
   w.s.messages.push(m,reply);
+});
+
+async function clarificationFixture(t: any) {
+  const f = await fixture(t);
+  const {w,host,p,local,cli}=f;
+  p.controller!.historyImportedAt=0;
+  const m=message("source-question");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),acceptance:["重连测试通过"],projectMatches:[{projectId:local.id,score:.97,reason:"设备重连职责",messageIds:[m.id]}]}]});
+  const sends:string[][]=[];
+  cli.call=async args=>{if(args[0]==="im" && args[1]==="send") sends.push(args);return {errcode:0};};
+  await w.controller.run();
+  const todo=w.s.todos[0]!;
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"已找到重连实现",questions:["请确认设备型号？","是否允许调整测试范围？"],sourceQuestions:["请确认设备型号？"],nextStep:"等待型号和范围确认",evidence:["src/reconnect.ts:10"],checks:[]})});
+  await w.monitor();
+  return {...f,m,todo,sends};
+}
+
+test("default preparation investigates but does not send questions or execute changes before delegation", async t=>{
+  const {w,todo,sends,starts,host}=await clarificationFixture(t);
+  assert.equal(todo.autoAdvance,undefined);assert.equal(starts.length,1);assert.equal(sends.length,0);
+  assert.equal(w.s.replies[0]!.state,"draft");
+  assert.match(w.s.replies[0]!.text,/设备型号/);assert.doesNotMatch(w.s.replies[0]!.text,/测试范围|reconnect.ts/);
+  await w.controller.advance();await w.monitor();assert.equal(sends.length,0);assert.equal(starts.length,1);
+  await w.setTodoAutoProgress([todo.id],true);await w.monitor();
+  assert.equal(sends.length,1);assert.equal(w.s.replies[0]!.state,"sent");
+  const args=sends[0]!;assert.equal(args[args.indexOf("--chat-no")+1],"group");assert.equal(args[args.indexOf("--at")+1],"alice");
+  await w.monitor();await w.monitor();assert.equal(sends.length,1);
+  host.control=async(_a,prompt)=>{const reply=JSON.parse(prompt).newMessages[0];return {...empty(),items:[{...draft(reply),todoId:todo.id,detail:"设备 A，按原范围测试",acceptance:["重连测试通过"],questions:[],projectMatches:[{projectId:todo.projectId!,score:.97,reason:"原项目",messageIds:[reply.id]}]}]};};
+  w.s.messages.push({...message("answer-from-source"),text:"设备 A，按原范围",mentions:[],time:Date.now()+10});
+  w.controller.project!.controller!.lastFinishedAt=0;await w.controller.run();
+  assert.equal(starts.length,2);assert.equal(w.s.todos.length,1);
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"已澄清",questions:[],sourceQuestions:[],nextStep:"测试重连",evidence:["来源回复与代码"],checks:[]})});
+  await w.monitor();await w.controller.advance();assert.equal(starts.length,3);assert.equal(todo.progression?.phase,"executing");
+});
+
+for(const failure of ["timeout","bad-receipt"]){
+  test(`source clarification ${failure} stays unknown across reload and never resends`,async t=>{
+    const {w,todo,cli,root}=await clarificationFixture(t);
+    let calls=0;cli.call=async()=>{calls++;if(failure==="timeout")throw Error("timeout");return {errcode:5};};
+    await w.setTodoAutoProgress([todo.id],true);await w.monitor();assert.equal(calls,1);assert.equal(w.s.replies[0]!.state,"unknown");
+    const reloaded=new Store(root);await reloaded.load();w.store.state=reloaded.state;
+    await w.monitor();await w.monitor();assert.equal(calls,1);
+  });
+}
+
+test("pause, blocked source, identity changes and invalidated questions prevent queued clarification sends",async t=>{
+  const {w,todo,sends,host}=await clarificationFixture(t);
+  await w.setTodoAutoProgress([todo.id],true);await w.setTodoAutoProgress([todo.id],false);await w.monitor();assert.equal(sends.length,0);
+  await w.setTodoAutoProgress([todo.id],true);
+  w.s.paused=true;await w.monitor();assert.equal(sends.length,0);w.s.paused=false;
+  w.s.blockedChatIds=["group"];await w.monitor();assert.equal(sends.length,0);w.s.blockedChatIds=[];
+  w.s.account!.username="changed";await w.monitor();assert.equal(sends.length,0);w.s.account!.username="owner";
+  const projects=host.projects;host.projects=async()=>[];await w.monitor();assert.equal(sends.length,0);host.projects=projects;
+  todo.detail="事项已更新";await w.monitor();assert.equal(sends.length,0);
+});
+
+test("new investigation refreshes unattempted clarification without duplicating attempted questions",async t=>{
+  const {w,todo,sends}=await clarificationFixture(t);
+  const draft=w.s.replies[0]!, firstRun=draft.runId;
+  todo.detail="补充了环境信息，仍缺设备型号";
+  await w.controller.advance();await w.monitor();
+  assert.equal(w.s.replies.length,1);assert.notEqual(draft.runId,firstRun);
+  await w.setTodoAutoProgress([todo.id],true);await w.monitor();assert.equal(sends.length,1);
+  todo.detail="再次补充环境信息，调查仍返回相同问题";
+  await w.controller.advance();await w.monitor();
+  assert.equal(w.s.replies.length,1);assert.equal(sends.length,1);assert.equal(draft.state,"sent");
+});
+
+test("batch delegation is atomic, respects capacity, and pausing running work blocks the next step",async t=>{
+  const {w,host,p,local,starts}=await fixture(t);p.controller!.historyImportedAt=0;p.controller!.maxWorkers=1;
+  host.control=async(_a,prompt)=>{const m=JSON.parse(prompt).newMessages[0];return {...empty(),items:[{...draft(m,"one"),recommendedProjectId:local.id},{...draft(m,"two"),recommendedProjectId:local.id}]};};
+  await w.controller.run("请处理两项工作");
+  const [one,two]=w.s.todos;
+  await assert.rejects(w.setTodoAutoProgress([one!.id,"missing"],true));assert.equal(one!.autoAdvance,undefined);
+  await w.setTodoAutoProgress([one!.id,two!.id],true);assert.equal(starts.length,0,"low-confidence recommendation is not a target authorization");
+  await w.associateControllerTodo(one!.id,local.id);assert.equal(starts.length,1);
+  await w.associateControllerTodo(two!.id,local.id);assert.equal(starts.length,1);assert.equal(two!.state,"pending");
+  await w.setTodoAutoProgress([one!.id,two!.id],false);
+  host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"ready",summary:"完成调查",questions:[],nextStep:"执行测试",evidence:["README.md"],checks:[]})});
+  await w.monitor();await w.controller.advance();assert.equal(starts.length,1);
+});
+
+test("a newly changed action requires renewed delegation instead of inheriting old permission",async t=>{
+  const {w,todo,starts}=await clarificationFixture(t);
+  await w.setTodoAutoProgress([todo.id],true);
+  todo.action="change";
+  todo.progression!.phase="ready";
+  // Re-investigation is allowed, but the old test grant cannot authorize modification.
+  await w.controller.advance();
+  const run=w.s.runs[0]!;
+  w.host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"ready",summary:"需要修改",questions:[],nextStep:"修改代码",evidence:["代码定位"],checks:[]})});
+  await w.monitor();const count=starts.length;await w.controller.advance();assert.equal(starts.length,count);
+  assert.equal(todo.followupAction,"test");assert.equal(run.progression?.phase,"investigate");
 });

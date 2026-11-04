@@ -70,9 +70,36 @@ with sync_playwright() as p:
         expect(page.get_by_label('补充回答')).to_have_value('')
         assert received == [{'id': todo['id'], 'answer': '设备型号 A'}]
         fits('auto progress desktop'); shot('auto-progress-desktop')
+        handed = []
+        def handoff(route):
+            payload = route.request.post_data_json
+            handed.append(payload)
+            for item in snapshot['todos']:
+                if item['id'] in payload['ids']:
+                    item['autoAdvance'] = payload['enabled']
+                    item['followupAction'] = item['action']
+            route.fulfill(json={'ok': True})
+        page.route('**/amr-test-work/api/todos/auto-progress', handoff)
+        page.get_by_role('button', name='交给主控跟进', exact=True).click()
+        expect(page.get_by_label('自动推进')).to_contain_text('已交办')
+        page.get_by_label('全选当前待确认事项').check()
+        page.get_by_role('button', name='批量暂停跟进', exact=True).click()
+        expect(page.get_by_label('自动推进')).to_contain_text('已暂停')
+        page.get_by_label('全选当前待确认事项').check()
+        page.get_by_role('button', name='批量交给主控跟进', exact=True).click()
+        expect(page.get_by_label('自动推进')).to_contain_text('已交办')
+        assert len(handed) == 3 and handed[0] == {'ids': [todo['id']], 'enabled': True}
+        todo['sourceQuestions'] = ['请确认需要验证的设备型号']
+        snapshot['replies'].append({'id': 'source-question', 'runId': todo.get('runId', 'fixture'), 'chatId': todo['chatId'], 'at': [todo['senderId']], 'text': '请确认设备型号', 'state': 'sent',
+                                   'clarification': {'todoId': todo['id'], 'owner': 'fixture', 'contentKey': 'fixture', 'questions': todo['sourceQuestions']}})
+        goto('todos')
+        page.locator('.controller-turn > summary').click()
+        expect(page.get_by_label('自动推进')).to_contain_text('已发送，等待回复')
+        fits('source clarification and handoff'); shot('source-clarification-handoff')
+
         goto('controller')
-        expect(page.get_by_label('高匹配度自动推进')).to_have_value('investigate')
-        page.get_by_label('高匹配度自动推进').select_option('execute')
+        expect(page.get_by_label('高匹配度自动推进')).to_have_count(0)
+        expect(page.get_by_text('不需要配置匹配阈值或发信规则', exact=False)).to_be_visible()
         fits('auto progress settings'); shot('auto-progress-settings')
         project['profile'] = {'summary': 'README.md: 负责设备接入测试', 'sources': ['README.md'], 'fingerprint': 'fixture', 'updatedAt': int(time.time()*1000), 'available': True,
                               'understanding': {'summary': '设备接入与回归验证', 'responsibilities': ['设备重连验证'], 'keywords': ['设备']}}
