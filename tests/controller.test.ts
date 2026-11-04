@@ -8,7 +8,8 @@ import { Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { DshHost } from "../src/dsh.js";
-import { contextState } from "../src/controller-context.js";
+import { communicationStyle, contextState } from "../src/controller-context.js";
+import { updateCommunicationStyle } from "../src/communication-style.js";
 import { inputBudget, allocateTokens, contextComplexity } from "../src/context-budget.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
@@ -2276,4 +2277,90 @@ test("a newly changed action requires renewed delegation instead of inheriting o
   w.host.observe=async()=>({state:"done",result:'AMR_RESULT\n'+JSON.stringify({status:"ready",summary:"需要修改",questions:[],nextStep:"修改代码",evidence:["代码定位"],checks:[]})});
   await w.monitor();const count=starts.length;await w.controller.advance();assert.equal(starts.length,count);
   assert.equal(todo.followupAction,"test");assert.equal(run.progression?.phase,"investigate");
+});
+
+test("historical style learning runs without inbox work and survives restart without replaying old requests", async t => {
+  const { w, p, host, root, starts } = await fixture(t);
+  contextState(p).sessions = [{ id: "old-session", startedAt: 1 }];
+  host.controllerHistory = async () => [
+    { id: "old:a", role: "user", input: true, text: "帮忙看下这个问题", time: 1 },
+    { id: "old:b", role: "user", input: true, text: "先确认一下型号", time: 2 },
+    { id: "old:c", role: "user", input: true, text: "麻烦补充复现步骤", time: 3 },
+    { id: "auto", role: "assistant", text: "已替你处理", time: 4 },
+  ];
+  let calls = 0;
+  host.control = async (_a, prompt) => {
+    calls++;
+    const input = JSON.parse(prompt);
+    assert.deepEqual(input.newMessages, []);
+    assert.equal(input.styleSamples.length, 3);
+    return { ...empty(), communicationStyles: [{ dimension: "tone", basis: "observed", fact: "简洁、平和地请对方补充信息", messageIds: input.styleSamples.map((m: Message) => m.id) }] };
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos.length, 0); assert.equal(starts.length, 0);
+  assert.deepEqual(w.s.messages, []); assert.deepEqual(w.s.triaged, []);
+  assert.equal(communicationStyle(p.controller!.memories).length, 1);
+  const reloaded = new Store(root); await reloaded.load();
+  const saved = reloaded.state.projects.find(x => x.id === p.id)!;
+  assert.equal(communicationStyle(saved.controller!.memories).length, 1);
+  assert.equal(contextState(saved).styleProcessed!.length, 3);
+  p.controller!.lastFinishedAt = 0; await w.controller.run();
+  assert.equal(calls, 1);
+});
+
+test("style evidence cannot authorize a todo and invalid output commits no memory or sample cursor", async t => {
+  const { w, p, host } = await fixture(t);
+  const m = { ...message("own-history"), own: true, senderId: "owner", text: "直接说重点", mentions: [] };
+  w.s.messages.push(m); w.s.triaged.push(m.id);
+  host.control = async () => ({ ...empty(), items: [draft(m)], communicationStyles: [{ dimension: "brevity", basis: "explicit", fact: "简短", messageIds: [m.id] }] });
+  await assert.rejects(w.controller.run(), /来源|引用|消息/);
+  assert.equal(w.s.todos.length, 0); assert.equal(p.controller!.memories.length, 0);
+  assert.equal(contextState(p).styleProcessed, undefined);
+});
+
+test("style extraction rechecks blocking and only marks samples actually fitted in the budget", async t => {
+  const { w, p, host } = await fixture(t);
+  const m = { ...message("style-visible"), own: true, senderId: "owner", text: "请简短回复", mentions: [] };
+  const huge = { ...m, id: "style-oversize", text: "无关长文".repeat(100000) };
+  w.s.messages.push(m, huge); w.s.triaged.push(m.id, huge.id);
+  host.control = async (_a, prompt) => {
+    const input = JSON.parse(prompt);
+    assert.deepEqual(input.styleSamples.map((m: Message) => m.id), ["style-visible"]);
+    assert.equal(input.omitted.styleSamples, 1);
+    w.s.blockedChatIds = ["group"];
+    return { ...empty(), communicationStyles: [] };
+  };
+  await assert.rejects(w.controller.run(), /屏蔽/);
+  assert.equal(contextState(p).styleProcessed, undefined);
+  w.s.blockedChatIds = []; p.controller!.lastFinishedAt = 0;
+  host.control = async () => ({ ...empty(), communicationStyles: [] });
+  await w.controller.run();
+  assert.equal(contextState(p).styleProcessed!.length, 1);
+});
+
+test("learned style reaches worker questions, preserving source recipient and delegation gates", async t => {
+  const { w, p, host, local, starts, cli } = await fixture(t);
+  const own = { ...message("style-preference"), senderId: "owner", own: true };
+  p.controller!.memories = updateCommunicationStyle([], [{ dimension: "tone", basis: "explicit", fact: "直接、平和，少用客套开场", messageIds: [own.id] }], [own], []);
+  p.controller!.preferences = "每次集中问清楚";
+  const m = message("styled-clarification"); w.s.messages.push(m);
+  host.control = async () => ({ ...empty(), items: [{ ...draft(m), acceptance: ["重连测试通过"], projectMatches: [{ projectId: local.id, score: .97, reason: "重连职责", messageIds: [m.id] }] }] });
+  const sends: string[][] = [];
+  cli.call = async args => { if (args[1] === "send") sends.push(args); return { errcode: 0 }; };
+  await w.controller.run();
+  assert.match(starts[0]!.prompt, /直接、平和，少用客套开场/);
+  assert.match(starts[0]!.prompt, /每次集中问清楚/);
+  const question = "重连这个问题，麻烦确认下设备型号和复现步骤？";
+  host.observe = async () => ({ state: "done", result: "AMR_RESULT\n" + JSON.stringify({ status: "needs_info", summary: "缺少环境信息", questions: [question], sourceQuestions: [question], nextStep: "等待回复", evidence: ["src/test.ts:1"], checks: [] }) });
+  await w.monitor();
+  assert.equal(sends.length, 0);
+  assert.equal(w.s.replies[0]!.text.split("\n").slice(2).join("\n"), question);
+  assert.ok(w.s.replies[0]!.text.includes(m.text));
+  assert.doesNotMatch(w.s.replies[0]!.text, /已完成初步调查|直接回复本会话/);
+  await w.setTodoAutoProgress([w.s.todos[0]!.id], true); await w.monitor();
+  assert.equal(sends.length, 1);
+  const args = sends[0]!;
+  assert.equal(args[args.indexOf("--at") + 1], "alice");
+  assert.equal(args[args.indexOf("--chat-no") + 1], "group");
+  await w.monitor(); assert.equal(sends.length, 1);
 });

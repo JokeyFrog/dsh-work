@@ -13,6 +13,7 @@ export interface MemoryFact {
   expiresAt?: number;
   status?: "active" | "superseded" | "forgotten";
   replacedBy?: string;
+  style?: { dimension: "tone" | "brevity" | "structure" | "wording"; basis: "explicit" | "observed" };
 }
 export interface NativeEntry {
   id: string;
@@ -33,6 +34,7 @@ export interface ContextCheckpoint {
 export interface ControllerContextState {
   captureSince?: number;
   completedInputs?: string[];
+  styleProcessed?: string[];
   sessions: { id: string; startedAt: number; archivedAt?: number }[];
   checkpoint?: ContextCheckpoint;
   summaryProgress?: { id: string; offset: number; total: number; updatedAt: number };
@@ -47,6 +49,11 @@ export function contextState(p: WorkProject): ControllerContextState {
 export function activeMemories(facts: MemoryFact[], now = Date.now()) {
   return facts.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > now));
 }
+export function communicationStyle(facts: MemoryFact[]) {
+  return activeMemories(facts).filter(m => m.style).map(m => ({
+    id: m.id, dimension: m.style!.dimension, basis: m.style!.basis, fact: m.fact,
+  }));
+}
 export function migrateMemories(facts: MemoryFact[]) {
   for (const m of facts) {
     m.id ??= digest([m.fact, m.messageIds]).slice(0, 24);
@@ -58,12 +65,14 @@ export function migrateMemories(facts: MemoryFact[]) {
 export function updateMemories(facts: MemoryFact[], updates: (MemoryFact & { replaces?: string[]; forget?: boolean })[], evidence: Map<string, Message>, owner: string, projects: WorkProject[]) {
   const next = structuredClone(facts); migrateMemories(next);
   for (const update of updates) {
+    if (update.key?.startsWith("communication-style:")) throw new Error("表达习惯请通过 communicationStyles 更新");
     if (!update.messageIds.length || update.messageIds.some(id => { const m = evidence.get(id); return !m || (!m.own && m.senderId !== owner); })) throw new Error("工作习惯缺少用户本人证据");
     const scope = update.scope ?? "user";
     if (scope !== "user" && !projects.some(p => !p.controller && p.id === scope)) throw new Error("记忆适用范围无效");
     const replaced = (update.replaces ?? []).map(id => next.find(m => m.id === id && m.scope === scope && m.status === "active"));
     if (replaced.some(m => !m)) throw new Error("记忆替代引用无效");
     const sameKey = update.key ? next.filter(m => m.key === update.key && m.scope === scope && m.status === "active") : [];
+    if ([...replaced, ...sameKey].some(m => m?.style)) throw new Error("表达习惯请通过 communicationStyles 更新");
     if (update.forget && !replaced.length && !sameKey.length) throw new Error("忘记记忆需要有效引用");
     const sources = update.messageIds.map(id => evidence.get(id)!);
     const timestamp = Math.max(...sources.map(m => m.time));
@@ -80,12 +89,13 @@ export function relevance(text: string, query: string) {
   const words = query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [];
   return words.reduce((n, w) => n + Number(text.toLowerCase().includes(w)), 0);
 }
-export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[]) {
+export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[], styleSamples: Message[] = []) {
   const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available }));
   const input = {
     owner: s.account!.username, preferences: c.preferences,
+    communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
     messagePolicies: messages.map(m => controllerMessagePolicy(s, m, p.id)),
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
@@ -96,10 +106,10 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   };
   // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
   if (count(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
-  const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory", rows: T[]) => {
+  const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory" | "styleSamples", rows: T[]) => {
     const target = input[key] as T[];
     const before = count(input);
-    const quota = key === "existingTodos" ? Math.floor(limit * .35) : key === "conversation" ? Math.floor(limit * .2) : key === "memories" ? Math.floor(limit * .2) : limit;
+    const quota = key === "existingTodos" ? Math.floor(limit * .35) : key === "styleSamples" ? Math.floor(limit * .15) : key === "conversation" ? Math.floor(limit * .2) : key === "memories" ? Math.floor(limit * .2) : limit;
     for (const row of rows) {
       target.push(row);
       if (count(input) > limit - 512 || count(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
@@ -114,6 +124,8 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   if (count(input) > limit - 512) throw new Error("本轮关联待办超过上下文预算，尚未处理，请缩小批次或使用更大容量模型");
   // Durable user preferences must not be starved by a long conversation or a large todo list.
   add("memories", activeMemories(c.memories).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
+  const styleProcessed = new Set(contextState(p).styleProcessed ?? []);
+  add("styleSamples", styleSamples.map(m => ({ ...m, styleFresh: !styleProcessed.has(digest([m.id, m.text])) })));
   // Project descriptions use remaining tokens after required work and preferences.
   const descriptionBudget = Math.max(0, Math.floor(Math.min(limit * .2, limit - 512 - count(input)) / Math.max(1, catalog.length)) - 24);
   catalog.forEach((project, i) => {

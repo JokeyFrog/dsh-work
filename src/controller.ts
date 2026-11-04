@@ -2,6 +2,7 @@ import { advanceTodo, availableProjects, refreshProjectProfiles } from "./contro
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
+import { styleSamples, styleSampleKey, updateCommunicationStyle } from "./communication-style.js";
 import { messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
@@ -254,7 +255,9 @@ export class Controller {
       routingReview = pending;
       if (pending) newMessages = w.s.messages.filter(m => pending.messageIds.includes(m.id) && controllerMessagePolicy(w.s, m, p.id).canCreate).slice(-10);
     }
-    if (!newMessages.length) {
+    let conversation = newMessages.length ? [] : await this.sessions.history();
+    let samples = styleSamples(w.s, p, conversation, newMessages);
+    if (!newMessages.length && !samples.length) {
       this.maintain(signal);
       await this.dispatchPending();
       return;
@@ -297,7 +300,9 @@ export class Controller {
       await w.processMessages(newMessages, () => readControllerImages(w, p.assistant, owner, newMessages, history, signal));
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
       const incompleteChats = new Set(unread.map(m => m.chatId));
-      const conversation = await this.sessions.history();
+      if (newMessages.length) conversation = await this.sessions.history();
+      samples = styleSamples(w.s, p, conversation, [...history, ...newMessages])
+        .filter(m => !incompleteChats.has(m.chatId));
       const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
       const sessions = this.sessions;
       const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
@@ -306,12 +311,19 @@ export class Controller {
       while (true) {
         try {
           const plan = sessions.allocation(newMessages.map(m => m.text).join("\n"), { newMessages, history }, ceiling, newMessages);
-          input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects); break;
+          input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects, samples); break;
         }
         catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
       }
       history = input.history;
-      await new ControllerArchive(p.assistant.path).put("messages", newMessages.map(m => m.id).join(":"), [...history, ...newMessages]);
+      samples = input.styleSamples;
+      if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
+        c.phase = "idle";
+        this.maintain(signal);
+        await this.dispatchPending();
+        return;
+      }
+      await new ControllerArchive(p.assistant.path).put("messages", [...newMessages, ...samples].map(m => m.id).join(":"), [...history, ...newMessages, ...samples]);
       const result = controllerResultSchema.parse(
         await w.processMessages(newMessages, () => w.host.control!(
           p.assistant,
@@ -321,7 +333,7 @@ export class Controller {
       );
       // Native/chat turns already have a visible answer. Extraction should only
       // add another notice when it changed work state or found missing evidence.
-      let notifyResult = !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
+      let notifyResult = newMessages.length > 0 && !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
       signal.throwIfAborted();
       await w.serial(async () => {
         if (
@@ -333,6 +345,8 @@ export class Controller {
           throw new Error("主控状态已变化，结果未写入");
         if (newMessages.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
           throw new Error("消息来源群的屏蔽设置已变化，本轮结果未写入");
+        if (samples.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
+          throw new Error("表达样本来源群的屏蔽设置已变化，本轮结果未写入");
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -374,7 +388,9 @@ export class Controller {
           return { d, first, old };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
-        const memories = updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects);
+        const memories = updateCommunicationStyle(
+          updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects),
+          result.communicationStyles ?? [], samples, contextState(p).styleProcessed ?? []);
         // Persist referenced expanded evidence for provenance and rule checks,
         // without turning it into a new processing trigger.
         const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds)]);
@@ -449,6 +465,7 @@ export class Controller {
         }
         notifyResult ||= changes.length > 0 || JSON.stringify(memories) !== JSON.stringify(c.memories) || unread.length > 0;
         c.memories = memories;
+        contextState(p).styleProcessed = [...new Set([...(contextState(p).styleProcessed ?? []), ...samples.map(styleSampleKey)])];
         w.s.triaged = [
           ...new Set([...w.s.triaged.filter(id => !unread.some(m => m.id === id)), ...newMessages.filter(m => !unread.includes(m)).map((m) => m.id)]),
         ];

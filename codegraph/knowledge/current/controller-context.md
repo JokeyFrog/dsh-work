@@ -8,6 +8,8 @@ updated: 2026-11-04
 
 原始对话、业务消息、总结及交接记录保存在账号隔离主控目录的 context 下；业务消息清理前归档，历史来源可通过关键词召回。输入去重标识不随滚动窗口删除。历史分段及记忆变更可在设置查看，活动主控界面跟随新分段。
 
+2026-11-04 新增表达习惯持续学习：本人历史样本独立于工作入口，明确偏好和多条表达观察分别记录，支持纠正、停用、重启去重；原生主控、后台整理和来源澄清共享有效风格摘要。普通工作习惯不能替代表达记录；学习不会授予工作或发信权限。详见[当前契约](../../../docs/controller-context.md#表达习惯持续学习)、[实现](../../../src/communication-style.ts)、[本地验证](../../../docs/verification/2026-11-04-communication-style.md)。本次未部署到真实 DSH，未验证真实语义学习与联系人发送。
+
 2026-11-04 统一按 DSH tokenMeter 计量后台、原生资料和调查上下文。模型硬上限为窗口的 70% 扣除输出预留与 2048；复杂度 simple / standard / deep 初始分配 35% / 60% / 85%，证据增长自动扩容至硬上限。原生资料不再受 85KB 限制，说明按 JSON token 裁剪；后台完整提示再次检查。调查每个步骤重查当前模型及会话占用，策略持久化并支持重启、模型切换；预算不改变交办和发信权限。真实 Gemini 已完成 142KB / 1200 条记录的只读调查，调查分配 538859 tokens，估算占用 63021 tokens；仅 glob/read，未向真实联系人发信。详见[当前契约](../../../docs/controller-context.md)及[token 验证](../../../docs/verification/2026-11-04-token-context.md)。
 
 权威契约：[上下文与记忆](../../../docs/controller-context.md)、[决策](../../../docs/adr/0001-controller-context-lifecycle.md)。验证：[本地记录](../../../docs/verification/2026-11-03-controller-context.md)、[本机真实部署](../../../docs/verification/2026-11-03-controller-context-deployment.md)。DSH 0.2.1-rc.5 / Grok 4.7 已完成真实压缩、94 条来源交接、自动轮换、重启后记忆复述及中断重试；分批进度和发布阶段故障由本地合成测试覆盖。请求前统一使用宿主 tokenMeter，估算不等同供应商最终 usage；有效记忆优先于可选历史。有限实测不代表长期语义准确率；文件扫描检索与无自动清理是当前容量边界。

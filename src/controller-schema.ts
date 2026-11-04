@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { draftSchema, policySchema } from "./validation.js";
+import { communicationStyleSchema } from "./communication-style.js";
 export const projectUnderstandingSchema = z.object({
   summary: z.string().trim().min(1).max(1000),
   responsibilities: z.array(z.string().trim().min(1).max(300)).max(12),
@@ -19,6 +20,7 @@ export const dispatchRuleSchema = policySchema
 export const controllerResultSchema = z
   .object({
     answer: z.string().max(8000),
+    communicationStyles: z.array(communicationStyleSchema).max(4).optional(),
     items: z
       .array(
         draftSchema.shape.items.element.extend({

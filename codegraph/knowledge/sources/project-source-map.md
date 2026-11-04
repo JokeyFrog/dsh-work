@@ -25,3 +25,5 @@ updated: 2026-11-04
 | 服务验证 | [0.2.0 记录](../../../docs/verification/2026-11-02-v2.md) | evidence；按报告区分真实与模拟 |
 
 当前项目没有 Agent Guardian、SDK Session、Direct Cutover 或 Qualification 实现契约；根指引中这些条件路由不能用其他项目历史替代当前授权。
+
+主控表达习惯的新增契约见[上下文学习](../../../docs/controller-context.md#表达习惯持续学习)及[验证记录](../../../docs/verification/2026-11-04-communication-style.md)：源码已支持历史样本增量学习与澄清措辞应用，本地合成验证；真实 DSH 部署和语义验收未执行。

@@ -15,7 +15,7 @@ export function queueSourceClarification(w: Workbench, t: Todo, run: Run) {
   const old = w.s.replies.find(r => r.id === id);
   if (old && old.state !== "draft") return;
   const reply: Reply = {id, runId:run.id, chatId:t.chatId, at:[t.senderId], state:"draft",
-    text:`[amr-test-work · 澄清 ${t.id.slice(0,8)}]\n关于“${source.text.slice(0,180) || "您提供的事项"}”，已完成初步调查，为继续处理，请帮忙确认：\n${questions.map((q,i)=>`${i+1}. ${q}`).join("\n")}\n直接回复本会话即可，我会结合回答继续跟进。`,
+    text:`[amr-test-work · 澄清 ${t.id.slice(0,8)}]\n关于“${source.text.slice(0,180) || "您提供的事项"}”：\n${questions.map((q,i)=>questions.length === 1 ? q : `${i+1}. ${q}`).join("\n")}`,
     clarification:{todoId:t.id,owner:w.s.account.username,contentKey:todoInputKey(t),questions}};
   if (old) Object.assign(old, reply);
   else w.s.replies.push(reply);
