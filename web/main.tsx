@@ -1,5 +1,5 @@
 import { ProjectMemory } from "./todo-progression.js";
-import { ControllerPanel, ControllerTodo } from "./controller.js";
+import { ControllerPanel } from "./controller.js";
 import React, {
   useEffect,
   useState,
@@ -23,7 +23,6 @@ import {
   ArrowUpRight,
   Plus,
   Pause,
-  Play,
   Cloud,
   FolderOpen,
   X,
@@ -53,7 +52,9 @@ import { api, type Snapshot, type Catalog } from "./ui.js";
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
-import { TodoSummary } from "./todo-summary.js";
+import { TodoRow, TodoMore } from "./todo-row.js";
+import { todoStatus } from "./todo-status.js";
+import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
@@ -126,32 +127,6 @@ function Empty({ title, children }: { title: string; children?: ReactNode }) {
       <h3>{title}</h3>
       {children && <p>{children}</p>}
     </div>
-  );
-}
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-}) {
-  const ref = React.useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    return () => ref.current?.close();
-  }, []);
-  return (
-    <dialog ref={ref} onCancel={onClose}>
-      <div className="modal-head">
-        <h2>{title}</h2>
-        <button className="icon" aria-label="关闭" onClick={onClose}>
-          <X size={19} />
-        </button>
-      </div>
-      {children}
-    </dialog>
   );
 }
 function Login({
@@ -255,7 +230,7 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [binding, setBinding] = useState<string[] | undefined>(() => new URLSearchParams(location.search).has("addProject") ? [] : undefined);
-  const [batch, setBatch] = useState<string[]>();
+  const [batch, setBatch] = useState<{ ids: string[]; mode: "follow" | "execute" }>();
   const refresh = useCallback(
     async () => setS(await api<Snapshot>("state")),
     [],
@@ -462,8 +437,10 @@ function App() {
               )}
               {view === "todos" && (
                 <Todos
-                  s={scoped}
-                  onExecute={setBatch}
+                  s={s}
+                  projectId={project?.id}
+                  busy={busy}
+                  onExecute={(ids, mode = "follow") => setBatch({ ids, mode })}
                   run={(fn) => void run(fn)}
                 />
               )}
@@ -546,22 +523,23 @@ function App() {
         </Modal>
       )}
       {batch && (
-        <Modal title="确认执行所选待办" onClose={() => setBatch(undefined)}>
-          <BatchExecution ids={batch} s={s} busy={busy} onClose={() => setBatch(undefined)}
-            onConfirm={targets => void run(async () => {
-              await api("execute", { ids: batch, targets });
+        <Modal title="处理所选待办" onClose={() => setBatch(undefined)}>
+          <BatchExecution ids={batch.ids} initialMode={batch.mode} s={s} busy={busy} error={error} onClose={() => setBatch(undefined)}
+            onConfirm={(mode, targets) => void run(async () => {
+              await api(mode === "follow" ? "todos/auto-progress" : "execute", mode === "follow" ? { ids: batch.ids, enabled: true } : { ids: batch.ids, targets });
               setBatch(undefined);
-              setView("runs");
+              if (mode === "execute") setView("runs");
             })} />
         </Modal>
       )}
     </div>
   );
 }
-function BatchExecution({ ids, s, busy, onClose, onConfirm }: {
-  ids: string[]; s: Snapshot; busy: boolean; onClose: () => void;
-  onConfirm: (targets: Record<string, string>) => void;
+function BatchExecution({ ids, initialMode, s, busy, error, onClose, onConfirm }: {
+  ids: string[]; initialMode: "follow" | "execute"; s: Snapshot; busy: boolean; error: string; onClose: () => void;
+  onConfirm: (mode: "follow" | "execute", targets: Record<string, string>) => void;
 }) {
+  const [mode, setMode] = useState(initialMode);
   const projects = s.projects.filter(p => !p.controller);
   const todos = ids.map(id => s.todos.find(t => t.id === id));
   const [targets, setTargets] = useState<Record<string, string>>(() => Object.fromEntries(
@@ -569,32 +547,42 @@ function BatchExecution({ ids, s, busy, onClose, onConfirm }: {
       projects.some(p => p.id === t.projectId) ? t.projectId! :
       projects.some(p => p.id === t.recommendedProjectId) ? t.recommendedProjectId! : ""])
   ));
-  const invalid = todos.some(t => !t || t.state !== "pending" ||
-    !projects.some(p => p.id === (t.controllerId ? targets[t.id] : t.projectId)));
+  const invalid = mode === "follow"
+    ? !s.projects.some(p => p.controller) || todos.some(t => !t || !["pending", "running"].includes(t.state))
+    : s.paused || todos.some(t => !t || t.state !== "pending" || !projects.some(p => p.id === (t.controllerId ? targets[t.id] : t.projectId)));
   return <div className="modal-body">
-    <p>所选 {ids.length} 项待办将按项目、Agent 和模型分组；同组在一个新对话中执行。</p>
-    {todos.map((t, i) => t ? <div className="confirm-row" key={t.id}>
+    {error && <p role="alert" className="inline-error">{error}</p>}
+    <fieldset className="todo-process-mode"><legend>处理方式 · {ids.length} 项</legend>
+      <label><input type="radio" name="process-mode" checked={mode === "follow"} onChange={() => setMode("follow")}/>智能跟进<span>推荐</span></label>
+      <label><input type="radio" name="process-mode" checked={mode === "execute"} onChange={() => setMode("execute")}/>直接执行</label>
+    </fieldset>
+    <p>{mode === "follow" ? "交办后，主控按条件调查、向原始来源澄清并推进当前本地工作；有阻塞的事项等待条件满足，新步骤仍需确认。" : "按项目合并启动任务。本次直接执行，不代表开启后续智能跟进。"}</p>
+    <div className="batch-todo-list">{todos.map((t, i) => t ? <div className="confirm-row" key={t.id}>
       <CheckSquare size={17} /><div><b>{t.title}</b>
-      {t.controllerId ? <label>执行项目 · {t.title}<select aria-label={"执行项目 · " + t.title}
+      {mode === "follow" ? <p className="batch-readiness">{todoStatus(t, s).ownership} · {todoStatus(t, s).label}<small>{todoStatus(t, s).reason}</small></p> : t.controllerId ? <label>执行项目 · {t.title}<select aria-label={"执行项目 · " + t.title}
         value={targets[t.id] ?? ""} onChange={e => setTargets(old => ({ ...old, [t.id]: e.target.value }))}>
         <option value="">选择执行项目</option>
         {projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.target.kind === "local" ? "本地 DSH" : "云 Agent"}</option>)}
       </select></label> : <p>{t.target.name} · {labels[t.action]}</p>}
-      {t.needsClarification && <p>待澄清：{t.suggestion}</p>}
-      {t.state !== "pending" && <p className="inline-error">事项状态已变化，请返回重新选择。</p>}
-      </div></div> : <p key={ids[i]} className="inline-error">事项已不存在，请返回重新选择。</p>)}
-    {invalid && <p role="status" className="inline-error">请核对事项状态，并为每项待办选择可用的执行项目。</p>}
+      {mode === "execute" && t.needsClarification && <p>待澄清：{t.suggestion}</p>}
+      {!(mode === "follow" ? ["pending", "running"].includes(t.state) : t.state === "pending") && <p className="inline-error">事项状态已变化，请返回重新选择。</p>}
+      </div></div> : <p key={ids[i]} className="inline-error">事项已不存在，请返回重新选择。</p>)}</div>
+    {invalid && <p role="status" className="inline-error">{mode === "follow" ? "请先配置主控，并核对事项是否仍可交办。" : "请核对事项状态、工作台是否暂停，并为每项待办选择执行项目。"}</p>}
     <div className="modal-actions"><button disabled={busy} onClick={onClose}>返回</button>
-      <button className="primary" disabled={busy || invalid} onClick={() => onConfirm(targets)}>确认并执行</button></div>
+      <button className="primary" disabled={busy || invalid} onClick={() => onConfirm(mode, targets)}>{busy ? "处理中…" : mode === "follow" ? "确认跟进" : "确认并执行"}</button></div>
   </div>;
 }
 function Todos({
   s,
+  projectId,
+  busy,
   onExecute,
   run,
 }: {
   s: Snapshot;
-  onExecute: (ids: string[]) => void;
+  projectId?: string;
+  busy: boolean;
+  onExecute: (ids: string[], mode?: "follow" | "execute") => void;
   run: (fn: () => Promise<void>) => void;
 }) {
   const [selection, setSelected] = useState<string[]>([]);
@@ -603,6 +591,7 @@ function Todos({
   const now = Date.now();
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const items = s.todos
+    .filter(t => !projectId || t.projectId === projectId)
     .filter((t) => filter === "all" || t.state === filter)
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
@@ -614,21 +603,13 @@ function Todos({
         <div>
           <span className="eyebrow">ACTION ITEMS</span>
           <h1>待办事项</h1>
-          <p>主控先匹配项目并只读调查。确认交办后，自动联系来源澄清并推进当前事项。</p>
+          <p>关联项目、补充信息后，交给主控持续跟进。智能跟进会向原始来源澄清并推进当前本地工作。</p>
         </div>
-        <button
-          className="primary"
-          disabled={!selected.length || selected.some(id => s.todos.find(t=>t.id===id)?.state !== "pending")}
-          onClick={() => onExecute(selected)}
-        >
-          <Play size={15} />
-          批量执行 {selected.length ? `(${selected.length})` : ""}
-        </button>
       </div>
-      <div className="toolbar">
+      <div className="todo-filters">
         <div className="segmented">
           {[
-            ["pending", "待确认"],
+            ["pending", "待处理"],
             ["running", "执行中"],
             ["done", "本轮结束"],
             ["dismissed", "已忽略"],
@@ -654,30 +635,23 @@ function Todos({
             {todoAgeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+      </div>
+      <div className="todo-batch-bar" aria-label="批量操作">
         <label className="todo-select-all">
-          <input type="checkbox" aria-label="全选当前待确认事项"
-            disabled={!selectable.length}
+          <input type="checkbox" aria-label="全选当前可处理事项" disabled={!selectable.length}
             checked={!!selectable.length && selected.length === Math.min(100, selectable.length)}
             ref={node => { if (node) node.indeterminate = selected.length > 0 && selected.length < Math.min(100, selectable.length); }}
-            onChange={e => setSelected(e.target.checked ? selectable.slice(0, 100).map(t => t.id) : [])} />
-          全选 · 已选 {selected.length} 项{selectable.length > 100 ? "（每批最多 100 项）" : ""}
+            onChange={e => setSelected(e.target.checked ? selectable.slice(0, 100).map(t => t.id) : [])} />全选
         </label>
-        {selected.length > 0 && <div className="action-group">
-          <button onClick={()=>run(async()=>{await api("todos/auto-progress",{ids:selected,enabled:true});setSelected([]);})}>批量交给主控跟进</button>
-          <button onClick={()=>run(async()=>{await api("todos/auto-progress",{ids:selected,enabled:false});setSelected([]);})}>批量暂停跟进</button>
-        </div>}
-        {selected.length > 0 && (
-          <button disabled={selected.some(id => s.todos.find(t=>t.id===id)?.state !== "pending")}
-            onClick={() =>
-              run(async () => {
-                await api("dismiss", { ids: selected });
-                setSelected([]);
-              })
-            }
-          >
-            批量忽略
-          </button>
-        )}
+        <span className="todo-selection-count" role="status">{selected.length ? `已选 ${selected.length} 项` : `${items.length} 项`}{selectable.length > 100 && " · 每批最多 100 项"}</span>
+        <div className="todo-batch-actions">
+          <button className="primary" disabled={busy || !selected.length} onClick={() => onExecute(selected)}>批量处理{selected.length ? ` (${selected.length})` : ""}</button>
+          {selected.length > 0 && <TodoMore>
+            <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: selected, enabled: false }); setSelected([]); })}>暂停跟进</button>
+            <button disabled={busy || selected.some(id => s.todos.find(t => t.id === id)?.state !== "pending")} onClick={() => run(async () => { await api("dismiss", { ids: selected }); setSelected([]); })}>忽略事项</button>
+            <button onClick={() => setSelected([])}>取消选择</button>
+          </TodoMore>}
+        </div>
       </div>
       <div className="todo-list">
         {!items.length ? (
@@ -685,85 +659,10 @@ function Todos({
             可切换事项状态或时间范围，查看其他待办。
           </Empty>
         ) : (
-          items.map((t) => t.controllerId ? (
-            <article className="todo-card controller-todo-card" key={t.id}>
-              <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
-                checked={selected.includes(t.id)} onChange={() => setSelected(toggle(selected, t.id))} />
-              <ControllerTodo todo={t} s={s} run={run} />
-            </article>
-          ) : (
-            <article className="todo-card" key={t.id}>
-              <input
-                type="checkbox"
-                aria-label={"选择待办 " + t.title}
-                disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
-                checked={selected.includes(t.id)}
-                onChange={() => setSelected(toggle(selected, t.id))}
-              />
-              <details className="todo-main todo-details">
-                <TodoSummary todo={t} messages={s.messages} />
-                <div className="todo-body">
-                <p>{t.detail}</p>
-                {t.steps?.length ? (
-                  <details>
-                    <summary>拆解与建议</summary>
-                    <ol>
-                      {t.steps.map((step, i) => (
-                        <li key={i}>{step}</li>
-                      ))}
-                    </ol>
-                    <p>{t.suggestion}</p>
-                  </details>
-                ) : null}
-                <div className="todo-context">
-                  <div className="todo-meta">
-                    <span>
-                      <MessageSquare size={13} />
-                      {s.chats.find((c) => c.id === t.chatId)?.name ?? t.chatId}
-                    </span>
-                    <span>@{t.senderName}</span>
-                    <span>{labels[t.action]}</span>
-                  </div>
-                  <div className="target-line">
-                    {t.target.kind === "local" ? (
-                      <FolderOpen size={14} />
-                    ) : (
-                      <Cloud size={14} />
-                    )}
-                    <b>{t.target.name}</b>
-                    <span>
-                      {t.policyId ? "匹配已配置规则" : "需要用户确认"}
-                    </span>
-                  </div>
-                </div>
-                <details>
-                  <summary>查看来源消息</summary>
-                  {s.messages
-                    .filter((m) => t.messageIds.includes(m.id))
-                    .map((m) => (
-                      <blockquote key={m.id}>
-                        {m.text}
-                        <small>
-                          {m.senderName} · {date(m.time)}
-                        </small>
-                      </blockquote>
-                    ))}
-                </details>
-                </div>
-              </details>
-              <button
-                className="secondary"
-                disabled={
-                  t.state !== "pending" ||
-                  !!s.projects.find((p) => p.id === t.projectId)?.controller
-                }
-                onClick={() => onExecute([t.id])}
-              >
-                执行
-                <ChevronRight size={14} />
-              </button>
-            </article>
-          ))
+          items.map(t => <TodoRow key={t.id} todo={t} s={s} run={run} busy={busy}
+            selected={selected.includes(t.id)}
+            disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
+            onSelect={() => setSelected(toggle(selected, t.id))} onExecute={ids => onExecute(ids, "execute")}/>)
         )}
       </div>
     </div>

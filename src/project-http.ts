@@ -63,8 +63,20 @@ export async function projectRoute(
   }
   if (route === "controller/clarify") {
     const v = z.object({ id: text, answer: text.max(8000) }).strict().parse(input);
-    const todo = w.s.todos.find(t => t.id === v.id && t.controllerId === w.controller.project?.id && t.state === "pending");
-    if (!todo) throw new Error("待办状态已变化，请刷新后重试");
+    const todo = await w.serial(async () => {
+      w.requireLogin();
+      const controller = w.controller.project;
+      const item = w.s.todos.find(t => t.id === v.id && t.state === "pending");
+      if (!controller || !item || (item.controllerId && item.controllerId !== controller.id)) throw new Error("主控不可用或待办状态已变化，请刷新后重试");
+      // Supplying information enrolls the item for preparation, without delegating execution.
+      if (!item.controllerId) {
+        item.controllerId = controller.id;
+        item.requestMessageIds ??= [...item.messageIds]; item.requestAction ??= item.action;
+        await w.store.save();
+      }
+      return item;
+    });
+    if (!w.s.todos.includes(todo) || todo.state !== "pending" || todo.controllerId !== w.controller.project?.id) throw new Error("待办状态已变化，请刷新后重试");
     await w.controller.run(`补充待办 ${todo.id}（${todo.title}）的回答：\n${v.answer}`);
     return { ok: true };
   }

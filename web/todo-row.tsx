@@ -1,0 +1,97 @@
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, type Snapshot, type RunAction } from "./ui.js";
+import type { Todo } from "../src/types.js";
+import { TodoSummary } from "./todo-summary.js";
+import { TodoProgression } from "./todo-progression.js";
+import { todoStatus } from "./todo-status.js";
+import { Modal } from "./modal.js";
+
+export function TodoMore({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) ref.current?.removeAttribute("open"); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, []);
+  return <details ref={ref} className="todo-more" onKeyDown={e => {
+    if (e.key === "Escape") { ref.current?.removeAttribute("open"); ref.current?.querySelector("summary")?.focus(); e.stopPropagation(); }
+  }}><summary aria-label="更多操作">更多</summary><div className="todo-more-menu" onClick={e => {
+    if ((e.target as HTMLElement).closest("button:not(:disabled)")) ref.current?.removeAttribute("open");
+  }}>{children}</div></details>;
+}
+
+export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, onExecute }: {
+  todo: Todo; s: Snapshot; run: RunAction; busy: boolean; selected: boolean; disabled: boolean;
+  onSelect: () => void; onExecute: (ids: string[]) => void;
+}) {
+  const [editor, setEditor] = useState<"project" | "answer">();
+  const [target, setTarget] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [submitError, setSubmitError] = useState("");
+  const status = todoStatus(t, s);
+  const pending = t.state === "pending", active = pending || t.state === "running";
+  const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
+  const controller = s.projects.find(p => p.controller);
+  const result = s.runs.find(r => r.id === t.runId);
+  const openProject = () => { setSubmitError(""); setTarget(status.project?.id ?? status.suggested?.id ?? ""); setEditor("project"); };
+  const follow = () => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: true }); });
+  return <article className="todo-card" data-todo-id={t.id}>
+    <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={disabled} checked={selected} onChange={onSelect}/>
+    <details className={"todo-main todo-details" + (t.controllerId ? " controller-turn" : "")}>
+      <TodoSummary todo={t} messages={s.messages}>
+        <span className="todo-project">{status.ownership}</span>
+        {active && <span>{status.delegation}</span>}
+        <span className={"todo-readiness " + status.tone} title={status.reason}>{status.label}</span>
+        <span className="todo-source">{s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · {t.senderName}</span>
+        {(status.question || status.tone === "amber") && <span className="todo-blocker">{status.reason}</span>}
+      </TodoSummary>
+      <div className="todo-body">
+        <p>{t.detail}</p>
+        {t.controllerId && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
+        <details className="todo-guidance"><summary>处理建议与步骤</summary>
+          <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
+        </details>
+        <details className="todo-evidence"><summary>来源与执行记录</summary>
+          {s.messages.filter(m => t.messageIds.includes(m.id)).map(m => <blockquote key={m.id}>{m.senderName}：{m.text}</blockquote>)}
+          {result && <p>{result.error ?? result.result ?? "等待执行结果"}</p>}
+        </details>
+      </div>
+    </details>
+    <div className="todo-row-actions">
+      {pending && <button disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
+      {pending && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>补充信息</button>}
+      {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={needsInput ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
+      {active && <TodoMore>
+        {pending && <button disabled={busy || s.paused} onClick={() => onExecute([t.id])}>直接执行</button>}
+        {t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
+        {pending && <button disabled={busy} onClick={() => run(async () => { await api("dismiss", { ids: [t.id] }); })}>忽略事项</button>}
+      </TodoMore>}
+    </div>
+    {editor && <Modal title={editor === "project" ? "关联项目" : "补充信息"} onClose={() => setEditor(undefined)}>
+      <form className="modal-body" onSubmit={e => { e.preventDefault(); run(async () => {
+        setSubmitError("");
+        try {
+          if (editor === "project") await api("controller/associate", { id: t.id, targetProjectId: target });
+          else await api("controller/clarify", { id: t.id, answer: answer.trim() });
+          setEditor(undefined); setAnswer("");
+        } catch (error) { setSubmitError(error instanceof Error ? error.message : "提交失败，请重试"); }
+      }); }}>
+        <p><b>{t.title}</b></p>
+        {submitError && <p className="inline-error" role="alert">{submitError}</p>}
+        {!pending && <p className="inline-error" role="status">事项状态已变化，请关闭窗口后查看最新进展。</p>}
+        {editor === "project" ? <>
+          <label>执行项目<select aria-label="执行项目" required autoFocus value={target} onChange={e => setTarget(e.target.value)}>
+            <option value="">选择项目</option>{s.projects.filter(p => !p.controller).map(p => <option key={p.id} value={p.id}>{p.name}{p.target.kind === "cloud" ? " · 云端" : ""}</option>)}
+          </select></label>
+          <p className="muted">确认项目并交办当前事项。主控会调查、向原始来源澄清，再推进本地工作。</p>
+        </> : <>
+          {t.questions?.length ? <ul>{t.questions.map((q, i) => <li key={i}>{q}</li>)}</ul> : <p>{t.suggestion ?? "补充要求、背景或完成条件，主控将更新当前事项。"}</p>}
+          <label>补充回答<textarea autoFocus required maxLength={8000} value={answer} onChange={e => setAnswer(e.target.value)} placeholder="补充后，主控重新判断下一步"/></label>
+        </>}
+        <div className="modal-actions"><button type="button" onClick={() => setEditor(undefined)}>取消</button>
+          <button className="primary" disabled={busy || !pending || (editor === "project" ? !s.projects.some(p => p.id === target && !p.controller) : !answer.trim())}>{busy ? "处理中…" : editor === "project" ? "关联并跟进" : "提交补充"}</button>
+        </div>
+      </form>
+    </Modal>}
+  </article>;
+}

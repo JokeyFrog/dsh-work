@@ -1,10 +1,8 @@
-import { TodoProgression } from "./todo-progression.js";
-import { TodoSummary } from "./todo-summary.js";
 import React, { useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
 import { api } from "./ui.js";
 import type { DispatchRule } from "../src/controller-schema.js";
-import type { Action, Todo } from "../src/types.js";
+import type { Action } from "../src/types.js";
 
 export function ControllerPanel({
   s,
@@ -358,98 +356,5 @@ export function ControllerPanel({
           </section>
         </div>
     </div>
-  );
-}
-
-export function ControllerTodo({
-  todo: t,
-  s,
-  run,
-}: {
-  todo: Todo;
-  s: Snapshot;
-  run: RunAction;
-}) {
-  const [targetProjectId, setTarget] = useState(s.projects.some(p=>p.id===t.projectId && !p.controller) ? t.projectId! : t.recommendedProjectId ?? "");
-  const targets = s.projects.filter((p) => !p.controller),
-    result = s.runs.find((r) => r.id === t.runId);
-  return (
-    <details className="controller-turn">
-      <TodoSummary todo={t} messages={s.messages}>
-        {s.projects.find((p) => p.id === t.projectId && !p.controller)?.name}
-      </TodoSummary>
-      <p>{t.detail}</p>
-      <TodoProgression todo={t} projects={s.projects} replies={s.replies} run={run}/>
-      <details className="todo-guidance">
-        <summary>{t.needsClarification ? "待澄清 · 处理建议" : "处理建议与步骤"}</summary>
-      {t.steps?.length ? (
-        <ol>
-          {t.steps.map((step, i) => (
-            <li key={i}>{step}</li>
-          ))}
-        </ol>
-      ) : null}
-      <p>
-        {t.needsClarification ? "待澄清：" : ""}
-        {t.suggestion}
-      </p>
-      </details>
-      <details className="todo-evidence">
-        <summary>来源与执行记录</summary>
-        {s.messages
-          .filter((m) => t.messageIds.includes(m.id))
-          .map((m) => (
-            <blockquote key={m.id}>
-              {m.senderName}：{m.text}
-            </blockquote>
-          ))}
-        {result?.dispatch && <p>派发规则：{result.dispatch.rule.name}</p>}
-        {result && <p>{result.error ?? result.result ?? "等待执行结果"}</p>}
-      </details>
-      {t.state === "pending" && (
-        <form
-          className="todo-dispatch"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(async () => {
-              await api("controller/dispatch", { id: t.id, targetProjectId });
-            });
-          }}
-        >
-          <label>
-            执行项目
-            <select
-              required
-              value={targetProjectId}
-              onChange={(e) => setTarget(e.target.value)}
-            >
-              <option value="">选择执行项目</option>
-              {targets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ·{" "}
-                  {p.target.kind === "local" ? "本地 DSH" : "云 Agent"}
-                </option>
-              ))}
-            </select>
-            {t.recommendedProjectId && <small className="muted">主控推荐：{targets.find(p=>p.id===t.recommendedProjectId)?.name ?? "项目已不可用"} · 可修改</small>}
-          </label>
-          <div className="action-group">
-          <button type="button" disabled={!targetProjectId} onClick={()=>run(async()=>{await api("controller/associate",{id:t.id,targetProjectId});})}>指派并跟进</button>
-          <button className="primary" disabled={!targetProjectId}>确认派发并执行</button>
-          <button
-            className="quiet-button"
-            type="button"
-            onClick={() =>
-              run(async () => {
-                await api("dismiss", { ids: [t.id] });
-              })
-            }
-          >
-            忽略
-          </button>
-          </div>
-        </form>
-      )}
-    </details>
   );
 }

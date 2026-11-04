@@ -1385,10 +1385,12 @@ export class Workbench {
     await this.serial(async () => {
       this.requireLogin();
       const controller = this.controller.project;
-      const todo = this.s.todos.find(t => t.id === id && t.controllerId === controller?.id);
+      const todo = this.s.todos.find(t => t.id === id);
       const target = this.project(targetProjectId);
-      if (!todo || todo.state !== "pending" || target.controller) throw new Error("关联目标或事项状态无效");
+      if (!controller || !todo || todo.state !== "pending" || target.controller || (todo.controllerId && todo.controllerId !== controller.id)) throw new Error("关联目标或事项状态无效");
       await this.validateTarget(target.target);
+      todo.controllerId = controller.id;
+      todo.requestMessageIds ??= [...todo.messageIds]; todo.requestAction ??= todo.action;
       todo.projectId = target.id;
       todo.target = structuredClone(target.target);
       todo.confirmedProject = { id: target.id, action: todo.action, confirmedAt: Date.now() };

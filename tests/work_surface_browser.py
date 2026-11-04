@@ -19,6 +19,7 @@ parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
+parser.add_argument('--todo-actions-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
 out = Path('.runtime/verification/work-surface')
@@ -50,6 +51,148 @@ with sync_playwright() as p:
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
 
+    if args.todo_actions_only:
+        import copy
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        controller = next(p for p in snapshot['projects'] if p.get('controller'))
+        project = next(p for p in snapshot['projects'] if not p.get('controller'))
+        controller['controller']['enabled'] = True
+        project['profile'] = {'available': True, 'summary': '设备回归', 'sources': ['README.md'], 'fingerprint': 'fixture', 'updatedAt': int(time.time()*1000)}
+        ordinary = next(t for t in snapshot['todos'] if not t.get('controllerId'))
+        todo = next(t for t in snapshot['todos'] if t.get('controllerId'))
+        todo.update(projectId=project['id'], confirmedProject={'id': project['id'], 'action': todo['action']},
+                    questions=['请确认设备型号与完成条件'], needsClarification=True,
+                    progression={'phase': 'waiting', 'inputKey': 'fixture', 'summary': '待补充设备型号'})
+        ready = dict(copy.deepcopy(todo), id='ready', title='检查设备连接与版本', needsClarification=False, questions=[], progression=None)
+        snapshot['todos'].append(ready)
+        snapshot['seenTodoIds'] = [t['id'] for t in snapshot['todos']]
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        received = []
+        def handoff(route):
+            payload = route.request.post_data_json
+            received.append(payload)
+            for item in snapshot['todos']:
+                if item['id'] in payload['ids']:
+                    item.update(autoAdvance=payload['enabled'], followupAction=item['action'])
+            route.fulfill(json={'ok': True})
+        page.route('**/amr-test-work/api/todos/auto-progress', handoff)
+        answers = []
+        def clarify(route):
+            answers.append(route.request.post_data_json)
+            if len(answers) == 1:
+                route.fulfill(status=500, json={'error': '模拟暂时失败，请重试'})
+            else:
+                route.fulfill(json={'ok': True})
+        page.route('**/amr-test-work/api/controller/clarify', clarify)
+        assigned = []
+        def associate(route):
+            payload = route.request.post_data_json
+            assigned.append(payload)
+            item = next(item for item in snapshot['todos'] if item['id'] == payload['id'])
+            item.update(projectId=payload['targetProjectId'], autoAdvance=True, followupAction=item['action'])
+            route.fulfill(json={'ok': True})
+        page.route('**/amr-test-work/api/controller/associate', associate)
+        goto('todos')
+        row = page.locator('[data-todo-id="' + todo['id'] + '"]')
+        expect(row.locator('.todo-summary')).to_contain_text(project['name'])
+        expect(row.locator('.todo-summary')).to_contain_text('待补充信息')
+        expect(row.locator('.todo-summary')).to_contain_text('请确认设备型号与完成条件')
+        expect(page.locator('[data-todo-id="ready"] .todo-summary')).to_contain_text('可智能跟进')
+        assert row.locator('.todo-details').get_attribute('open') is None
+        page.screenshot(path=str(out / 'todo-actions-ready-desktop.png'))
+        row.get_by_role('button', name='补充信息', exact=True).click()
+        expect(page.get_by_role('dialog', name='补充信息')).to_be_visible()
+        page.get_by_label('补充回答').fill('设备型号 A，重连测试全部通过')
+        page.get_by_role('button', name='提交补充', exact=True).click()
+        expect(page.get_by_role('dialog').get_by_role('alert')).to_contain_text('模拟暂时失败')
+        expect(page.get_by_label('补充回答')).to_have_value('设备型号 A，重连测试全部通过')
+        page.get_by_role('button', name='提交补充', exact=True).click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert len(answers) == 2 and answers[-1]['id'] == todo['id']
+        row.get_by_role('button', name='改项目', exact=True).click()
+        expect(page.get_by_label('执行项目', exact=True)).to_have_value(project['id'])
+        page.get_by_role('button', name='关联并跟进').click()
+        expect(row.locator('.todo-summary')).to_contain_text('已交办')
+        assert assigned == [{'id': todo['id'], 'targetProjectId': project['id']}]
+        assert row.locator('.todo-details').get_attribute('open') is None
+        row.locator('.todo-more > summary').click()
+        row.get_by_role('button', name='暂停跟进').click()
+        expect(row.locator('.todo-summary')).to_contain_text('已暂停')
+        row.get_by_role('button', name='智能跟进', exact=True).click()
+        expect(row.locator('.todo-summary')).to_contain_text('已交办')
+        checks.append('collapsed row supports clarification, retry with preserved draft, project assignment, pause and handoff')
+        ordinary_row = page.locator('[data-todo-id="' + ordinary['id'] + '"]')
+        ordinary_row.get_by_role('button', name='补充信息', exact=True).click()
+        page.get_by_label('补充回答').fill('普通待办也能直接补充')
+        page.get_by_role('button', name='提交补充', exact=True).click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert answers[-1] == {'id': ordinary['id'], 'answer': '普通待办也能直接补充'}
+        ordinary_row.get_by_role('button', name='改项目', exact=True).click()
+        page.get_by_role('button', name='关联并跟进').click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert assigned[-1] == {'id': ordinary['id'], 'targetProjectId': project['id']}
+        assert ordinary_row.locator('.todo-details').get_attribute('open') is None
+        checks.append('ordinary and controller rows share direct information/project entry points')
+        row.locator('.todo-more > summary').click()
+        row.get_by_role('button', name='直接执行').click()
+        expect(page.get_by_role('radio', name='直接执行', exact=True)).to_be_checked()
+        page.get_by_role('button', name='返回', exact=True).click()
+        page.get_by_label('全选当前可处理事项').check()
+        page.get_by_role('button', name='批量处理 (3)', exact=True).click()
+        expect(page.get_by_role('radio', name='智能跟进 推荐')).to_be_checked()
+        page.get_by_role('button', name='确认跟进', exact=True).click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert received[-1]['ids'] == [t['id'] for t in snapshot['todos']]
+        expect(page.get_by_role('heading', name='待办事项', exact=True)).to_be_visible()
+        checks.append('one batch dialog defaults to followup; direct row action selects execution; mixed handoff stays in todo view')
+        # The batch toolbar has no wrapping control labels even with 100 selected items.
+        snapshot['todos'].extend(dict(copy.deepcopy(ready), id='extra-' + str(i), title='校验设备接入回归结果 ' + str(i)) for i in range(99))
+        snapshot['seenTodoIds'] = [t['id'] for t in snapshot['todos']]
+        goto('todos')
+        page.get_by_label('全选当前可处理事项').check()
+        expect(page.locator('.todo-card > input:checked')).to_have_count(100)
+        expect(page.locator('.todo-card > input:disabled')).to_have_count(2)
+        expect(page.get_by_role('button', name='批量处理 (100)', exact=True)).to_be_visible()
+        # Keep a useful screen-sized capture, not a 100-row image.
+        page.screenshot(path=str(out / 'todo-actions-100-desktop.png'))
+        for width, height in [(1280, 900), (900, 900), (390, 844)]:
+            page.set_viewport_size({'width': width, 'height': height})
+            fits(str(width) + ' batch 100')
+            for control in page.locator('.todo-batch-actions > button, .todo-filters button, .todo-row-actions > button').all()[:20]:
+                assert control.evaluate('(el) => getComputedStyle(el).whiteSpace') == 'nowrap'
+            page.screenshot(path=str(out / ('todo-actions-100-' + str(width) + '.png')))
+        checks.append('100-item limit, visible-row selection, desktop/1280/900/390 layout and unwrapped control labels')
+        snapshot['todos'] = [todo, ordinary, ready]
+        todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 5
+        goto('todos')
+        fits('long title mobile'); shot('todo-actions-long-mobile')
+        page.get_by_role('button', name='全部', exact=True).click()
+        row.locator('.todo-more > summary').focus()
+        row.locator('.todo-more > summary').press('Enter')
+        expect(row.get_by_role('button', name='暂停跟进')).to_be_visible()
+        row.get_by_role('button', name='暂停跟进').press('Escape')
+        expect(row.get_by_role('button', name='暂停跟进')).not_to_be_visible()
+        row.get_by_role('button', name='补充信息').click()
+        page.get_by_label('补充回答').fill('尚未提交的补充')
+        page.keyboard.press('Escape')
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        row.get_by_role('button', name='补充信息').click()
+        expect(page.get_by_label('补充回答')).to_have_value('尚未提交的补充')
+        todo['state'] = 'running'
+        expect(page.get_by_role('button', name='提交补充')).to_be_disabled(timeout=10000)
+        expect(page.get_by_role('dialog')).to_contain_text('事项状态已变化')
+        page.keyboard.press('Escape')
+        checks.append('keyboard menus/dialogs, draft retention and polling invalidation')
+        page.set_viewport_size({'width': 1920, 'height': 1080})
+        todo.update(title='汇总设备接入回归结果', state='pending')
+        goto('todos')
+        fits('final todo desktop'); shot('todo-actions-desktop')
+        assert not errors, errors
+        (out / 'todo-actions-results.json').write_text(json.dumps(checks, ensure_ascii=False, indent=2))
+        print('PASS: ' + '; '.join(checks))
+        browser.close()
+        sys.exit(0)
+
     if args.auto_progress_only:
         snapshot = page.request.get(base + '/amr-test-work/api/state').json()
         snapshot['seenTodoIds'] = [todo['id'] for todo in snapshot['todos']]
@@ -65,9 +208,10 @@ with sync_playwright() as p:
         page.locator('.controller-turn > summary').click()
         expect(page.get_by_label('自动推进')).to_contain_text('96%')
         expect(page.get_by_label('自动推进')).to_contain_text('需要你回答')
+        page.locator('.todo-card').filter(has=page.locator('.controller-turn')).get_by_role('button', name='补充信息').click()
         page.get_by_label('补充回答').fill('设备型号 A')
-        page.get_by_role('button', name='补充并继续推进').click()
-        expect(page.get_by_label('补充回答')).to_have_value('')
+        page.get_by_role('button', name='提交补充').click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
         assert received == [{'id': todo['id'], 'answer': '设备型号 A'}]
         fits('auto progress desktop'); shot('auto-progress-desktop')
         handed = []
@@ -80,14 +224,16 @@ with sync_playwright() as p:
                     item['followupAction'] = item['action']
             route.fulfill(json={'ok': True})
         page.route('**/amr-test-work/api/todos/auto-progress', handoff)
-        page.get_by_role('button', name='交给主控跟进', exact=True).click()
-        expect(page.get_by_label('自动推进')).to_contain_text('已交办')
-        page.get_by_label('全选当前待确认事项').check()
-        page.get_by_role('button', name='批量暂停跟进', exact=True).click()
-        expect(page.get_by_label('自动推进')).to_contain_text('已暂停')
-        page.get_by_label('全选当前待确认事项').check()
-        page.get_by_role('button', name='批量交给主控跟进', exact=True).click()
-        expect(page.get_by_label('自动推进')).to_contain_text('已交办')
+        page.locator('.todo-card').filter(has=page.locator('.controller-turn')).get_by_role('button', name='智能跟进', exact=True).click()
+        expect(page.locator('.controller-turn > summary')).to_contain_text('已交办')
+        page.get_by_label('全选当前可处理事项').check()
+        page.locator('.todo-batch-bar .todo-more > summary').click()
+        page.locator('.todo-batch-bar').get_by_role('button', name='暂停跟进', exact=True).click()
+        expect(page.locator('.controller-turn > summary')).to_contain_text('已暂停')
+        page.get_by_label('全选当前可处理事项').check()
+        page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+        page.get_by_role('button', name='确认跟进', exact=True).click()
+        expect(page.locator('.controller-turn > summary')).to_contain_text('已交办')
         assert len(handed) == 3 and handed[0] == {'ids': [todo['id']], 'enabled': True}
         todo['sourceQuestions'] = ['请确认需要验证的设备型号']
         snapshot['replies'].append({'id': 'source-question', 'runId': todo.get('runId', 'fixture'), 'chatId': todo['chatId'], 'at': [todo['senderId']], 'text': '请确认设备型号', 'state': 'sent',
@@ -151,13 +297,13 @@ with sync_playwright() as p:
                                 ('fortnight', ['past-week', 'fortnight']), ('older', ['old']), ('unknown', ['unknown'])]:
             selector.select_option(value)
             expect(titles).to_have_text(expected)
-            expect(page.get_by_role('button', name='批量执行', exact=True)).to_be_disabled()
+            expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
         selector.select_option('fortnight')
-        page.get_by_label('全选当前待确认事项').check()
+        page.get_by_label('全选当前可处理事项').check()
         expect(page.locator('.todo-card > input:checked')).to_have_count(2)
         page.get_by_role('button', name='执行中', exact=True).click()
         expect(page.get_by_text('暂无符合条件的待办事项', exact=True)).to_be_visible()
-        page.get_by_role('button', name='待确认', exact=True).click()
+        page.get_by_role('button', name='待处理', exact=True).click()
         expect(titles).to_have_text(['past-week', 'fortnight'])
         selector.select_option('all')
         page.set_viewport_size({'width': 390, 'height': 844})
@@ -183,7 +329,7 @@ with sync_playwright() as p:
         summaries = page.locator('.todo-summary')
         expect(summaries).to_have_count(2)
         assert page.locator('.controller-turn').count() == 1
-        assert page.locator('.todo-details').count() == 1
+        assert page.locator('.todo-details').count() == 2
         for summary in summaries.all():
             expect(summary.locator('time')).to_have_attribute('datetime', '2026-10-03T00:00:00.000Z')
             expect(summary).to_contain_text('事项时间')
@@ -490,14 +636,14 @@ with sync_playwright() as p:
     shot('todos-collapsed-desktop')
     todo_alignment('collapsed todos')
     rows = [card.bounding_box() for card in page.locator('.todo-card').all()]
-    assert all(row['height'] <= 50 and row['width'] <= 1120 for row in rows), rows
+    assert all(row['height'] <= 125 and row['width'] <= 1120 for row in rows), rows
     assert rows[1]['y'] - rows[0]['y'] - rows[0]['height'] <= 6, rows
-    checks.append('compact desktop todos: rows <= 50px, gap <= 6px, width <= 1120px')
+    checks.append('compact desktop todos: rows <= 125px with visible readiness, gap <= 6px, width <= 1120px')
     for i in range(2):
         details.nth(i).locator(':scope > summary').click()
         expect(details.nth(i)).to_have_attribute('open', '')
     # Nested details retain their open state when the parent is collapsed.
-    page.locator('.todo-guidance > summary').click()
+    page.locator('.todo-guidance > summary').first.click()
     page.locator('.controller-turn > summary').click()
     shot('todos-nested-collapsed-desktop')
     todo_alignment('collapsed parent with open nested guidance')
@@ -506,9 +652,10 @@ with sync_playwright() as p:
     page.wait_for_timeout(3200)  # One production polling interval must preserve expansion.
     for i in range(2):
         expect(details.nth(i)).to_have_attribute('open', '')
-    page.get_by_role('button', name='关联目标项目', exact=True).click()
+    page.get_by_role('button', name='关联项目', exact=True).click()
+    page.get_by_role('button', name='关联并跟进', exact=True).click()
     expect(page.locator('.controller-turn > summary')).to_contain_text('设备接入回归')
-    expect(page.locator('.controller-turn > summary')).to_contain_text('待确认')
+    expect(page.locator('.controller-turn > summary')).to_contain_text('已交办')
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert len(state['runs']) == 0
     checks.append('both todo types collapsed, source time visible, expansion survives polling, association does not execute')
@@ -735,11 +882,12 @@ with sync_playwright() as p:
     checks.append('group block removes inbox entry, survives reload, is discoverable and can be reversed')
 
     goto('todos')
-    page.get_by_role('checkbox', name='全选当前待确认事项').check()
-    expect(page.get_by_role('button', name='批量执行 (2)', exact=True)).to_be_enabled()
+    page.get_by_role('checkbox', name='全选当前可处理事项').check()
+    expect(page.get_by_role('button', name='批量处理 (2)', exact=True)).to_be_enabled()
     expect(page.locator('.todo-card input[type=checkbox]:checked')).to_have_count(2)
     shot('batch-selected')
-    page.get_by_role('button', name='批量执行 (2)', exact=True).click()
+    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('radio', name='直接执行', exact=True).check()
     target_select = page.get_by_role('combobox', name='执行项目 · 汇总设备接入回归结果')
     expect(target_select).to_have_value('11111111-1111-4111-8111-111111111111')
     target_select.select_option('')
@@ -752,30 +900,34 @@ with sync_playwright() as p:
     assert len(state['runs']) == 1 and set(state['runs'][0]['todoIds']) == {'task-a', 'task-b'}
     assert all(t['state'] == 'running' for t in state['todos'])
     goto('todos')
-    expect(page.get_by_role('button', name='批量执行', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
     checks.append('mixed controller and ordinary selection executes once in one project; missing target disables confirmation')
 
     reset_tasks(); goto('todos')
-    page.get_by_role('checkbox', name='全选当前待确认事项').check()
-    page.get_by_role('button', name='批量执行 (2)', exact=True).click()
+    page.get_by_role('checkbox', name='全选当前可处理事项').check()
+    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('radio', name='直接执行', exact=True).check()
     page.request.post(base + '/amr-test-work/api/dismiss', data={'ids':['task-a']})
     expect(page.get_by_role('button', name='确认并执行', exact=True)).to_be_disabled(timeout=10000)
     page.get_by_role('button', name='返回', exact=True).click()
-    expect(page.get_by_role('button', name='批量执行 (1)', exact=True)).to_be_visible()
-    page.get_by_role('button', name='批量忽略', exact=True).click()
-    expect(page.get_by_role('button', name='批量执行', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='批量处理 (1)', exact=True)).to_be_visible()
+    page.locator('.todo-batch-bar .todo-more > summary').click()
+    page.locator('.todo-batch-bar').get_by_role('button', name='忽略事项', exact=True).click()
+    expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
     page.get_by_role('button', name='已忽略', exact=True).click()
     expect(page.locator('.todo-card input[type=checkbox]:disabled')).to_have_count(2)
     checks.append('polling prunes stale selections, blocks stale confirmation, and dismissed items cannot be selected')
 
     reset_tasks(); goto('todos')
-    page.get_by_role('checkbox', name='全选当前待确认事项').check()
+    page.get_by_role('checkbox', name='全选当前可处理事项').check()
     page.set_viewport_size({'width':390,'height':844})
     fits('390 batch selection'); shot('batch-selection-mobile')
-    page.get_by_role('button', name='批量执行 (2)', exact=True).click()
+    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('radio', name='直接执行', exact=True).check()
     fits('390 batch confirmation'); shot('batch-confirm-mobile')
     page.get_by_role('button', name='返回', exact=True).click()
-    page.get_by_role('button', name='批量忽略', exact=True).click()
+    page.locator('.todo-batch-bar .todo-more > summary').click()
+    page.locator('.todo-batch-bar').get_by_role('button', name='忽略事项', exact=True).click()
     page.get_by_role('button', name='已忽略', exact=True).click()
     expect(page.locator('.todo-card input[type=checkbox]:disabled')).to_have_count(2)
     state = page.request.get(base + '/amr-test-work/api/state').json()

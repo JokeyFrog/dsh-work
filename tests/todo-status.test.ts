@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { todoStatus } from "../web/todo-status.js";
+import { highMatch } from "../src/controller-progression.js";
+import { emptyState } from "../src/store.js";
+import { workProgress } from "../src/work-progress.js";
+import type { Todo, WorkProject } from "../src/types.js";
+import type { Snapshot } from "../web/ui.js";
+
+function fixture() {
+  const project: WorkProject = { id: "worker", name: "设备回归", target: { kind: "local", name: "设备回归", workspaceId: "workspace", path: "/fixture" },
+    assistant: { name: "助理", provider: "fixture", model: "fixture", path: "/fixture", workspaceId: "workspace" },
+    policies: [], botMessages: [], memory: "", createdAt: 1,
+    profile: { available: true, summary: "设备接入", sources: [], fingerprint: "fixture", updatedAt: 1 } };
+  const controller: WorkProject = { ...project, id: "controller", controller: { enabled: true, since: 0, intervalSeconds: 60, maxWorkers: 1, preferences: "", phase: "idle", rules: [], memories: [] } };
+  const t: Todo = { id: "todo", title: "核对设备", detail: "设备测试", projectId: "worker", controllerId: "controller", action: "test", chatId: "group", senderId: "sender", senderName: "来源", target: project.target, messageIds: ["message"], state: "pending", createdAt: 1 };
+  const state = emptyState();
+  const s: Snapshot = { ...state, projects: [project, controller], todos: [t], workProgress: workProgress(state), hostAvailable: true, cloudConnected: false, botAuthenticated: true, mode: "fixture", arch: "test", downloads: [] };
+  return { t, s, project, controller };
+}
+
+test("todo row distinguishes current blockers from handoff and an already running worker", () => {
+  const { t, s, controller, project } = fixture();
+  assert.equal(todoStatus(t, s).label, "可智能跟进");
+  t.autoAdvance = true; t.followupAction = t.action;
+  assert.equal(todoStatus(t, s).label, "待主控推进");
+  t.followupAction = "investigate";
+  assert.equal(todoStatus(t, s).label, "需确认新步骤");
+  t.followupAction = t.action;
+  t.questions = ["设备型号？"];
+  assert.equal(todoStatus(t, s).label, "待补充信息");
+  t.questions = [];
+  project.profile!.available = false;
+  assert.equal(todoStatus(t, s).label, "项目已关闭");
+  project.profile!.available = true;
+  s.runs = [{ id: "other", todoIds: [], projectId: project.id, state: "unknown", target: project.target, createdAt: 1, requestId: "other" }];
+  assert.equal(todoStatus(t, s).label, "等待项目空闲");
+  s.runs[0]!.projectId = "elsewhere"; s.runs[0]!.todoIds = [t.id];
+  assert.equal(todoStatus(t, s).label, "等待执行名额");
+  s.runs = [];
+  s.blockedChatIds = [t.chatId];
+  assert.equal(todoStatus(t, s).label, "来源群已屏蔽");
+  s.blockedChatIds = []; s.paused = true;
+  assert.equal(todoStatus(t, s).label, "工作台已暂停");
+  t.state = "running"; t.autoAdvance = false;
+  assert.equal(todoStatus(t, s).label, "执行中");
+  assert.match(todoStatus(t, s).reason, /已启动任务继续运行/);
+  t.state = "pending"; s.paused = false; controller.controller!.enabled = false;
+  assert.equal(todoStatus(t, s).label, "主控已停用");
+  s.projects = [project];
+  assert.equal(todoStatus(t, s).label, "主控未配置");
+});
+
+test("recommendations never appear as associated projects; readiness uses the server's match boundaries", () => {
+  for (const [score, runnerUp, ids] of [[.9, .75, ["message"]], [.899, .6, ["message"]], [.96, .82, ["message"]], [.99, .2, ["missing"]], [.95, .2, []]] as const) {
+    const { t, s } = fixture();
+    t.projectId = "controller";
+    t.projectMatches = [{ projectId: "worker", score, reason: "设备职责", messageIds: [...ids] }, { projectId: "second", score: runnerUp, reason: "其他", messageIds: ["message"] }];
+    const status = todoStatus(t, s);
+    assert.equal(status.ownership, "推荐：设备回归");
+    assert.equal(status.label, highMatch(t) ? "可智能跟进" : "待确认项目");
+  }
+});
+
+test("unknown availability and stale automatic association cannot claim readiness", () => {
+  const { t, s, project } = fixture();
+  delete project.profile;
+  assert.equal(todoStatus(t, s).label, "待检查项目");
+  project.profile = { available: true, summary: "", sources: [], fingerprint: "", updatedAt: 1 };
+  t.progression = { phase: "ready", inputKey: "old", autoProjectId: project.id };
+  assert.equal(todoStatus(t, s).label, "待补充完成条件");
+  t.acceptance = ["设备测试通过"];
+  assert.equal(todoStatus(t, s).label, "待确认项目");
+  t.confirmedProject = { id: project.id, action: t.action };
+  assert.equal(todoStatus(t, s).label, "可智能跟进");
+  t.state = "failed";
+  assert.equal(todoStatus(t, s).label, "需核对结果");
+});
