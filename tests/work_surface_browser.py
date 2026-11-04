@@ -17,6 +17,7 @@ parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
+parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
@@ -86,6 +87,57 @@ with sync_playwright() as p:
 
         assert not errors, errors
         print('PASS: match explanation, questions, clarification submission, execution settings, console and layout')
+        browser.close()
+        sys.exit(0)
+
+    if args.todo_age_only:
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        now = 1793750400000
+        day = 86400000
+        page.add_init_script(f'Date.now = () => {now}')
+        ordinary = next(t for t in snapshot['todos'] if not t.get('controllerId'))
+        controller = next(t for t in snapshot['todos'] if t.get('controllerId'))
+        source = snapshot['messages'][-1]
+        # Deliberately scramble insertion/creation order. Test exact rolling boundaries.
+        ages = [('old', 15), ('week', 7), ('unknown', None), ('new', 1),
+                ('fortnight', 14), ('three', 3), ('past-week', 7+1/day), ('past-three', 3+1/day)]
+        snapshot['todos'] = []
+        snapshot['messages'] = []
+        for i, (name, days) in enumerate(ages):
+            template = controller if i % 2 else ordinary
+            snapshot['todos'].append(dict(template, id=name, title=name, chatId='qa',
+                messageIds=[name], createdAt=now+i*day))
+            if days is not None:
+                snapshot['messages'].append(dict(source, id=name, chatId='qa', time=now-days*day))
+        snapshot['seenTodoIds'] = [t['id'] for t in snapshot['todos']]
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        goto('todos')
+        titles = page.locator('.todo-caption strong')
+        expect(titles).to_have_text(['new', 'three', 'past-three', 'week', 'past-week', 'fortnight', 'old', 'unknown'])
+        expect(page.locator('.todo-time-old')).to_have_count(3)
+        assert page.locator('.todo-time-old').first.evaluate('(el) => getComputedStyle(el).color') == 'rgb(180, 35, 24)'
+        expect(page.locator('.todo-card').filter(has_text='past-week').locator('time')).to_contain_text('超过一周')
+        fits('todo age desktop'); shot('todo-age-desktop')
+        page.get_by_label('选择待办 new', exact=True).check()
+        selector = page.get_by_label('按事项时间筛选')
+        for value, expected in [('recent', ['new', 'three']), ('week', ['past-three', 'week']),
+                                ('fortnight', ['past-week', 'fortnight']), ('older', ['old']), ('unknown', ['unknown'])]:
+            selector.select_option(value)
+            expect(titles).to_have_text(expected)
+            expect(page.get_by_role('button', name='批量执行', exact=True)).to_be_disabled()
+        selector.select_option('fortnight')
+        page.get_by_label('全选当前待确认事项').check()
+        expect(page.locator('.todo-card > input:checked')).to_have_count(2)
+        page.get_by_role('button', name='执行中', exact=True).click()
+        expect(page.get_by_text('暂无符合条件的待办事项', exact=True)).to_be_visible()
+        page.get_by_role('button', name='待确认', exact=True).click()
+        expect(titles).to_have_text(['past-week', 'fortnight'])
+        selector.select_option('all')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('todo age mobile'); shot('todo-age-mobile')
+        expect(selector).to_be_visible()
+        assert not errors, errors
+        print('PASS: source-time descending order, unknown last, red age, exact 3/7/14-day boundaries, combined filters, selection reset, desktop/mobile')
         browser.close()
         sys.exit(0)
 

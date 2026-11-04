@@ -3264,6 +3264,9 @@ dialog::backdrop {
 .todo-caption { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 2px 8px; line-height: 28px; }
 .todo-caption strong { font-size: 14px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
 .todo-summary .todo-time { color: #7b8798; font-size: 11px; line-height: 28px; white-space: nowrap; margin: 0; }
+.todo-summary .todo-time-old { color: #b42318; }
+.todo-age-filter { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+.todo-age-filter select { width: auto; min-height: 32px; padding: 4px 28px 4px 8px; }
 .todo-summary .badge { margin: 0; padding: 2px 6px; line-height: 18px; }
 .todo-body { padding: 12px 0 0 18px; font-size: 12px; color: #68778d; }
 .todo-body > p { margin-bottom: 12px; }

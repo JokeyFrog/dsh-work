@@ -54,6 +54,7 @@ import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
 import { TodoSummary } from "./todo-summary.js";
+import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
 type View =
@@ -598,10 +599,13 @@ function Todos({
 }) {
   const [selection, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("pending");
+  const [ageFilter, setAgeFilter] = useState<TodoAge>("all");
+  const now = Date.now();
+  const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const items = s.todos
     .filter((t) => filter === "all" || t.state === filter)
-    .slice()
-    .reverse();
+    .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
+    .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => t.state === "pending");
   const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
@@ -642,6 +646,14 @@ function Todos({
             </button>
           ))}
         </div>
+        <label className="todo-age-filter">事项时间
+          <select aria-label="按事项时间筛选" value={ageFilter} onChange={e => {
+            setAgeFilter(e.target.value as TodoAge);
+            setSelected([]);
+          }}>
+            {todoAgeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
         <label className="todo-select-all">
           <input type="checkbox" aria-label="全选当前待确认事项"
             disabled={!selectable.length}
@@ -665,8 +677,8 @@ function Todos({
       </div>
       <div className="todo-list">
         {!items.length ? (
-          <Empty title="暂无待办事项">
-            新消息中的待处理事项会显示在这里，由主管整理并安排到项目。
+          <Empty title="暂无符合条件的待办事项">
+            可切换事项状态或时间范围，查看其他待办。
           </Empty>
         ) : (
           items.map((t) => t.controllerId ? (
