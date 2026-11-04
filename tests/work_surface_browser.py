@@ -123,6 +123,8 @@ with sync_playwright() as p:
                 goto(view)
                 typography(page)
                 fits(str(width) + ' readable controls ' + view)
+                if view == 'messages':
+                    shot('style-messages-' + str(width))
             shot('style-settings-' + str(width))
         page.set_viewport_size({'width': 1920, 'height': 1080})
 

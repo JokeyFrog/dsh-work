@@ -21,7 +21,7 @@ updated: 2026-11-04
 | 文件和云文档 | [文件](../../../src/files.ts)、[文档](../../../src/documents.ts) | current 实现 |
 | GitLab、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
 | Work 卡片、待办与统计 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-work-surface.md)、[消息与新增提醒验证](../../../docs/verification/2026-11-03-message-todo-project.md)、[群屏蔽与批量待办验证](../../../docs/verification/2026-11-03-group-block-batch-todos.md) | current；本地界面回归及真实 DSH 重启后的批量入口已验收，真实群屏蔽及任务派发写操作未执行 |
-| 插件控件样式与宿主主题 | [样式规范](../../../docs/ui-style.md)、[当前摘要](../current/work-surface.md)、[样式验证](../../../docs/verification/2026-11-04-ui-style.md) | current；以本机 DSH 0.2.1-rc.5 原生 CSS 核对控件，隔离浏览器验证；本次未重载真实宿主 |
+| 插件控件样式与宿主主题 | [样式规范](../../../docs/ui-style.md)、[当前摘要](../current/work-surface.md)、[样式验证](../../../docs/verification/2026-11-04-ui-style.md)、[消息控件与顶部尺寸验证](../../../docs/verification/2026-11-04-message-controls.md) | current；以本机 DSH 0.2.1-rc.5 原生 CSS 核对控件，隔离浏览器验证；最新消息布局未重载真实宿主，顶部切换保持 32px |
 | 工具使用 | [CodeGraph](../../README.md) | current |
 | 服务验证 | [0.2.0 记录](../../../docs/verification/2026-11-02-v2.md) | evidence；按报告区分真实与模拟 |
 

@@ -206,6 +206,15 @@ small, .small-text { font-size: var(--work-font-caption); }
 }
 .project-tabs button { font-weight: 400; }
 .project-tabs button[aria-current="page"] { font-weight: 600; }
+.inbox-filters {
+  padding: 2px;
+  border-radius: var(--work-control-radius);
+}
+.inbox-filters button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+}
 dialog { background: var(--surface-card); color: var(--ink); }
 .search, .document-search { border-radius: var(--work-control-radius); }
 .search input, .document-search input { padding: 6px 0; border-radius: 0; }

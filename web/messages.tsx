@@ -7,7 +7,6 @@ import {
   Users,
   UserRound,
   Search,
-  PanelRightOpen,
   Link2,
   X,
   ChevronRight,
@@ -137,35 +136,27 @@ export function Messages({
       )}
       <section className="message-panel inbox-panel">
         <div className="chat-list">
-          <div className="list-toolbar">
-            <div className="inbox-search-row">
-              <div className="search">
-                <Search size={15} />
-                <input
-                  placeholder="搜索相关消息"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn-all-chats"
-                title={`查看全部会话（共 ${s.chats.length} 个）`}
-                onClick={() => setDrawer(true)}
-              >
-                <PanelRightOpen size={14} />
-                全部会话 <small>{s.chats.length}</small>
-              </button>
+          <div className="list-toolbar inbox-toolbar">
+            <div className="search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                aria-label="搜索相关消息"
+                placeholder="搜索相关消息"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
             </div>
-            <div className="segmented">
+            <div className="segmented inbox-filters" role="group" aria-label="相关消息筛选">
               {[
                 ["all", "全部"],
                 ["mention", "@ 我 / 所有人"],
                 ["direct", "私聊"],
               ].map(([k, n]) => (
                 <button
+                  type="button"
                   key={k}
                   className={filter === k ? "active" : ""}
+                  aria-pressed={filter === k}
                   onClick={() => setFilter(k!)}
                 >
                   {n}
@@ -209,6 +200,18 @@ export function Messages({
               </div>
             )}
           </div>
+          <button
+            type="button"
+            className="btn-all-chats"
+            title={`查看全部会话（共 ${s.chats.length} 个）`}
+            aria-haspopup="dialog"
+            onClick={() => setDrawer(true)}
+          >
+            <MessageSquare size={15} aria-hidden="true" />
+            全部会话
+            <small>{s.chats.length}</small>
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
         </div>
         <div className="chat-detail">
           {!chat ? (
