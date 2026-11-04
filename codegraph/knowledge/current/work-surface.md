@@ -22,6 +22,8 @@ updated: 2026-11-04
 
 ## 卡片、待办与工作概览
 
+2026-11-04 develop / 3f5e265 更新已构建并应用到本机 DSH 0.2.1-rc.5：[客户端](../../../src/client.js)切换 Work 默认进入消息页，模式按钮采用圆角胶囊样式；[消息页](../../../web/messages.tsx)将“全部会话”移入搜索行，消息正文为 14px，工作概览收紧间距。[附件](../../../web/attachments.tsx)的已下载图片可点击打开放大窗口；预览复用 files/preview，不调用下载操作。真实原生界面、放大窗口及插件启用卡片已验收，下载索引保持一致；模型连接仍有既有错误，未宣称整理恢复。依据[本机更新验证](../../../docs/verification/2026-11-04-develop-dsh-update.md)。
+
 2026-11-03 本轮界面契约依据 [本地验收](../../../docs/verification/2026-11-03-work-surface.md)：
 
 - [客户端](../../../src/client.js) 只在 shell overlay 渲染一个固定位置的 DSH / Work 控件；面板保留顶部空间。Work 菜单不渲染原生图标，折叠后显示两字简称；转发原生 renderSlot 时保留第三个筛选参数。
