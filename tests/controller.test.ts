@@ -12,6 +12,7 @@ import { communicationStyle, contextState } from "../src/controller-context.js";
 import { updateCommunicationStyle } from "../src/communication-style.js";
 import { inputBudget, allocateTokens, contextComplexity } from "../src/context-budget.js";
 import { evidenceAspects, evidenceCoverageSchema } from "../src/controller-schema.js";
+import { lifecycleState, reconcileLifecycle, nextLifecycleEvent } from "../src/controller-lifecycle.js";
 import { matchesRule } from "../src/controller.js";
 import { projectRoute } from "../src/project-http.js";
 import type {
@@ -118,7 +119,7 @@ async function fixture(t: any) {
   t.after(async () => {
     w.stop();
     while (w.s.triageActive) await new Promise(r => setImmediate(r));
-    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).batch].filter(Boolean));
+    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).batch, (w.controller as any).supervising, (w.controller as any).draining, (w.controller as any).advancing, ...(w as any).observations.values()].filter(Boolean));
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
@@ -2665,4 +2666,115 @@ test('private speech cannot silently acknowledge an omitted constituent message'
   const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';
   w.s.messages=[{...message('part-a'),time:Date.now()-5000,seq:1},{...message('part-b'),time:Date.now()-4000,seq:2}];
   host.control=async()=>empty();await assert.rejects(w.controller.run(),/逐条说明/);assert.deepEqual(w.s.triaged,[]);
+});
+
+function addLifecycleTodo(w: Workbench, p: WorkProject, id: string) {
+  const source = {...message('source-'+id),time:Date.now()-60000};
+  w.s.messages.push(source);w.s.triaged.push(source.id);
+  const todo = {...draft(source), id, chatId:source.chatId,senderId:source.senderId,senderName:source.senderName,
+    controllerId:p.id,projectId:p.id,target:structuredClone(p.target),state:'pending' as const,createdAt:source.time};
+  w.s.todos.push(todo);return w.s.todos.at(-1)!;
+}
+const lifecycleResult = (input: any): ControllerResult => ({...empty(),handoff:'复核已完成，阶段与授权保持原样',lifecycleReview:{todoId:input.event.todoId,summary:'已核对当前事项和运行状态',nextStep:'等待用户补充设备信息',needsAttention:true}});
+
+test('lifecycle events get a reserved turn during sustained new message backlog and survive failures', async t => {
+  const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'fair-event');
+  w.s.messages.push(...Array.from({length:20},(_,i)=>({...message('new-event-'+i),seq:i+10,time:Date.now()+i})));
+  const seen:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.mode);if(input.mode==='message-turn')throw Error('message model unavailable');return lifecycleResult(input);};
+  await w.controller.drain();
+  assert.deepEqual(seen.slice(0,4),['message-turn','message-turn','message-turn','lifecycle-event']);
+  assert.ok(todo.review);assert.equal(todo.state,'pending');assert.equal(todo.autoAdvance,undefined);
+  assert.equal(lifecycleState(p).completed.length,1);assert.equal(w.s.triaged.length,1);
+  const record=await w.controller.sessions.archive.get<any>('rounds',todo.review!.eventId);
+  assert.equal(record.input.newMessages.length,0);assert.equal(record.input.existingTodos.length,1);assert.equal(Object.keys(record.result.coverage).length,8);
+  await w.store.save();const copy=new Store(w.store.root);await copy.load();
+  const restored=copy.state.projects.find(x=>x.controller)!;
+  reconcileLifecycle(copy.state,restored,()=>false);
+  assert.equal(nextLifecycleEvent(restored),undefined,'restart does not replay committed review');
+});
+
+test('lifecycle due checks coalesce, preserve retry state and exclude paused or historical completed work', async t => {
+  const {w,p}=await fixture(t);const todo=addLifecycleTodo(w,p,'waiting-event');
+  todo.needsClarification=true;
+  reconcileLifecycle(w.s,p,()=>false,1000);const event=nextLifecycleEvent(p,1000)!;
+  event.attempts=2;event.nextAttemptAt=5000;
+  reconcileLifecycle(w.s,p,()=>false,2000);assert.equal(lifecycleState(p).pending[todo.id]!.attempts,2);
+  assert.equal(nextLifecycleEvent(p,2000),undefined);
+  todo.detail='用户补充了型号';reconcileLifecycle(w.s,p,()=>false,2100);
+  assert.notEqual(lifecycleState(p).pending[todo.id]!.id,event.id);assert.equal(lifecycleState(p).pending[todo.id]!.attempts,0);
+  delete lifecycleState(p).pending[todo.id];
+  const due=lifecycleState(p).snapshots[todo.id]!.nextCheckAt;
+  reconcileLifecycle(w.s,p,()=>false,due-1);assert.equal(nextLifecycleEvent(p,due-1),undefined);
+  reconcileLifecycle(w.s,p,()=>false,due);assert.equal(nextLifecycleEvent(p,due)!.kind,'review_due');
+  todo.autoAdvance=false;reconcileLifecycle(w.s,p,()=>false,due+1);assert.equal(nextLifecycleEvent(p,due+1),undefined);
+  const done=addLifecycleTodo(w,p,'old-completed');done.state='done';reconcileLifecycle(w.s,p,()=>false,due+2);
+  assert.equal(lifecycleState(p).pending[done.id],undefined);
+});
+
+test('event reviews reject stale data and cannot create work or grant execution', async t => {
+  const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'stale-event');
+  reconcileLifecycle(w.s,p,()=>false);const event=nextLifecycleEvent(p)!;
+  host.control=async(_a,json)=>{todo.autoAdvance=false;return lifecycleResult(JSON.parse(json));};
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/过期|变化/);
+  assert.equal(todo.review,undefined);assert.equal(lifecycleState(p).completed.length,0);
+  reconcileLifecycle(w.s,p,()=>false);todo.autoAdvance=undefined;reconcileLifecycle(w.s,p,()=>false);const next=nextLifecycleEvent(p)!;
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),items:[draft(w.s.messages[0]!)]});
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,next),/事项复核只能/);
+  assert.equal(w.s.todos.length,1);assert.equal(todo.state,'pending');assert.equal(todo.autoAdvance,undefined);
+});
+
+test('independent supervision advances a ready delegated item while a message model is stalled', async t => {
+  const {w,p,host,local,starts}=await fixture(t);const todo=addLifecycleTodo(w,p,'advance-event');
+  const {todoInputKey}=await import('../src/controller-progression.js');
+  const {createHash}=await import('node:crypto');
+  await (await import('../src/controller-progression.js')).refreshProjectProfiles(w);
+  todo.projectId=local.id;todo.confirmedProject={id:local.id,action:todo.action};todo.autoAdvance=true;todo.followupAction=todo.action;todo.acceptance=['重连测试通过'];
+  todo.progression={phase:'ready',inputKey:createHash('sha256').update(JSON.stringify([todoInputKey(todo),local.id,local.profile?.fingerprint])).digest('hex')};
+  const gate=deferred(),entered=deferred();t.after(()=>gate.resolve());host.control=async()=>{entered.resolve();await gate.promise;return empty();};
+  w.s.messages.push(message('stalled-model'));const running=w.controller.run();await entered.promise;
+  await w.controller.supervise();assert.equal(starts.length,1);assert.equal(todo.progression!.phase,'executing');
+  gate.resolve();await running;assert.equal(starts.length,1,'no duplicate dispatch after model resumes');
+});
+
+test('receipt observation isolates failures and reconciles unknown results without rerunning workers', async t => {
+  const {w,p,host,local,starts}=await fixture(t);const a=addLifecycleTodo(w,p,'receipt-a'),b=addLifecycleTodo(w,p,'receipt-b');
+  await w.dispatchController(a.id,local.id);await w.dispatchController(b.id,local.id);
+  const ra=w.s.runs.find(r=>r.todoIds.includes(a.id))!,rb=w.s.runs.find(r=>r.todoIds.includes(b.id))!;
+  host.observe=async id=>{if(id===ra.sessionId)throw Error('one observation offline');return {state:'done',result:'verified result'};};
+  await w.observeRuns();assert.equal(rb.state,'done');assert.equal(b.state,'done');assert.equal(ra.state,'running');
+  ra.state='unknown';host.observe=async()=>({state:'running'});
+  await w.observeRuns();assert.equal(ra.state,'running');assert.equal(a.state,'running');
+  ra.state='unknown';host.observe=async()=>({state:'done',result:'late authoritative receipt'});
+  await w.observeRuns();assert.equal(ra.state,'done');assert.equal(starts.length,2);
+  reconcileLifecycle(w.s,p,()=>false);assert.equal(lifecycleState(p).pending[a.id],undefined,'initial completed import is not replayed');
+});
+
+test('a due event is independently archived and rotates its native session without acknowledging source messages again', async t => {
+  const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'archive-event');
+  const history=new Map<string,any[]>();const recorded:string[]=[];let summaries=0;
+  p.chatSessionId='event-native';contextState(p).sessions=[{id:'event-native',startedAt:Date.now()}];history.set('event-native',[]);
+  host.controllerHistory=async id=>history.get(id)??[];
+  host.createControllerSession=async(_a,id)=>{history.set(id!,[]);return id!;};
+  host.controllerRecord=async(id,text,key)=>{if(!recorded.includes(key!)){recorded.push(key!);history.get(id)!.push({id:id+':1',role:'assistant',text,time:Date.now()});}};
+  host.summarizeController=async()=>{summaries++;return 'unneeded';};
+  host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
+  reconcileLifecycle(w.s,p,()=>false);await w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!);
+  await (w.controller as any).maintenance;
+  assert.notEqual(p.chatSessionId,'event-native');assert.equal(contextState(p).sessions[0]!.archivedAt!==undefined,true);
+  assert.equal(recorded.length,1);assert.equal(summaries,0);assert.deepEqual(w.s.triaged,[w.s.messages[0]!.id]);
+  const id=todo.review!.eventId;assert.ok(lifecycleState(p).completed.includes(id));
+  await w.controller.drain();assert.equal(recorded.length,1);
+});
+
+test('a slow receipt read cannot block other receipts and repeated ticks reuse the in-flight observation', async t => {
+  const {w,p,host,local}=await fixture(t);const a=addLifecycleTodo(w,p,'slow-a'),b=addLifecycleTodo(w,p,'fast-b');
+  await w.dispatchController(a.id,local.id);await w.dispatchController(b.id,local.id);
+  const ra=w.s.runs.find(r=>r.todoIds.includes(a.id))!,rb=w.s.runs.find(r=>r.todoIds.includes(b.id))!;
+  const gate=deferred();let calls=0;
+  host.observe=async id=>{if(id===ra.sessionId){calls++;await gate.promise;return {state:'running'};}return {state:'done',result:'receipt'};};
+  try {
+    await w.observeRuns();assert.equal(rb.state,'done');
+    await w.observeRuns();assert.equal(calls,1);
+  } finally {gate.resolve();await w.observeRuns();}
 });

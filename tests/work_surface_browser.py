@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
+parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
@@ -53,6 +54,29 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.lifecycle_review_only:
+        def reviewed(route):
+            response = route.fetch()
+            value = response.json()
+            value['todos'][0]['review'] = {'summary': '调查已经结束，仍缺少设备型号。等待期间未重新执行。',
+                'nextStep': '补充设备型号后继续核对测试条件。', 'needsAttention': True,
+                'checkedAt': 1793797200000, 'nextCheckAt': 1793883600000, 'eventId': 'fixture-event'}
+            route.fulfill(response=response, json=value)
+        page.route('**/api/state', reviewed)
+        goto('todos')
+        card = page.locator('.todo-card').first
+        card.locator(':scope > details > summary').click()
+        card.get_by_text('主控复核 · 需要关注', exact=True).click()
+        expect(card.get_by_text('补充设备型号后继续核对测试条件。', exact=False)).to_be_visible()
+        expect(card.get_by_text('复核建议不代表已执行', exact=False)).to_be_visible()
+        fits('lifecycle review desktop'); shot('lifecycle-review-desktop')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('lifecycle review mobile'); shot('lifecycle-review-mobile')
+        assert not errors, errors
+        print(json.dumps({'result': 'PASS', 'checks': checks + ['review expands with summary and next step; no browser errors']}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.styles_only:
         def typography(scope):

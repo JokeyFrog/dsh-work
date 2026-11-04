@@ -83,6 +83,8 @@ export class Workbench {
     }
   }
   private timer?: ReturnType<typeof setTimeout>;
+  private supervisionTimer?: ReturnType<typeof setTimeout>;
+  private observations = new Map<string, Promise<void>>();
   private stopped = false;
   private abort = new AbortController();
   private mutation = Promise.resolve();
@@ -145,6 +147,7 @@ export class Workbench {
   start() {
     this.stopped = false;
     this.schedule(1000);
+    this.scheduleSupervision(1000);
     void this.controller.initialize().catch(e => {
       this.event("triage", "主控初始化失败", e.message);
       void this.store.save();
@@ -171,9 +174,23 @@ export class Workbench {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    clearTimeout(this.supervisionTimer);
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
+  }
+  private scheduleSupervision(delay: number) {
+    if (this.stopped) return;
+    this.supervisionTimer = setTimeout(() => {
+      void this.controller.supervise().catch(e => {
+        if (!this.abort.signal.aborted) this.event("execute", "事项检查待重试", e instanceof Error ? e.message : "检查失败");
+      }).finally(() => {
+        if (!this.stopped && !this.s.paused && this.controller.project?.controller?.enabled)
+          void this.controller.drain().catch(() => {});
+        this.scheduleSupervision(10000);
+      });
+    }, delay);
+    this.supervisionTimer.unref?.();
   }
   private schedule(delay: number) {
     if (this.stopped) return;
@@ -1219,10 +1236,8 @@ export class Workbench {
       await this.store.save();
     } finally {
       try {
-        await this.serial(async () => {
-          await this.monitor();
-          await this.store.save();
-        });
+        await this.monitor();
+        await this.store.save();
       } catch (e) {
         this.s.lastError = e instanceof Error ? e.message : "读取执行状态失败";
         await this.store.save();
@@ -1583,7 +1598,101 @@ export class Workbench {
     }
     await this.flushControllerNotices();
   }
+  async observeRuns() {
+    const state = this.s, owner = state.account?.username;
+    for (const run of state.runs.filter(r => ["running", "unknown", "queued"].includes(r.state) && r.sessionId)) {
+      if (this.observations.has(run.id)) continue;
+      const previous = run.state;
+      const task = (async () => {
+        try {
+          const result = run.target.kind === "local" ? await this.host.observe(run.sessionId!) : await this.cloud.observe(run.sessionId!);
+          if (result.state === previous) return;
+          await this.serial(async () => {
+            if (this.abort.signal.aborted || this.s !== state || this.s.account?.username !== owner || !this.s.runs.includes(run) || run.state !== previous) return;
+            await this.settleRun(run, result);
+          });
+        } catch (e) {
+          if (this.s === state && !this.abort.signal.aborted) this.event("execute", "执行状态读取待重试", e instanceof Error ? e.message : "读取失败", run.projectId);
+        }
+      })().finally(() => { this.observations.delete(run.id); });
+      this.observations.set(run.id, task);
+    }
+    // Slow observation does not prevent other receipts, event discovery or dispatch.
+    // Its in-flight read is reused on subsequent ticks; no duplicate remote request.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.allSettled([...this.observations.values()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); })]);
+    clearTimeout(timer);
+  }
+  private async settleRun(run: Run, result: { state: Run["state"]; result?: string; error?: string }) {
+    Object.assign(run, result);
+    if (result.state === "running") {
+      for (const todo of this.s.todos.filter(t => t.runId === run.id)) {
+        todo.state = "running";
+        if (todo.progression && run.progression) todo.progression.phase = run.progression.phase === "investigate" ? "investigating" : "executing";
+      }
+      await this.store.save();
+      return;
+    }
+    if (run.progression) {
+      finishProgression(this, run);
+      await this.store.save();
+      return;
+    }
+
+    const project = this.s.projects.find((p) => p.id === run.projectId);
+    if (project && result.state !== "unknown") {
+      project.memory = (
+        project.memory +
+        `\n${new Date().toISOString()} · ${run.id.slice(0, 8)} · ${result.state}\n${(result.result ?? result.error ?? "").slice(0, 6000)}\n`
+      ).slice(-24000);
+      await writeFile(
+        join(project.assistant.path, "MEMORY.md"),
+        project.memory,
+        { mode: 0o600 },
+      );
+    }
+    for (const todo of this.s.todos.filter((t) => t.runId === run.id))
+      todo.state = result.state === "done" ? "done" : "failed";
+    if (this.s.todos.some(t => t.runId === run.id && t.controllerId === this.controller.project?.id)) {
+      const titles = this.s.todos.filter(t => t.runId === run.id).map(t => t.title).join("；");
+      this.queueControllerNotice(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
+      await this.store.save();
+    }
+    if (result.state === "unknown") return;
+    const todoGroups = new Map<string, Todo[]>();
+    for (const t of this.s.todos.filter((t) => t.runId === run.id))
+      todoGroups.set(t.chatId, [...(todoGroups.get(t.chatId) ?? []), t]);
+    for (const [chatId, ts] of todoGroups) {
+      if (
+        this.s.replies.some((r) => r.runId === run.id && r.chatId === chatId)
+      )
+        continue;
+      const reply: Reply = {
+        id: randomUUID(),
+        runId: run.id,
+        chatId,
+        at: [...new Set(ts.map((t) => t.senderId))],
+        text: `[amr-test-work · ${run.id.slice(0, 8)}]\n${ts.map((t) => t.title).join("；")}\n${result.state === "done" ? "本轮执行已结束" : "执行失败"}\n${(result.result ?? result.error ?? "请查看执行对话").slice(0, 6000)}`,
+        state: "draft",
+      };
+      this.s.replies.push(reply);
+      this.event(
+        "reply",
+        "已生成反馈草稿",
+        this.s.chats.find((c) => c.id === chatId)?.name,
+      );
+      await this.store.save();
+      if (
+        !this.s.paused &&
+        (chatId === `bot:${run.projectId}` ||
+          ts.every((t) => t.autoAdvance === true && this.policyFor(t)?.autoReply))
+      )
+        await this.sendInternal(reply.id, reply.text);
+    }
+  }
   async monitor() {
+    await this.observeRuns();
+    await this.serial(async () => {
     await this.syncControllerConversation();
     await this.flushControllerNotices();
     for (const p of this.s.projects)
@@ -1611,74 +1720,8 @@ export class Workbench {
           p.bot.error = e instanceof Error ? e.message : "云端状态未确认";
         }
       }
-    for (const run of this.s.runs.filter(
-      (r) => r.state === "running" && r.sessionId,
-    )) {
-      const result =
-        run.target.kind === "local"
-          ? await this.host.observe(run.sessionId!)
-          : await this.cloud.observe(run.sessionId!);
-      if (result.state === "running") continue;
-      Object.assign(run, result);
-      if (run.progression) {
-        finishProgression(this, run);
-        await this.store.save();
-        continue;
-      }
-
-      const project = this.s.projects.find((p) => p.id === run.projectId);
-      if (project && result.state !== "unknown") {
-        project.memory = (
-          project.memory +
-          `\n${new Date().toISOString()} · ${run.id.slice(0, 8)} · ${result.state}\n${(result.result ?? result.error ?? "").slice(0, 6000)}\n`
-        ).slice(-24000);
-        await writeFile(
-          join(project.assistant.path, "MEMORY.md"),
-          project.memory,
-          { mode: 0o600 },
-        );
-      }
-      for (const todo of this.s.todos.filter((t) => t.runId === run.id))
-        todo.state = result.state === "done" ? "done" : "failed";
-      if (this.s.todos.some(t => t.runId === run.id && t.controllerId === this.controller.project?.id)) {
-        const titles = this.s.todos.filter(t => t.runId === run.id).map(t => t.title).join("；");
-        this.queueControllerNotice(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
-        await this.store.save();
-        await this.flushControllerNotices();
-      }
-      if (result.state === "unknown") continue;
-      const todoGroups = new Map<string, Todo[]>();
-      for (const t of this.s.todos.filter((t) => t.runId === run.id))
-        todoGroups.set(t.chatId, [...(todoGroups.get(t.chatId) ?? []), t]);
-      for (const [chatId, ts] of todoGroups) {
-        if (
-          this.s.replies.some((r) => r.runId === run.id && r.chatId === chatId)
-        )
-          continue;
-        const reply: Reply = {
-          id: randomUUID(),
-          runId: run.id,
-          chatId,
-          at: [...new Set(ts.map((t) => t.senderId))],
-          text: `[amr-test-work · ${run.id.slice(0, 8)}]\n${ts.map((t) => t.title).join("；")}\n${result.state === "done" ? "本轮执行已结束" : "执行失败"}\n${(result.result ?? result.error ?? "请查看执行对话").slice(0, 6000)}`,
-          state: "draft",
-        };
-        this.s.replies.push(reply);
-        this.event(
-          "reply",
-          "已生成反馈草稿",
-          this.s.chats.find((c) => c.id === chatId)?.name,
-        );
-        await this.store.save();
-        if (
-          !this.s.paused &&
-          (chatId === `bot:${run.projectId}` ||
-            ts.every((t) => t.autoAdvance === true && this.policyFor(t)?.autoReply))
-        )
-          await this.sendInternal(reply.id, reply.text);
-      }
-    }
     await this.flushSourceClarifications();
+    });
   }
   async flushSourceClarifications() {
     for (const reply of this.s.replies.filter(r => r.clarification && r.state === "draft")) {

@@ -1,3 +1,4 @@
+import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
 import { retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { ControllerSessions } from "./controller-sessions.js";
@@ -219,33 +220,67 @@ export class Controller {
     }
     return [];
   }
-  async drain() {
+  private supervising?: Promise<void>;
+  private advancing?: Promise<void>;
+  private draining?: Promise<void>;
+  supervise() {
+    if (this.supervising) return this.supervising;
+    const p = this.project, owner = this.w.s.account?.username;
+    if (!owner || !p?.controller?.enabled || this.w.s.paused || this.w.controllerSignal.aborted) return Promise.resolve();
+    this.supervising = (async () => {
+      await this.w.observeRuns();
+      if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
+      await refreshProjectProfiles(this.w);
+      if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
+      await this.advance();
+      await this.w.serial(async () => {
+        if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused || !p.controller?.enabled) return;
+        reconcileLifecycle(this.w.s, p, t => this.w.isTodoBlocked(t));
+        await this.w.store.save();
+      });
+    })().finally(() => { this.supervising = undefined; });
+    return this.supervising;
+  }
+  drain() {
+    if (this.draining) return this.draining;
+    this.draining = this.drainTurns().finally(() => { this.draining = undefined; });
+    return this.draining;
+  }
+  private async drainTurns() {
     for (let n = 0; n < 8; n++) {
       if (this.queued || this.batch || this.w.s.paused || !this.project?.controller?.enabled) return;
       const messages = this.nextMessages();
-      try { await this.run(); }
+      reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
+      const candidate = nextLifecycleEvent(this.project!);
+      const event = candidate && (!messages.length || lifecycleState(this.project!).messageTurns >= 3) ? candidate : undefined;
+      try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
       }
       if (this.project && contextState(this.project).maintenanceError) return;
-      if (!messages.length || !this.nextMessages().length) return;
+      if ((!messages.length && !event) || (!this.nextMessages().length && !nextLifecycleEvent(this.project!))) return;
       await new Promise<void>(resolve => setImmediate(resolve));
     }
   }
-  run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string) {
+  run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string, event?: LifecycleEvent) {
     if (!text && (this.queued || this.batch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
-    const incoming = text ? undefined : this.nextMessages();
+    const p = this.project;
+    const incoming = text ? undefined : event ? [] : this.nextMessages();
     const anchor = incoming?.[0];
+    if (p && !text) {
+      if (event) lifecycleState(p).messageTurns = 0;
+      else if (anchor) lifecycleState(p).messageTurns++;
+    }
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
-      return this.turn(signal, text, channel, sourceId, incoming);
+      return event ? this.eventTurn(event, signal) : this.turn(signal, text, channel, sourceId, incoming);
     });
     if (text) return run();
     this.batch = (async () => {
       const p = this.project;
-      if (p && anchor && !this.w.s.paused) {
+      if (p && (anchor || event) && !this.w.s.paused) {
         if ((contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
         while (this.maintenance) await this.maintenance;
         signal.throwIfAborted();
@@ -255,6 +290,15 @@ export class Controller {
       return run();
     })().catch(async e => {
       const p = this.project;
+      if (p && event && this.w.s.account?.username === owner && !signal.aborted) {
+        const pending = lifecycleState(p).pending[event.todoId];
+        if (pending?.id === event.id) {
+          pending.attempts++;
+          pending.nextAttemptAt = Date.now() + Math.min(300000, 30000 * 2 ** Math.min(pending.attempts - 1, 4));
+          pending.error = e instanceof Error ? e.message : "事项复核失败";
+          await this.w.store.save();
+        }
+      }
       if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
         const state = contextState(p), retries = state.messageRetries ??= {};
         for (const message of incoming!) {
@@ -266,6 +310,60 @@ export class Controller {
       throw e;
     }).finally(() => { this.batch = undefined; });
     return this.batch;
+  }
+  private async eventTurn(event: LifecycleEvent, signal: AbortSignal) {
+    const w = this.w, p = this.project!, c = p.controller!, owner = w.s.account?.username;
+    const todo = w.s.todos.find(t => t.id === event.todoId);
+    const current = () => {
+      signal.throwIfAborted();
+      if (this.project !== p || p.controller !== c || !c.enabled || w.s.paused || w.s.account?.username !== owner ||
+          !todo || todo.autoAdvance === false || w.isTodoBlocked(todo) ||
+          lifecycleState(p).pending[todo.id]?.id !== event.id || lifecycleVersion(w.s, todo).version !== event.version)
+        throw new Error("事项事件已过期，保留当前状态并重新检查");
+    };
+    current();
+    c.phase = "running"; c.lastStartedAt = Date.now(); c.error = undefined;
+    await w.store.save();
+    try {
+      const round = await retrieveControllerRound(w, p, [], signal, event);
+      if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
+      await w.serial(async () => {
+        current(); round.assertCurrent();
+        for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
+          throw new Error("取证后待办状态已变化，重新读取后再处理");
+        const review = round.result.lifecycleReview!, matches = review.projectMatches;
+        if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
+          m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
+          throw new Error("事项项目推荐缺少已读取的原始来源");
+        const nextCheckAt = Date.now() + reviewDelay(todo!);
+        const archive = new ControllerArchive(p.assistant.path);
+        const saved = await archive.put("rounds", event.id, {
+          sourceId: event.id, sourceIds: [], chatId: todo!.chatId, time: Date.now(), summary: round.summary,
+          todoIds: [todo!.id], input: round.input, result: round.result,
+        });
+        todo!.review = { summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
+          checkedAt: Date.now(), nextCheckAt, eventId: event.id };
+        // A review can recommend a route, but never rewrite business scope, execution state or authority.
+        if (todo!.state === "pending" && matches && !todo!.confirmedProject) {
+          todo!.projectMatches = matches;
+          todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
+        }
+        todo!.routingCheckedAt = Date.now();
+        finishLifecycle(w.s, p, todo!, event, nextCheckAt);
+        if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
+          sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
+          record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}`,
+        };
+        w.event("triage", review.needsAttention ? "事项需要关注" : "主控已复核事项", review.summary, p.id);
+        await w.store.save();
+      });
+      this.maintain(signal, "batch");
+      c.phase = "idle";
+      return round.result.answer;
+    } catch (e) {
+      c.phase = "error"; c.error = e instanceof Error ? e.message : "事项复核失败";
+      throw e;
+    } finally { c.lastFinishedAt = Date.now(); await w.store.save(); }
   }
   private async turn(
     signal: AbortSignal,
@@ -309,17 +407,11 @@ export class Controller {
     await refreshProjectProfiles(w, !anchor);
     let newMessages = source ? [source] : incoming ?? [];
     if (anchor) contextState(p).selectionCount = (contextState(p).selectionCount ?? 0) + 1;
-    let routingReview: Todo | undefined;
-    if (!newMessages.length && c.autoProgress !== "off") {
-      const pending = w.s.todos.find(t => t.controllerId === p.id && t.state === "pending" && !t.routingCheckedAt && !w.isTodoBlocked(t));
-      routingReview = pending;
-      if (pending) newMessages = w.s.messages.filter(m => pending.messageIds.includes(m.id) && controllerMessagePolicy(w.s, m, p.id).canCreate).slice(-10);
-    }
     let conversation = newMessages.length ? [] : await this.sessions.history();
     let samples = anchor ? [] : styleSamples(w.s, p, conversation, newMessages);
     if (!newMessages.length && !samples.length) {
       this.maintain(signal);
-      await this.dispatchPending();
+      await this.advance();
       return;
     }
     if (!w.host.control) throw new Error("当前宿主不支持主控会话");
@@ -390,7 +482,7 @@ export class Controller {
         if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
           c.phase = "idle";
           this.maintain(signal);
-          await this.dispatchPending();
+          await this.advance();
           return;
         }
         await new ControllerArchive(p.assistant.path).put("messages", [...newMessages, ...samples].map(m => m.id).join(":"), [...history, ...newMessages, ...samples]);
@@ -473,7 +565,6 @@ export class Controller {
         // without turning it into a new processing trigger.
         const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds)]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
-        if (routingReview) routingReview.routingCheckedAt = Date.now();
         const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {
@@ -586,7 +677,7 @@ export class Controller {
         }
       }
       signal.throwIfAborted();
-      await this.dispatchPending();
+      await this.advance();
       await w.syncControllerConversation();
       await w.flushControllerNotices();
       this.maintain(signal, anchor ? "batch" : false);
@@ -606,11 +697,13 @@ export class Controller {
     this.w.controllerSignal.throwIfAborted();
     // Handoff must not keep the UI busy behind a slow extraction request.
     // Dispatch rechecks current identity, pause and capacity under w.serial.
-    return this.dispatchPending();
+    if (this.advancing) return this.advancing;
+    this.advancing = this.dispatchPending().finally(() => { this.advancing = undefined; });
+    return this.advancing;
   }
   private async dispatchPending() {
     const p = this.project;
-    if (!p?.controller?.enabled || this.w.s.paused) return;
+    if (!p?.controller?.enabled || p.controller.autoProgress === "off" || this.w.s.paused) return;
     for (const todo of this.w.s.todos.filter(
       (t) => t.autoAdvance !== false && t.controllerId === p.id && t.state === "pending" && !this.w.isTodoBlocked(t),
     )) {

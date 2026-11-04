@@ -34,6 +34,11 @@ export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspect
 export const controllerResultSchema = z
   .object({
     answer: z.string().max(8000),
+    lifecycleReview: z.object({
+      todoId: z.string().min(1), summary: z.string().trim().min(1).max(1200),
+      nextStep: z.string().trim().min(1).max(1000), needsAttention: z.boolean(),
+      projectMatches: z.array(projectMatchSchema).max(10).optional(),
+    }).strict().optional(),
     contextRequests: z.array(contextRequestSchema).max(3).optional(),
     handoff: z.string().trim().min(1).max(1200).optional(),
     deferred: z.boolean().optional(),

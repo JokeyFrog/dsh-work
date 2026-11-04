@@ -1,3 +1,4 @@
+import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
@@ -12,17 +13,19 @@ import { readControllerImages } from "./controller-images.js";
 
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
-export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal) {
+export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
   const deadline = AbortSignal.timeout(180000);
-  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline])); }
+  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), event); }
   catch (error) {
-    if (deadline.aborted && !signal.aborted) throw new Error("单条消息取证超过 3 分钟，消息保留待处理", { cause: error });
+    if (deadline.aborted && !signal.aborted) throw new Error("主控回合取证超过 3 分钟，入口保留待处理", { cause: error });
     throw error;
   }
 }
 
-async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal) {
-  const anchor = messages[0]!;
+async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
+  const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
+  if (event && !todo) throw new Error("事项不存在或不可访问");
+  const chatId = todo?.chatId ?? messages[0]!.chatId;
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
@@ -30,21 +33,21 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
-    mode: "message-turn" as const, owner, preferences: controller.preferences,
+    mode: event ? "lifecycle-event" : "message-turn", event, owner, preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
     existingTodos: [] as Todo[], todoCandidates: [] as object[], projects: [] as { id: string; name: string; description?: string; sources?: string[] }[],
     memories: [] as object[], workHistory: [] as object[], roundSummaries: [] as object[], styleSamples: [] as Message[],
-    chats: w.s.chats.filter(c => c.id === anchor.chatId).map(({ id, name, kind }) => ({ id, name, kind })),
+    chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: 4, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
   };
-  const resumes = new Map<string, number | undefined>([[anchor.chatId, w.s.chatResumedAt?.[anchor.chatId]]]);
+  const resumes = new Map<string, number | undefined>([[chatId, w.s.chatResumedAt?.[chatId]]]);
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
-      (m.time >= groupMessageCutoff() && (m.chatId === anchor.chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
+      (todo?.messageIds.includes(m.id) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
   const assertCurrent = () => {
     signal.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
@@ -90,7 +93,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       resumes.set(todo.chatId, w.s.chatResumedAt?.[todo.chatId]);
       versions.set(todo.id, digest(todo));
       input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), structuredClone(todo)];
-      input.workHistory = w.s.runs.filter(r => input.existingTodos.some(t => r.todoIds.includes(t.id))).slice(-5);
+      input.workHistory = w.s.runs.filter(r => input.existingTodos.some(t => r.todoIds.includes(t.id))).slice(0, 5);
       count = 1;
     } else if (q.kind === "project") {
       const project = (await availableProjects(w)).find(p => p.id === q.id);
@@ -111,7 +114,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const rows = rank(await availableProjects(w));
         for (const row of page(rows)) if (!input.projects.some(p => p.id === row.id)) input.projects.push({ id: row.id, name: row.name });
       } else if (q.scope === "rounds") {
-        const rows = (await archive.searchRounds(q.query)).filter(r => w.s.triaged.includes(r.sourceId) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
+        const rows = (await archive.searchRounds(q.query)).filter(r => (w.s.triaged.includes(r.sourceId) || contextState(p).lifecycle?.completed.includes(r.sourceId)) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
         for (const row of page(rows)) { resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]); input.roundSummaries.push(row); }
       } else {
         input.memories.push(...page(rank(activeMemories(controller.memories).filter(m => !m.style))));
@@ -121,6 +124,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset });
     checkBudget();
   };
+  if (todo) {
+    await request({ kind: "todo", id: todo.id });
+    await addMessages(w.s.messages.filter(m => todo.messageIds.includes(m.id)).sort((a,b) => b.time-a.time).slice(0, 8));
+  }
   assertCurrent(); checkBudget();
   await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
   const requested = new Set<string>();
@@ -131,7 +138,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
-        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle"]);
+        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.todoCandidates]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
@@ -151,8 +158,15 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
       if (Object.values(coverage).some(c => c.status === "needs_clarification") && !result.deferred &&
-          (!result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length)))
+          (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
+      if (event) {
+        if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
+          throw new Error("事项复核只能提交当前事项的判断，不创建事项或改写授权");
+        if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
+        if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
+          throw new Error("项目评分前必须读取项目资料");
+      } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
       if (messages.length > 1) {
         const decisions = result.messageDecisions ?? [];
         if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
@@ -170,7 +184,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
       return { result, input, history: input.history, versions, summary, assertCurrent };
     }
-    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.deferred) throw new Error("取证请求不能同时提交工作结果");
+    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.deferred) throw new Error("取证请求不能同时提交工作结果");
     if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {

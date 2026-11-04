@@ -10,6 +10,7 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
     {t.confirmedProject && <p>已确认项目：{projects.find(p=>p.id===t.confirmedProject!.id)?.name ?? "项目已移除"} · {t.autoAdvance ? "自动跟进当前事项" : "等待交办"}</p>}
     {!t.confirmedProject && match && <p><b>匹配项目：{projects.find(p=>p.id===match.projectId)?.name ?? "项目已移除"} · {Math.round(match.score*100)}%</b><br/>{match.reason}<br/><small className="muted">模型评估；达到 90% 且领先其他候选 15 个百分点后进入项目调查。</small></p>}
     {t.progression && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
+    {t.review && <details><summary>{t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
     {replies.filter(r=>r.clarification?.todoId===t.id).map(r=><details key={r.id}><summary>HikLink 澄清 · {r.state === "sent" ? "已发送，等待回复" : r.state === "unknown" || r.state === "sending" ? "发送结果待核对，不自动重发" : t.autoAdvance ? "等待发送或事项已更新" : "待交办后向来源发送"}</summary><p style={{whiteSpace:"pre-wrap"}}>{r.text}</p></details>)}
     {!!t.questions?.length && <><b>待回答的问题</b><ul>{t.questions.map((q,i)=><li key={i}>{q}</li>)}</ul></>}
     {!!t.acceptance?.length && <details><summary>完成条件</summary><ul>{t.acceptance.map((a,i)=><li key={i}>{a}</li>)}</ul></details>}

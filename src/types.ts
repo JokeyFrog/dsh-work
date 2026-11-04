@@ -147,6 +147,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  review?: { summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
   autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
   followupAction?: Action;

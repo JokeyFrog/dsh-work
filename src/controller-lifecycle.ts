@@ -1,0 +1,64 @@
+import type { Todo, WorkProject, State } from "./types.js";
+import { contextState, digest } from "./controller-context.js";
+
+export interface LifecycleEvent {
+  id: string;
+  todoId: string;
+  kind: "todo_changed" | "run_result" | "review_due";
+  version: string;
+  createdAt: number;
+  attempts: number;
+  nextAttemptAt: number;
+  error?: string;
+}
+export interface LifecycleState {
+  snapshots: Record<string, { version: string; runVersion: string; changedAt: number; nextCheckAt: number }>;
+  pending: Record<string, LifecycleEvent>;
+  completed: string[];
+  messageTurns: number;
+}
+export function lifecycleState(p: WorkProject): LifecycleState {
+  return contextState(p).lifecycle ??= { snapshots: {}, pending: {}, completed: [], messageTurns: 0 };
+}
+// Reviews and routing timestamps are outputs, not new business evidence.
+export function lifecycleVersion(s: State, t: Todo) {
+  const { review, routingCheckedAt, ...business } = t;
+  const runs = s.runs.filter(r => r.todoIds.includes(t.id)).slice(0, 5);
+  return { version: digest([business, runs]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
+}
+export function reviewDelay(t: Todo) {
+  return t.state === "running" ? 30 * 60000 : t.progression?.phase === "waiting" || t.needsClarification ? 24 * 3600000 : 3600000;
+}
+export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) => boolean, now = Date.now()) {
+  const state = lifecycleState(p);
+  const relevant = s.todos.filter(t => t.controllerId === p.id && t.state !== "dismissed" && t.autoAdvance !== false && !blocked(t));
+  const ids = new Set(relevant.map(t => t.id));
+  for (const id of Object.keys(state.pending)) if (!ids.has(id)) delete state.pending[id];
+  for (const id of Object.keys(state.snapshots)) if (!ids.has(id)) delete state.snapshots[id];
+  for (const t of relevant) {
+    const current = lifecycleVersion(s, t), old = state.snapshots[t.id];
+    const changed = old?.version !== current.version;
+    if (changed) {
+      state.snapshots[t.id] = { ...current, changedAt: now, nextCheckAt: now + reviewDelay(t) };
+      // Import old completed items without generating a wave of historical completion notices.
+      if (!old && t.state === "done") continue;
+    }
+    const snapshot = state.snapshots[t.id]!;
+    if (!changed && (state.pending[t.id] || t.state === "done" || now < snapshot.nextCheckAt)) continue;
+    const kind = changed ? old && old.runVersion !== current.runVersion ? "run_result" : "todo_changed" : "review_due";
+    const id = "lifecycle:" + digest([t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt]);
+    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now };
+  }
+  return state;
+}
+export function nextLifecycleEvent(p: WorkProject, now = Date.now()) {
+  return Object.values(lifecycleState(p).pending).filter(e => e.nextAttemptAt <= now)
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+}
+export function finishLifecycle(s: State, p: WorkProject, t: Todo, event: LifecycleEvent, nextCheckAt: number) {
+  const state = lifecycleState(p);
+  if (state.pending[t.id]?.id !== event.id) throw new Error("事项事件已变化，请重新核对");
+  delete state.pending[t.id];
+  state.completed.push(event.id);
+  state.snapshots[t.id] = { ...lifecycleVersion(s, t), changedAt: state.snapshots[t.id]?.changedAt ?? Date.now(), nextCheckAt };
+}
