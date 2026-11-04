@@ -2883,9 +2883,10 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .work-metrics dt { font-size: var(--work-font-caption); color: var(--text-secondary); margin-bottom: 4px; }
 .work-metrics dd { font-size: var(--work-font-heading); line-height: 1.2; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .work-metrics > div:nth-child(3) dd, .work-metrics > div:nth-child(5) dd { color: var(--primary); }
-.work-stages { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); list-style: none; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--line); gap: 16px; }
+.work-stages { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--line); gap: 16px; }
 .work-stage { display: flex; align-items: center; gap: 9px; position: relative; min-width: 0; }
 .work-stage:not(:last-child)::after { content: ""; position: absolute; right: -13px; top: 15px; width: 6px; height: 6px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); transform: rotate(45deg); }
+.work-stage .pixel-agent-wrapper { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; outline: none; border-radius: 4px; }
 .work-stage .pixel-agent { display: block; flex-shrink: 0; }
 .work-stage b, .work-stage small { display: block; font-size: var(--work-font-caption); line-height: 1.5; }
 .work-stage b { font-weight: 500; color: var(--text-secondary); }
@@ -2893,8 +2894,62 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .work-stage.active b { color: var(--primary); }
 .work-stage.active .pixel-agent { background: var(--link); animation: hop 1s steps(2,end) infinite; }
 .work-stage.has-error b, .work-stage.has-error small { color: var(--warning); }
-.work-stage.has-error .pixel-agent { background: var(--warning); }
-.work-overview-note { font-size: var(--work-font-caption); color: var(--warning); margin-top: 8px; overflow-wrap: anywhere; }
+.work-stage.has-error .pixel-agent { background: var(--warning); cursor: pointer; }
+.work-stage .pixel-agent-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #2a3443;
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  width: max-content;
+  max-width: 280px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+  z-index: 100;
+}
+.work-stage .pixel-agent-popover .popover-arrow {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 5px solid #2a3443;
+}
+.work-stage .pixel-agent-popover .popover-content {
+  overflow-wrap: anywhere;
+}
+.work-stage .pixel-agent-wrapper:hover .pixel-agent-popover,
+.work-stage .pixel-agent-wrapper:focus-visible .pixel-agent-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.work-stage:first-child .pixel-agent-popover {
+  left: 0;
+  transform: translateX(0) translateY(4px);
+}
+.work-stage:first-child .pixel-agent-popover .popover-arrow {
+  left: 12px;
+  transform: none;
+}
+.work-stage:first-child .pixel-agent-wrapper:hover .pixel-agent-popover,
+.work-stage:first-child .pixel-agent-wrapper:focus-visible .pixel-agent-popover {
+  transform: translateX(0) translateY(0);
+}
+.work-overview-note { font-size: var(--work-font-caption); color: var(--warning); margin-top: 6px; margin-bottom: 0; overflow-wrap: anywhere; }
 .messages-content { display: flex; flex-direction: column; height: 100vh; min-height: 700px; }
 .messages-content > .work-overview, .messages-content > .inbox-heading { flex-shrink: 0; }
 .messages-content > .message-panel { flex: 1; height: auto; min-height: 380px; }

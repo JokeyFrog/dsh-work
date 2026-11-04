@@ -172,6 +172,7 @@ export class Hiklink implements HiklinkPort {
           },
           stdio: ["ignore", "pipe", "pipe"],
           shell: false,
+          windowsHide: true,
           detached: process.platform !== "win32",
         },
       );

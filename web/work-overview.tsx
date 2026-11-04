@@ -17,9 +17,23 @@ export function WorkOverview({ s }: { s: Snapshot }) {
     ["待确认任务", p.pendingTodos, "等待确认、关联项目或派发的待办。"],
     ["执行中任务", p.runningTodos, "已派发、尚未完成的待办任务。"],
   ] as const;
+  const errorNotes: { [stageTitle: string]: string[] } = {};
+  if (s.syncStatus === "error") {
+    errorNotes["消息同步"] = [s.lastError || "同步异常，请检查网络或登录状态。"];
+  }
+  if (controller?.error || controller?.noticeError) {
+    const list: string[] = [];
+    if (controller?.error) {
+      list.push(`本轮整理未完成：${controller.error}。${retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}`);
+    }
+    if (controller?.noticeError) {
+      list.push("整理结果已保存，进展通知未送达；可在待办事项中查看。");
+    }
+    errorNotes["助理整理"] = list;
+  }
   const stages = [
-    { title: "消息同步", detail: syncState, active: !s.paused && s.syncStatus === "syncing", error: s.syncStatus === "error" },
-    { title: "助理整理", detail: triageState, active: p.processingMessages > 0, error: controller?.phase === "error" },
+    { title: "消息同步", detail: syncState, active: !s.paused && s.syncStatus === "syncing", error: s.syncStatus === "error", errorText: errorNotes["消息同步"]?.join("\n") },
+    { title: "助理整理", detail: triageState, active: p.processingMessages > 0, error: controller?.phase === "error", errorText: errorNotes["助理整理"]?.join("\n") },
     { title: "用户确认", detail: `${number.format(p.pendingTodos)} 项待确认`, active: false },
     { title: "项目执行", detail: `${number.format(p.runningTodos)} 项执行中`, active: p.runningTodos > 0 },
     { title: "反馈会话", detail: `${number.format(p.draftReplies)} 条待发送`, active: false },
@@ -40,13 +54,17 @@ export function WorkOverview({ s }: { s: Snapshot }) {
     </dl>
     <ol className="work-stages" aria-label="消息处理流程">
       {stages.map(stage => <li key={stage.title} className={"work-stage" + (stage.active ? " active" : "") + (stage.error ? " has-error" : "")}>
-        <span className="pixel-agent" aria-hidden="true"><i /><i /><span /></span>
+        <div className="pixel-agent-wrapper" tabIndex={stage.errorText ? 0 : undefined} aria-label={stage.errorText ? `${stage.title}异常提示` : undefined}>
+          <span className="pixel-agent" aria-hidden="true"><i /><i /><span /></span>
+          {stage.errorText && <div className="pixel-agent-popover" role="tooltip">
+            <span className="popover-arrow" aria-hidden="true" />
+            <div className="popover-content">{stage.errorText}</div>
+          </div>}
+        </div>
         <span><b>{stage.title}</b><small>{stage.detail}</small></span>
       </li>)}
     </ol>
     {controller?.phase === "running" && <p className="work-overview-note">本轮整理中{controller.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}；单次请求最多等待 20 分钟，处理中不会重复触发。</p>}
-    {controller?.error && <p className="work-overview-note">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}
-    {controller?.noticeError && <p className="work-overview-note">整理结果已保存，进展通知未送达；可在待办事项中查看。</p>}
     {s.coverage?.includes("未确认") && <p className="work-overview-note">{s.coverage}</p>}
   </section>;
 }
