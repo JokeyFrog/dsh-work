@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import { activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
@@ -30,7 +31,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
-  const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
+  const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
@@ -140,7 +141,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
     const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
-    const result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal)));
+    let result;
+    try {
+      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions)));
+    } catch (error) {
+      if (!(error instanceof ZodError) || round >= 4 || input.validationFeedback.length) throw error;
+      input.validationFeedback = error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message);
+      continue;
+    }
     assertCurrent();
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);

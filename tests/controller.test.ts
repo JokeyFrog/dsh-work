@@ -3329,3 +3329,19 @@ test("a saved clarification wakes an unchanged waiting project and includes the 
   assert.match(starts[0]!.prompt,/用户回答：两个都同意/);
   assert.equal(todo.autoAdvance,undefined);
 });
+
+test("a lifecycle model returning coverage as an array receives the exact schema correction within the same event", async t=>{
+  const {w,p,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"review-shape");
+  reconcileLifecycle(w.s,p,()=>false);
+  let calls=0;
+  host.control=async(_a,prompt,_signal,instructions)=>{
+    calls++;const input=JSON.parse(prompt);
+    assert.match(instructions!,/coverage 是以上八个固定键的对象/);
+    if (calls===1) return {...lifecycleResult(input),coverage:[]} as unknown as ControllerResult;
+    assert.match(input.validationFeedback[0],/coverage.*object/);
+    return lifecycleResult(input);
+  };
+  await w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!);
+  assert.equal(calls,2);assert.ok(todo.review?.checkedAt);
+});

@@ -376,6 +376,7 @@ export interface Host {
     assistant: Assistant,
     prompt: string,
     signal: AbortSignal,
+    instructions?: string,
   ): Promise<ControllerResult>;
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;

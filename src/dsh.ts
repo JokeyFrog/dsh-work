@@ -421,8 +421,9 @@ export class DshHost implements Host {
     assistant: Assistant,
     prompt: string,
     signal: AbortSignal,
+    instructions?: string,
   ) {
-    const instruction = await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
+    const instruction = instructions ?? await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
     const full = instruction + "\n业务数据 JSON：\n" + prompt;
     return controllerResultSchema.parse(await this.modelJson(assistant, [
       { type: "text", text: full },
