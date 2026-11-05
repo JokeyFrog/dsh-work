@@ -6,7 +6,7 @@ export function navigationProjects(state: State) {
   return state.projects.map(p => {
     const todos = { pending: 0, running: 0, done: 0, failed: 0, dismissed: 0, closed: 0 };
     for (const todo of state.todos) {
-      if (todo.projectId === p.id) todos[todo.state]++;
+      if (todo.projectId === p.id) todos[todo.state === "tracking" ? "pending" : todo.state]++;
     }
     return {
       id: p.id, name: p.name, controller: Boolean(p.controller), chatSessionId: p.chatSessionId,

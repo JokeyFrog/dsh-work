@@ -615,14 +615,16 @@ with sync_playwright() as p:
         expect(page.get_by_label('自动推进')).to_contain_text('已发送，等待回复')
         fits('source clarification and handoff'); shot('source-clarification-handoff')
 
-        todo.update(state='done', questions=[], sourceQuestions=[], needsClarification=False,
+        todo.update(state='tracking', questions=[], sourceQuestions=[], needsClarification=False,
                     pullRequest={'url': 'https://example.test/project/-/merge_requests/42', 'branch': 'codex/work-fixture', 'targetBranch': 'develop', 'commit': 'abc123'},
                     progression={'phase': 'verified', 'inputKey': 'fixture', 'summary': '本地实现与验证通过', 'nextStep': '等待 PR 审查'})
         goto('todos')
-        page.get_by_role('button', name='本轮结束', exact=True).click()
+        expect(page.locator('.todo-card').filter(has=page.locator('.controller-turn'))).to_contain_text('待确认合入')
         page.locator('.controller-turn > summary').click()
         expect(page.get_by_role('link', name='查看 PR / MR')).to_have_attribute('href', todo['pullRequest']['url'])
-        expect(page.get_by_label('自动推进')).to_contain_text('等待审查，未自动合并')
+        expect(page.get_by_label('自动推进')).to_contain_text('等待用户确认合入')
+        expect(page.get_by_label('代码交付')).to_contain_text('codex/work-fixture → develop')
+        expect(page.get_by_role('button',name='直接执行',exact=True)).to_have_count(0)
         fits('linked pull request'); shot('linked-pull-request')
 
         goto('controller')

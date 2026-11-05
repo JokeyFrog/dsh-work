@@ -1,5 +1,5 @@
 import type { Todo, WorkProject, State } from "./types.js";
-import { canResumeInvestigation } from "./todo-tracking.js";
+import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
 import { activityForTodo } from "./project-evidence.js";
 import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
@@ -43,11 +43,12 @@ export function reviewDelay(t: Todo) {
 }
 export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) => boolean, now = Date.now()) {
   const state = lifecycleState(p);
-  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
+  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed", "tracking"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
   const ids = new Set(relevant.map(t => t.id));
   for (const id of Object.keys(state.pending)) if (!ids.has(id)) delete state.pending[id];
   for (const id of Object.keys(state.snapshots)) if (!ids.has(id)) delete state.snapshots[id];
   for (const t of relevant) {
+    if (t.state === "done" && awaitsAssessmentDecision(t,s.runs)) t.state = "pending";
     const current = lifecycleVersion(s, t), old = state.snapshots[t.id];
     const changed = old?.version !== current.version;
     if (changed) {
@@ -58,7 +59,7 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
     const activity = activityForTodo(s,t);
-    const investigationPriority = !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
+    const investigationPriority = awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
       !!activity?.version && t.review?.projectActivityVersion !== activity.version);
     const pending = state.pending[t.id];
     if (!changed && pending) {

@@ -29,3 +29,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 事项表单将补充回答与当时的问题一起保存，模型繁忙时仍可确认提交，后台按原跟进设置继续调查。旧表单已入队的本人回答可在升级后接续到原事项。见[事项补充契约](../../../docs/controller-lifecycle.md#用户在事项上补充回答)。
 
 自动调查和后续执行的业务简报只列出交付内容。主控回执格式由 DSH 作为与派发请求关联的独立上下文指令提供给执行助手，计入该步骤的 token 预算。见[任务正文与主控回执分离](../../../docs/verification/2026-11-05-investigation-handoff.md#任务正文与主控回执分离)。
+
+方案回答和已验证评估可在同一事项接续代码、测试和 MR。MR 合入由用户决定，主控按仓库回执和版本关系跟踪部署；详见[契约](../../../docs/controller-progression.md#已确认的评估接续实现与部署跟踪)及[验证](../../../docs/verification/2026-11-05-approved-assessment-mr.md)。

@@ -37,7 +37,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     processingMessages: active.size,
     waitingMessages: waiting.size,
     newTodos: s.todos.filter(t => !seen.has(t.id)).length,
-    pendingTodos: s.todos.filter(t => t.state === "pending").length,
+    pendingTodos: s.todos.filter(t => t.state === "pending" || t.state === "tracking").length,
     runningTodos: s.todos.filter(t => t.state === "running").length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,
     draftReplies: s.replies.filter(r => r.state === "draft").length,

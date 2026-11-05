@@ -153,6 +153,9 @@ export interface Todo {
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];
+  assessmentReviewedRunId?: string;
+  implementation?: { assessmentRunId: string; assessmentCriteria: string[]; approvalId: string };
+  requestTracking?: import("./pull-request-tracking.js").TrackedRequest;
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
   projectFindings?: { projectId: string; evidence: import("./project-evidence.js").ProjectEvidence[] };
   review?: { projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
@@ -186,7 +189,7 @@ export interface Todo {
   senderId: string;
   senderName: string;
   target: Target;
-  state: "pending" | "running" | "done" | "failed" | "dismissed" | "closed";
+  state: "pending" | "running" | "tracking" | "done" | "failed" | "dismissed" | "closed";
   createdAt: number;
   runId?: string;
   policyId?: string;

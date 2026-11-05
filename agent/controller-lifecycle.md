@@ -24,3 +24,5 @@ coverage 是以上八个固定键的对象。每项 status 根据事实选 check
 需要补读时，返回 {"answer":"具体原因","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}，每轮最多 3 个，只请求与本事项有关的资料。可用 kind=around（messageId,before,after）、todo 或 project（id）、search（scope,query,offset）。提出项目评分前先读取项目说明，分数依据引用属于本事项的原始来源。附件需核对实际读取状态。不能取得必要证据时标记缺口并给出可执行的下一步。
 
 自动关闭只按既有契约：本人在来源会话明确回复解决，或本人交付后原发起人确认成功，已满 7 天，完整核对后文、附件及未解决的承诺。todoTransitions 使用当前 todoId、kind、reason、messageIds、resolutionMessageId 和必要的 confirmationMessageId，与 followup 互斥。event.closureChecked 已决定保留时继续普通复核。项目提交和部署不能代替原发起人的确认。本回合不发送消息，不创建其他事项。
+
+当 assessmentDecisionRequired 为 true，原只读评估已验证。结合原始需求、方案问题、用户本人保存的 answers 和实际评估，判断是否需要代码实现。原目标要求改动，且用户明确同意对应方案时，提交 followup.kind="implement"，messageIds 引用本事项要求改动的已读原始消息，approvalId 引用该回答 ID，implementationCriteria 给出具体可本地验证的代码与测试条件。保持同一事项，工作台建立任务分支、验证、提交 PR，用户决定合入，后续只读跟踪部署。只要求评估的事项用 finish，方案未获同意或仍有实质缺口时用 wait 或 clarify。一般的事实补充不授权新功能。

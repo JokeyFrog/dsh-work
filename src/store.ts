@@ -87,6 +87,8 @@ export class Store {
         run.state = "unknown";
         run.error = "上次启动中断；请核对 DSH / 云端对话后处理";
       }
+    for (const todo of this.state.todos)
+      if (todo.state === "done" && todo.pullRequest && !todo.requestTracking?.productionReceipt) todo.state = "tracking";
     recoverTodoAnswers(this.state);
     await this.save();
   }

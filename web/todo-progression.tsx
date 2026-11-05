@@ -16,8 +16,11 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
         <b>{projects.find(p => p.id === m.projectId)?.name ?? "已移除项目"} · {Math.round(m.score * 100)}%</b><br/>{m.reason}
       </p>) : <p>现有来源不足以推荐项目。</p>}
     </details>}
-    {t.progression && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
-    {t.pullRequest && <p><b>实现与验证已提交：</b><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 PR / MR</a> · 等待审查，未自动合并</p>}
+    {t.progression && t.state !== "tracking" && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
+    {t.pullRequest && <section aria-label="代码交付"><p><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 PR / MR</a> · {t.requestTracking?.state === "merged" ? "已合入" : t.requestTracking?.state === "closed" ? "已关闭" : "等待用户确认合入"}</p>
+      <p>{t.pullRequest.branch} → {t.pullRequest.targetBranch} · {t.pullRequest.commit.slice(0,12)}</p>
+      {t.requestTracking?.state === "merged" && <p>合入提交：{t.requestTracking.mergeCommit?.slice(0,12)} · {t.requestTracking.deployments.length ? "关联部署记录" : "等待包含该提交的部署回执"}</p>}
+      {t.requestTracking?.deployments.map(row => <p key={row.id}>{row.summary}</p>)}</section>}
     {t.answers?.length ? <details><summary>已保存的补充回答（{t.answers.length}）</summary>{t.answers.map(a =>
       <p key={a.id}>{a.questions.length > 0 && <small>{a.questions.join(" / ")}<br/></small>}{a.text}</p>)}</details> : null}
     {activity && <details><summary>项目记录 · 最近检查 {new Date(activity.checkedAt).toLocaleTimeString()}</summary>

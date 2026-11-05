@@ -64,6 +64,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </div>
     </details>
     <div className="todo-row-actions">
+      {t.state === "tracking" && <button disabled={busy} onClick={() => run(async () => {await api("todos/auto-progress",{ids:[t.id],enabled:t.autoAdvance === false});})}>{t.autoAdvance === false ? "恢复跟进" : "暂停跟进"}</button>}
       {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
       {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button disabled={busy || !controller} onClick={follow}>恢复复核</button>}
       {resumable && <button className="primary" disabled={busy || !controller || s.paused} onClick={follow}>继续调查</button>}
