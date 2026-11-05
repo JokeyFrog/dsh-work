@@ -1,4 +1,5 @@
 import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
+import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
@@ -256,7 +257,7 @@ export class Controller {
       const messages = this.nextMessages();
       reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
       const candidate = nextLifecycleEvent(this.project!);
-      const event = candidate && (!messages.length || lifecycleState(this.project!).messageTurns >= 3) ? candidate : undefined;
+      const event = candidate && (!messages.length || lifecycleState(this.project!).messageTurns >= (candidate.closurePriority ? 1 : 3)) ? candidate : undefined;
       try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
@@ -273,7 +274,11 @@ export class Controller {
     const incoming = text ? undefined : event ? [] : this.nextMessages();
     const anchor = incoming?.[0];
     if (p && !text) {
-      if (event) lifecycleState(p).messageTurns = 0;
+      if (event) {
+        const state = lifecycleState(p);
+        state.messageTurns = 0;
+        state.priorityTurns = event.closurePriority ? (state.priorityTurns ?? 0) + 1 : 0;
+      }
       else if (anchor) lifecycleState(p).messageTurns++;
     }
     const run = () => this.enqueue(() => {
@@ -332,7 +337,7 @@ export class Controller {
       await repairProgressionReport(w, todo!, signal);
       // Repair changes the version; let the reconciler schedule the current result.
       if (lifecycleVersion(w.s,todo!).version !== event.version) { c.phase="idle"; return; }
-      const round = await retrieveControllerRound(w, p, [], signal, event);
+      const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       await w.serial(async () => {
         current(); round.assertCurrent();

@@ -147,7 +147,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
-  closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string };
+  closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
@@ -369,6 +369,7 @@ export interface Host {
     prompt: string,
     signal: AbortSignal,
   ): Promise<ControllerResult>;
+  reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(

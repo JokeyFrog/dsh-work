@@ -45,11 +45,18 @@ export const followupSchema = z.object({
   messageIds:z.array(z.string()).max(30), detail:z.string().min(1).max(6000).optional(),
   questions:z.array(z.string().min(1).max(500)).max(8).optional(),
 }).strict();
+export const closureReviewSchema = z.object({
+  decision: z.enum(["close", "continue"]),
+  reason: z.string().trim().min(1).max(700),
+  resolutionSeq: z.number().int().optional(),
+  confirmationSeq: z.number().int().optional(),
+}).strict();
 export const todoTransitionSchema = z.object({
   todoId: z.string().min(1), kind: z.enum(["close", "reopen"]),
   reason: z.string().trim().min(1).max(1000),
   messageIds: z.array(z.string().min(1)).min(1).max(30),
   resolutionMessageId: z.string().min(1).optional(),
+  confirmationMessageId: z.string().min(1).optional(),
 }).strict();
 export const controllerResultSchema = z
   .object({

@@ -5,11 +5,37 @@ import type { ControllerResult } from "./controller-schema.js";
 export const CLOSURE_QUIET_MS = 7 * 86400000;
 type Transition = NonNullable<ControllerResult["todoTransitions"]>[number];
 
+function hasUnfinishedRun(s: State, t: Todo) {
+  return s.runs.some(r => r.todoIds.includes(t.id) && (["running", "queued", "unknown"].includes(r.state) ||
+      r.id === t.runId && r.state === "done" && t.progression?.phase === "verified" && r.delivery && !["submitted", "failed"].includes(r.delivery.state)));
+}
+
 export function assertTodoTransition(s: State, t: Todo, kind: Transition["kind"]) {
-  if (s.runs.some(r => r.todoIds.includes(t.id) && (["running", "queued", "unknown"].includes(r.state) ||
-      r.id === t.runId && r.state === "done" && t.progression?.phase === "verified" && r.delivery && !["submitted", "failed"].includes(r.delivery.state))) ||
+  if (hasUnfinishedRun(s, t) ||
       (kind === "close" ? !["pending", "failed"].includes(t.state) : t.state !== "closed"))
     throw new Error("事项状态已变化或仍有执行待核对，不能关闭或重开");
+}
+
+// Wording only ranks the queue. A model still has to link the exchange to the
+// actual task and check for contrary evidence before a transition is accepted.
+export function closurePriority(s: State, t: Todo, now: number) {
+  if (!["pending", "failed"].includes(t.state) || hasUnfinishedRun(s, t)) return 0;
+  const ids = new Set(t.messageIds);
+  const originals = s.messages.filter(m => ids.has(m.id));
+  if (!ids.size || originals.length !== ids.size || originals.some(m => m.chatId !== t.chatId)) return 0;
+  const latest = Math.max(...originals.map(m => m.time));
+  if (now - latest < CLOSURE_QUIET_MS) return 0;
+  const lastSeq = Math.max(...originals.map(m => m.seq));
+  const near = s.messages.filter(m => m.chatId === t.chatId && m.time <= now - CLOSURE_QUIET_MS &&
+    (ids.has(m.id) || m.seq > lastSeq && m.seq <= lastSeq + 15 && m.time <= latest + 86400000));
+  const owner = near.filter(m => m.own && m.senderId === s.account?.username && m.text.trim());
+  const acknowledgments = near.filter(m => !m.own && m.senderId === t.senderId && /可以了|解决了|收到了|拿到了|下载好了|能用了|恢复正常|已收到|确认好了/iu.test(m.text) &&
+    owner.some(reply => reply.seq < m.seq));
+  if (acknowledgments.some(m => ids.has(m.id))) return 3;
+  if (acknowledgments.length || owner.some(m => /已经好了|已修复|修好了|修复了|已解决|已经解决|已经拿到|已完成|已经处理完|已经都干掉了|问题已恢复/u.test(m.text))) return 2;
+  if (originals.some(m => !m.own && m.senderId === t.senderId && /^(?:ok|收到|明白了|了解了)[。！! ]*$/iu.test(m.text.trim()) &&
+      owner.some(reply => reply.seq < m.seq))) return 1;
+  return 0;
 }
 
 // Validate the entire result before mutating any todo. Semantic resolution is a
@@ -34,6 +60,12 @@ export function validateTodoTransitions(w: Workbench, result: ControllerResult, 
       const resolution = messages.find(m => m.id === d.resolutionMessageId);
       if (!resolution || resolution.chatId !== t.chatId || resolution.senderId !== w.s.account?.username || !resolution.own || !resolution.text.trim())
         throw new Error("自动关闭必须引用本人在来源会话中的明确解决回复");
+      if (d.confirmationMessageId) {
+        const confirmation = messages.find(m => m.id === d.confirmationMessageId);
+        if (!confirmation || confirmation.chatId !== t.chatId || confirmation.senderId !== t.senderId || confirmation.own ||
+            confirmation.seq <= resolution.seq || confirmation.time < resolution.time)
+          throw new Error("关闭确认必须来自本人答复之后的原发起人");
+      }
       const latest = Math.max(resolution.time, ...messages.map(m => m.time), ...w.s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time));
       if (now - latest < CLOSURE_QUIET_MS) throw new Error("解决回复及相关证据尚未满 7 天，继续观察");
       if (!w.s.lastSync || now - w.s.lastSync > 5 * 60000 || w.s.syncStatus === "error")
@@ -56,7 +88,7 @@ export function applyTodoTransition(t: Todo, d: Omit<Transition, "todoId">, acto
   t.messageIds = [...new Set([...t.messageIds, ...d.messageIds])];
   if (d.kind === "close") {
     t.state = "closed";
-    t.closure = { at: now, reason: d.reason, messageIds: [...d.messageIds], actor, resolutionMessageId: d.resolutionMessageId };
+    t.closure = { at: now, reason: d.reason, messageIds: [...d.messageIds], actor, resolutionMessageId: d.resolutionMessageId, confirmationMessageId: d.confirmationMessageId };
   } else {
     t.state = "pending";
     delete t.closure;

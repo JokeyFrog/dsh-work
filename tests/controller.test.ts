@@ -3075,3 +3075,63 @@ test("source clarification does not repeat a question when an already asked set 
   queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
   assert.equal(w.s.replies.length,1);
 });
+
+test("mature recipient confirmation gets a focused review before an older unrelated event and reads the entire later chat", async t => {
+  const { w, p, host } = await fixture(t);
+  const now = Date.now(), then = now - 9 * 86400000;
+  const other = addLifecycleTodo(w,p,"ordinary");
+  const todo = addLifecycleTodo(w,p,"package");
+  const source = w.s.messages.find(m=>m.id===todo.messageIds[0])!;
+  Object.assign(source,{time:then,seq:20,text:"安装包在哪里？"});
+  const owner = {...source,id:"owner-delivery",seq:21,time:then+1000,own:true,senderId:"owner",text:"云盘试试呢"};
+  const ack = {...source,id:"received",seq:22,time:then+2000,text:"6 可以了"};
+  todo.messageIds.push(owner.id,ack.id);
+  w.s.messages.push(owner,ack,...Array.from({length:40},(_,i)=>({...source,id:"later-"+i,seq:23+i,time:then+(4+i)*60000,text:"新话题 "+i})));
+  w.s.lastSync=now;
+  host.control=async()=>{throw Error("full review connection reset");};
+  host.reviewClosure=async(_assistant, input)=>{
+    assert.equal(JSON.parse(input).messages.at(-1)[0],62);
+    return {decision:"close",reason:"本人已交付，原发起人确认可以了，后续为其他话题",resolutionSeq:21,confirmationSeq:22};
+  };
+  reconcileLifecycle(w.s,p,()=>false);
+  const state=lifecycleState(p);
+  state.pending[other.id]!.createdAt=then-1000; state.pending[other.id]!.nextAttemptAt=then-1000;
+  const event=nextLifecycleEvent(p)!; assert.equal(event.todoId,todo.id);
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(todo.state,"closed"); assert.deepEqual(todo.closure?.messageIds,[owner.id,ack.id]);
+  assert.equal(other.state,"pending");
+});
+
+test("priority retries share turns with untried candidates and ordinary work", async t => {
+  const {p}=await fixture(t), state=lifecycleState(p), now=Date.now();
+  for (const [id,priority,attempts] of [["retry",3,8],["fresh",2,0],["normal",0,0]] as const) {
+    state.pending[id]={id,todoId:id,kind:"review_due",createdAt:now,version:id,closurePriority:priority,attempts,nextAttemptAt:now};
+  }
+  assert.equal(nextLifecycleEvent(p,now)?.todoId,"fresh");
+  state.priorityTurns=3; assert.equal(nextLifecycleEvent(p,now)?.todoId,"normal");
+  state.priorityTurns=0; state.pending.fresh!.nextAttemptAt=now+1000;
+  assert.equal(nextLifecycleEvent(p,now)?.todoId,"retry");
+});
+
+test("closure review rejects another sender's confirmation and changes that arrive during the model call", async t => {
+  for (const concurrent of [false,true]) {
+    const { w,p,host,todo,resolution,review }=await closureFixture(t);
+    const ack={...message("ack"),seq:3,time:resolution.time+1000,senderId:"unrelated",text:"可以了"};
+    w.s.messages.push(ack);
+    host.reviewClosure=async()=>{
+      if (concurrent) w.s.messages.push({...ack,id:"recurrence",seq:4,senderId:todo.senderId,text:"又坏了"});
+      return {decision:"close",reason:"回执",resolutionSeq:2,confirmationSeq:3};
+    };
+    await assert.rejects(review(),concurrent?/变化|过期/:/原发起人/);
+    assert.equal(todo.state,"pending"); assert.equal(lifecycleState(p).completed.length,0);
+  }
+});
+
+test("a priority hint does not close a disputed task or suppress its ordinary review", async t => {
+  const {w,p,host,todo,review}=await closureFixture(t);
+  host.reviewClosure=async()=>({decision:"continue",reason:"后续报告同一问题复现"});
+  host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
+  await review();
+  assert.equal(todo.state,"pending"); assert.equal(w.s.todos[0]!.review?.needsAttention,true);
+  assert.equal(lifecycleState(p).completed.length,1);
+});
