@@ -43,7 +43,7 @@ export const evidenceAspects = ["conversation", "history", "todos", "projects", 
 const evidenceCheckSchema = z.object({
   status: z.enum(["checked", "not_needed", "needs_clarification"]),
   reason: z.string().trim().min(1).max(500),
-  sourceIds: z.array(z.string().min(1)).max(20),
+  sourceIds: z.array(z.string().min(1)).max(20).default([]),
 }).strict();
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
 export const automaticReplySchema = z.object({
@@ -57,12 +57,27 @@ export const replyVerificationSchema = z.object({
 }).strict();
 export const followupSchema = z.object({
   kind:z.enum(["investigate","wait","execute","clarify","finish"]),
+  projectEvidenceIds: z.array(z.string().min(1).max(180)).max(8).optional(),
   messageIds:z.array(z.string()).max(30), detail:z.string().min(1).max(6000).optional(),
   questions:z.array(z.string().min(1).max(500)).max(8).optional(),
+}).strict();
+export const closureReviewSchema = z.object({
+  decision: z.enum(["close", "continue"]),
+  reason: z.string().trim().min(1).max(700),
+  resolutionSeq: z.number().int().optional(),
+  confirmationSeq: z.number().int().optional(),
+}).strict();
+export const todoTransitionSchema = z.object({
+  todoId: z.string().min(1), kind: z.enum(["close", "reopen"]),
+  reason: z.string().trim().min(1).max(1000),
+  messageIds: z.array(z.string().min(1)).min(1).max(30),
+  resolutionMessageId: z.string().min(1).optional(),
+  confirmationMessageId: z.string().min(1).optional(),
 }).strict();
 export const controllerResultSchema = z
   .object({
     answer: z.string().max(8000),
+    todoTransitions: z.array(todoTransitionSchema).max(30).optional(),
     automaticReply: automaticReplySchema.optional(),
     lifecycleReview: z.object({
       todoId: z.string().min(1), summary: z.string().trim().min(1).max(1200),

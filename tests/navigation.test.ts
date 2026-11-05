@@ -17,8 +17,8 @@ test("sidebar counts match assigned project todos, exclude recommendations and h
   state.todos = [todo, ...(["running", "done", "failed", "dismissed"] as const).map(status => ({ ...todo, id: status, state: status })),
     { ...todo, id: "other", projectId: "two" }, { ...todo, id: "recommendation", projectId: undefined, recommendedProjectId: "one" }];
   const result = navigationProjects(state);
-  assert.deepEqual(result[0]!.todos, { pending: 1, running: 1, done: 1, failed: 1, dismissed: 1 });
-  assert.deepEqual(result[1]!.todos, { pending: 1, running: 0, done: 0, failed: 0, dismissed: 0 });
+  assert.deepEqual(result[0]!.todos, { pending: 1, running: 1, done: 1, failed: 1, dismissed: 1, closed: 0 });
+  assert.deepEqual(result[1]!.todos, { pending: 1, running: 0, done: 0, failed: 0, dismissed: 0, closed: 0 });
   assert.doesNotMatch(JSON.stringify(result), /private|internal|recommendation/);
   state.todos[0]!.state = "done";
   assert.equal(navigationProjects(state)[0]!.todos.pending, 0);

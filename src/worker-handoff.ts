@@ -24,6 +24,19 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
   if (todo.steps?.length) sections.push("## 建议核查步骤\n" + todo.steps.map(s => `- ${s}`).join("\n"));
   const previous = todo.progression;
   if (previous?.summary) sections.push("## 上次调查结论（需结合新证据复核）\n" + previous.summary + "\n" + (previous.evidence ?? []).map(e => `- ${e}`).join("\n"));
+  if (todo.answers?.length) sections.push("## 用户在本事项补充的回答\n" + todo.answers.map(a =>
+    [a.questions.length ? "当时的问题：" + a.questions.join(" / ") : "", "用户回答：" + a.text].filter(Boolean).join("\n")).join("\n\n") +
+    "\n先核对以上回答，已回答的问题直接用于调查和验收，仍有具体缺口时才继续提问。");
+  if (todo.projectFindings?.projectId === project.id)
+    sections.push("## 主控关联的项目记录（核对与本事项的关系及验收结果）\n" +
+      todo.projectFindings.evidence.map(row => row.id + " · " + row.summary).join("\n"));
+  if (project.activity) {
+    const {sources,unavailable} = project.activity;
+    const recent = (["remote","deployments","records"] as const).flatMap(source =>
+      unavailable.includes(source) ? [] : (sources[source] ?? []).slice(0,source === "remote" ? 6 : 2));
+    if (recent.length) sections.push("## 近期项目记录（逐项判断是否相关）\n" + recent.map(row => row.id + " · " + row.summary).join("\n") +
+      "\n提交、版本标签、实际部署及业务验收分别核对。");
+  }
   const evidence: string[] = [];
   for (const m of messages) {
     assertCurrent();

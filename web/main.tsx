@@ -88,6 +88,7 @@ const statusLabels: Record<string, string> = {
   sent: "已发送",
   sending: "发送中",
   dismissed: "已忽略",
+  closed: "已关闭",
 };
 const date = (n: number) =>
   new Intl.DateTimeFormat("zh-CN", {
@@ -616,7 +617,7 @@ function Todos({
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const items = s.todos
     .filter(t => !projectId || t.projectId === projectId)
-    .filter((t) => filter === "all" || t.state === filter)
+    .filter((t) => filter === "all" || t.state === filter || filter === "pending" && t.state === "failed")
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));
@@ -630,6 +631,7 @@ function Todos({
             ["running", "执行中"],
             ["done", "本轮结束"],
             ["dismissed", "已忽略"],
+            ["closed", "已关闭"],
             ["all", "全部"],
           ].map(([key, title]) => (
             <button

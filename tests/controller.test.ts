@@ -1995,14 +1995,16 @@ test('large-model context grows with declared capacity while reserving output an
 
 test('background extraction admits Unicode evidence by tokens rather than UTF-8 bytes', async t => {
   const {w,host,p,root}=await fixture(t);
+  const capacity=65536; // Leave room for the evolving controller instructions as well as evidence.
   const source='设备编号事实。'.repeat(5000);
-  assert.ok(Buffer.byteLength(source)>84940);assert.ok(countTokens(source)<inputBudget(32768));
+  assert.ok(Buffer.byteLength(source)>84940);assert.ok(countTokens(source)<inputBudget(capacity));assert.ok(Buffer.byteLength(source)>inputBudget(capacity));
   let calls=0;
-  const dsh=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:32768}}),stream:async function* (input:any){
+  const dsh=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:capacity}}),stream:async function* (input:any){
     calls++;assert.match(input.messages[0].content[0].text,/设备编号事实/);
     yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};
   }}},root,resolve('.'));
   host.control=(...args)=>dsh.control(...args);
+  host.controllerBudget=(...args)=>dsh.controllerBudget(...args);
   await w.controller.run(source);
   assert.equal(calls,1);assert.equal(p.controller!.context!.lastBudget!.unit,'tokens');
   assert.ok(p.controller!.context!.lastBudget!.estimated<=p.controller!.context!.lastBudget!.limit);
@@ -2682,6 +2684,99 @@ function addLifecycleTodo(w: Workbench, p: WorkProject, id: string) {
 }
 const lifecycleResult = (input: any): ControllerResult => ({...empty(),handoff:'复核已完成，阶段与授权保持原样',lifecycleReview:{todoId:input.event.todoId,summary:'已核对当前事项和运行状态',nextStep:'等待用户补充设备信息',needsAttention:true}});
 
+async function closureFixture(t: any) {
+  const f = await fixture(t), { w, p, host } = f;
+  const todo = addLifecycleTodo(w, p, "copy-fixed");
+  const resolution = { ...message("copy-resolution"), senderId: "owner", own: true, seq: 2, time: Date.now() - 8 * 86400000, text: "复制功能已经好了" };
+  w.s.messages[0]!.time = resolution.time - 3600000;
+  todo.createdAt = Date.now() - 86400000; // Imported after the original conversation.
+  w.s.messages.push(resolution); w.s.triaged.push(resolution.id); w.s.lastSync = Date.now();
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    assert.ok(input.history.some((m: Message) => m.id === resolution.id), "old group replies are evidence for an existing todo");
+    return { ...lifecycleResult(input), todoTransitions: [{ todoId: todo.id, kind: "close", reason: "本人已回复修复，8 天无同一问题后续", messageIds: [resolution.id], resolutionMessageId: resolution.id }] };
+  };
+  const review = () => { reconcileLifecycle(w.s, p, () => false); return w.controller.run(undefined, undefined, undefined, nextLifecycleEvent(p)!); };
+  return { ...f, todo, resolution, review };
+}
+
+test("controller closes resolved quiet work with evidence, persists it and stops reviews without worker execution", async t => {
+  const {w,p,todo,resolution,review,starts} = await closureFixture(t);
+  await review(); assert.equal(todo.state,"closed"); assert.equal(starts.length,0);
+  assert.equal(todo.closure?.resolutionMessageId,resolution.id); assert.equal(todo.transitions?.length,1);
+  reconcileLifecycle(w.s,p,()=>false,Date.now()+30*86400000);assert.equal(nextLifecycleEvent(p),undefined);
+  const copy=new Store(w.store.root);await copy.load();assert.equal(copy.state.todos[0]!.state,"closed");
+  assert.equal(copy.state.todos[0]!.closure?.reason,todo.closure?.reason);
+});
+
+test("automatic close rejects silence alone, promises from another person, recent replies, stale sync, unread tails and execution uncertainty", async t => {
+  for (const scenario of ["missing","other","recent","sync","tail","image","unknown","paused","gap"] as const) await t.test(scenario,async t=>{
+    const {w,host,todo,resolution,review}=await closureFixture(t);
+    if(scenario==="missing") { const control=host.control!;host.control=async(...args)=>{const r=await control(...args);r.todoTransitions![0]!.resolutionMessageId="absent";return r;}; }
+    if(scenario==="other")resolution.senderId="alice";
+    if(scenario==="recent")resolution.time=Date.now()-86400000;
+    if(scenario==="sync")w.s.lastSync=Date.now()-3600000;
+    if(scenario==="tail")w.s.messages.push(...Array.from({length:20},(_,i)=>({...message("tail-"+i),seq:i+3,time:resolution.time+i+1})));
+    if(scenario==="image") { const m={...imageMessage("unread-tail"),seq:3,time:resolution.time+1};w.s.messages.push(m); }
+    if(scenario==="unknown")w.s.runs.push({id:"uncertain",todoIds:[todo.id],state:"unknown",target:todo.target,requestId:"old",createdAt:Date.now()});
+    if(scenario==="paused")todo.autoAdvance=false;
+    if(scenario==="gap") { const control=host.control!;host.control=async(...args)=>{const r=await control(...args);r.coverage!.conflicts={status:"needs_clarification",reason:"有未解决的冲突",sourceIds:[]};return r;}; }
+    if(scenario==="paused") {reconcileLifecycle(w.s,w.controller.project!,()=>false);assert.equal(nextLifecycleEvent(w.controller.project!),undefined);}
+    else await assert.rejects(review());
+    assert.equal(todo.state,"pending");assert.equal(todo.closure,undefined);
+  });
+});
+
+test("new feedback during a close decision invalidates the result",async t=>{
+  const {w,host,todo,review}=await closureFixture(t);const control=host.control!;
+  host.control=async(...args)=>{const result=await control(...args);w.s.messages.push({...message("recurrence"),seq:30,text:"还是不能复制"});return result;};
+  await assert.rejects(review(),/过期|变化/);assert.equal(todo.state,"pending");
+});
+
+test("closed work reopens in place from new unmentioned group feedback and never from historical backfill",async t=>{
+  const {w,host,todo,review,starts}=await closureFixture(t);await review();
+  const {isClarificationReply}=await import("../src/message-context.js");
+  const recurrence={...message("copy-recurred"),seq:3,time:Date.now(),mentions:[],text:"复制功能又不行了"};
+  todo.closure!.at=Date.now()-1000;
+  w.s.messages.push(recurrence);assert.equal(isClarificationReply(w.s,recurrence),true);
+  host.control=async()=>({...empty(),handoff:"原事项重开后重新核查",todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"同一问题再次出现",messageIds:[recurrence.id]}]});
+  askFor(host,()=>[{kind:"todo",id:todo.id}]);
+  await w.controller.run();assert.equal(todo.state,"pending");assert.equal(w.s.todos.length,1);assert.equal(todo.transitions?.length,2);assert.equal(starts.length,0);
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"});
+  const {validateTodoTransitions}=await import("../src/controller-closure.js");
+  assert.throws(()=>validateTodoTransitions(w,{...empty(),todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"旧消息",messageIds:[recurrence.id]}]},[recurrence],new Set([todo.id])),/新反馈/);
+});
+
+test("manual close and reopen retain scope, pause and history; active runs and terminal states reject atomically",async t=>{
+  const {w,todo}=await closureFixture(t);todo.autoAdvance=false;todo.acceptance=["复制成功"];
+  todo.progression={phase:"ready",inputKey:"old"};const action=todo.action;
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"});assert.equal(todo.state,"closed");
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"reopen"});assert.equal(todo.state,"pending");
+  assert.equal(todo.autoAdvance,false);assert.equal(todo.action,action);assert.deepEqual(todo.acceptance,["复制成功"]);assert.equal(todo.progression,undefined);
+  for(const state of ["done","dismissed","running"] as const){todo.state=state;await assert.rejects(projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"}));assert.equal(todo.state,state);}
+});
+
+test("close cannot overtake an in-flight PR publication",async t=>{
+  const {w,todo}=await closureFixture(t);
+  todo.runId="publishing-run";todo.progression={phase:"verified",inputKey:"old"};
+  w.s.runs.push({id:todo.runId,state:"done",todoIds:[todo.id],target:todo.target,requestId:"publish",createdAt:Date.now(),
+    delivery:{path:"/example",branch:"codex/work-test",targetBranch:"develop",remote:"example",state:"publishing",checks:[]}});
+  await assert.rejects(projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"}),/执行待核对/);
+  assert.equal(todo.state,"pending");assert.equal(todo.transitions,undefined);
+});
+
+test("native controller input reopens the loaded original todo and validates multiple decisions before changing any",async t=>{
+  const {w,p,host,todo,review}=await closureFixture(t);await review();todo.closure!.at=Date.now()-1000;
+  const second=addLifecycleTodo(w,p,"unrelated-open");
+  host.control=async(_a,json)=>{const input=JSON.parse(json);return {...empty(),todoTransitions:[
+    {todoId:todo.id,kind:"reopen",reason:"本人要求继续核对",messageIds:[input.newMessages[0].id]},
+    {todoId:second.id,kind:"reopen",reason:"不能重开未关闭事项",messageIds:[input.newMessages[0].id]},
+  ]};};
+  await assert.rejects(w.controller.run("重开复制事项"),/事项状态/);assert.equal(todo.state,"closed");
+  host.control=async(_a,json)=>({...empty(),todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"本人要求继续核对",messageIds:[JSON.parse(json).newMessages[0].id]}]});
+  await w.controller.run("重开复制事项，继续核对");assert.equal(todo.state,"pending");assert.equal(todo.transitions?.length,2);assert.equal(w.s.todos.length,2);
+});
+
 test('lifecycle events get a reserved turn during sustained new message backlog and survive failures', async t => {
   const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'fair-event');
   w.s.messages.push(...Array.from({length:20},(_,i)=>({...message('new-event-'+i),seq:i+10,time:Date.now()+i})));
@@ -2810,6 +2905,9 @@ test("investigation handoff delivers original images with a readable brief inste
   assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1,"original image must reach worker, not only its summary");
   const text = submitted.content.filter((b:any)=>b.type==="text").map((b:any)=>b.text).join("\n");
   assert.match(text,/## 问题与目标/);
+  assert.doesNotMatch(text,/AMR_RESULT|sourceQuestions|questionItems/);
+  const reportRequestId = async () => JSON.parse(await readFile(join(root, "investigation-context", "handoff-session.json"), "utf8")).reportRequestId;
+  assert.equal(await reportRequestId(), submitted.requestId);
   assert.match(text,/红框中 binGroupCode 为空/);
   assert.match(text,/handoff-image/);
   assert.doesNotMatch(text,/internal-routing-marker|internal-review-marker|"inputKey"|"projectMatches"/);
@@ -2821,6 +2919,8 @@ test("investigation handoff delivers original images with a readable brief inste
   assert.ok(submitted,"execution must also receive a prepared handoff");
   assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1);
   assert.match(submitted.content[0].text,/原图与代码核对完成/);
+  assert.doesNotMatch(submitted.content[0].text,/AMR_RESULT|sourceQuestions|questionItems/);
+  assert.equal(await reportRequestId(), submitted.requestId);
 });
 
 
@@ -2983,13 +3083,107 @@ test("source clarification does not repeat a question when an already asked set 
   assert.equal(w.s.replies.length,1);
 });
 
+test("mature recipient confirmation gets a focused review before an older unrelated event and reads the entire later chat", async t => {
+  const { w, p, host } = await fixture(t);
+  const now = Date.now(), then = now - 9 * 86400000;
+  const other = addLifecycleTodo(w,p,"ordinary");
+  const todo = addLifecycleTodo(w,p,"package");
+  const source = w.s.messages.find(m=>m.id===todo.messageIds[0])!;
+  Object.assign(source,{time:then,seq:20,text:"安装包在哪里？"});
+  const owner = {...source,id:"owner-delivery",seq:21,time:then+1000,own:true,senderId:"owner",text:"云盘试试呢"};
+  const ack = {...source,id:"received",seq:22,time:then+2000,text:"6 可以了"};
+  todo.messageIds.push(owner.id,ack.id);
+  w.s.messages.push(owner,ack,...Array.from({length:40},(_,i)=>({...source,id:"later-"+i,seq:23+i,time:then+(4+i)*60000,text:"新话题 "+i})));
+  w.s.lastSync=now;
+  host.control=async()=>{throw Error("full review connection reset");};
+  host.reviewClosure=async(_assistant, input)=>{
+    assert.equal(JSON.parse(input).messages.at(-1)[0],62);
+    return {decision:"close",reason:"本人已交付，原发起人确认可以了，后续为其他话题",resolutionSeq:21,confirmationSeq:22};
+  };
+  reconcileLifecycle(w.s,p,()=>false);
+  const state=lifecycleState(p);
+  state.pending[other.id]!.createdAt=then-1000; state.pending[other.id]!.nextAttemptAt=then-1000;
+  const event=nextLifecycleEvent(p)!; assert.equal(event.todoId,todo.id);
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(todo.state,"closed"); assert.deepEqual(todo.closure?.messageIds,[owner.id,ack.id]);
+  assert.equal(other.state,"pending");
+});
+
+test("priority retries share turns with untried candidates and ordinary work", async t => {
+  const {p}=await fixture(t), state=lifecycleState(p), now=Date.now();
+  for (const [id,priority,attempts] of [["retry",3,8],["fresh",2,0],["normal",0,0]] as const) {
+    state.pending[id]={id,todoId:id,kind:"review_due",createdAt:now,version:id,closurePriority:priority,attempts,closureAttempts:attempts,nextAttemptAt:now};
+  }
+  assert.equal(nextLifecycleEvent(p,now)?.todoId,"fresh");
+  state.priorityTurns=3; assert.equal(nextLifecycleEvent(p,now)?.todoId,"normal");
+  state.priorityTurns=0; state.pending.fresh!.nextAttemptAt=now+1000;
+  assert.equal(nextLifecycleEvent(p,now)?.todoId,"retry");
+});
+
+test("closure review corrects invalid confirmations once and rejects evidence that changes during the call", async t => {
+  for (const concurrent of [false,true]) {
+    const { w,p,host,todo,resolution,review }=await closureFixture(t);
+    const ack={...message("ack"),seq:3,time:resolution.time+1000,senderId:"unrelated",text:"可以了"};
+    w.s.messages.push(ack);
+    let attempts=0;
+    host.reviewClosure=async(_a,prompt)=>{
+      attempts++;
+      if(attempts===2) assert.match(JSON.parse(prompt).validationFeedback,/原发起人/);
+      if (concurrent) w.s.messages.push({...ack,id:"recurrence",seq:4,senderId:todo.senderId,text:"又坏了"});
+      return {decision:"close",reason:"回执",resolutionSeq:2,confirmationSeq:3};
+    };
+    host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
+    if (concurrent) await assert.rejects(review(),/变化|过期/);
+    else await review();
+    assert.equal(todo.state,"pending"); assert.equal(attempts,concurrent?1:2);
+    assert.equal(lifecycleState(p).completed.length,concurrent?0:1);
+  }
+});
+
+test("a priority hint does not close a disputed task or suppress its ordinary review", async t => {
+  const {w,p,host,todo,review}=await closureFixture(t);
+  todo.progression={phase:"review",inputKey:"new-result",evidence:["调查回执：仍有复现"]};
+  w.s.runs.push({id:"failed-check",state:"failed",todoIds:[todo.id],target:todo.target,createdAt:Date.now(),requestId:"req",error:"仍有复现"});
+  host.reviewClosure=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);
+    assert.deepEqual(input.todo.progression.evidence,["调查回执：仍有复现"]);
+    assert.equal(input.workHistory[0].error,"仍有复现");
+    return {decision:"continue",reason:"后续报告同一问题复现"};
+  };
+  host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
+  await review();
+  assert.equal(todo.state,"pending"); assert.equal(w.s.todos[0]!.review?.needsAttention,true);
+  assert.equal(lifecycleState(p).completed.length,1);
+});
+
+test("the focused review reads later screenshots and keeps a task open on unreadable evidence", async t => {
+  for (const readable of [true,false]) {
+    const {w,host,todo,resolution,review}=await closureFixture(t);
+    const screenshot={...imageMessage("later-image"), seq:120, time:resolution.time+1000};
+    w.s.messages.push(screenshot);
+    w.files.download=async()=>{};
+    w.files.preview=async()=>({bytes:png,mime:"image/png"});
+    host.readImage=async()=>readable ? {state:"read",detail:"新话题的截图"} : {state:"recognition_failed",detail:"内容无法辨认"};
+    let calls=0;
+    host.reviewClosure=async(_a,input)=>{
+      calls++; assert.match(input,/新话题的截图/);
+      return {decision:"close",reason:"解决后只有其他话题",resolutionSeq:2};
+    };
+    host.control=async(_a,prompt)=>lifecycleResult(JSON.parse(prompt));
+    await review();
+    assert.equal(calls,readable ? 1 : 0);
+    assert.equal(todo.state,readable ? "closed" : "pending");
+    assert.equal(screenshot.attachment?.reading?.state,readable ? "read" : "recognition_failed");
+  }
+});
+
 test("adding a local project summarizes during a busy inbox and reviews existing work without dispatch", async t => {
   const {w, host, root, p, starts} = await fixture(t);
   const m = message("catalog-source");
   w.s.messages.push(m);
   const todo: import("../src/types.js").Todo = {...draft(m), id: "backlog", controllerId: p.id, projectId: p.id,
     chatId: m.chatId, senderId: m.senderId, senderName: m.senderName, target: p.target, state: "pending", createdAt: Date.now()-100};
-  w.s.todos.push(todo, {...todo, id:"paused", autoAdvance:false}, {...todo, id:"done", state:"done"});
+  w.s.todos.push(todo, {...todo, id:"paused", autoAdvance:false}, {...todo, id:"done", state:"done"}, {...todo, id:"closed", state:"closed"});
   await writeFile(join(root,"README.md"),"设备接入测试，负责验证断线重连");
   const projectId = randomUUID();
   const target = {kind:"local" as const, workspaceId:"added", path:root, name:"新增设备项目"};
@@ -3055,4 +3249,104 @@ test("catalog scores expand only references within the original batch and todo",
   assert.deepEqual(score.reviews[0]?.matches[0]?.messageIds, ["persistent-message"]);
   source = 1;
   await assert.rejects(dsh.assessProjectCatalog(p.assistant,input,new AbortController().signal), /未读取/);
+});
+
+test("repository evidence wakes a failed investigation before its due date and resumes the same todo once", async t => {
+  const {w, p, host, local, starts} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,"cross-host");
+  todo.state = "failed"; todo.projectId = local.id; todo.target = local.target;
+  todo.confirmedProject = {id: local.id, action: todo.action};
+  todo.progression = {phase: "review", inputKey: "old", errorKind: "report"};
+  todo.runId = "old-investigation";
+  w.s.runs.push({id: todo.runId, projectId: local.id, target: local.target, todoIds: [todo.id], state: "done", createdAt: 1,
+    progression: {phase: "investigate", inputKey: "old", reason: "已匹配", score: 1}, requestId: "original"});
+  const {finishLifecycle, lifecycleVersion} = await import("../src/controller-lifecycle.js");
+  reconcileLifecycle(w.s,p,()=>false);
+  const original = nextLifecycleEvent(p)!;
+  finishLifecycle(w.s,p,todo,original,Date.now()+86400000);
+  const commit = {id:"origin:0123456789abcdef", summary:"Excel 草稿重导修复"};
+  local.activity = {checkedAt:Date.now(), sources:{remote:[commit],deployments:[]}, unavailable:[]};
+  reconcileLifecycle(w.s,p,()=>false);
+  const updated = nextLifecycleEvent(p)!;
+  assert.notEqual(updated.id,original.id);
+  assert.equal(updated.investigationPriority,true);
+  local.activity.checkedAt++;
+  assert.equal(lifecycleVersion(w.s,todo).version,updated.version);
+  host.control = async (_a,prompt) => {
+    const input=JSON.parse(prompt);
+    assert.deepEqual(input.projectActivity.sources.remote,[commit]);
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:"已提交修复，尚缺验收",nextStep:"只读核对重导流程",needsAttention:false,
+      followup:{kind:"investigate",messageIds:[],projectEvidenceIds:[commit.id]}}};
+  };
+  await w.controller.run(undefined,undefined,undefined,updated);
+  assert.equal(todo.state,"pending");
+  assert.deepEqual(todo.projectFindings?.evidence,[commit]);
+  await w.controller.advance(); await w.controller.advance();
+  assert.equal(starts.length,1);
+  assert.equal(w.s.runs.length,2);
+  assert.equal(w.s.runs[0]!.progression?.phase,"investigate");
+  assert.match(starts[0]!.prompt,/origin:0123456789abcdef/);
+  // A repeated citation after another malformed report cannot restart the same work.
+  const latest=w.s.runs[0]!; latest.state="done"; todo.state="failed"; todo.progression!.phase="review";
+  const {applyFollowup}=await import("../src/controller-followup.js");
+  applyFollowup(w,todo,{kind:"investigate",messageIds:[],projectEvidenceIds:[commit.id]},[]);
+  assert.equal(todo.state,"failed");
+  assert.throws(()=>applyFollowup(w,todo,{kind:"investigate",messageIds:[],projectEvidenceIds:["other-project"]},[]),/不可用/);
+  assert.equal(w.s.todos.length,1);
+  const {canResumeInvestigation}=await import("../src/todo-tracking.js");
+  latest.state="unknown";
+  assert.equal(canResumeInvestigation(todo,w.s.runs),false);
+  await w.setTodoAutoProgress([todo.id],true); assert.equal(todo.state,"failed"); assert.equal(starts.length,1);
+  latest.state="done"; latest.progression!.phase="execute";
+  await w.setTodoAutoProgress([todo.id],true); assert.equal(todo.state,"failed"); assert.equal(starts.length,1);
+  latest.progression!.phase="investigate";
+  await w.setTodoAutoProgress([todo.id],true);
+  assert.equal(starts.length,2); assert.equal(w.s.runs[0]!.progression?.phase,"investigate");
+});
+
+test("an existing ready investigation with open questions recovers to waiting and preserves the original receipt", async t=>{
+  const {w,p,local}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"legacy-excel");
+  todo.projectId=local.id;todo.state="failed";todo.runId="legacy";
+  todo.progression={phase:"review",inputKey:"legacy",nextStep:"仍有未解决的问题"};
+  const report={status:"ready",summary:"已读草稿导入",nextStep:"等待需求确认",evidence:["draft.ts"],questions:["覆盖重导是否放弃草稿？"],checks:[]};
+  const result="AMR_RESULT\n"+JSON.stringify(report);
+  w.s.runs.push({id:"legacy",requestId:"legacy",createdAt:1,target:local.target,projectId:local.id,todoIds:[todo.id],state:"done",result,
+    progression:{phase:"investigate",inputKey:"legacy",reason:"匹配",score:1},reportRepair:{state:"failed"}});
+  const {repairProgressionReport}=await import("../src/controller-followup.js");
+  await repairProgressionReport(w,todo,w.controllerSignal);
+  assert.equal(todo.state,"pending"); assert.equal(todo.progression.phase,"waiting"); assert.deepEqual(todo.questions,report.questions);
+  assert.equal(w.s.runs[0]!.result,result);
+});
+
+test("a saved clarification wakes an unchanged waiting project and includes the actual questions in its read-only handoff",async t=>{
+  const {w,p,local,starts}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"confirmed-answer");
+  todo.projectId=local.id;todo.confirmedProject={id:local.id,action:todo.action};todo.target=local.target;
+  todo.questions=["提交前只保存草稿？","删除草稿是否放弃差异？"];
+  const {todoInputKey}=await import("../src/controller-progression.js");
+  todo.progression={phase:"waiting",inputKey:"waiting",waitKey:todoInputKey(todo)};
+  const {projectRoute}=await import("../src/project-http.js");
+  await projectRoute(w,"controller/clarify",false,{id:todo.id,questions:todo.questions,answer:"两个都同意",requestId:randomUUID()});
+  await w.controller.advance(); await w.controller.advance();
+  assert.equal(starts.length,1);assert.equal(w.s.runs[0]?.progression?.phase,"investigate");
+  assert.match(starts[0]!.prompt,/当时的问题：提交前只保存草稿？ \/ 删除草稿是否放弃差异？/);
+  assert.match(starts[0]!.prompt,/用户回答：两个都同意/);
+  assert.equal(todo.autoAdvance,undefined);
+});
+
+test("a lifecycle model returning coverage as an array receives the exact schema correction within the same event", async t=>{
+  const {w,p,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"review-shape");
+  reconcileLifecycle(w.s,p,()=>false);
+  let calls=0;
+  host.control=async(_a,prompt,_signal,instructions)=>{
+    calls++;const input=JSON.parse(prompt);
+    assert.match(instructions!,/coverage 是以上八个固定键的对象/);
+    if (calls===1) return {...lifecycleResult(input),coverage:[]} as unknown as ControllerResult;
+    assert.match(input.validationFeedback[0],/coverage.*object/);
+    return lifecycleResult(input);
+  };
+  await w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!);
+  assert.equal(calls,2);assert.ok(todo.review?.checkedAt);
 });

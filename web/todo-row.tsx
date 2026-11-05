@@ -1,3 +1,4 @@
+import { canResumeInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import type { Todo } from "../src/types.js";
@@ -27,9 +28,11 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const [editor, setEditor] = useState<"project" | "answer">();
   const [target, setTarget] = useState("");
   const [answer, setAnswer] = useState("");
+  const submission = useRef<{ key: string; id: string } | undefined>(undefined);
   const [submitError, setSubmitError] = useState("");
   const status = todoStatus(t, s);
   const pending = t.state === "pending", active = pending || t.state === "running";
+  const resumable = canResumeInvestigation(t,s.runs);
   const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
   const controller = s.projects.find(p => p.controller);
   const result = s.runs.find(r => r.id === t.runId);
@@ -40,14 +43,17 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
     <details className={"todo-main todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary todo={t} messages={s.messages}>
         <span className="todo-project">{status.ownership}</span>
-        {active && <span>{status.delegation}</span>}
+        {(active || t.state === "failed" && t.controllerId) && <span>{status.delegation}</span>}
         <span className={"todo-readiness " + status.tone} title={status.reason}>{status.label}</span>
         <span className="todo-source">{s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · {t.senderName}</span>
         {(status.question || status.tone === "amber") && <span className="todo-blocker">{status.reason}</span>}
       </TodoSummary>
       <div className="todo-body">
         <p>{t.detail}</p>
-        {t.controllerId && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
+        {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
+          {t.transitions.map((entry, i) => <p key={i}>{entry.kind === "close" ? "已关闭" : "已重开"} · {entry.actor === "controller" ? "主控" : "本人"} · {new Date(entry.at).toLocaleString()}<br/>{entry.reason}</p>)}
+        </details>}
+        {t.controllerId && t.state !== "closed" && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
         <details className="todo-guidance"><summary>处理建议与步骤</summary>
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
@@ -58,10 +64,16 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </div>
     </details>
     <div className="todo-row-actions">
+      {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
+      {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button disabled={busy || !controller} onClick={follow}>恢复复核</button>}
+      {resumable && <button className="primary" disabled={busy || !controller || s.paused} onClick={follow}>继续调查</button>}
+      {t.state === "failed" && t.controllerId && t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
+      {t.state === "failed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
       {pending && <button disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
       {pending && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>补充信息</button>}
       {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={needsInput ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
       {active && <TodoMore>
+        {pending && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
         {pending && <button disabled={busy || s.paused} onClick={() => onExecute([t.id])}>直接执行</button>}
         {t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("dismiss", { ids: [t.id] }); })}>忽略事项</button>}
@@ -72,7 +84,12 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
         setSubmitError("");
         try {
           if (editor === "project") await api("controller/associate", { id: t.id, targetProjectId: target });
-          else await api("controller/clarify", { id: t.id, answer: answer.trim() });
+          else {
+            const questions = t.questions ?? [], text = answer.trim(), key = JSON.stringify([t.id,questions,text]);
+            if (submission.current?.key !== key) submission.current = {key, id: crypto.randomUUID()};
+            await api("controller/clarify", {id:t.id, answer:text, questions, requestId:submission.current.id});
+            submission.current = undefined;
+          }
           setEditor(undefined); setAnswer("");
         } catch (error) { setSubmitError(error instanceof Error ? error.message : "提交失败，请重试"); }
       }); }}>

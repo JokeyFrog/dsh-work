@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { recordTodoAnswer } from "./todo-answers.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -7,6 +9,7 @@ import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
 import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 import { controllerTranscript } from "./controller-transcript.js";
+import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -18,6 +21,19 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "todos/transition") {
+    const v = z.object({ id: text, kind: z.enum(["close", "reopen"]), reason: text.max(1000).optional() }).strict().parse(input);
+    return w.serial(async () => {
+      w.requireLogin();
+      const t = w.s.todos.find(t => t.id === v.id);
+      if (!t) throw new Error("事项不存在");
+      assertTodoTransition(w.s, t, v.kind);
+      applyTodoTransition(t, { kind: v.kind, reason: v.reason ?? (v.kind === "close" ? "用户关闭事项，必要时可重开" : "用户重开事项，继续核对"), messageIds: [] }, "user");
+      w.event("triage", v.kind === "close" ? "已关闭事项" : "已重开事项", t.title, t.projectId);
+      await w.store.save();
+      return { ok: true };
+    });
+  }
   if (route === "chats/block") {
     const v = z.object({ chatId: text, blocked: z.boolean() }).strict().parse(input);
     await w.setChatBlocked(v.chatId, v.blocked);
@@ -67,23 +83,34 @@ export async function projectRoute(
     return project;
   }
   if (route === "controller/clarify") {
-    const v = z.object({ id: text, answer: text.max(8000) }).strict().parse(input);
-    const todo = await w.serial(async () => {
+    const v = z.object({ id: text, answer: text.max(8000), requestId: z.uuid().optional(),
+      questions: z.array(z.string()).max(8).optional() }).strict().parse(input);
+    return w.serial(async () => {
       w.requireLogin();
       const controller = w.controller.project;
-      const item = w.s.todos.find(t => t.id === v.id && t.state === "pending");
-      if (!controller || !item || (item.controllerId && item.controllerId !== controller.id)) throw new Error("主控不可用或待办状态已变化，请刷新后重试");
-      // Supplying information enrolls the item for preparation, without delegating execution.
-      if (!item.controllerId) {
-        item.controllerId = controller.id;
-        item.requestMessageIds ??= [...item.messageIds]; item.requestAction ??= item.action;
+      const item = w.s.todos.find(t => t.id === v.id);
+      if (!controller || !item || (item.controllerId && item.controllerId !== controller.id))
+        throw new Error("主控不可用或待办状态已变化，请刷新后重试");
+      const prior = item.answers?.find(a => a.id === v.requestId);
+      if (prior) {
+        if (prior.text !== v.answer) throw new Error("本次补充编号已用于其他回答");
         await w.store.save();
+        return {ok:true};
       }
-      return item;
+      if (item.state !== "pending" || w.s.runs.some(r => r.todoIds.includes(item.id) &&
+        (["queued","running","unknown"].includes(r.state) || r.id === item.runId && r.delivery)))
+        throw new Error("事项仍有执行需核对或状态已变化，请刷新后重试");
+      if (v.questions && JSON.stringify(v.questions) !== JSON.stringify(item.questions ?? []))
+        throw new Error("待回答的问题已更新，请核对后再提交");
+      item.controllerId = controller.id;
+      item.requestMessageIds ??= [...item.messageIds];
+      item.requestAction ??= item.action;
+      recordTodoAnswer(item,v.requestId ?? randomUUID(),v.answer,Date.now());
+      await w.store.save();
+      if (controller.controller?.enabled && !w.s.paused && item.autoAdvance !== false)
+        void w.controller.advance().catch(() => {}); // The periodic supervisor retries from the saved answer.
+      return {ok:true};
     });
-    if (!w.s.todos.includes(todo) || todo.state !== "pending" || todo.controllerId !== w.controller.project?.id) throw new Error("待办状态已变化，请刷新后重试");
-    await w.controller.run(`补充待办 ${todo.id}（${todo.title}）的回答：\n${v.answer}`);
-    return { ok: true };
   }
   if (route === "controller/dispatch" || route === "controller/associate") {
     const v = z

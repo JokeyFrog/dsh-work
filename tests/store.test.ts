@@ -84,8 +84,32 @@ test("failed replacement preserves prior state, cleans up and allows the next sa
   await assert.rejects(store.save(), /replacement failed/);
   assert.equal(await readFile(join(root, "state.json"), "utf8"), before);
   assert.deepEqual(await readdir(root), ["state.json"]);
-  t.mock.method(fs, "rename", rename);
+  t.mock.restoreAll();
   syncBuiltinESMExports();
   await store.save();
   assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).cloudUrl, "next");
+});
+
+test("disposed plugin cannot overwrite replacement state from a late completion or queued write", async t => {
+  const root = await fixture(t), old = new Store(root);
+  await old.load();
+  const writeFile = fs.writeFile;
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(r => { entered = r; });
+  const gate = new Promise<void>(r => { release = r; });
+  t.mock.method(fs, "writeFile", async (...args: Parameters<typeof fs.writeFile>) => {
+    await writeFile(...args); entered(); await gate;
+  });
+  syncBuiltinESMExports();
+  old.state.coverage = "stale background result";
+  const save = old.save(); await started;
+  const queued = old.save(), disposed = old.dispose();
+  release(); await Promise.all([save, queued, disposed]);
+  t.mock.restoreAll(); syncBuiltinESMExports();
+  const fresh = new Store(root); await fresh.load();
+  assert.equal(fresh.state.coverage, undefined);
+  fresh.state.coverage = "current closed state"; await fresh.save();
+  old.state.coverage = "late finalizer"; await old.save();
+  assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).coverage, "current closed state");
+  assert.deepEqual(await readdir(root), ["state.json"]);
 });

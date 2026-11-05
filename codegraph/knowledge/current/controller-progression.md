@@ -14,6 +14,18 @@ updated: 2026-11-05
 
 [本次验收](../../../docs/verification/2026-11-05-controller-autonomy.md)涵盖本地测试、真实 Git 与模拟托管接口、安装 SDK 与浏览器。此前[本机部署](../../../docs/verification/2026-11-04-followup-deployment.md)仅代表旧版只读调查/交办/暂停；2026-11-05 已按明确授权合入 develop 并升级本机；[部署验收](../../../docs/verification/2026-11-05-controller-autonomy-deployment.md)通过构建、SDK、真实界面与数据保留，但后台一个只读请求被宿主拒绝且状态需核对，因此业务运行验收为 PARTIAL PASS。真实联系人发信与业务项目自动 PR 未联调。
 
-DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data（Base64）、mediaType、name；模型消息使用的 attachment 引用不能直接交给该入口，否则附件解码抛 TypeError 并被包装为 prompt rejected。预校验仍在创建会话前进行，入站 SDK 再持久化为附件引用。执行会话接收前为 queued；接收拒绝或交接取消写 failed 回执并释放跟踪，保留宿主 code/reason；成功接收不得覆盖已完成回执。见[拒绝与状态修复验收](../../../docs/verification/2026-11-05-prompt-admission.md)。
+DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data（Base64）、mediaType、name；模型消息使用的 attachment 引用不能直接交给该入口，否则附件解码抛 TypeError 并被包装为 prompt rejected。预校验仍在创建会话前进行，入站 SDK 再持久化为附件引用。执行会话接收前为 queued；接收拒绝或交接取消写 failed 回执并释放跟踪，保留宿主 code/reason；成功接收不得覆盖已完成回执。本机已部署包含并行关闭能力的 d2bcf563；原异常请求经停机取证补齐失败回执，实际 Work 执行记录显示失败，未重发。见[拒绝与状态修复验收](../../../docs/verification/2026-11-05-prompt-admission.md)。
+
+2026-11-05 主控新增可逆的 closed 状态：本人在来源会话明确回复解决、相关证据已满 7 天且无同一问题后续时，由模型提议并经来源、同步、状态和并发校验自动关闭；沉默本身不够。原发起人新反馈复现或本人要求继续时重开原 ID，重新调查并保留范围和暂停。页面可手动关闭/重开并显示历史。[当前契约](../../../docs/controller-lifecycle.md#自动关闭与重开2026-11-05)、[验证](../../../docs/verification/2026-11-05-controller-closure.md)包含本地控制逻辑、宽窄屏页面和本机部署（迟到写入修复后正常重启）；真实两条复制相关事项已按用户指令关闭，长期自动判断的语义准确率未验收。
+
+积压事项在原始证据满观察期并含解决或确认线索时优先复核，未尝试候选先于失败重试，同时保留普通事项机会。关闭使用同一配置模型，读取完整本地会话后复用原关闭校验。本人交付且发起人确认的场景分别引用两条消息。见[生命周期契约](../../../docs/controller-lifecycle.md#积压事项优先复核)与[本机验证记录](../../../docs/verification/2026-11-05-closure-priority.md)。
+
+2026-11-05 本机已验证真实主控自动关闭和有据保留：6 个优先候选中关闭 3 条、保留 3 条，正向结果有关闭来源和模型回合归档。验证范围是该次候选队列。
+
+本地关联项目的提交和部署变化可唤醒原事项复核。主控只采用本轮读到的相关证据，已结束的只读调查可在原事项继续，未知写入保持核对。见[生命周期契约](../../../docs/controller-lifecycle.md#按项目提交和部署记录刷新)与[验收记录](../../../docs/verification/2026-11-05-project-evidence.md)。
 
 本地业务项目保存后直接唤起独立的项目职责提炼，启动和后台检查可恢复未完成的提炼、待办批量评分及退避重试。复用相同资料与事项输入的评分。待办展开区保留候选、理由与评估时间，源消息必须属于已提供的本事项证据；确认项目、暂停、屏蔽和原有执行权限沿用当前流程。[项目职责与匹配契约](../../../docs/controller-progression.md)
+
+事项表单将补充回答与当时的问题一起保存，模型繁忙时仍可确认提交，后台按原跟进设置继续调查。旧表单已入队的本人回答可在升级后接续到原事项。见[事项补充契约](../../../docs/controller-lifecycle.md#用户在事项上补充回答)。
+
+自动调查和后续执行的业务简报只列出交付内容。主控回执格式由 DSH 作为与派发请求关联的独立上下文指令提供给执行助手，计入该步骤的 token 预算。见[任务正文与主控回执分离](../../../docs/verification/2026-11-05-investigation-handoff.md#任务正文与主控回执分离)。

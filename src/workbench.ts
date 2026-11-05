@@ -1,3 +1,4 @@
+import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
 import { prepareDelivery, publishDelivery } from "./code-delivery.js";
@@ -182,6 +183,7 @@ export class Workbench {
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
+    return this.store.dispose();
   }
   private scheduleSupervision(delay: number) {
     if (this.stopped) return;
@@ -1430,10 +1432,20 @@ export class Workbench {
       if (enabled && !controller) throw new Error("请先配置主控");
       if (!ids.length || ids.length > 100 || new Set(ids).size !== ids.length) throw new Error("每批选择 1–100 个不同事项");
       const todos = ids.map(id => this.s.todos.find(t => t.id === id));
-      if (todos.some(t => !t || (enabled && !["pending", "running"].includes(t.state)))) throw new Error("部分事项已结束或状态变化，请刷新");
+      if (todos.some(t => !t || (enabled && !["pending", "running"].includes(t.state) && !(t.state === "failed" && t.controllerId === controller?.id)))) throw new Error("部分事项已结束或状态变化，请刷新");
       for (const t of todos as Todo[]) {
         t.autoAdvance = enabled;
         if (!enabled) continue;
+        if (t.state === "failed" && !canResumeInvestigation(t, this.s.runs)) continue; // Resume review only; keep the original execution barrier.
+        if (t.state === "failed") {
+          t.state = "pending";
+          t.progression!.phase = "review";
+          t.progression!.inputKey = "";
+          delete t.progression!.waitKey;
+          delete t.progression!.errorKind;
+          t.progression!.nextStep = "已交办继续调查，等待项目可用";
+          t.confirmedProject = { id:t.projectId!, action:t.action };
+        }
         t.followupAction = t.action;
         t.controllerId = controller!.id;
         if (t.projectId && t.projectId !== controller!.id && t.progression?.autoProjectId !== t.projectId)
