@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-04
+updated: 2026-11-05
 ---
 # Work 页面与个人请求
 
@@ -25,7 +25,7 @@ updated: 2026-11-04
 
 2026-11-03 [消息页](../../../web/messages.tsx) 将本人文字、附件及头像排在右侧。[收件箱](../../../src/inbox.ts) 当前精确匹配 mentions 中的当前账号或 all，仅接受近 7 天群提及；正文名字不作为提及。inboxScanVersion=4 重建旧群索引，恢复广播入口；私聊仍保留 15 天。历史消息的 @ 所有人标记保留作为事实显示，筛选入口为“@ 我 / 所有人”。
 
-[编辑区](../../../web/composer.tsx) 与 [消息页](../../../web/messages.tsx) 支持文字及单文件副本（100 MB 上限）；文字和附件分开发送。PNG、JPEG、GIF、WebP、BMP 图片（含粘贴截图、拖入和选择）显示发送前预览，使用 `im send --image` 发送原生图片消息，其他文件使用 `--file`。服务端复用 [文件临时副本](../../../src/files.ts) 与工作台写队列，调用 vendored HikLink CLI 的 `im send`。请求回执持久化在 outgoingMessages，结果不确定不自动重发。消息页内切换会话保留草稿，刷新页面不保留文件。请求摘要包含图片/文件类型，同请求不能切换类型重复发送。图片宽高来自实际字节，携带已通过只读消息核对的 imageOriginalWidth、imageOriginalHeight、aspectRatio、sendImageType、imageName、imageSize 与文件标识。证据和真实服务边界见 [发送验证](../../../docs/verification/2026-11-03-message-composer.md) 与 [图片发送验证](../../../docs/verification/2026-11-03-image-message-send.md)；真实图片投递与收件端预览仍未联调。
+[编辑区](../../../web/composer.tsx) 与 [消息页](../../../web/messages.tsx) 支持文字及多个文件副本（每个 100 MB 上限）；按添加顺序逐个发送附件，每项确认成功后才继续，全部附件成功后再发送文字。连续粘贴、拖入和选择追加到队列，不替换已有截图；中途失败或回执不确定立即停止，已确认项移出队列，未完成附件和文字保留，核对后才允许手动重发。多图预览区域可滚动。队列行为见 [顺序发送验收](../../../docs/verification/2026-11-05-message-send-queue.md)。PNG、JPEG、GIF、WebP、BMP 图片（含粘贴截图、拖入和选择）显示发送前预览，使用 `im send --image` 发送原生图片消息，其他文件使用 `--file`。服务端复用 [文件临时副本](../../../src/files.ts) 与工作台写队列，调用 vendored HikLink CLI 的 `im send`。请求回执持久化在 outgoingMessages，结果不确定不自动重发。消息页内切换会话保留草稿，刷新页面不保留文件。请求摘要包含图片/文件类型，同请求不能切换类型重复发送。图片宽高来自实际字节，携带已通过只读消息核对的 imageOriginalWidth、imageOriginalHeight、aspectRatio、sendImageType、imageName、imageSize 与文件标识。证据和真实服务边界见 [发送验证](../../../docs/verification/2026-11-03-message-composer.md) 与 [图片发送验证](../../../docs/verification/2026-11-03-image-message-send.md)；真实图片投递与收件端预览仍未联调。
 
 
 ## 卡片、待办与工作概览

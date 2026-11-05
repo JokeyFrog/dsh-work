@@ -2836,6 +2836,7 @@ dialog::backdrop {
 .composer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .composer-actions > .primary { margin-left: auto; }
 .composer-hint { color: var(--text-secondary); font-size: var(--work-font-caption); }
+.composer-attachments { max-height: 180px; overflow-y: auto; }
 .composer-attachment { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 5px 10px; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .composer-attachment > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--work-font-caption); }
 .composer-attachment small { white-space: nowrap; color: var(--muted); }

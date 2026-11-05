@@ -780,6 +780,9 @@ with sync_playwright() as p:
         sys.exit(0)
 
     if args.composer_only:
+        if not args.expect_send_failure:
+            from composer_queue_browser import verify_composer_queue
+            verify_composer_queue(page, goto, shot, checks)
         goto('messages')
         field = page.get_by_role('textbox', name='消息内容', exact=True)
         expect(field).to_be_visible()

@@ -1,0 +1,119 @@
+"""Queued delivery regressions called by the repository's composer browser entry."""
+from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+from playwright.sync_api import expect
+
+
+def verify_composer_queue(page, goto, shot, checks):
+    pending, requests = [], []
+
+    def hold(route):
+        request = route.request
+        item = (parse_qs(urlparse(request.url).query)['name'][0]
+                if 'send-file?' in request.url else request.post_data_json['content'])
+        requests.append(item)
+        pending.append(route)
+
+    page.route('**/api/messages/send**', hold)
+    file = lambda name: {'name': name, 'mimeType': 'image/png',
+                         'buffer': Path('assets/bot-avatars/2.png').read_bytes()}
+
+    def setup(files, text='截图说明'):
+        goto('messages')
+        requests.clear(); pending.clear()
+        field = page.get_by_role('textbox', name='消息内容', exact=True)
+        field.fill(text)
+        page.get_by_label('选择文件副本').set_input_files([file(name) for name in files])
+        return field, page.locator('.message-composer button.primary')
+
+    def receipt(state='sent'):
+        pending.pop(0).fulfill(json={'state': state})
+
+    def waiting(expected):
+        page.wait_for_timeout(150)
+        assert requests == expected, requests
+        assert len(pending) == 1
+
+    field, send = setup(['first.png'])
+    send.click()
+    waiting(['first.png'])
+    expect(send).to_be_disabled()
+    receipt()
+    waiting(['first.png', '截图说明'])
+    receipt()
+    expect(field).to_have_value('')
+    checks.append('one image is acknowledged before text starts')
+
+    field, send = setup(['first.png', 'second.png'])
+    # Repeated additions append, including paste and drop.
+    page.get_by_label('选择文件副本').set_input_files(file('third.png'))
+    for event in ['paste', 'drop']:
+        field.evaluate('''(field, type) => {
+        const name = type + '.png';
+        const dt = new DataTransfer(); dt.items.add(new File(['fixture'], name, {type:'image/png'}));
+        field.dispatchEvent(type === 'paste'
+          ? new ClipboardEvent(type, {bubbles:true, clipboardData:dt})
+          : new DragEvent(type, {bubbles:true, dataTransfer:dt}));
+    }''', event)
+    expect(page.locator('.composer-attachment')).to_have_count(5)
+    page.get_by_role('button', name='移除附件', exact=True).last.click()
+    page.get_by_role('button', name='移除附件', exact=True).last.click()
+    expect(page.get_by_alt_text('待发送图片预览')).to_have_count(3)
+    page.locator('.composer-attachments').evaluate('e => e.scrollTop = 0')
+    shot('message-queue-preview')
+    page.set_viewport_size({'width':390,'height':844})
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    shot('message-queue-narrow')
+    page.set_viewport_size({'width':1920,'height':1080})
+    send.click()
+    waiting(['first.png'])
+    # A second submit while waiting cannot add another request.
+    field.evaluate("e => e.closest('form').requestSubmit()")
+    waiting(['first.png'])
+    receipt(); waiting(['first.png', 'second.png'])
+    receipt(); waiting(['first.png', 'second.png', 'third.png'])
+    receipt(); waiting(['first.png', 'second.png', 'third.png', '截图说明'])
+    receipt()
+    expect(field).to_have_value('')
+    expect(page.locator('.composer-attachment')).to_have_count(0)
+    checks.append('multiple selection, append, paste, drop, remove, serial acknowledgements and duplicate submit')
+
+    for failure in ['unknown', 'http', 'network']:
+        field, send = setup(['first.png', 'second.png', 'third.png'])
+        send.click(); waiting(['first.png'])
+        receipt(); waiting(['first.png', 'second.png'])
+        if failure == 'http':
+            pending.pop(0).fulfill(status=500, json={'error':'fixture failure'})
+        elif failure == 'network':
+            pending.pop(0).abort()
+        else:
+            receipt('unknown')
+        expect(page.locator('.composer-status')).to_contain_text('发送未确认')
+        expect(field).to_have_value('截图说明')
+        expect(page.locator('.composer-attachment')).to_have_count(2)
+        expect(send).to_be_disabled()
+        assert requests == ['first.png', 'second.png']
+        if failure == 'unknown':
+            shot('message-queue-stopped')
+            page.get_by_role('button', name='已核对，允许重发').click()
+            send.click(); waiting(['first.png', 'second.png', 'second.png'])
+            receipt(); waiting(['first.png', 'second.png', 'second.png', 'third.png'])
+            receipt(); waiting(['first.png', 'second.png', 'second.png', 'third.png', '截图说明'])
+            receipt(); expect(field).to_have_value('')
+    checks.append('unknown, HTTP and network failure stop queue; explicit retry keeps confirmed items removed')
+    field, send = setup(['first.png'])
+    send.click(); waiting(['first.png']); receipt()
+    waiting(['first.png', '截图说明']); receipt('unknown')
+    expect(page.locator('.composer-status')).to_contain_text('发送未确认')
+    expect(field).to_have_value('截图说明')
+    expect(page.locator('.composer-attachment')).to_have_count(0)
+    expect(send).to_be_disabled()
+    checks.append('text failure retains text without restoring already delivered images')
+    field, send = setup([], '纯文本')
+    send.click(); waiting(['纯文本']); receipt(); expect(field).to_have_value('')
+    field, send = setup(['only.png'], '')
+    send.click(); waiting(['only.png']); receipt()
+    expect(page.locator('.composer-attachment')).to_have_count(0)
+    assert requests == ['only.png']
+    checks.append('text-only and image-only remain supported')
+    page.unroute('**/api/messages/send**', hold)
