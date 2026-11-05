@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: "dsh-amr-test-work",
   factory: (require) => {
     const React = require("react"), h = React.createElement;
-    const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, IconFolderOpenRegular, IconFolderCloseRegular,
+    const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, MarkdownText, IconFolderOpenRegular, IconFolderCloseRegular,
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
       IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
       const listeners = new Set();
       let state = { mode: "dsh", view: "messages", projects: [], account: undefined }, previous;
       let navigation = 0;
+      let transcriptCache, controllerInput, historyScroll;
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
       const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
       const api = async (path, data) => {
@@ -24,9 +25,11 @@ window.__ModuleLoader__.load({
       const showPage = (view, addProject = false, projectId) => { navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
         const s = await api("navigation");
-        const previousController = state.projects.find(p=>p.controller);
         const nextController = s.projects.find(p=>p.controller);
-        if (state.mode === "amr" && previousController?.chatSessionId && nextController?.chatSessionId && previousController.chatSessionId !== nextController.chatSessionId && ctx.uiWorkspace.selection.getSnapshot().sessionId === previousController.chatSessionId) {
+        if (state.account?.username !== s.account?.username) { transcriptCache = undefined; historyScroll = undefined; publish({continuousSession:undefined}); }
+        const selected = ctx.uiWorkspace.selection.getSnapshot().sessionId;
+        if (state.mode === "amr" && state.continuousSession === selected && nextController?.chatSessionId && selected !== nextController.chatSessionId && !controllerInput?.busy) {
+          publish({continuousSession:nextController.chatSessionId});
           ctx.uiWorkspace.replaceMain(nextController.chatSessionId, new AbortController().signal, "preserve");
         }
         publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0});
@@ -37,7 +40,7 @@ window.__ModuleLoader__.load({
           const s = await refresh(), p = s.projects.find(p => p.controller);
           if (state.mode !== "amr" || navigation !== request) return;
           if (s.botAuthenticated && p?.chatSessionId) {
-            publish({view:"controller"});
+            publish({view:"controller",continuousSession:p.chatSessionId});
             ctx.uiWorkspace.openSession(p.chatSessionId);
           } else showPage("controller");
         } catch {
@@ -112,6 +115,105 @@ window.__ModuleLoader__.load({
         const unsubscribe = ctx.slots.subscribe(slot, activate);
         activate();
         return () => {unsubscribe(); restore();};
+      });
+
+      // Keep native composer, streaming, attachments and cancellation. Only the
+      // presentation spans sessions; no combined transcript enters model context.
+      decorate("main.conversation", NativeConversation => function ContinuousConversation(props) {
+        const mode = useMode();
+        const continuous = mode.mode === "amr" && mode.continuousSession === props.sessionId;
+        const input = props.useInput(s=>s), session = props.useSession(s=>s);
+        if (continuous) controllerInput = {busy:!!(session?.running || input?.draft || input?.attachmentIds?.length || input?.queue?.length || ["submitting","adjudicating"].includes(input?.phase))};
+        return h(NativeConversation,{...props,
+          useSession:select=>props.useSession(s=>select(continuous && s ? {...s,blank:false,awaitingFirstTurn:false} : s)),
+          renderFactorySlot:(name,options,selection)=>props.renderFactorySlot(name,continuous && name === "conversation.content" ? {...options,hero:false,phase:"active"} : options,selection),
+        });
+      });
+
+      function ControllerHistory({sessionId, renderFactorySlot, children}) {
+        const mode = useMode(), project = mode.projects.find(p=>p.controller);
+        const identity = (mode.account?.username ?? "")+":"+(project?.id ?? "");
+        const [data,setData] = React.useState(()=>transcriptCache?.identity === identity ? transcriptCache.data : undefined);
+        const [error,setError] = React.useState("");
+        const [cursors,setCursors] = React.useState([undefined]);
+        const before = cursors[cursors.length-1], pageKey=JSON.stringify([sessionId,before]);
+        const root = React.useRef(null), follow = React.useRef(historyScroll?.identity === identity ? historyScroll.follow : true);
+        const desiredScroll = React.useRef(null);
+        React.useEffect(()=>{
+          let disposed = false, pending = false;
+          const refreshHistory = async(initial=false)=>{
+            if (pending) return;
+            if (!initial && !follow.current) return;
+            pending = true;
+            try {
+              const next = await api("controller/transcript",{before,excludeSessionId:sessionId});
+              if (disposed || next.owner !== mode.account?.username || next.projectId !== project?.id) return;
+              next.pageKey=pageKey;
+              if(!before)transcriptCache = {identity,data:next};
+              setData(next); setError("");
+            } catch(e) { if (!disposed) setError(e.message); }
+            finally {pending = false;}
+          };
+          void refreshHistory(true);
+          const timer = setInterval(()=>void refreshHistory(),3000);
+          return ()=>{disposed=true;clearInterval(timer);};
+        },[identity,pageKey]);
+        React.useLayoutEffect(()=>{
+          const scroller = root.current?.closest("[data-conversation-scroll]");
+          if (!scroller) return;
+          const save = ()=>{follow.current=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<100;historyScroll={identity,follow:follow.current,top:scroller.scrollTop};};
+          scroller.addEventListener("scroll",save);
+          return ()=>{save();scroller.removeEventListener("scroll",save);};
+        },[identity]);
+        React.useLayoutEffect(()=>{
+          const scroller = root.current?.closest("[data-conversation-scroll]");
+          if (!scroller || !data || data.pageKey!==pageKey) return;
+          if (desiredScroll.current === "top") scroller.scrollTop=0;
+          else if (desiredScroll.current === "bottom" || follow.current) scroller.scrollTop = scroller.scrollHeight;
+          else if (historyScroll?.identity === identity) scroller.scrollTop = historyScroll.top;
+          desiredScroll.current=null;
+        },[data,identity,pageKey]);
+        const openOriginal = id=>{navigation++;publish({continuousSession:undefined});ctx.uiWorkspace.openSession(id);};
+        const segments = data?.segments ?? [];
+        const labels={code:{copyLabel:"复制",copiedLabel:"已复制",toolbarLabels:{codeLabel:"代码",wrapLabel:"自动换行",unwrapLabel:"取消换行"}},footnotes:"脚注"};
+        const navigateHistory=(next,edge)=>{desiredScroll.current=edge;setCursors(next);};
+        const pager=()=>h("div",{className:"amr-history-pager"},
+          data?.hasMore && h("button",{disabled:data.pageKey!==pageKey,onClick:()=>navigateHistory([...cursors,data.nextBefore],"bottom")},"加载较早记录"),
+          before && h("button",{onClick:()=>navigateHistory(cursors.slice(0,-1),"top")},"较新记录"),
+          before && h("button",{onClick:()=>navigateHistory([undefined],"bottom")},"回到最新"));
+        const renderSegments = rows=>rows.filter(s=>s.entries.length || s.error).map(s=>h("section",{key:s.id,className:"amr-history-segment","data-history-session":s.id},
+          h("div",{className:"amr-history-divider"},h("span",null,new Date(s.startedAt).toLocaleString()),h("button",{onClick:()=>openOriginal(s.id)},"打开原始分段")),
+          s.error && h("p",{role:"alert"},s.error),
+          ...s.entries.map(e=>e.role === "internal" ? h("details",{key:e.id,className:"amr-history-message","data-role":e.role,"data-entry-id":e.id},
+            h("summary",null,"后台记录 · 查看原文"),h("div",{className:"amr-history-text"},e.text)) : h("article",{key:e.id,className:"amr-history-message","data-role":e.role,"data-entry-id":e.id},
+            e.role === "record" && h("div",{className:"amr-history-author"},"工作进展"),
+            e.role === "user" ? renderFactorySlot("conversation.chat.user.content",{content:{text:e.text,attachments:[],extraBlocks:[]}})
+              : h("div",{className:"amr-history-assistant"},h(MarkdownText,{text:e.text,labels})),
+            e.attachments && h("button",{onClick:()=>openOriginal(s.id)},"在原始对话中查看附件")))));
+        return h("div",{ref:root,className:"amr-controller-history","aria-label":"主控完整对话历史"},
+          h("style",null,`
+            .amr-controller-history{color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));min-width:0;padding:16px 0 calc(var(--dsh-composer-height,180px) + 24px);flex-shrink:0}
+            .amr-history-segment,.amr-history-status,.amr-history-pager{box-sizing:content-box;max-width:var(--dsh-chat-content-width,748px);margin:0 auto;padding:0 calc(var(--dsh-composer-side-clearance,16px) + 16px)}
+            .amr-history-divider{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:.5px solid var(--dsw-alias-border-l3);padding:16px 0;color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}
+            .amr-history-message{margin:0 0 16px;min-width:0}.amr-history-message[data-role=user]{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+            .amr-history-author{font-size:var(--dsh-content-font-size-secondary,13px);color:var(--dsw-alias-label-tertiary);margin-bottom:6px}.amr-history-text{white-space:pre-wrap;overflow-wrap:anywhere}
+            .amr-history-assistant{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));display:flex;flex-direction:column;gap:16px}
+            .amr-history-message summary{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);cursor:pointer}
+            .amr-history-divider button,.amr-history-pager button,.amr-history-message>button{font:inherit;color:inherit;background:transparent;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);padding:6px 10px;cursor:pointer}.amr-history-divider button:hover,.amr-history-pager button:hover,.amr-history-message>button:hover{background:var(--dsw-alias-interactive-bg-hover)}
+            .amr-history-status{padding-bottom:16px;color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.amr-history-pager{display:flex;gap:12px;padding-top:8px;padding-bottom:16px}
+          `),
+          h("div",{className:"amr-history-status"},error ? h("span",{role:"alert"},"历史更新失败："+error+"；将自动重试，已显示记录保留。") : data ? "主控对话 · 历史连续保留" : "正在读取主控历史…"),
+          pager(),
+          ...renderSegments(segments),
+          pager(),
+          children,
+        );
+      }
+      decorate("conversation.session", NativeSession => function ContinuousSession(props) {
+        const mode = useMode();
+        const native = h(NativeSession,props);
+        return mode.mode === "amr" && mode.continuousSession === props.sessionId
+          ? h(ControllerHistory,{sessionId:props.sessionId,renderFactorySlot:props.renderFactorySlot},native) : native;
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
@@ -275,10 +377,11 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
-          if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller"});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
+          if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
+          if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };
         window.addEventListener("message",open);
         return ()=>window.removeEventListener("message",open);

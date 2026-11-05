@@ -1,4 +1,5 @@
 import { projectUnderstandingSchema } from "./controller-schema.js";
+import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
 import { inputBudget, allocateTokens, DEFAULT_OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,7 @@ export class DshHost implements Host {
   private internalPrompts = new Set<string>();
   private controllerListener?: (id: string, text: string, sourceId?: string) => void;
   private recordListener?: (id: string) => void;
+  private transcripts = new Map<string, Promise<TranscriptEntry[]>>();
   constructor(
     private ctx: any,
     private root: string,
@@ -92,6 +94,7 @@ export class DshHost implements Host {
       }
     });
     ctx.on("session/event", (session: any, event: any) => {
+        this.transcripts.delete(session.id);
         if (this.controllerSessions.has(session.id)) {
           if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
           const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
@@ -497,6 +500,23 @@ export class DshHost implements Host {
     }
     return entries;
     } finally { observation[Symbol.dispose](); }
+  }
+  async controllerTranscript(id: string): Promise<TranscriptEntry[]> {
+    const cached = this.transcripts.get(id);
+    if (cached) { this.transcripts.delete(id); this.transcripts.set(id,cached); return cached; }
+    const pending = (async () => {
+      const observation = await this.ctx.sessionQuery.observeSession(id, { signal: AbortSignal.timeout(15000), projectionMode: "none" });
+      try { return transcriptEntries(id, observation.events); }
+      finally { observation[Symbol.dispose](); }
+    })();
+    this.transcripts.set(id, pending);
+    while(this.transcripts.size>32)this.transcripts.delete(this.transcripts.keys().next().value!);
+    try {
+      const entries=await pending;
+      if(entries.reduce((n,e)=>n+e.text.length,0)>256000 && this.transcripts.get(id)===pending)this.transcripts.delete(id);
+      return entries;
+    }
+    catch (error) { if (this.transcripts.get(id) === pending) this.transcripts.delete(id); throw error; }
   }
   async createControllerSession(assistant: Assistant, id: string) {
     // The caller journals this identity before creation. DSH claims the same blank identity on retry.

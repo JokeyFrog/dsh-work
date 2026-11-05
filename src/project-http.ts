@@ -6,6 +6,7 @@ import type { Workbench } from "./workbench.js";
 import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
 import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
+import { controllerTranscript } from "./controller-transcript.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -13,6 +14,9 @@ export async function projectRoute(
   read: boolean,
   input: unknown,
 ) {
+  if (!read && route === "controller/transcript") return controllerTranscript(w,z.object({
+    before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
+  }).strict().parse(input));
   if (read) return;
   if (route === "chats/block") {
     const v = z.object({ chatId: text, blocked: z.boolean() }).strict().parse(input);

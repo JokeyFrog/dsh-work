@@ -44,6 +44,12 @@ try {
   const history=await host.controllerHistory(session.id);
   assert.equal(history.filter(e=>e.input).length,8);
   assert.ok(history.some(e=>e.role==='summary'));assert.ok(history.every(e=>e.time>0));
+  const countBeforeDisplay=resumed.snapshotEvents().length;
+  const transcript=await host.controllerTranscript(session.id);
+  assert.equal(transcript.filter(e=>e.role==='user').length,8);
+  assert.equal(transcript.filter(e=>e.role==='assistant').length,8);
+  assert.ok(transcript[0].text.includes('保留串口日志'));
+  assert.equal(resumed.snapshotEvents().length,countBeforeDisplay,'continuous display never appends history to the active model session');
   host.bindControllerContext(session.id,async()=>({text:'{"preferences":"保留串口日志","checkpoint":"第二方案"}',limit:10000}));
   const admitted=await handlers.get('agent/pre-step')({agent:{...agent,session:resumed},signal:new AbortController().signal},async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'按第二方案继续'}]})]}));
   for(const message of admitted.messages) resumed.append('user/message',message,{surfaceOp:'append'});

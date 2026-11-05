@@ -33,6 +33,11 @@ const fixtureHost: Host = {
   models: async () => catalog.models,
   openWorkspace: async () => "fixture-controller-workspace",
   renameWorkspace: async () => {},
+  controllerTranscript: async id => id.startsWith("controller-empty") ? [] : [
+    ...Array.from({length:44},(_,i)=>({id:id+":prefill-"+i,role:"assistant" as const,text:"较早历史原文 "+i,time:Date.now()-1000,attachments:false})),
+    {id:id+":1",role:"user",text:"请保留这条完整历史消息 · "+id,time:Date.now(),attachments:true},
+    {id:id+":2",role:"assistant",text:"已记录。轮换后仍然可以看到这条答复。\n"+"完整原文不截断。\n".repeat(100),time:Date.now(),attachments:false},
+  ],
   triage: async () => [],
   control: async (_a, prompt) => {
     const data = JSON.parse(prompt),
@@ -216,8 +221,8 @@ const seed = () => {
     const assistant = {name:"模拟助理",provider:"fixture",model:"fixture-model",path:controllerRoot,workspaceId:"fixture-controller-workspace"};
     state.projects = [
       {id:workerId,name:target.name,target,assistant:{...assistant,name:target.name+" · 助理",followProjectName:true,workspaceId:"fixture-assistant-workspace"},policies:[],botMessages:[],memory:"",createdAt:now},
-      {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,
-        controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle"}}
+      {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,chatSessionId:"controller-empty-0",
+        controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle",context:{sessions:[{id:"controller-history-0",startedAt:now-1000,archivedAt:now},{id:"controller-empty-0",startedAt:now}]}}}
     ];
     state.todos[1]!.projectId = workerId;
     Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
@@ -333,9 +338,17 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
+    else if (route === "fixture/rotate-controller") {
+      const p=state.projects.find(p=>p.controller)!;
+      const segments=p.controller!.context!.sessions;
+      segments.at(-1)!.archivedAt=Date.now();
+      p.chatSessionId="controller-empty-"+segments.length;
+      segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
+      output={sessionId:p.chatSessionId};
+    }
     else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
-      output = await projectRoute(controllerWorkbench, route, false, input);
+      output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {
       controllerWorkbench.store.state = state;
       await controllerWorkbench.dismiss(input.ids);

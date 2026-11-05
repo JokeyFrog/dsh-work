@@ -17,6 +17,7 @@ parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
+parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
@@ -39,6 +40,59 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.controller_history_only:
+        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        page.get_by_role('region', name='项目工作区').get_by_role('button', name='主控 Agent', exact=True).click()
+        history = page.locator('.amr-controller-history')
+        expect(history).to_contain_text('请保留这条完整历史消息 · controller-history-0')
+        expect(page.locator('[data-hero]')).to_have_attribute('data-hero', 'false')
+        expect(page.get_by_role('textbox', name='原生主控输入')).to_be_visible()
+        original = page.locator('[data-entry-id="controller-history-0:2"]').inner_text()
+        assert original.count('完整原文不截断。') == 100
+        scroller = page.locator('[data-conversation-scroll]')
+        assert scroller.evaluate('(e)=>e.scrollTop>0 && e.scrollHeight-e.scrollTop-e.clientHeight<100'), 'initial history must land at newest records'
+        scroller.evaluate('(e)=>{e.scrollTop=200}')
+        page.wait_for_timeout(3500)
+        assert abs(scroller.evaluate('(e)=>e.scrollTop')-200)<2, 'polling must retain the reading position'
+        scroller.evaluate('(e)=>{e.scrollTop=e.scrollHeight}')
+        assert page.locator('.amr-history-message').count() <= 40
+        expect(page.locator('[data-native-user-content]')).to_be_visible()
+        expect(page.locator('[data-native-markdown]').last).to_be_visible()
+        page.get_by_role('button',name='加载较早记录').last.click()
+        expect(history).to_contain_text('较早历史原文 0')
+        assert page.locator('.amr-history-message').count() <= 40
+        page.get_by_role('button',name='回到最新').last.click()
+        expect(history).to_contain_text('请保留这条完整历史消息 · controller-history-0')
+        assert page.locator('.amr-history-message').last.bounding_box()['y'] + page.locator('.amr-history-message').last.bounding_box()['height'] <= page.locator('[data-test-composer]').bounding_box()['y'], 'history must clear the native composer'
+        page.screenshot(path=str(out / 'controller-history-initial.png'), full_page=True)
+        draft = page.get_by_role('textbox', name='原生主控输入')
+        draft.fill('轮换时不要丢失的草稿')
+        rotated = page.request.post(base + '/amr-test-work/api/fixture/rotate-controller', data={}).json()['sessionId']
+        expect(history).to_contain_text('controller-history-2', timeout=12000)
+        expect(draft).to_have_value('轮换时不要丢失的草稿')
+        expect(page.locator('[data-native-stream]')).to_contain_text('controller-empty-0')
+        draft.fill('')
+        expect(page.locator('[data-native-stream]')).to_contain_text(rotated, timeout=12000)
+        expect(history).to_contain_text('controller-history-2')
+        page.screenshot(path=str(out / 'controller-history-rotated.png'), full_page=True)
+        page.reload();page.wait_for_load_state('networkidle')
+        page.get_by_role('region', name='项目工作区').get_by_role('button', name='主控 Agent', exact=True).click()
+        expect(history).to_contain_text('controller-history-2')
+        page.get_by_role('button',name='加载较早记录').last.click()
+        expect(history).to_contain_text('controller-history-0')
+        page.set_viewport_size({'width':900,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(path=str(out / 'controller-history-narrow.png'), full_page=True)
+        history.get_by_role('button', name='在原始对话中查看附件').first.click()
+        expect(history).to_have_count(0)
+        expect(page.locator('[data-native-stream]')).to_contain_text('controller-history-0')
+        page.get_by_role('tab', name='DSH', exact=True).click()
+        expect(page.locator('main')).to_contain_text('previous-session')
+        assert not errors, errors
+        result={'passed':True,'checks':['empty active retains full history','draft preserved during rotation','idle follows active segment','history survives reload','original attachment navigation','DSH navigation retained','narrow layout','bounded paging without text truncation','native user and Markdown components','latest landing and reading position','no composer overlap'],'pageErrors':errors}
+        (out / 'controller-history-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
     def goto(view):
         page.goto(base + '/amr-test-work/?embedded=1&view=' + view)

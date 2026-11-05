@@ -350,6 +350,7 @@ export interface Host {
   controllerBudget?(assistant: Assistant): Promise<number>;
   countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
+  controllerTranscript?(sessionId: string): Promise<import("./controller-transcript.js").TranscriptEntry[]>;
   bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number }) => Promise<{ text: string; limit: number }>): void;
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;

@@ -52,7 +52,7 @@ export function ControllerPanel({
           <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
         </div>
         <div className="action-group">
-          {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-session",sessionId:p.chatSessionId},window.location.origin)}>打开主控对话</button>}
+          {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}>通道设置</button>}
           <button className="primary" disabled={!selectedModel || c?.phase === "running"} onClick={save}>保存配置</button>
         </div>

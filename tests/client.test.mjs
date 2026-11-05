@@ -9,12 +9,12 @@ const iconFixture = Object.fromEntries(['IconQueueOutlineRegular','IconChecklist
   'IconClockOutlineRegular','IconAlarmClockOutlineRegular','IconDeliverDocRegular','IconApiOutlineRegular','IconSettingsOutlineRegular'].map(name=>[name,name]));
 function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSidebar = false) {
   const native = ()=>{}, workspace = ()=>{};
-  const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}]};
+  const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}], 'main.conversation':[{component:native}], 'conversation.session':[{component:native}]};
   if (lateSidebar) entries.sidebar = [];
   const slotListeners = new Map();
   let renderedSidebar = native;
   const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
-  const registered = new Map(), cleanup=[], messages={}, queue=[];
+  const registered = new Map(), cleanup=[], messages={}, queue=[], timers=[];
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
     slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
@@ -27,14 +27,32 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
     effect:fn=>cleanup.push(fn()),
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},AbortController});
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
-  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,
+  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,timers,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
     get renderedSidebar(){return renderedSidebar;},get selection(){return selection;},get panel(){return panel;}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
+
+test('controller rotation retains a continuous history surface and native composer; draft and running reply defer navigation',async()=>{
+  let current=structuredClone(snapshot);
+  const f=fixture(async()=>current);f.queue[0]();await tick();
+  f.entries.sidebar[0].component(props).props.startSession();await tick();
+  const viewProps=(draft='',running=false)=>({sessionId:f.selection.sessionId,useInput:fn=>fn({draft,attachmentIds:[]}),useSession:fn=>fn({blank:true,awaitingFirstTurn:true,running}),renderFactorySlot:(...args)=>args});
+  let view=f.entries['main.conversation'][0].component(viewProps('未发送的草稿'));
+  assert.equal(view.props.useSession(s=>s.blank),false);
+  assert.equal(view.props.renderFactorySlot('conversation.content',{hero:true})[1].hero,false);
+  const history=f.entries['conversation.session'][0].component(viewProps());
+  assert.notEqual(history.type,f.native,'empty active segment must still mount continuous history');
+  current.projects[0].chatSessionId='next';f.timers[0]();await tick();assert.equal(f.selection.sessionId,'controller-session');
+  f.entries['main.conversation'][0].component(viewProps('',true));f.timers[0]();await tick();assert.equal(f.selection.sessionId,'controller-session');
+  f.entries['main.conversation'][0].component(viewProps());f.timers[0]();await tick();assert.equal(f.selection.sessionId,'next');
+  assert.notEqual(f.entries['conversation.session'][0].component(viewProps()).type,f.native);
+  f.ctx.uiWorkspace.openSession('worker');f.timers[0]();await tick();assert.equal(f.selection.sessionId,'worker');
+  assert.equal(f.entries['conversation.session'][0].component(viewProps()).type,f.native);
+});
 
 test('an already mounted sidebar observes installation and unload without a layout change',async()=>{
   const f=fixture(); f.queue[0](); await tick();

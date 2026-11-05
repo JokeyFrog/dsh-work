@@ -14,6 +14,7 @@ function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   </div>;
 }
 const primitiveFixture = {
+  MarkdownText: ({text}:any)=><div data-native-markdown="" style={{whiteSpace:"pre-wrap"}}>{text}</div>,
   MenuItemButton: ({children,icon,onSelect,current}:any) => <button role="menuitem" aria-current={current ? "page" : undefined} onClick={onSelect} style={{display:"flex",alignItems:"center",gap:8}}>{icon}{children}</button>,
   HoverCard, HoverCardGroup: ({children}: any) => <>{children}</>,
   Tooltip: ({children}: any) => <>{children}</>,
@@ -39,7 +40,28 @@ const registered = new Map<string, React.ComponentType>();
 const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   sidebar: [{ component: NativeSidebar }],
   "sidebar.workspaces": [{ component: NativeWorkspaces }],
+  "main.conversation": [{component: NativeConversation}],
+  "conversation.session": [{component: NativeSession}],
 };
+
+function NativeSession() {return <div data-native-stream="">原生实时回复区 · {sessionId}</div>;}
+function NativeConversation(props: any) {
+  const blank=props.useSession((s:any)=>s.blank);
+  return <div style={{height:"100%",display:"flex",flexDirection:"column"}} data-phase={blank ? "hero" : "active"}>
+    <header style={{height:76,flexShrink:0,padding:20}}>主控 Agent</header>
+    {props.renderFactorySlot("conversation.content",{hero:blank})}
+  </div>;
+}
+function ConversationFixture() {
+  const [draft,setDraft]=useState("");
+  const Root=entries["main.conversation"]![0]!.component, Session=entries["conversation.session"]![0]!.component;
+  const props={sessionId,useInput:(fn:any)=>fn({draft,attachmentIds:[]}),useSession:(fn:any)=>fn({blank:true,awaitingFirstTurn:true,running:false})};
+  const renderText=(_name:string,options:any)=><div data-native-user-content="" style={{maxWidth:"70.2%",background:"#f5f6f7",borderRadius:16,padding:"10px 16px",fontSize:"var(--dsh-content-font-size,14px)",lineHeight:"22px",whiteSpace:"pre-wrap"}}>{options.content.text}</div>;
+  return <Root {...props} renderFactorySlot={(_name:string,options:any)=><div style={{flex:1,minHeight:0,overflow:"auto",position:"relative","--dsh-composer-height":"100px"} as React.CSSProperties} data-conversation-scroll="" data-hero={String(options.hero)}>
+    <Session {...props} renderFactorySlot={renderText}/>
+    <div data-test-composer="" style={{position:"sticky",height:100,boxSizing:"border-box",bottom:0,background:"white",padding:24}}><textarea aria-label="原生主控输入" value={draft} onChange={e=>setDraft(e.target.value)}/><button onClick={()=>setDraft("")}>模拟原生发送</button></div>
+  </div>}/>;
+}
 const ctx = {
   slots: {
     entries: (name: string) => entries[name] ?? [],
@@ -116,7 +138,7 @@ function Shell() {
   const Main = registered.get("main"), Overlay = registered.get("shell.overlay");
   return <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui", color: "#263246" }}>
     <SidebarOutlet collapsed={collapsed} toggleSidebar={toggleSidebar} />
-    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
+    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : sessionId.startsWith("controller-") ? <ConversationFixture key={sessionId}/> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
     {Overlay && <Overlay />}
   </div>;
 }
