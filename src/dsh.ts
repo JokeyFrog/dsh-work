@@ -227,8 +227,6 @@ export class DshHost implements Host {
     const { sessionId } = await this.ctx.sessionController.create({
       workspaceId,
     });
-    this.owned.add(sessionId);
-    this.results.set(sessionId, { state: "running" });
     const agent = this.ctx.agents.get(sessionId);
     if (!agent) throw new Error("DSH 未创建执行 Agent");
     const resolved = await this.ctx.llm.resolveCallConfig({
@@ -244,23 +242,45 @@ export class DshHost implements Host {
       agent.ctx.tools.restrict({ allow: [] });
       agent.ctx.tools.guard(() => "amr-test-work 自动文本任务禁止工具执行");
     }
+    this.owned.add(sessionId);
+    this.results.set(sessionId, { state: "queued" });
     return sessionId;
   }
-  private async prompt(sessionId: string, text: string, requestId: string, images: { sourceId: string; attachment: unknown }[] = []) {
+  private async prompt(sessionId: string, text: string, requestId: string, images: WorkerImage[] = []) {
     if (this.controllerSessions.has(sessionId)) this.internalPrompts.add(requestId);
-    await this.ctx.sessionController.prompt(
-      {
-        sessionId,
-        requestId,
-        mode: "followup",
-        clientTimeZone: "Asia/Shanghai",
-        content: [{ type: "text", text }, ...images.flatMap(image => [
-          { type: "text", text: `来源消息 ${image.sourceId} 的原图：` },
-          { type: "image", attachment: image.attachment },
-        ])],
-      },
-      new AbortController().signal,
-    );
+    try {
+      await this.ctx.sessionController.prompt(
+        {
+          sessionId,
+          requestId,
+          mode: "followup",
+          clientTimeZone: "Asia/Shanghai",
+          content: [{ type: "text", text }, ...images.flatMap(image => [
+            { type: "text", text: `来源消息 ${image.sourceId} 的原图：` },
+            { type: "image", data: Buffer.from(image.bytes).toString("base64"), mediaType: image.mime, name: image.name },
+          ])],
+        },
+        new AbortController().signal,
+      );
+      // Admission may synchronously emit a terminal event; never overwrite its receipt.
+      if (this.results.get(sessionId)?.state === "queued") this.results.set(sessionId, { state: "running" });
+    } catch (error) {
+      this.internalPrompts.delete(requestId);
+      await this.rejectStart(sessionId, error);
+      throw error;
+    }
+  }
+  private async rejectStart(id: string, error: unknown) {
+    const remote = error as { isDSHRemoteError?: boolean; code?: string; details?: { reason?: string } } | null;
+    const message = error instanceof Error ? error.message : "DSH 请求未被接收";
+    const detail = remote?.isDSHRemoteError ? [remote.code, remote.details?.reason].filter(Boolean).join(": ") : "";
+    const result: Result = { state: "failed", error: detail ? `${message} (${detail})` : message };
+    this.results.set(id, result);
+    this.owned.delete(id);
+    try { await this.persist(id, result); this.results.delete(id); }
+    catch { result.error += "；失败回执未写入，重启后需核对"; }
+    // Keep the failed cache if persistence fails; it must never become running again.
+    this.watchers.get(id)?.(result);
   }
   async start(
     target: Target,
@@ -282,17 +302,22 @@ export class DshHost implements Host {
       const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model);
       if (!info.inputModalities?.includes("image")) throw new Error("目标项目模型未声明读图能力，尚未启动调查，请选择支持图片的模型");
     }
-    const attachments = [];
-    for (const image of images) attachments.push({ sourceId: image.sourceId, attachment: await this.saveImage(image) });
+    // Validate before creating a session; the public prompt API still needs wire-form uploads.
+    for (const image of images) await this.saveImage(image);
     const id = await this.create(target.workspaceId, assistant, textOnly);
-    await onCreated(id);
-    if (readOnly || delivery) {
-      await this.saveInvestigationContext(id, { version: 1, complexity, delivery });
-      if(delivery)this.guardDelivery(this.ctx.agents.get(id),delivery);
-      else this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+    try {
+      await onCreated(id);
+      if (readOnly || delivery) {
+        await this.saveInvestigationContext(id, { version: 1, complexity, delivery });
+        if(delivery)this.guardDelivery(this.ctx.agents.get(id),delivery);
+        else this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+      }
+      await this.prompt(id, prompt, requestId, images);
+      return id;
+    } catch (error) {
+      if (this.owned.has(id)) await this.rejectStart(id, error);
+      throw error;
     }
-    await this.prompt(id, prompt, requestId, attachments);
-    return id;
   }
   private guardedDeliveries = new Set<string>();
   private guardDelivery(agent:any,delivery:{branch:string;path:string}) {
@@ -335,7 +360,7 @@ export class DshHost implements Host {
         model: model.model,
       });
       this.owned.add(id);
-      this.results.set(id, { state: "running" });
+      this.results.set(id, { state: "queued" });
     }
     const completion = new Promise<Result>((resolve, reject) => {
       const timeout = setTimeout(
