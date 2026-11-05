@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-04
+updated: 2026-11-05
 ---
 # 本机 DSH 部署契约
 
@@ -19,7 +19,7 @@ updated: 2026-11-04
 | `~/.dsh/profiles/desktop` | 保留配置 | 配置摘要前后对比 |
 | `~/.dsh/hikwork`、`~/.dsh/sessions` | 保留持久数据 | 原记录 ID、原会话日志及新增交接来源校验 |
 
-安装使用 `pnpm run install:dsh`；已有链接必须指向当前仓库。构建前备份旧 `lib/`、`dist/`、`agent/`；正常退出且确认后端退出后，备份上述持久目录和 profile（保留符号链接）。备份只存于 Git 忽略的 `.runtime/environment-operations/<release>/`，目录 0700、文件 0600，凭据内容不进入验证报告。
+安装使用 `pnpm run install:dsh`；已有链接必须指向当前仓库。主工作区存在并行改动时，使用已验证提交的独立发布 worktree（`.runtime/releases/<commit>/`），构建完整插件和指令。停机备份后，仅当旧链接与已记录的本项目安装路径完全匹配时，原子替换为发布 worktree，再在该目录运行安装脚本；保留主工作区、原安装目录和回滚链接，不把未提交的指令混入运行版本。发布目录作为当前安装必须保留。构建前备份旧 `lib/`、`dist/`、`agent/`；正常退出且确认后端退出后，备份上述持久目录和 profile（保留符号链接）。备份只存于 Git 忽略的 `.runtime/environment-operations/<release>/`，目录 0700、文件 0600，凭据内容不进入验证报告。
 
 插件包通过 `dsh.bundle.patch` 声明根目录 `cordis.patch.yml`，安装脚本将 `dsh-amr-test-work` 加入 desktop profile 的 `dsh.profile.bundles`。旧版安装脚本生成的直接加载块迁移移除；自定义过的旧加载块中止迁移，避免丢失配置。其他 profile 设置与数据保留。验收同时检查原生“已安装插件”卡片、启用状态及组合后的唯一加载实例；仅 Work 入口可见不足以证明插件列表登记成功。回归入口为 `tests/dsh-plugin-contract.mjs`，使用安装的 Electron/DSH SDK 与隔离 profile。
 
