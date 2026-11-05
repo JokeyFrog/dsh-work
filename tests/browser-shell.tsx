@@ -42,8 +42,28 @@ const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   "sidebar.workspaces": [{ component: NativeWorkspaces }],
   "main.conversation": [{component: NativeConversation}],
   "conversation.session": [{component: NativeSession}],
+  "conversation.chat.flow": [{component: WorkerFlow}],
 };
 
+// Exercise both native chat owners using the same durable worker message.
+function WorkerFlow({renderSlot}: any) {
+  const blocks = [{kind:"text",text:"已定位保存失败的原因。仓位编码规则只接受四位数字。\n\n待确认：是否也支持五位数字？\n\nAMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"仓位编码长度不匹配",questions:["是否支持五位数字？"]})}];
+  const data = {turn:1,blocks,status:"completed"};
+  return <>{renderSlot("conversation.chat.node",{node:{kind:"assistant-step",data}})}
+    {renderSlot("conversation.chat.node",{node:{kind:"turn-tail",data:{turn:1,closing:data}}})}</>;
+}
+function WorkerConversation() {
+  const Flow = entries["conversation.chat.flow"]![0]!.component;
+  const input = {data:{source:{kind:"amr-worker-report"}}};
+  return <article style={{maxWidth:748,margin:"80px auto",lineHeight:1.7}}>
+    <h2>排查回库推荐算法用例</h2>
+    <Flow sessionId="worker-session" useChat={(select:any)=>select({locations:{getTurn:()=>["input"]},nodes:new Map([["input",input]])})}
+      renderSlot={(_name:string,{node}:any)=>{
+        if(node.kind==="assistant-step")return <div style={{whiteSpace:"pre-wrap"}}>{node.data.blocks.map((b:any)=>b.text).join("")}</div>;
+        return <button onClick={()=>navigator.clipboard.writeText(node.data.closing.blocks.map((b:any)=>b.text).join(""))}>复制回答</button>;
+      }}/>
+  </article>;
+}
 function NativeSession() {return <div data-native-stream="">原生实时回复区 · {sessionId}</div>;}
 function NativeConversation(props: any) {
   const blank=props.useSession((s:any)=>s.blank);
@@ -138,7 +158,7 @@ function Shell() {
   const Main = registered.get("main"), Overlay = registered.get("shell.overlay");
   return <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui", color: "#263246" }}>
     <SidebarOutlet collapsed={collapsed} toggleSidebar={toggleSidebar} />
-    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : sessionId.startsWith("controller-") ? <ConversationFixture key={sessionId}/> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
+    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : sessionId.startsWith("controller-") ? <ConversationFixture key={sessionId}/> : sessionId === "worker-session" ? <><small>worker-session</small><WorkerConversation/></> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
     {Overlay && <Overlay />}
   </div>;
 }

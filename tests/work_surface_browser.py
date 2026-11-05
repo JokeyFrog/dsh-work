@@ -23,6 +23,7 @@ parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
+parser.add_argument('--worker-report-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
@@ -46,6 +47,25 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.worker_report_only:
+        page.goto(base + '/shell')
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('tab', name='DSH', exact=True).click()
+        page.get_by_role('button', name='已有执行对话', exact=True).click()
+        answer = page.get_by_role('article')
+        expect(answer).to_contain_text('仓位编码规则只接受四位数字')
+        expect(answer).to_contain_text('是否也支持五位数字？')
+        expect(answer).not_to_contain_text('AMR_RESULT')
+        expect(answer).not_to_contain_text('needs_info')
+        answer.get_by_role('button', name='复制回答').click()
+        page.wait_for_function("async () => (await navigator.clipboard.readText()).includes('五位数字')")
+        assert 'AMR_RESULT' not in page.evaluate('navigator.clipboard.readText()')
+        page.screenshot(path=str(out / 'worker-report.png'))
+        assert not errors, errors
+        browser.close()
+        print('PASS: worker reply and copy show the conclusion and question without the receipt')
+        sys.exit(0)
 
     if args.connection_only:
         url = '**/api/state'

@@ -129,6 +129,70 @@ window.__ModuleLoader__.load({
         return () => {unsubscribe(); restore();};
       });
 
+      // The host consumes the original blocks. Project only the native answer and its copy action.
+      function displayReportBlocks(blocks, running) {
+        const text = blocks.filter(b => b.kind === "text").map(b => b.text).join("\n");
+        const marker = /^AMR_RESULT[ \t]*(?:\r?\n[ \t]*|(?=\{)|$)/gm;
+        const footer = [...text.matchAll(marker)].at(-1);
+        const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+        const partial = running && lastLine && "AMR_RESULT".startsWith(lastLine);
+        if (!footer && !partial) return blocks;
+        const boundary = footer?.index ?? (text.length - lastLine.length);
+        const payload = footer ? text.slice(boundary + footer[0].length).trim() : "";
+        if (payload && !payload.startsWith("{")) return blocks;
+        const prefix = text.slice(0, boundary);
+        // A protocol example inside a Markdown fence is part of the human answer.
+        let fence;
+        for (const line of prefix.split("\n")) {
+          const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+          if (!delimiter) continue;
+          if (!fence) fence = delimiter[1];
+          else if (delimiter[1].startsWith(fence) && !delimiter[2].trim()) fence = undefined;
+        }
+        if (fence) return blocks;
+        let replacement = "";
+        if (!prefix.trim() && !running) {
+          try {
+            const report = JSON.parse(payload);
+            replacement = [report.summary, ...(Array.isArray(report.questions) ? report.questions : []), report.nextStep]
+              .filter(value => typeof value === "string" && value.trim()).join("\n\n");
+          } catch { /* The controller diagnoses incomplete receipts. */ }
+          replacement ||= "请在待办事项中核对本轮结果。";
+        }
+        let offset = 0;
+        return blocks.flatMap(block => {
+          if (block.kind !== "text") return [block];
+          const start = offset;
+          offset += block.text.length + 1;
+          if (start > boundary) return [];
+          const visible = block.text.slice(0, boundary - start) + (offset > boundary ? replacement : "");
+          return visible ? [{...block, text:visible}] : [];
+        });
+      }
+      decorate("conversation.chat.flow", NativeFlow => function WorkerChatFlow(props) {
+        const {projects} = useMode();
+        // Each dispatch starts a fresh session. The private instruction also identifies a new
+        // dispatch before navigation refreshes. Saved session IDs cover paged and older histories.
+        const instructed = props.useChat(snapshot => snapshot.locations.getTurn(1).some(key =>
+          snapshot.nodes.get(key)?.data?.source?.kind === "amr-worker-report"));
+        if (!instructed && !projects.some(p => p.reportSessionIds?.includes(props.sessionId))) return h(NativeFlow,props);
+        return h(NativeFlow,{...props,renderSlot:(name,owner,selection) => {
+          const node = owner?.node, data = node?.data;
+          if (name === "conversation.chat.node" && data?.turn === 1) {
+            const tail = node.kind === "turn-tail";
+            const content = tail ? data.closing : node.kind === "assistant-step" ? data : undefined;
+            if (content?.blocks) {
+              const blocks = displayReportBlocks(content.blocks, content.status === "running");
+              if (blocks !== content.blocks) {
+                const visible = {...content,blocks};
+                owner = {...owner,node:{...node,data:tail ? {...data,closing:visible} : visible}};
+              }
+            }
+          }
+          return props.renderSlot(name,owner,selection);
+        }});
+      });
+
       // Keep native composer, streaming, attachments and cancellation. Only the
       // presentation spans sessions; no combined transcript enters model context.
       decorate("main.conversation", NativeConversation => function ContinuousConversation(props) {

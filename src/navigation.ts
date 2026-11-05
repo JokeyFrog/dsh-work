@@ -1,8 +1,15 @@
 import type { State } from "./types.js";
 
-// Keep the sidebar projection small: counts only, no message/task bodies or credentials.
+// The sidebar needs counts and worker session IDs, never task or receipt bodies.
 export function navigationProjects(state: State) {
   if (!state.account) return [];
+  const reportSessions = new Map<string, string[]>();
+  for (const run of state.runs) {
+    if (!run.progression || run.target.kind !== "local" || !run.sessionId || !run.projectId) continue;
+    const sessions = reportSessions.get(run.projectId) ?? [];
+    sessions.push(run.sessionId);
+    reportSessions.set(run.projectId, sessions);
+  }
   return state.projects.map(p => {
     const todos = { pending: 0, running: 0, done: 0, failed: 0, dismissed: 0, closed: 0 };
     for (const todo of state.todos) {
@@ -14,7 +21,7 @@ export function navigationProjects(state: State) {
       target: p.target.kind === "local"
         ? { kind: "local", workspaceId: p.target.workspaceId, name: p.target.name }
         : { kind: "cloud", name: p.target.name },
-      todos,
+      todos, reportSessionIds: reportSessions.get(p.id) ?? [],
     };
   });
 }
