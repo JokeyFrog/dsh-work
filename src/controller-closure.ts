@@ -38,6 +38,14 @@ export function closurePriority(s: State, t: Todo, now: number) {
   return 0;
 }
 
+export function assertClosureSources(s: State, t: Todo, resolution: Message | undefined, confirmation: Message | undefined, confirmationRequired: boolean): asserts resolution is Message {
+  if (!resolution || resolution.chatId !== t.chatId || resolution.senderId !== s.account?.username || !resolution.own || !resolution.text.trim())
+    throw new Error("自动关闭必须引用本人在来源会话中的明确解决回复");
+  if (confirmationRequired && (!confirmation || confirmation.chatId !== t.chatId || confirmation.senderId !== t.senderId || confirmation.own ||
+      confirmation.seq <= resolution.seq || confirmation.time < resolution.time))
+    throw new Error("关闭确认必须来自本人答复之后的原发起人");
+}
+
 // Validate the entire result before mutating any todo. Semantic resolution is a
 // model judgment; identity, provenance, quiet time and execution remain checked here.
 export function validateTodoTransitions(w: Workbench, result: ControllerResult, evidence: Message[], loaded: Set<string>, now = Date.now()) {
@@ -58,14 +66,7 @@ export function validateTodoTransitions(w: Workbench, result: ControllerResult, 
     const messages = sources as Message[];
     if (d.kind === "close") {
       const resolution = messages.find(m => m.id === d.resolutionMessageId);
-      if (!resolution || resolution.chatId !== t.chatId || resolution.senderId !== w.s.account?.username || !resolution.own || !resolution.text.trim())
-        throw new Error("自动关闭必须引用本人在来源会话中的明确解决回复");
-      if (d.confirmationMessageId) {
-        const confirmation = messages.find(m => m.id === d.confirmationMessageId);
-        if (!confirmation || confirmation.chatId !== t.chatId || confirmation.senderId !== t.senderId || confirmation.own ||
-            confirmation.seq <= resolution.seq || confirmation.time < resolution.time)
-          throw new Error("关闭确认必须来自本人答复之后的原发起人");
-      }
+      assertClosureSources(w.s, t, resolution, messages.find(m => m.id === d.confirmationMessageId), d.confirmationMessageId !== undefined);
       const latest = Math.max(resolution.time, ...messages.map(m => m.time), ...w.s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time));
       if (now - latest < CLOSURE_QUIET_MS) throw new Error("解决回复及相关证据尚未满 7 天，继续观察");
       if (!w.s.lastSync || now - w.s.lastSync > 5 * 60000 || w.s.syncStatus === "error")

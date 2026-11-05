@@ -3115,17 +3115,23 @@ test("priority retries share turns with untried candidates and ordinary work", a
   assert.equal(nextLifecycleEvent(p,now)?.todoId,"retry");
 });
 
-test("closure review rejects another sender's confirmation and changes that arrive during the model call", async t => {
+test("closure review corrects invalid confirmations once and rejects evidence that changes during the call", async t => {
   for (const concurrent of [false,true]) {
     const { w,p,host,todo,resolution,review }=await closureFixture(t);
     const ack={...message("ack"),seq:3,time:resolution.time+1000,senderId:"unrelated",text:"可以了"};
     w.s.messages.push(ack);
-    host.reviewClosure=async()=>{
+    let attempts=0;
+    host.reviewClosure=async(_a,prompt)=>{
+      attempts++;
+      if(attempts===2) assert.match(JSON.parse(prompt).validationFeedback,/原发起人/);
       if (concurrent) w.s.messages.push({...ack,id:"recurrence",seq:4,senderId:todo.senderId,text:"又坏了"});
       return {decision:"close",reason:"回执",resolutionSeq:2,confirmationSeq:3};
     };
-    await assert.rejects(review(),concurrent?/变化|过期/:/原发起人/);
-    assert.equal(todo.state,"pending"); assert.equal(lifecycleState(p).completed.length,0);
+    host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
+    if (concurrent) await assert.rejects(review(),/变化|过期/);
+    else await review();
+    assert.equal(todo.state,"pending"); assert.equal(attempts,concurrent?1:2);
+    assert.equal(lifecycleState(p).completed.length,concurrent?0:1);
   }
 });
 

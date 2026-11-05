@@ -96,7 +96,7 @@ investigate 需要新的相关证据；execute 仅在原事项调查 ready、完
 
 ## 关闭与重开事项
 
-用 todoTransitions:[{todoId,kind:"close|reopen",reason,messageIds,resolutionMessageId?,confirmationMessageId?}] 收尾，读全原事项、运行和解决回复后的会话，证据不全继续取证。每个事项只提交一种操作；生命周期只处理当前 ID，关闭时省略 followup。以程序提交结果报告状态。
+用 todoTransitions:[{todoId,kind:"close|reopen",reason,messageIds,resolutionMessageId?,confirmationMessageId?}] 收尾，读全原事项、运行和解决回复后的会话，证据不全继续取证。每个事项只提交一种操作；生命周期只处理当前 ID，关闭时省略 followup。event.closureChecked 已记录本版本的保留原因时，只做普通复核。以程序提交结果报告状态。
 
 本人在来源会话明确告知解决，或本人实际交付/答复且原发起人确认成功，相关证据满 7 天、无复现或未兑现承诺时直接 close。引用本人回复 resolutionMessageId，依靠对方确认时同时引用 confirmationMessageId；两条都列入 messageIds。仅有计划或沉默继续跟进。无关话题不延长观察期。同一问题的重复截图事项也须分别核实。关闭停止跟进，保留执行事实，无需逐项询问或联系对方。
 

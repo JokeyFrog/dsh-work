@@ -5,7 +5,7 @@ import { lifecycleState, lifecycleVersion, type LifecycleEvent } from "./control
 import { ControllerSessions } from "./controller-sessions.js";
 import { digest } from "./controller-context.js";
 import { readControllerImages } from "./controller-images.js";
-import { CLOSURE_QUIET_MS } from "./controller-closure.js";
+import { assertClosureSources, CLOSURE_QUIET_MS } from "./controller-closure.js";
 
 // Give the selected model one decision and the complete local conversation. If
 // it cannot fit, keep the normal retrieval path, never silently trim the tail.
@@ -61,21 +61,31 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     return;
   }
   event.closureAttempts = (event.closureAttempts ?? 0) + 1;
-  const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(input), deadline);
-  assertCurrent();
-  if (decision.decision === "continue") {
-    await recordContinuation(decision.reason);
-    return;
+  let feedback = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = feedback ? {...input, validationFeedback: feedback} : input;
+    const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(prompt), deadline);
+    assertCurrent();
+    if (decision.decision === "continue") {
+      await recordContinuation(decision.reason);
+      return;
+    }
+    const resolution = history.find(m => m.seq === decision.resolutionSeq);
+    const confirmation = history.find(m => m.seq === decision.confirmationSeq);
+    try {
+      assertClosureSources(w.s, todo, resolution, confirmation, decision.confirmationSeq !== undefined);
+    } catch (error) {
+      const issue = error instanceof Error ? error.message : "来源无效";
+      feedback = `上次引用的序号 ${decision.resolutionSeq ?? "缺失"} 未通过校验：${issue}。重新核对原始发言；没有本人解决或交付依据时返回 continue。`;
+      continue;
+    }
+    const result: ControllerResult = {
+      answer: decision.reason, items: [], memories: [],
+      lifecycleReview: {todoId:todo.id, summary:decision.reason, nextStep:"已关闭，出现新的同一问题反馈时重开。", needsAttention:false},
+      todoTransitions: [{todoId:todo.id, kind:"close", reason:decision.reason, resolutionMessageId:resolution.id,
+        confirmationMessageId:confirmation?.id, messageIds:confirmation ? [resolution.id, confirmation.id] : [resolution.id]}],
+    };
+    return {result, input: prompt, history, summary:decision.reason, versions:new Map([[todo.id, version]]), assertCurrent};
   }
-  const resolution = history.find(m => m.seq === decision.resolutionSeq);
-  const confirmation = history.find(m => m.seq === decision.confirmationSeq);
-  if (!resolution || decision.confirmationSeq !== undefined && !confirmation)
-    throw new Error("关闭复核引用了未读取的消息");
-  const result: ControllerResult = {
-    answer: decision.reason, items: [], memories: [],
-    lifecycleReview: {todoId:todo.id, summary:decision.reason, nextStep:"已关闭，出现新的同一问题反馈时重开。", needsAttention:false},
-    todoTransitions: [{todoId:todo.id, kind:"close", reason:decision.reason, resolutionMessageId:resolution.id,
-      confirmationMessageId:confirmation?.id, messageIds:confirmation ? [resolution.id, confirmation.id] : [resolution.id]}],
-  };
-  return {result, input, history, summary:decision.reason, versions:new Map([[todo.id, version]]), assertCurrent};
+  await recordContinuation("两次关闭建议均未通过来源校验，保留待办。" + feedback);
 }

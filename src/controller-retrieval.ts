@@ -166,6 +166,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
       if (event) {
+        if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
+          throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
         if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
           throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
         if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
