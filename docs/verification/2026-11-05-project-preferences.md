@@ -4,7 +4,7 @@ updated: 2026-11-05
 ---
 # 项目设置、思考等级和页面断连验证
 
-PASS（本地实现）。适用于工作台 0.2.0 / DSH 0.2.1-rc.5。基线为 codex/controller-closure 的 7bf49bc，GitLab 无开放计划或待办 Issue。本次在隔离构建和测试服务上验证，运行中的桌面插件仍需部署新版。
+PASS（本地实现）。适用于工作台 0.2.0 / DSH 0.2.1-rc.5。基线为 codex/controller-closure 的 7bf49bc，GitLab 无开放计划或待办 Issue。本次在隔离构建和测试服务上验证，当时运行中的桌面插件仍需部署新版。后续本机重启与实际页面验收见[本机部署记录](2026-11-05-project-preferences-desktop.md)。
 
 ## 项目设置与悬浮卡
 
