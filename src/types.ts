@@ -345,6 +345,7 @@ export interface Host {
     contextComplexity?: import("./context-budget.js").ContextComplexity,
     images?: WorkerImage[],
     delivery?: {branch:string; path:string},
+    reportFormat?: "amr-result",
   ): Promise<string>;
   observe(
     sessionId: string,

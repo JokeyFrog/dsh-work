@@ -2905,6 +2905,9 @@ test("investigation handoff delivers original images with a readable brief inste
   assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1,"original image must reach worker, not only its summary");
   const text = submitted.content.filter((b:any)=>b.type==="text").map((b:any)=>b.text).join("\n");
   assert.match(text,/## 问题与目标/);
+  assert.doesNotMatch(text,/AMR_RESULT|sourceQuestions|questionItems/);
+  const reportRequestId = async () => JSON.parse(await readFile(join(root, "investigation-context", "handoff-session.json"), "utf8")).reportRequestId;
+  assert.equal(await reportRequestId(), submitted.requestId);
   assert.match(text,/红框中 binGroupCode 为空/);
   assert.match(text,/handoff-image/);
   assert.doesNotMatch(text,/internal-routing-marker|internal-review-marker|"inputKey"|"projectMatches"/);
@@ -2916,6 +2919,8 @@ test("investigation handoff delivers original images with a readable brief inste
   assert.ok(submitted,"execution must also receive a prepared handoff");
   assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1);
   assert.match(submitted.content[0].text,/原图与代码核对完成/);
+  assert.doesNotMatch(submitted.content[0].text,/AMR_RESULT|sourceQuestions|questionItems/);
+  assert.equal(await reportRequestId(), submitted.requestId);
 });
 
 

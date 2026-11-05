@@ -16,8 +16,17 @@ function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
 }
 const ASSISTANT_TIMEOUT_MS = 20 * 60 * 1000;
 type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
+const workerReportInstructions = [
+  "先给出简洁结论、证据和待确认问题，不输出内部推演。遵循沟通要求和明确偏好，不添加承诺或无证据事实。",
+  "为便于主控跟进，回复末尾单独一行写 AMR_RESULT，下一行给出 JSON 对象，不加代码围栏。",
+  "字段包括 status (ready|needs_info|completed)、summary、questions (未解决问题字符串数组)、nextStep、evidence (文件路径/行号或验证命令与结果数组)、checks ([{criterion,passed,evidence}])。",
+  "ready 表示调查完成；needs_info 必须有具体问题；completed 必须逐字覆盖全部完成条件且有验证证据。调查阶段只有 answer/summarize/investigate 可直接 completed。",
+  "sourceQuestions 逐字引用 questions 中原消息发起人能回答的业务问题，不含内部代码、路径、密钥、日志或授权问题。",
+  "未解决问题同时提供 questionItems: [{id,text,sourceText?}]。id 在后续报告保持稳定，text 为 questions 原文，sourceText 为可发送给原发起人的礼貌问句。",
+].join("\n");
 const investigationContextSchema = z.object({
   delivery:z.object({branch:z.string(),path:z.string()}).strict().optional(),
+  reportRequestId: z.string().min(1).optional(),
   version: z.literal(1), complexity: z.enum(["simple", "standard", "deep"]),
   budget: z.object({ unit: z.literal("tokens"), ceiling: z.number(), limit: z.number(), complexity: z.enum(["simple", "standard", "deep"]), estimated: z.number(), capacity: z.number(), model: z.string(), updatedAt: z.number() }).optional(),
 }).strict();
@@ -56,7 +65,13 @@ export class DshHost implements Host {
           const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
           const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
           const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
-          const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + decision.messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
+          const attachReport = investigation.reportRequestId && decision.messages.some((m: any) =>
+            m.source?.kind === "user" && m.source.rpcId === investigation.reportRequestId);
+          const messages = attachReport ? [...decision.messages, {
+            id: randomUUID(), role: "user", source: { kind: "amr-worker-report", form: "instructions" },
+            content: [{ type: "text", text: workerReportInstructions }],
+          }] : decision.messages;
+          const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
           let plan = allocateTokens(ceiling, investigation.complexity, size());
           if (size() > plan.limit) await this.ctx.agentPresets.serviceFor(agent, "compaction")?.compactIfNeeded(agent, "context-overflow", signal);
           plan = allocateTokens(ceiling, plan.complexity, size());
@@ -65,7 +80,7 @@ export class DshHost implements Host {
           await this.saveInvestigationContext(agent.id, investigation);
           if (size() > plan.limit) throw new Error("项目调查超过模型 token 容量，原始证据保留，请查看调查会话");
           signal.throwIfAborted();
-          return decision;
+          return { ...decision, messages };
         }
         agent.ctx.tools.restrict({ allow: [] });
         agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
@@ -289,6 +304,7 @@ export class DshHost implements Host {
     complexity: ContextComplexity = "standard",
     images: WorkerImage[] = [],
     delivery?: {branch:string;path:string},
+    reportFormat?: "amr-result",
   ) {
     if (target.kind !== "local") throw new Error("本地执行目标错误");
     if (images.length > 8 || images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > 20 * 1024 * 1024 ||
@@ -304,7 +320,7 @@ export class DshHost implements Host {
     try {
       await onCreated(id);
       if (readOnly || delivery) {
-        await this.saveInvestigationContext(id, { version: 1, complexity, delivery });
+        await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });
         if(delivery)this.guardDelivery(this.ctx.agents.get(id),delivery);
         else this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
       }

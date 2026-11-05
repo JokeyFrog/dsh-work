@@ -33,3 +33,11 @@ updated: 2026-11-05
 
 - 由已安装 DSH Electron 运行 `tests/dsh-image-contract.mjs`，修复前因旧提示失败，修复后通过。两张同名但不同内容的图片保留独立附件及对应的来源编号。
 - `pnpm test` 通过 315/315，`pnpm run typecheck` 通过。新文案尚未部署。
+
+## 任务正文与主控回执分离
+
+调查与后续执行的正文曾在“交付要求”后输出回执 JSON 字段说明。现在正文用一句话说明要交付的结论、证据和问题。DSH 在模型步骤中按派发请求编号单独附加回执指令，并纳入容量检查。自动任务的最终回复仍提供主控可解析的回执。
+
+- `node --import tsx --test --test-name-pattern='investigation handoff delivers' tests/controller.test.ts` 新断言在修复前失败。修复后的全量 `pnpm test` 通过 316/316，`pnpm run typecheck` 通过。
+- 使用已安装 DSH Electron 运行 `tests/dsh-image-contract.mjs` 和 `tests/dsh-controller-contract.mjs` 通过。隔离会话验证了宿主重新初始化后按请求恢复规则、原图仍随业务消息一起提交、格式指令独立进入模型历史。空步骤和后续人工消息均没有再次注入。
+- 新版未部署，本次未重跑真实业务任务或改写旧会话。
