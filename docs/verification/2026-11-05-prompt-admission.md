@@ -40,4 +40,12 @@ updated: 2026-11-05
 
 ## 部署
 
-待停机备份、选定提交部署和真实界面验收后补充。旧异常只在确认其原生会话没有任务输入且宿主退出后补写明确失败回执，依现有观察流程更新状态，不改写原会话或重派任务。
+**PASS。** 修复提交 2364243 经 [MR !3](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/3) 合入 develop（db9a0d1），关联 [Issue #2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/issues/2)。为保留本机已经启用的并行功能，发布分支 codex/dsh-prompt-admission-release 同时包含并行任务原提交 7f0decc；未将该并行分支直接合入 develop。
+
+最终发布选择 d2bcf563e0f6c450b2c0a75b7dc27f2300042cd8。组合时并行任务最后调整了主控指令；32K 合成模型的 Unicode 测试超出预留指令后的真实预算。测试改为一致声明、使用 64K 合成模型预算，继续断言输入按字节超限、按 token 能装入。未修改生产容量门槛。最终提交完整 302/302 通过，类型检查、构建与四组安装 SDK 契约通过。
+
+原生菜单退出并确认主进程、宿主均已停止后，备份 hikwork、sessions、完整 desktop profile 及旧 lib/dist/agent。保留符号链接，备份目录 0700、文件 0600。核对异常运行确实关联 3 条来源、其中 2 张图片；原生会话只有初始配置，没有用户输入、队列或执行事件。仅为该会话新增 failed 回执，保留原历史及请求 ID；没有主动重派。
+
+安装链接从主工作区原子切换至 `.runtime/releases/d2bcf563/`，执行 `pnpm run install:dsh`。宿主、客户端、页面、指令、vendor、锁文件摘要一致。通过原入口重启 DSH，新主进程 62682，宿主 62706。原生插件列表 dsh-amr-test-work 已安装并启用；Work → Algo-Test-Platform → 执行记录明确显示“执行失败”“DSH 未接收该请求……本轮未执行”，不再显示运行中。真实持久 Run 和关联 Todo 均为 failed，错误类别为 execution。
+
+前后均为 4 个项目、142 个待办、7 条执行记录，原 ID 全部保留。570 个既有会话文件均存在且原字节前缀一致；profile 仅插件依赖路径变更，其余已核对文件保持一致。两条并行任务关闭的事项仍为已关闭且保留重开按钮；主工作区仍在 7f0decc 且干净。原始摘要、备份与恢复证据见 `.runtime/environment-operations/prompt-admission-20261105/` 的 acceptance.json、installed-artifacts.json、repair-evidence.json 与 stopped-backup/。未重放真实业务请求、未以本次验收向联系人发信。
