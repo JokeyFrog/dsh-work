@@ -162,6 +162,8 @@ export interface Todo {
   questions?: string[];
   acceptance?: string[];
   routingCheckedAt?: number;
+  catalogReview?: { key: string; at: number; matches: NonNullable<Todo["projectMatches"]> };
+  catalogRetry?: { key: string; after: number; attempts: number };
   progression?: { phase: "investigating" | "waiting" | "ready" | "executing" | "verified" | "review"; errorKind?: "report" | "execution" | "uncertain" | "delivery"; evidencePending?: boolean; waitKey?:string; inputKey: string; summary?: string; evidence?: string[]; nextStep?: string; autoProjectId?: string };
   recommendedProjectId?: string;
   controllerId?: string;
@@ -363,6 +365,7 @@ export interface Host {
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
   withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  assessProjectCatalog?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").catalogReviewSchema>>;
   describeProject?(assistant: Assistant, description: string, signal: AbortSignal): Promise<{ summary: string; responsibilities: string[]; keywords: string[] }>;
   control?(
     assistant: Assistant,

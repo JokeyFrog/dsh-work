@@ -23,6 +23,7 @@ parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
+parser.add_argument('--project-catalog-only', action='store_true')
 parser.add_argument('--todo-actions-only', action='store_true')
 parser.add_argument('--styles-only', action='store_true')
 parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS for native visual comparison')
@@ -332,6 +333,29 @@ with sync_playwright() as p:
             'nativeCssCompared': bool(args.native_theme_css and args.native_controls_css)}, ensure_ascii=False, indent=2))
         print(json.dumps({'passed': len(checks), 'pageErrors': errors, 'evidence': str(out)}, ensure_ascii=False))
         browser.close()
+        sys.exit(0)
+
+    if args.project_catalog_only:
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        project = next(p for p in snapshot['projects'] if not p.get('controller'))
+        todo = next(t for t in snapshot['todos'] if t.get('controllerId'))
+        snapshot['seenTodoIds'] = [t['id'] for t in snapshot['todos']]
+        todo['catalogReview'] = {'at': int(time.time()*1000), 'matches': [
+            {'projectId': project['id'], 'score': .94, 'reason': '设备回归职责与待办的重连测试相符', 'messageIds': todo['messageIds']}]}
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        goto('todos')
+        row = page.locator('[data-todo-id="' + todo['id'] + '"]')
+        row.locator('.todo-details > summary').click()
+        row.get_by_text('新增项目匹配评估', exact=True).click()
+        for width in [1920, 390]:
+            page.set_viewport_size({'width': width, 'height': 1080 if width == 1920 else 844})
+            expect(row.get_by_text('设备回归职责与待办的重连测试相符', exact=False)).to_be_visible()
+            expect(row.get_by_text(project['name'] + ' · 94%', exact=True)).to_be_visible()
+            fits('project catalog review')
+            page.screenshot(path=str(out / ('project-catalog-' + str(width) + '.png')))
+        assert not errors, errors
+        browser.close()
+        print('PASS project catalog review at 1920 and 390')
         sys.exit(0)
 
     if args.todo_actions_only:

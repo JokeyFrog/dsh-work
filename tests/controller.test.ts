@@ -2982,3 +2982,61 @@ test("source clarification does not repeat a question when an already asked set 
   queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
   assert.equal(w.s.replies.length,1);
 });
+
+test("adding a local project summarizes during a busy inbox and reviews existing work without dispatch", async t => {
+  const {w, host, root, p, starts} = await fixture(t);
+  const m = message("catalog-source");
+  w.s.messages.push(m);
+  const todo: import("../src/types.js").Todo = {...draft(m), id: "backlog", controllerId: p.id, projectId: p.id,
+    chatId: m.chatId, senderId: m.senderId, senderName: m.senderName, target: p.target, state: "pending", createdAt: Date.now()-100};
+  w.s.todos.push(todo, {...todo, id:"paused", autoAdvance:false}, {...todo, id:"done", state:"done"});
+  await writeFile(join(root,"README.md"),"设备接入测试，负责验证断线重连");
+  const projectId = randomUUID();
+  const target = {kind:"local" as const, workspaceId:"added", path:root, name:"新增设备项目"};
+  host.projects = async () => [{id:"added", path:root, name:target.name}];
+  const started = deferred(), release = deferred();
+  let describes = 0, reviews = 0;
+  host.describeProject = async () => {
+    describes++; started.resolve(); await release.promise;
+    return {summary:"设备接入", responsibilities:["断线重连"], keywords:["设备"]};
+  };
+  host.assessProjectCatalog = async (_assistant, prompt) => {
+    reviews++;
+    const data = JSON.parse(prompt);
+    assert.deepEqual(data.todos.map((row:any) => row.todoId), [todo.id]);
+    assert.ok(data.projects.some((row:any) => row.description.includes("断线重连")));
+    return {reviews:[{todoId:todo.id, matches:[{projectId, score:.96, reason:"重连测试属于此项目", messageIds:[m.id]}]}]};
+  };
+  const created = await w.createProject({id:projectId, name:target.name, target, chatIds:[], provider:"test", model:"test-model"});
+  await started.promise;
+  const work = w.controller.refreshCatalog();
+  release.resolve();
+  await work;
+  assert.deepEqual(created.profile?.understanding?.responsibilities, ["断线重连"]);
+  assert.equal(todo.catalogReview?.matches[0]?.score, .96);
+  assert.equal(todo.recommendedProjectId, projectId);
+  assert.equal(todo.projectId, p.id);
+  assert.equal(todo.projectMatches, undefined);
+  assert.equal(starts.length, 0);
+  await w.controller.refreshCatalog();
+  assert.equal(describes, 1); assert.equal(reviews, 1);
+  assert.ok(w.s.todos.slice(1).every(t => !t.catalogReview));
+  p.controller!.autoProgress = "off";
+  await w.setTodoAutoProgress([todo.id], true);
+  assert.deepEqual(todo.projectMatches, todo.catalogReview?.matches);
+  delete todo.projectMatches;
+  delete todo.autoAdvance;
+
+  todo.title = "新的测试要求";
+  host.assessProjectCatalog = async () => ({reviews:[{todoId:todo.id, matches:[{projectId, score:1, reason:"错误引用", messageIds:["foreign"]}]}]});
+  await w.controller.refreshCatalog();
+  assert.equal(todo.catalogRetry?.attempts, 1);
+  assert.equal(todo.catalogReview?.matches[0]?.score, .96);
+  delete todo.catalogRetry;
+  host.assessProjectCatalog = async () => {
+    todo.autoAdvance = false;
+    return {reviews:[{todoId:todo.id, matches:[]}]};
+  };
+  await w.controller.refreshCatalog();
+  assert.equal(todo.catalogReview?.matches[0]?.score, .96);
+});

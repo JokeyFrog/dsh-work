@@ -22,7 +22,7 @@ export function lifecycleState(p: WorkProject): LifecycleState {
 }
 // Reviews and routing timestamps are outputs, not new business evidence.
 export function lifecycleVersion(s: State, t: Todo) {
-  const { review, routingCheckedAt, ...business } = t;
+  const { review, routingCheckedAt, catalogReview, catalogRetry, ...business } = t;
   const runs = s.runs.filter(r => r.todoIds.includes(t.id)).slice(0, 5);
   const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
   return { version: digest([business, runs, supplements]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
