@@ -365,7 +365,7 @@ export interface Host {
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
   withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;
-  assessProjectCatalog?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").catalogReviewSchema>>;
+  assessProjectCatalog?(assistant: Assistant, input: import("./controller-project-catalog.js").CatalogInput, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").catalogReviewSchema>>;
   describeProject?(assistant: Assistant, description: string, signal: AbortSignal): Promise<{ summary: string; responsibilities: string[]; keywords: string[] }>;
   control?(
     assistant: Assistant,

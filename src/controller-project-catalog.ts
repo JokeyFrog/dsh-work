@@ -4,6 +4,11 @@ import { catalogReviewSchema } from "./controller-schema.js";
 import type { State, Todo, WorkProject } from "./types.js";
 import type { Workbench } from "./workbench.js";
 
+export interface CatalogInput {
+  projects: { projectId: string; name: string; sources: string[]; description: string }[];
+  todos: { todoId: string; title: string; detail: string; action: string; sources: { id: string; text: string }[] }[];
+}
+
 async function catalog(w: Workbench) {
   return (await availableProjects(w)).map(p => ({
     projectId: p.id, name: p.name, sources: p.sources, description: p.description.slice(0, 2000),
@@ -56,42 +61,56 @@ export async function assessCatalogBatch(w: Workbench, controller: WorkProject, 
   const now = Date.now();
   const due = state.todos.filter(eligible).map(t => input(state, t, catalogKey)).filter(({ t, key }) =>
     t.catalogReview?.key !== key && !(t.catalogRetry?.key === key && t.catalogRetry.after > now));
-  const first = due[0];
-  if (!first) return;
-  const batch = due.slice(0, first.t.catalogRetry?.key === first.key ? 1 : 8);
-  try {
-    const result = catalogReviewSchema.parse(await w.host.assessProjectCatalog(controller.assistant,
-      JSON.stringify({ projects, todos: batch.map(b => b.row) }), signal));
-    const reviews = new Map(result.reviews.map(r => [r.todoId, r.matches]));
-    if (reviews.size !== batch.length || result.reviews.length !== batch.length) throw new Error("待办评分数量与本批不一致");
-    for (const { row } of batch) {
-      const matches = reviews.get(row.todoId);
-      if (!matches || new Set(matches.map(m => m.projectId)).size !== matches.length ||
-        matches.some(m => !known.has(m.projectId) || m.messageIds.some(id => !row.sources.some(s => s.id === id))))
-        throw new Error("项目评分未引用本批项目或已读取的待办来源");
-    }
-    await w.serial(async () => {
-      if (!current() || digest(await catalog(w)) !== catalogKey || !current()) return;
+  // Two independent requests at most. Isolate repeated failures without serializing the entire backlog.
+  const batches: (typeof due)[] = [];
+  let offset = 0;
+  while (offset < due.length && batches.length < 2) {
+    const first = due[offset]!;
+    const attempts = first.t.catalogRetry?.key === first.key ? first.t.catalogRetry.attempts : 0;
+    const size = attempts > 1 ? 1 : attempts ? 2 : 4;
+    const batch = due.slice(offset, offset + size);
+    batches.push(batch);
+    offset += batch.length;
+  }
+  const results = await Promise.allSettled(batches.map(assess));
+  const failed = results.find(r => r.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
+
+  async function assess(batch: typeof due) {
+    try {
+      const result = catalogReviewSchema.parse(await w.host.assessProjectCatalog!(controller.assistant,
+        { projects, todos: batch.map(b => b.row) }, signal));
+      const reviews = new Map(result.reviews.map(r => [r.todoId, r.matches]));
+      if (reviews.size !== batch.length || result.reviews.length !== batch.length) throw new Error("待办评分数量与本批不一致");
+      for (const { row } of batch) {
+        const matches = reviews.get(row.todoId);
+        if (!matches || new Set(matches.map(m => m.projectId)).size !== matches.length ||
+          matches.some(m => !known.has(m.projectId) || m.messageIds.some(id => !row.sources.some(s => s.id === id))))
+          throw new Error("项目评分未引用本批项目或已读取的待办来源");
+      }
+      await w.serial(async () => {
+        if (!current() || digest(await catalog(w)) !== catalogKey || !current()) return;
+        for (const { t, key } of batch) {
+          if (!state.todos.includes(t) || !eligible(t) || input(state, t, catalogKey).key !== key) continue;
+          const matches = reviews.get(t.id)!.sort((a, b) => b.score - a.score);
+          const previous = t.catalogReview?.matches[0];
+          t.catalogReview = { key, at: Date.now(), matches };
+          delete t.catalogRetry;
+          if (t.autoAdvance === true && !t.projectMatches?.length) t.projectMatches = matches;
+          if (!t.projectMatches?.length && (!t.recommendedProjectId || t.recommendedProjectId === previous?.projectId))
+            t.recommendedProjectId = matches[0]?.projectId;
+        }
+        await w.store.save();
+      });
+    } catch (error) {
+      if (!current()) return;
       for (const { t, key } of batch) {
         if (!state.todos.includes(t) || !eligible(t) || input(state, t, catalogKey).key !== key) continue;
-        const matches = reviews.get(t.id)!.sort((a, b) => b.score - a.score);
-        const previous = t.catalogReview?.matches[0];
-        t.catalogReview = { key, at: Date.now(), matches };
-        delete t.catalogRetry;
-        if (t.autoAdvance === true && !t.projectMatches?.length) t.projectMatches = matches;
-        if (!t.projectMatches?.length && (!t.recommendedProjectId || t.recommendedProjectId === previous?.projectId))
-          t.recommendedProjectId = matches[0]?.projectId;
+        const attempts = (t.catalogRetry?.key === key ? t.catalogRetry.attempts : 0) + 1;
+        t.catalogRetry = { key, attempts, after: Date.now() + Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)) };
       }
       await w.store.save();
-    });
-  } catch (error) {
-    if (!current()) return;
-    for (const { t, key } of batch) {
-      if (!state.todos.includes(t) || !eligible(t) || input(state, t, catalogKey).key !== key) continue;
-      const attempts = (t.catalogRetry?.key === key ? t.catalogRetry.attempts : 0) + 1;
-      t.catalogRetry = { key, attempts, after: Date.now() + Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)) };
+      throw error;
     }
-    await w.store.save();
-    throw error;
   }
 }

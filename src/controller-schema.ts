@@ -10,6 +10,15 @@ export const projectMatchSchema = z.object({
   projectId: z.uuid(), score: z.number().min(0).max(1),
   reason: z.string().trim().min(1).max(1000), messageIds: z.array(z.string()).min(1).max(10),
 }).strict();
+export const catalogSlotsSchema = z.object({
+  reviews: z.array(z.object({
+    todo: z.number().int().nonnegative(),
+    matches: z.array(z.object({
+      project: z.number().int().nonnegative(), score: projectMatchSchema.shape.score,
+      reason: projectMatchSchema.shape.reason, sources: z.array(z.number().int().nonnegative()).min(1).max(6),
+    }).strict()).max(10),
+  }).strict()).min(1).max(8),
+}).strict();
 export const catalogReviewSchema = z.object({
   reviews: z.array(z.object({
     todoId: z.string().min(1),

@@ -3000,9 +3000,8 @@ test("adding a local project summarizes during a busy inbox and reviews existing
     describes++; started.resolve(); await release.promise;
     return {summary:"设备接入", responsibilities:["断线重连"], keywords:["设备"]};
   };
-  host.assessProjectCatalog = async (_assistant, prompt) => {
+  host.assessProjectCatalog = async (_assistant, data) => {
     reviews++;
-    const data = JSON.parse(prompt);
     assert.deepEqual(data.todos.map((row:any) => row.todoId), [todo.id]);
     assert.ok(data.projects.some((row:any) => row.description.includes("断线重连")));
     return {reviews:[{todoId:todo.id, matches:[{projectId, score:.96, reason:"重连测试属于此项目", messageIds:[m.id]}]}]};
@@ -3039,4 +3038,21 @@ test("adding a local project summarizes during a busy inbox and reviews existing
   };
   await w.controller.refreshCatalog();
   assert.equal(todo.catalogReview?.matches[0]?.score, .96);
+});
+
+test("catalog scores expand only references within the original batch and todo", async t => {
+  const { root, p } = await fixture(t);
+  const dsh = new DshHost({on:()=>{}} as any, root, resolve("."));
+  const input = {projects:[{projectId:randomUUID(),name:"测试",description:"重连",sources:["README.md"]}],
+    todos:[{todoId:"persistent-todo",title:"验证重连",detail:"设备断线",action:"test",sources:[{id:"persistent-message",text:"断线后测试重连"}]}]};
+  let source = 0;
+  (dsh as any).modelJson = async (_assistant:unknown, content:{text:string}[]) => {
+    assert.ok(!content[0]!.text.includes("persistent-"));
+    return {reviews:[{todo:0,matches:[{project:0,score:.95,reason:"职责要求断线重连",sources:[source]}]}]};
+  };
+  const score = await dsh.assessProjectCatalog(p.assistant, input, new AbortController().signal);
+  assert.equal(score.reviews[0]?.todoId, "persistent-todo");
+  assert.deepEqual(score.reviews[0]?.matches[0]?.messageIds, ["persistent-message"]);
+  source = 1;
+  await assert.rejects(dsh.assessProjectCatalog(p.assistant,input,new AbortController().signal), /未读取/);
 });
