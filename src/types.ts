@@ -147,6 +147,8 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  questionItems?: {id:string; text:string; sourceText?:string}[];
+  pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
   review?: { summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
   autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
@@ -159,7 +161,7 @@ export interface Todo {
   questions?: string[];
   acceptance?: string[];
   routingCheckedAt?: number;
-  progression?: { phase: "investigating" | "waiting" | "ready" | "executing" | "verified" | "review"; inputKey: string; summary?: string; evidence?: string[]; nextStep?: string; autoProjectId?: string };
+  progression?: { phase: "investigating" | "waiting" | "ready" | "executing" | "verified" | "review"; errorKind?: "report" | "execution" | "uncertain" | "delivery"; evidencePending?: boolean; waitKey?:string; inputKey: string; summary?: string; evidence?: string[]; nextStep?: string; autoProjectId?: string };
   recommendedProjectId?: string;
   controllerId?: string;
   topic?: string;
@@ -183,7 +185,9 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
-  progression?: { phase: "investigate" | "execute"; inputKey: string; score: number; reason: string };
+  delivery?: import("./code-delivery.js").Delivery;
+  reportRepair?: {state:"attempted"|"done"|"failed"; result?:string; error?:string};
+  progression?: { phase: "investigate" | "execute"; contentKey?: string; inputKey: string; score: number; reason: string };
   dispatch?: { controllerId: string; rule: DispatchRule };
   id: string;
   todoIds: string[];
@@ -197,7 +201,8 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  clarification?: { todoId: string; owner: string; contentKey: string; questions: string[] };
+  automatic?: {owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
+  clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[] };
   id: string;
   runId: string;
   chatId: string;
@@ -330,6 +335,7 @@ export interface Host {
     readOnly?: boolean,
     contextComplexity?: import("./context-budget.js").ContextComplexity,
     images?: WorkerImage[],
+    delivery?: {branch:string; path:string},
   ): Promise<string>;
   observe(
     sessionId: string,
@@ -361,6 +367,8 @@ export interface Host {
     prompt: string,
     signal: AbortSignal,
   ): Promise<ControllerResult>;
+  verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
+  repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(
     assistant: Assistant,
     image: { bytes: Uint8Array; mime: string; name: string },

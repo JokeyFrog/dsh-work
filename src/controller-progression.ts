@@ -97,7 +97,8 @@ export function highMatch(t: Todo) {
     best.messageIds.length && best.messageIds.every(id => t.messageIds.includes(id)) ? best : undefined;
 }
 
-const reportSchema = z.object({
+export const reportSchema = z.object({
+  questionItems:z.array(z.object({id:z.string().min(1).max(100),text:z.string().min(1).max(500),sourceText:z.string().min(1).max(700).optional()}).strict()).max(8).optional(),
   status: z.enum(["ready", "needs_info", "completed"]),
   summary: z.string().trim().min(1).max(6000),
   questions: z.array(z.string().trim().min(1).max(500)).max(8),
@@ -111,17 +112,19 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   const p = w.controller.project, c = p?.controller;
   if (t.autoAdvance === false || !c || !c.enabled || c.autoProgress === "off" || w.s.paused) return false;
   const confirmed = t.confirmedProject?.id === t.projectId ? t.confirmedProject : undefined;
-  const match = confirmed ? { projectId: confirmed.id, score: 1, reason: "用户已确认项目关联", messageIds: t.messageIds } : highMatch(t);
+  const codeRule=t.autoAdvance===true && ["change","test"].includes(t.action) ? c.rules.find(r=>r.allowTools && matchesRule(r,t,w.s.messages)) : undefined;
+  const match = confirmed ? { projectId: confirmed.id, score: 1, reason: "用户已确认项目关联", messageIds: t.messageIds } : highMatch(t) ?? (codeRule ? {projectId:codeRule.targetProjectId,score:1,reason:"已配置的精确派发规则",messageIds:t.requestMessageIds??t.messageIds} : undefined);
   if (!match) return false;
   if (t.projectId !== p!.id && t.projectId !== match.projectId && t.projectId !== t.progression?.autoProjectId) return false;
   const target = w.s.projects.find(p => p.id === match.projectId && !p.controller);
   if (!target || !(await availableProjects(w)).some(p => p.id === target.id)) return true;
   const contentKey = todoInputKey(t);
+  if(t.progression?.waitKey===contentKey)return true;
   const inputKey = hash([contentKey, target.id, target.profile?.fingerprint]);
   const sameInput = t.progression?.inputKey === inputKey;
   if (sameInput && t.progression?.phase !== "ready") return true;
   const phase = sameInput && t.progression?.phase === "ready" ? "execute" : "investigate";
-  const delegated = t.autoAdvance === true && t.followupAction === t.action;
+  const delegated = t.autoAdvance === undefined && (!t.requestAction || t.requestAction===t.action) || t.followupAction === t.action;
   const rule = c.rules.find(r => r.targetProjectId === target.id && r.allowTools && matchesRule(r, t, w.s.messages));
   if (phase === "execute" && !t.acceptance?.length) {
     t.needsClarification = true; t.questions = ["这项工作的具体完成条件是什么？"];
@@ -142,10 +145,10 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     await w.validateTarget(target.target);
     if (w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state) && r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return;
     if (w.s.runs.some(r => ["queued", "running", "unknown"].includes(r.state) && r.projectId === target.id)) return;
-    if (phase === "execute" && !(t.autoAdvance === true && t.followupAction === t.action) && !(t.autoAdvance === true && rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
+    if (phase === "execute" && t.autoAdvance === true && t.followupAction !== t.action && !(rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
     const run: Run = { id: randomUUID(), todoIds: [t.id], target: structuredClone(target.target), projectId: target.id,
       state: "queued", createdAt: Date.now(), requestId: randomUUID(),
-      progression: { phase, inputKey, score: match.score, reason: match.reason },
+      progression: { phase, inputKey, contentKey, score: match.score, reason: match.reason },
       ...(rule ? { dispatch: { controllerId: p!.id, rule: structuredClone(rule) } } : {}) };
     t.projectId = target.id; t.target = structuredClone(target.target); t.recommendedProjectId = target.id;
     t.state = "running"; t.runId = run.id;
@@ -155,23 +158,32 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     try {
       const owner = w.s.account?.username, signal = w.controllerSignal;
       const handoff = await workerHandoff(w, t, target);
+      let executionTarget=run.target;
+      if(phase==="execute" && ["change","test"].includes(t.action)) {
+        run.delivery=await w.delivery.prepare(w.store.root,run.target,t,run.id);await w.store.save();
+        const workspaceId=await w.host.openWorkspace(run.delivery.path,"工作台任务 · "+t.title);
+        run.delivery.workspaceId=workspaceId;
+        executionTarget={kind:"local",workspaceId,path:run.delivery.path,name:t.title};
+      }
       if (todoInputKey(t) !== contentKey || w.controller.project !== p || !c.enabled || ["off"].includes(c.autoProgress ?? "") ||
         !w.s.projects.includes(target)) throw new Error("事项或项目状态已变化，调查输入准备已取消");
-      const prompt = handoff.prompt + `\n\n## 本次范围\n事项类型：${t.action}。${t.autoAdvance === true ? "用户已交办当前事项。" : "仅允许只读准备，尚未交办。"}` +
+      const prompt = handoff.prompt + `\n\n## 本次范围\n事项类型：${t.action}。${t.autoAdvance === true ? "用户已交办当前事项。" : "按原始需求自动推进当前事项。"}` +
         (phase === "investigate" ? "先核对原图与来源，再只读检查项目说明、代码和已有证据，确认项目归属并回答当前问题；工具仅开放 read/glob/grep。" : "执行已明确的本地工作，并逐条验证完成条件。") +
         "\n禁止部署、远程调度、凭据变更和对外发信；这些需要用户另行确认。缺少业务决定时列出具体问题，避免猜测。\n" +
         "\n## 交付要求\n先给出简洁结论、证据和待确认问题，不输出内部推演。提问遵循沟通要求，明确偏好优先，不添加承诺或无证据事实。\n" +
-        "为便于主控跟进，末尾以 AMR_RESULT 换行后跟一个 JSON 对象结尾，不加代码围栏。字段：status(ready|needs_info|completed)、summary、questions(未解决问题字符串数组)、sourceQuestions(questions 中原消息发起人能回答的业务问题子集，使用可直接发送的礼貌问句，不含内部代码、路径、密钥、日志或授权问题)、nextStep、evidence(文件路径/行号或验证命令与结果数组)、checks([{criterion,passed,evidence}])。ready 表示调查完成；needs_info 必须有具体问题；completed 必须逐字覆盖全部完成条件且有验证证据。调查阶段只有 answer/summarize/investigate 可直接 completed。";
-      run.sessionId = await w.host.start(run.target, target.assistant, prompt, run.requestId, async id => {
+        "为便于主控跟进，末尾以 AMR_RESULT 换行后跟一个 JSON 对象结尾，不加代码围栏。字段：status(ready|needs_info|completed)、summary、questions(未解决问题字符串数组)、sourceQuestions(questions 中原消息发起人能回答的业务问题子集，逐字引用原问题，不含内部代码、路径、密钥、日志或授权问题)、nextStep、evidence(文件路径/行号或验证命令与结果数组)、checks([{criterion,passed,evidence}])。ready 表示调查完成；needs_info 必须有具体问题；completed 必须逐字覆盖全部完成条件且有验证证据。调查阶段只有 answer/summarize/investigate 可直接 completed。未解决问题同时提供 questionItems:[{id,text,sourceText?}]，id 在后续报告保持稳定，text 为 questions 原文，sourceText 为可发送给原发起人的礼貌问句；sourceQuestions 保留对应 questions 原文。";
+      t.progression.evidencePending=false;
+      run.sessionId = await w.host.start(executionTarget, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及 PR 创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
         run.sessionId = id; await w.store.save();
         signal.throwIfAborted();
         if (w.s.account?.username !== owner || w.s.paused || !c.enabled || w.isTodoBlocked(t) || t.autoAdvance === false ||
           todoInputKey(t) !== contentKey || !w.s.projects.includes(target)) throw new Error("事项或账号状态已变化，调查启动已取消");
-      }, false, phase === "investigate", contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images);
+      }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images, run.delivery);
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";
       t.state = "failed"; t.progression.phase = "review";
+    t.progression.errorKind=run.state==="unknown"?"uncertain":"execution";
     }
     w.queueControllerNotice(`run:${run.id}:start`, progressNotice(t.title,
       run.state === "running" ? phase === "investigate" ? "正在只读调查" : "正在执行与验证" : "启动未完成",
@@ -186,7 +198,10 @@ export function finishProgression(w: Workbench, run: Run) {
   if (!t || !run.progression || !t.progression) return;
   try {
     if (run.state !== "done") throw new Error(run.error ?? "执行状态不确定，请查看执行对话");
-    const raw = run.result ?? "", marker = raw.lastIndexOf("AMR_RESULT\n");
+    if (run.progression.contentKey && run.progression.contentKey !== todoInputKey(t) || t.progression.evidencePending) {
+      t.state="pending";t.progression.phase="review";t.progression.nextStep="调查期间收到补充，复核新证据后继续";return;
+    }
+    const raw = run.reportRepair?.result ?? run.result ?? "", marker = raw.lastIndexOf("AMR_RESULT\n");
     if (marker < 0) throw new Error("执行结束但没有结构化验收结果，请查看执行对话");
     const report = reportSchema.parse(JSON.parse(raw.slice(marker + 11).trim()));
     if (report.status === "needs_info" && !report.questions.length) throw new Error("缺少具体澄清问题");
@@ -198,13 +213,20 @@ export function finishProgression(w: Workbench, run: Run) {
     if (report.status === "ready" && (run.progression.phase === "execute" || !report.evidence.length)) throw new Error("需要补充调查或验收证据");
     if (report.sourceQuestions?.some(q => !report.questions.includes(q)) ||
       (report.sourceQuestions?.length && report.status !== "needs_info")) throw new Error("来源澄清必须是未解决问题的子集");
-    t.sourceQuestions = report.sourceQuestions ?? [];
+    const questions=report.questionItems ?? report.questions.map(text=>({id:hash([t.id,text]).slice(0,16),text,sourceText:report.sourceQuestions?.includes(text)?text:undefined}));
+    if(new Set(questions.map(q=>q.id)).size!==questions.length || new Set(questions.map(q=>q.text)).size!==questions.length || questions.length!==report.questions.length ||
+      questions.some(q=>!report.questions.includes(q.text) || q.sourceText && !report.sourceQuestions?.includes(q.text)) || report.sourceQuestions?.some(text=>!questions.some(q=>q.text===text && q.sourceText)))throw new Error("问题标识或来源引用无效");
+    t.questionItems=questions;
+    t.sourceQuestions = questions.filter(q=>q.sourceText).map(q=>q.text);
     t.questions = report.questions; t.needsClarification = report.status === "needs_info";
     t.progression = { ...t.progression, phase: report.status === "completed" ? "verified" : report.status === "ready" ? "ready" : "waiting",
       summary: report.summary, evidence: report.evidence, nextStep: report.nextStep };
-    t.state = report.status === "completed" ? "done" : "pending";
+    t.progression.errorKind=undefined;t.progression.evidencePending=false;
+    t.state = report.status === "completed" && !run.delivery ? "done" : "pending";
+    if(run.delivery && report.status==="completed")t.progression.nextStep="代码已完成，正在复核验证并创建 PR";
   } catch (e) {
     t.state = "failed"; t.progression.phase = "review";
+    t.progression.errorKind=run.state==="done"?"report":run.state==="unknown"?"uncertain":"execution";
     t.progression.nextStep = e instanceof Error ? e.message : "结果需要核对";
   }
   if (t.state === "pending") queueSourceClarification(w, t, run);

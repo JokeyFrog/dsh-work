@@ -126,7 +126,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   };
   if (todo) {
     await request({ kind: "todo", id: todo.id });
-    await addMessages(w.s.messages.filter(m => todo.messageIds.includes(m.id)).sort((a,b) => b.time-a.time).slice(0, 8));
+    const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
+    const latest=Math.max(0,...original.map(m=>m.seq));
+    const supplements=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest).sort((a,b)=>a.seq-b.seq).slice(0,15);
+    await addMessages([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements]);
   }
   assertCurrent(); checkBudget();
   await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
@@ -166,13 +169,16 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
         if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
           throw new Error("项目评分前必须读取项目资料");
+        const followup=result.lifecycleReview?.followup;
+        if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
+        if(result.automaticReply)throw new Error("事项事件答复必须由新消息入口独立复核");
       } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
       if (messages.length > 1) {
         const decisions = result.messageDecisions ?? [];
         if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
             decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
         if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories].some(item => item.messageIds.includes(d.messageId))))
+        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
           throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
       }
       for (const item of result.items) {
@@ -184,7 +190,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
       return { result, input, history: input.history, versions, summary, assertCurrent };
     }
-    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.deferred) throw new Error("取证请求不能同时提交工作结果");
+    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
     if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {

@@ -1,3 +1,5 @@
+import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
+import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
 import { retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
@@ -229,6 +231,7 @@ export class Controller {
     if (!owner || !p?.controller?.enabled || this.w.s.paused || this.w.controllerSignal.aborted) return Promise.resolve();
     this.supervising = (async () => {
       await this.w.observeRuns();
+      await this.w.completeDeliveries();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
       await refreshProjectProfiles(this.w);
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
@@ -325,6 +328,9 @@ export class Controller {
     c.phase = "running"; c.lastStartedAt = Date.now(); c.error = undefined;
     await w.store.save();
     try {
+      await repairProgressionReport(w, todo!, signal);
+      // Repair changes the version; let the reconciler schedule the current result.
+      if (lifecycleVersion(w.s,todo!).version !== event.version) { c.phase="idle"; return; }
       const round = await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       await w.serial(async () => {
@@ -343,11 +349,12 @@ export class Controller {
         });
         todo!.review = { summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
           checkedAt: Date.now(), nextCheckAt, eventId: event.id };
-        // A review can recommend a route, but never rewrite business scope, execution state or authority.
+        // The review recommends routing; validated follow-up below may absorb evidence without widening scope.
         if (todo!.state === "pending" && matches && !todo!.confirmedProject) {
           todo!.projectMatches = matches;
           todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
         }
+        applyFollowup(w,todo!,review.followup,round.history);
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
@@ -497,6 +504,15 @@ export class Controller {
         // add another notice when it changed work state or found missing evidence.
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
+      let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
+      if (result.automaticReply) {
+        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal);
+        if (!automatic.reply && !automatic.suppressed && !result.items.length) {
+          const source=newMessages.find(m=>result.automaticReply!.messageIds.includes(m.id))!;
+          result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:result.automaticReply.messageIds,
+            steps:["补充证据后再答复"],suggestion:automatic.reason,needsClarification:false});
+        }
+      }
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
       const incompleteChats = new Set(unread.map(m => m.chatId));
       let notifyResult = newMessages.length > 0 && !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
@@ -514,6 +530,7 @@ export class Controller {
         if (samples.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
           throw new Error("表达样本来源群的屏蔽设置已变化，本轮结果未写入");
         round?.assertCurrent();
+        if (automatic?.reply && !currentAutomaticReply(w,automatic.reply)) throw new Error("自动答复的会话证据已变化");
         for (const [id, version] of round?.versions ?? []) {
           if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
         }
@@ -553,7 +570,7 @@ export class Controller {
           const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
           if (!incoming.some(m => {
             const policy = controllerMessagePolicy(w.s, m!, p.id);
-            return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id) && old.progression?.phase === "waiting");
+            return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id));
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           return { d, first, old };
         });
@@ -563,12 +580,12 @@ export class Controller {
           result.communicationStyles ?? [], samples, contextState(p).styleProcessed ?? []);
         // Persist referenced expanded evidence for provenance and rule checks,
         // without turning it into a new processing trigger.
-        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds)]);
+        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
         for (const { d, first, old } of validated) {
           if (old) {
-            if (old.state === "pending") {
+            if (["pending","running"].includes(old.state) || old.state === "failed" && old.progression?.errorKind === "report") {
               const before = JSON.stringify(old);
               const latestKnown = Math.max(0, ...w.s.messages.filter(m => old.messageIds.includes(m.id)).map(m => m.time));
               const latestIncoming = Math.max(...d.messageIds.map(id => evidence.get(id)!.time));
@@ -578,16 +595,19 @@ export class Controller {
                 if (before !== JSON.stringify(old)) changes.push(`补充历史来源 ${old.id.slice(0, 8)} · ${old.title}`);
                 continue;
               }
-              if (old.progression && d.needsClarification) old.progression.phase = "waiting";
+              const running=old.state==="running";
+              if(old.state==="failed")old.state="pending";
+              if (old.progression && d.needsClarification && !running) old.progression.phase = "waiting";
+              if(old.progression)old.progression.evidencePending=true;
               Object.assign(old, {
                 title: d.title,
                 detail: d.detail,
                 action: d.action,
                 steps: d.steps,
                 suggestion: d.suggestion,
-                recommendedProjectId: d.recommendedProjectId,
-                projectMatches: d.projectMatches, questions: d.questions, acceptance: d.acceptance, contextComplexity: d.contextComplexity,
-                sourceQuestions: [],
+                recommendedProjectId: d.recommendedProjectId ?? old.recommendedProjectId,
+                projectMatches: d.projectMatches ?? old.projectMatches, questions: d.questions, acceptance: d.acceptance, contextComplexity: d.contextComplexity,
+                sourceQuestions: [], questionItems: old.questionItems?.filter(q=>d.questions?.includes(q.text)),
                 routingCheckedAt: Date.now(),
                 needsClarification: d.needsClarification,
                 messageIds: [...new Set([...old.messageIds, ...d.messageIds])],
@@ -627,6 +647,11 @@ export class Controller {
             state: "pending",
             createdAt: Date.now(),
           });
+        }
+        if (automatic?.reply) {
+          automatic.reply.automatic!.snapshot=replySnapshot(w,automatic.reply.chatId);
+          const old=w.s.replies.find(r=>r.id===automatic.reply!.id);
+          if(!old)w.s.replies.push(automatic.reply);else if(old.state==="draft")Object.assign(old,automatic.reply);
         }
         if (changes.length) {
           const notice = "**待办变化**\n\n" + changes.join("\n");
@@ -678,6 +703,7 @@ export class Controller {
       }
       signal.throwIfAborted();
       await this.advance();
+      await w.serial(()=>w.flushAutomaticReplies());
       await w.syncControllerConversation();
       await w.flushControllerNotices();
       this.maintain(signal, anchor ? "batch" : false);

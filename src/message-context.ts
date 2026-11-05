@@ -23,7 +23,7 @@ export function messageTurn(s: State, anchor: Message, eligible: Set<string>, co
 
 export function isClarificationReply(s: State, m: Message): boolean {
   if (m.time < groupMessageCutoff() || isBotMessage(s, m)) return false;
-  return s.todos.some(t => t.autoAdvance === true && t.controllerId && t.state === "pending" && t.progression?.phase === "waiting" &&
+  return s.todos.some(t => t.autoAdvance !== false && t.controllerId && (["pending","running"].includes(t.state) || t.state==="failed" && t.progression?.errorKind==="report") &&
     t.chatId === m.chatId && (m.senderId === t.senderId || m.senderId === s.account?.username) &&
     m.time > (s.replies.filter(r => r.clarification?.todoId === t.id && r.sentAt).at(-1)?.sentAt ?? s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
 }
@@ -33,7 +33,7 @@ export function controllerMessagePolicy(s: State, m: Message, controllerId: stri
   const chat = s.chats.find(c => c.id === m.chatId);
   const canCreate = m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
     (chat?.kind === "group" && isGroupMention(m, s.account?.username));
-  const updateTodoIds = s.todos.filter(t => t.state === "pending" &&
+  const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || t.state === "failed" && t.progression?.errorKind === "report") &&
     (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
     !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(source => source.id === id && s.blockedChatIds?.includes(source.chatId))))
     .map(t => t.id);
@@ -59,5 +59,5 @@ function isBotIdentity(s: State, id: string): boolean {
     s.projects.some(p => p.bot?.appId === id || p.bot?.channelId === id);
 }
 export function isBotMessage(s: State, m: Message): boolean {
-  return isBotChat(s, m.chatId) || isBotIdentity(s, m.senderId);
+  return m.text.startsWith("【工作台助理】") || isBotChat(s, m.chatId) || isBotIdentity(s, m.senderId);
 }

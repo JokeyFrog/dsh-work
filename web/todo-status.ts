@@ -18,7 +18,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
   const question = t.questions?.[0] ?? (t.needsClarification ? t.suggestion || "请补充具体需求与完成条件" : undefined);
   const base = { project, suggested, question, delegated,
     ownership: project ? `项目：${project.name}` : suggested ? `推荐：${suggested.name}` : "未关联项目",
-    delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "待交办" };
+    delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
   const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone });
   if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
@@ -44,5 +44,5 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (active.filter(r => r.todoIds.some(id => s.todos.some(todo => todo.id === id && todo.controllerId === controller.id))).length >= controller.controller.maxWorkers)
     return status("等待执行名额", "主控已达到并发上限，释放后继续");
   if (t.autoAdvance === false) return status("跟进已暂停", "再次交办后继续当前事项", "");
-  return status(delegated ? "待主控推进" : "可智能跟进", delegated ? "已满足当前可见条件，启动前由主控再次检查" : "交办后由主控调查、向来源澄清并完成当前本地工作", "green");
+  return status("待主控推进", "主控将调查、澄清并完成本地实现与验证，提交关联 PR 后等待审查", "green");
 }
