@@ -15,3 +15,5 @@ updated: 2026-11-05
 [本次验收](../../../docs/verification/2026-11-05-controller-autonomy.md)涵盖本地测试、真实 Git 与模拟托管接口、安装 SDK 与浏览器。此前[本机部署](../../../docs/verification/2026-11-04-followup-deployment.md)仅代表旧版只读调查/交办/暂停；2026-11-05 已按明确授权合入 develop 并升级本机；[部署验收](../../../docs/verification/2026-11-05-controller-autonomy-deployment.md)通过构建、SDK、真实界面与数据保留，但后台一个只读请求被宿主拒绝且状态需核对，因此业务运行验收为 PARTIAL PASS。真实联系人发信与业务项目自动 PR 未联调。
 
 DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data（Base64）、mediaType、name；模型消息使用的 attachment 引用不能直接交给该入口，否则附件解码抛 TypeError 并被包装为 prompt rejected。预校验仍在创建会话前进行，入站 SDK 再持久化为附件引用。执行会话接收前为 queued；接收拒绝或交接取消写 failed 回执并释放跟踪，保留宿主 code/reason；成功接收不得覆盖已完成回执。见[拒绝与状态修复验收](../../../docs/verification/2026-11-05-prompt-admission.md)。
+
+本地业务项目保存后直接唤起独立的项目职责提炼，启动和后台检查可恢复未完成的提炼、待办批量评分及退避重试。复用相同资料与事项输入的评分。待办展开区保留候选、理由与评估时间，源消息必须属于已提供的本事项证据；确认项目、暂停、屏蔽和原有执行权限沿用当前流程。[项目职责与匹配契约](../../../docs/controller-progression.md)
