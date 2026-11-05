@@ -4,7 +4,7 @@ import type { State } from "./types.js";
 export function navigationProjects(state: State) {
   if (!state.account) return [];
   return state.projects.map(p => {
-    const todos = { pending: 0, running: 0, done: 0, failed: 0, dismissed: 0 };
+    const todos = { pending: 0, running: 0, done: 0, failed: 0, dismissed: 0, closed: 0 };
     for (const todo of state.todos) {
       if (todo.projectId === p.id) todos[todo.state]++;
     }

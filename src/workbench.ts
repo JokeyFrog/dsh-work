@@ -181,6 +181,7 @@ export class Workbench {
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
+    return this.store.dispose();
   }
   private scheduleSupervision(delay: number) {
     if (this.stopped) return;

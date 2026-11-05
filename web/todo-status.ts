@@ -21,6 +21,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
     delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
   const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone });
   if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
+  if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
   if (t.state === "failed" || t.progression?.phase === "review") return status("需核对结果", s.runs.find(r => r.id === t.runId)?.error ?? "查看执行记录，结果不确定时不会自动重试");
   if (t.state === "running") return status(t.progression?.phase === "investigating" ? "调查中" : "执行中", t.autoAdvance === false ? "已启动任务继续运行，后续跟进已暂停" : "已启动任务，等待结果", "blue");

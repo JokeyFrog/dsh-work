@@ -89,7 +89,7 @@ worker 最终输出 AMR_RESULT 后的结构化报告。主控仅在宿主回执 
 
 报告格式/问题子集校验失败与实际执行失败分开记录。仅对宿主已 done 的报告允许一次无工具格式修复，保留原文及修复回执；程序比较原 status、questions、evidence、checks，不能升级结论或伪造验收。原 JSON 不可解析、修复失败、执行失败或 unknown 时保留需核对，不自动重跑真实操作。
 
-生命周期复核可提出 investigate、wait、execute、clarify、finish。程序校验当前来源、版本与动作范围：新证据才重新调查，无新证据的 wait 保持等待；finish 本身不修改完成状态，完成仍由实际回执决定。详情见[生命周期契约](controller-lifecycle.md)。
+生命周期复核可提出 investigate、wait、execute、clarify、finish。程序校验当前来源、版本与动作范围：新证据才重新调查，无新证据的 wait 保持等待；finish 本身不修改完成状态，完成仍由实际回执决定。本人已答复解决的静默事项另通过 todoTransitions 关闭，关闭与执行验收分开，必要时可重开。详情见[生命周期契约](controller-lifecycle.md)。
 
 ## 高置信度即时答复
 

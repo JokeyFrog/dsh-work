@@ -33,7 +33,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
-    mode: event ? "lifecycle-event" : "message-turn", event, owner, preferences: controller.preferences,
+    mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
@@ -47,7 +47,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
-      (todo?.messageIds.includes(m.id) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
+      (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
   const assertCurrent = () => {
     signal.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
@@ -136,6 +136,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const requested = new Set<string>();
   for (let round = 0; round <= 4; round++) {
     assertCurrent(); checkBudget();
+    const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
+    const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
     const result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal)));
     assertCurrent();
     if (!result.contextRequests?.length) {
@@ -164,6 +166,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
       if (event) {
+        if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
+          throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
         if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
           throw new Error("事项复核只能提交当前事项的判断，不创建事项或改写授权");
         if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
@@ -178,7 +182,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
             decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
         if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
+        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
           throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
       }
       for (const item of result.items) {
@@ -188,9 +192,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
       const summary = result.handoff ?? result.answer;
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
-      return { result, input, history: input.history, versions, summary, assertCurrent };
+      return { result, input, history: input.history, versions, summary, assertCurrent: () => {
+        assertCurrent();
+        if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
+          throw new Error("关闭或重开期间会话已变化，重新核对");
+      } };
     }
-    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
+    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.todoTransitions?.length || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
     if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {

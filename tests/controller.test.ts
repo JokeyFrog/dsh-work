@@ -2682,6 +2682,99 @@ function addLifecycleTodo(w: Workbench, p: WorkProject, id: string) {
 }
 const lifecycleResult = (input: any): ControllerResult => ({...empty(),handoff:'复核已完成，阶段与授权保持原样',lifecycleReview:{todoId:input.event.todoId,summary:'已核对当前事项和运行状态',nextStep:'等待用户补充设备信息',needsAttention:true}});
 
+async function closureFixture(t: any) {
+  const f = await fixture(t), { w, p, host } = f;
+  const todo = addLifecycleTodo(w, p, "copy-fixed");
+  const resolution = { ...message("copy-resolution"), senderId: "owner", own: true, seq: 2, time: Date.now() - 8 * 86400000, text: "复制功能已经好了" };
+  w.s.messages[0]!.time = resolution.time - 3600000;
+  todo.createdAt = Date.now() - 86400000; // Imported after the original conversation.
+  w.s.messages.push(resolution); w.s.triaged.push(resolution.id); w.s.lastSync = Date.now();
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    assert.ok(input.history.some((m: Message) => m.id === resolution.id), "old group replies are evidence for an existing todo");
+    return { ...lifecycleResult(input), todoTransitions: [{ todoId: todo.id, kind: "close", reason: "本人已回复修复，8 天无同一问题后续", messageIds: [resolution.id], resolutionMessageId: resolution.id }] };
+  };
+  const review = () => { reconcileLifecycle(w.s, p, () => false); return w.controller.run(undefined, undefined, undefined, nextLifecycleEvent(p)!); };
+  return { ...f, todo, resolution, review };
+}
+
+test("controller closes resolved quiet work with evidence, persists it and stops reviews without worker execution", async t => {
+  const {w,p,todo,resolution,review,starts} = await closureFixture(t);
+  await review(); assert.equal(todo.state,"closed"); assert.equal(starts.length,0);
+  assert.equal(todo.closure?.resolutionMessageId,resolution.id); assert.equal(todo.transitions?.length,1);
+  reconcileLifecycle(w.s,p,()=>false,Date.now()+30*86400000);assert.equal(nextLifecycleEvent(p),undefined);
+  const copy=new Store(w.store.root);await copy.load();assert.equal(copy.state.todos[0]!.state,"closed");
+  assert.equal(copy.state.todos[0]!.closure?.reason,todo.closure?.reason);
+});
+
+test("automatic close rejects silence alone, promises from another person, recent replies, stale sync, unread tails and execution uncertainty", async t => {
+  for (const scenario of ["missing","other","recent","sync","tail","image","unknown","paused","gap"] as const) await t.test(scenario,async t=>{
+    const {w,host,todo,resolution,review}=await closureFixture(t);
+    if(scenario==="missing") { const control=host.control!;host.control=async(...args)=>{const r=await control(...args);r.todoTransitions![0]!.resolutionMessageId="absent";return r;}; }
+    if(scenario==="other")resolution.senderId="alice";
+    if(scenario==="recent")resolution.time=Date.now()-86400000;
+    if(scenario==="sync")w.s.lastSync=Date.now()-3600000;
+    if(scenario==="tail")w.s.messages.push(...Array.from({length:20},(_,i)=>({...message("tail-"+i),seq:i+3,time:resolution.time+i+1})));
+    if(scenario==="image") { const m={...imageMessage("unread-tail"),seq:3,time:resolution.time+1};w.s.messages.push(m); }
+    if(scenario==="unknown")w.s.runs.push({id:"uncertain",todoIds:[todo.id],state:"unknown",target:todo.target,requestId:"old",createdAt:Date.now()});
+    if(scenario==="paused")todo.autoAdvance=false;
+    if(scenario==="gap") { const control=host.control!;host.control=async(...args)=>{const r=await control(...args);r.coverage!.conflicts={status:"needs_clarification",reason:"有未解决的冲突",sourceIds:[]};return r;}; }
+    if(scenario==="paused") {reconcileLifecycle(w.s,w.controller.project!,()=>false);assert.equal(nextLifecycleEvent(w.controller.project!),undefined);}
+    else await assert.rejects(review());
+    assert.equal(todo.state,"pending");assert.equal(todo.closure,undefined);
+  });
+});
+
+test("new feedback during a close decision invalidates the result",async t=>{
+  const {w,host,todo,review}=await closureFixture(t);const control=host.control!;
+  host.control=async(...args)=>{const result=await control(...args);w.s.messages.push({...message("recurrence"),seq:30,text:"还是不能复制"});return result;};
+  await assert.rejects(review(),/过期|变化/);assert.equal(todo.state,"pending");
+});
+
+test("closed work reopens in place from new unmentioned group feedback and never from historical backfill",async t=>{
+  const {w,host,todo,review,starts}=await closureFixture(t);await review();
+  const {isClarificationReply}=await import("../src/message-context.js");
+  const recurrence={...message("copy-recurred"),seq:3,time:Date.now(),mentions:[],text:"复制功能又不行了"};
+  todo.closure!.at=Date.now()-1000;
+  w.s.messages.push(recurrence);assert.equal(isClarificationReply(w.s,recurrence),true);
+  host.control=async()=>({...empty(),handoff:"原事项重开后重新核查",todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"同一问题再次出现",messageIds:[recurrence.id]}]});
+  askFor(host,()=>[{kind:"todo",id:todo.id}]);
+  await w.controller.run();assert.equal(todo.state,"pending");assert.equal(w.s.todos.length,1);assert.equal(todo.transitions?.length,2);assert.equal(starts.length,0);
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"});
+  const {validateTodoTransitions}=await import("../src/controller-closure.js");
+  assert.throws(()=>validateTodoTransitions(w,{...empty(),todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"旧消息",messageIds:[recurrence.id]}]},[recurrence],new Set([todo.id])),/新反馈/);
+});
+
+test("manual close and reopen retain scope, pause and history; active runs and terminal states reject atomically",async t=>{
+  const {w,todo}=await closureFixture(t);todo.autoAdvance=false;todo.acceptance=["复制成功"];
+  todo.progression={phase:"ready",inputKey:"old"};const action=todo.action;
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"});assert.equal(todo.state,"closed");
+  await projectRoute(w,"todos/transition",false,{id:todo.id,kind:"reopen"});assert.equal(todo.state,"pending");
+  assert.equal(todo.autoAdvance,false);assert.equal(todo.action,action);assert.deepEqual(todo.acceptance,["复制成功"]);assert.equal(todo.progression,undefined);
+  for(const state of ["done","dismissed","running"] as const){todo.state=state;await assert.rejects(projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"}));assert.equal(todo.state,state);}
+});
+
+test("close cannot overtake an in-flight PR publication",async t=>{
+  const {w,todo}=await closureFixture(t);
+  todo.runId="publishing-run";todo.progression={phase:"verified",inputKey:"old"};
+  w.s.runs.push({id:todo.runId,state:"done",todoIds:[todo.id],target:todo.target,requestId:"publish",createdAt:Date.now(),
+    delivery:{path:"/example",branch:"codex/work-test",targetBranch:"develop",remote:"example",state:"publishing",checks:[]}});
+  await assert.rejects(projectRoute(w,"todos/transition",false,{id:todo.id,kind:"close"}),/执行待核对/);
+  assert.equal(todo.state,"pending");assert.equal(todo.transitions,undefined);
+});
+
+test("native controller input reopens the loaded original todo and validates multiple decisions before changing any",async t=>{
+  const {w,p,host,todo,review}=await closureFixture(t);await review();todo.closure!.at=Date.now()-1000;
+  const second=addLifecycleTodo(w,p,"unrelated-open");
+  host.control=async(_a,json)=>{const input=JSON.parse(json);return {...empty(),todoTransitions:[
+    {todoId:todo.id,kind:"reopen",reason:"本人要求继续核对",messageIds:[input.newMessages[0].id]},
+    {todoId:second.id,kind:"reopen",reason:"不能重开未关闭事项",messageIds:[input.newMessages[0].id]},
+  ]};};
+  await assert.rejects(w.controller.run("重开复制事项"),/事项状态/);assert.equal(todo.state,"closed");
+  host.control=async(_a,json)=>({...empty(),todoTransitions:[{todoId:todo.id,kind:"reopen",reason:"本人要求继续核对",messageIds:[JSON.parse(json).newMessages[0].id]}]});
+  await w.controller.run("重开复制事项，继续核对");assert.equal(todo.state,"pending");assert.equal(todo.transitions?.length,2);assert.equal(w.s.todos.length,2);
+});
+
 test('lifecycle events get a reserved turn during sustained new message backlog and survive failures', async t => {
   const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'fair-event');
   w.s.messages.push(...Array.from({length:20},(_,i)=>({...message('new-event-'+i),seq:i+10,time:Date.now()+i})));

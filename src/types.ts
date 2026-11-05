@@ -147,6 +147,8 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string };
+  transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
   review?: { summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
@@ -178,7 +180,7 @@ export interface Todo {
   senderId: string;
   senderName: string;
   target: Target;
-  state: "pending" | "running" | "done" | "failed" | "dismissed";
+  state: "pending" | "running" | "done" | "failed" | "dismissed" | "closed";
   createdAt: number;
   runId?: string;
   policyId?: string;

@@ -346,7 +346,7 @@ const server = createServer(async (req, res) => {
       segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
       output={sessionId:p.chatSessionId};
     }
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {
