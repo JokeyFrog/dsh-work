@@ -497,7 +497,6 @@ export class Workbench {
   }
   async createProject(input: {
     id: string;
-    name: string;
     target: Target;
     chatIds: string[];
     provider: string;
@@ -508,9 +507,11 @@ export class Workbench {
       this.requireLogin();
       const existing = this.s.projects.find((p) => p.id === input.id);
       if (existing) return existing;
-      if (this.s.projects.some((p) => p.name === input.name))
-        throw new Error("已有同名项目，请选择已有项目或修改名称");
-      await this.validateTarget(input.target);
+      const { projectName, targetName } = await this.validateTarget(input.target);
+      if (this.s.projects.some((p) => targetKey(p.target) === targetKey(input.target)))
+        throw new Error("所选执行目标已关联项目");
+      if (this.s.projects.some((p) => p.name === projectName))
+        throw new Error("已有同名项目，请核对所选项目");
       await this.validateModel(input.provider, input.model, input.reasoningEffort);
       if (
         input.chatIds.some(
@@ -531,21 +532,21 @@ export class Workbench {
         join(this.packageRoot, "agent/AGENTS.md"),
         join(path, "AGENTS.md"),
       );
-      const memory = `# ${input.name}\n\n执行目标：${input.target.name}\n\n仅记录本项目已确认的事实、待办和执行回执。\n`;
+      const memory = `# ${projectName}\n\n执行目标：${targetName}\n\n仅记录本项目已确认的事实、待办和执行回执。\n`;
       await writeFile(join(path, "MEMORY.md"), memory, { mode: 0o600 });
       const workspaceId = await this.host.openWorkspace(
         path,
-        defaultAssistantName(input.name),
+        defaultAssistantName(projectName),
       );
       const p: WorkProject = {
         id: input.id,
-        name: input.name,
-        target: structuredClone(input.target),
+        name: projectName,
+        target: { ...input.target, name: targetName },
         assistant: {
           provider: input.provider,
           model: input.model,
           reasoningEffort: input.reasoningEffort,
-          name: defaultAssistantName(input.name),
+          name: defaultAssistantName(projectName),
           followProjectName: true,
           workspaceId,
           path,
@@ -618,68 +619,7 @@ export class Workbench {
       await this.store.save();
     });
   }
-  async renameProject(id: string, name: string) {
-    return this.serial(async () => {
-      const p = this.project(id);
-      if (
-        this.s.projects.some((other) => other.id !== id && other.name === name)
-      )
-        throw new Error("已有同名项目");
-      const follows = p.assistant.followProjectName ??
-        (p.assistant.name === p.name + "助理" || p.assistant.name === defaultAssistantName(p.name));
-      const assistantName = follows ? defaultAssistantName(name) : p.assistant.name;
-      if (this.host.renameWorkspace && assistantName !== p.assistant.name)
-        await this.host.renameWorkspace(p.assistant.workspaceId, assistantName);
-      p.name = name;
-      p.assistant.name = assistantName;
-      p.assistant.followProjectName = follows;
-      await this.store.save();
-      if (p.bot) {
-        const bot = this.s.bots.find((b) => b.id === p.bot!.channelId);
-        if (bot) {
-          try {
-            if (p.bot.mode === "local") {
-              await this.cloud.request(`/hikbot-channels/${encodeURIComponent(p.bot.channelId)}/local-binding`, {
-                connector_id: this.cloud.connectorId, generation: p.bot.generation,
-                instance_id: this.cloud.instanceId, project_name: name,
-              }, undefined, "PATCH");
-              p.bot.nameSynced = true;
-              p.bot.error = undefined;
-              await this.store.save();
-              return;
-            }
-            if (p.bot.mode === "cloud" && p.cloudDialogueId) {
-              await this.cloud.unbindBot(p.cloudDialogueId);
-              bot.bound = false;
-            }
-            await this.bots.rename(
-              this.s.account!.username,
-              bot,
-              defaultAssistantName(name),
-            );
-            bot.name = defaultAssistantName(name);
-            p.bot.nameSynced = true;
-            if (p.bot.mode === "cloud" && p.cloudDialogueId) {
-              const binding = await this.cloud.bindBot(
-                p.cloudDialogueId,
-                bot.id,
-              );
-              p.bot.state =
-                binding.state === "active" ? "online" : "connecting";
-              bot.bound = true;
-            }
-          } catch (e) {
-            p.bot.nameSynced = false;
-            if (p.bot.mode === "cloud") p.bot.state = "failed";
-            p.bot.error = e instanceof Error ? e.message : "Bot 名称同步失败";
-            await this.store.save();
-            throw new Error("项目名称已保存；Bot 同步未完成：" + p.bot.error);
-          }
-        }
-      }
-      await this.store.save();
-    });
-  }
+
   async syncBots() {
     return this.serial(async () => {
       this.requireLogin();
@@ -1049,18 +989,15 @@ export class Workbench {
       );
       if (!p || p.path !== target.path)
         throw new Error("目标项目已关闭或目录发生变化，请重新关联");
-    } else {
-      const c = await this.cloud.catalog();
-      if (
-        !c.projects.some((p) => p.id === target.projectId) ||
-        !c.agents.some(
-          (a) =>
-            a.id === target.agentId &&
-            (!target.modelId || a.modelId === target.modelId),
-        )
-      )
-        throw new Error("云端项目或功能 Agent 不在当前账号可用目录中");
+      return { projectName: p.name, targetName: p.name };
     }
+    const catalog = await this.cloud.catalog();
+    const project = catalog.projects.find((p) => p.id === target.projectId);
+    const agent = catalog.agents.find((a) => a.id === target.agentId &&
+      (!target.modelId || a.modelId === target.modelId));
+    if (!project || !agent)
+      throw new Error("云端项目或功能 Agent 不在当前账号可用目录中");
+    return { projectName: project.name, targetName: project.name + " / " + agent.name };
   }
   async unbind(chatId: string) {
     return this.serial(async () => {

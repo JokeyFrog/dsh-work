@@ -3015,13 +3015,11 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .project-preference-group h2 { margin: 0; line-height: 1.5; }
 .project-preference-group .section-title { min-height: 36px; margin: 0; gap: 12px; }
 .project-preference-group form > label:not(.check-label),
-.project-name-row, .project-preference-group .project-facts {
+.project-preference-group .project-facts {
   display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, min(55%, 360px)); align-items: center;
   gap: 24px; padding: 16px 0; margin: 0; border-bottom: .5px solid var(--line);
 }
-.project-preference-group select, .project-name-row input { width: 100%; }
-.project-name-row > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.project-name-row input { flex: 1; min-width: 0; }
+.project-preference-group select { width: 100%; }
 .project-preference-group .project-facts { font-size: var(--work-font-body); border: 0; }
 .project-preference-group .project-facts dt { color: var(--text-secondary); }
 .project-preference-group .project-facts dd { color: var(--ink); }
@@ -3039,7 +3037,7 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 }
 @media (max-width: 520px) {
   .project-preference-nav svg { display: none; }
-  .project-preference-group form > label:not(.check-label), .project-name-row,
+  .project-preference-group form > label:not(.check-label),
   .project-preference-group .project-facts { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 0; }
 }
 

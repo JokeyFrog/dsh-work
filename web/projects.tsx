@@ -181,14 +181,12 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
     p.controller ? "通道与会话" : "常规"
   );
   const { fields, selection } = useModelChoice(catalog.models, p.assistant);
-  const [name, setName] = useState(p.name),
-    [channel, setChannel] = useState(p.bot?.channelId ?? ""),
+  const [channel, setChannel] = useState(p.bot?.channelId ?? ""),
     [rebind, setRebind] = useState(false);
   useEffect(() => {
-    setName(p.name);
     setChannel(p.bot?.channelId ?? "");
     setRebind(false);
-  }, [p.id, p.name, p.bot?.channelId]);
+  }, [p.id, p.bot?.channelId]);
   const bot = s.bots.find((b) => b.id === channel);
   const modelChanged = selection && (selection.provider !== p.assistant.provider ||
     selection.model !== p.assistant.model || selection.reasoningEffort !== p.assistant.reasoningEffort);
@@ -218,18 +216,6 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
           </section>
           <section className="project-preference-group">
             <h2>项目信息</h2>
-            <form onSubmit={e => {
-              e.preventDefault();
-              run(async () => { await api("projects/rename", { id: p.id, name }); });
-            }}>
-              <div className="project-name-row">
-                <label htmlFor="project-settings-name">项目名称</label>
-                <div><input id="project-settings-name" value={name} onChange={e => setName(e.target.value)}
-                  required maxLength={120} />
-                  {name !== p.name && <button>保存名称</button>}
-                </div>
-              </div>
-            </form>
             <dl className="project-facts">
               <dt>执行目标</dt>
               <dd>{p.target.name}{p.target.kind === "local" && <small className="target-path">{p.target.path}</small>}</dd>
@@ -428,7 +414,6 @@ export function ProjectBinding({
     [cloud, setCloud] = useState<CloudCatalog>(),
     [project, setProject] = useState(""),
     [agent, setAgent] = useState(""),
-    [name, setName] = useState(""),
     [channel, setChannel] = useState(""),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
@@ -442,6 +427,9 @@ export function ProjectBinding({
         .then(setCloud)
         .catch((e) => setError(e.message));
   }, [kind, existing]);
+  const localProject = catalog.projects.find((p) => p.id === local);
+  const cloudProject = cloud?.projects.find((p) => p.id === project);
+  const projectName = kind === "local" ? localProject?.name : cloudProject?.name;
   const save = async () => {
     setSaving(true);
     setError("");
@@ -449,30 +437,27 @@ export function ProjectBinding({
       let pid = created || existing;
       if (!pid) {
         let target: Target;
-        const lp = catalog.projects.find((p) => p.id === local);
-        const cp = cloud?.projects.find((p) => p.id === project),
-          ca = cloud?.agents.find((a) => a.id === agent);
-        if (kind === "local" && lp)
+        const cloudAgent = cloud?.agents.find((a) => a.id === agent);
+        if (kind === "local" && localProject)
           target = {
             kind: "local",
-            workspaceId: lp.id,
-            path: lp.path,
-            name: lp.name,
+            workspaceId: localProject.id,
+            path: localProject.path,
+            name: localProject.name,
           };
-        else if (kind === "cloud" && cp && ca)
+        else if (kind === "cloud" && cloudProject && cloudAgent)
           target = {
             kind: "cloud",
-            projectId: cp.id,
-            agentId: ca.id,
-            modelId: ca.modelId,
-            name: cp.name + " / " + ca.name,
+            projectId: cloudProject.id,
+            agentId: cloudAgent.id,
+            modelId: cloudAgent.modelId,
+            name: cloudProject.name + " / " + cloudAgent.name,
           };
         else throw new Error("请选择执行项目和功能 Agent");
         if (!selection)
           throw new Error("请选择项目执行模型");
         await api("projects/create", {
           id,
-          name,
           target,
           chatIds: ids,
           ...selection,
@@ -505,42 +490,33 @@ export function ProjectBinding({
         </p>
       )}
       <fieldset disabled={saving || !!created}>
-        <legend>{ids.length ? `${ids.length} 个会话` : "选择已有项目"}</legend>
-        <label>
-          插件项目
-          <select
-            value={existing}
-            onChange={(e) => {
-              setExisting(e.target.value);
-              setChannel(
-                s.projects.find((p) => p.id === e.target.value)?.bot
-                  ?.channelId ?? "",
-              );
-            }}
-          >
-            <option value="">新建项目</option>
-            {s.projects
-              .filter((p) => !p.controller)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        {ids.length > 0 && <>
+          <legend>{ids.length} 个会话</legend>
+          <label>
+            插件项目
+            <select
+              value={existing}
+              onChange={(e) => {
+                setExisting(e.target.value);
+                setChannel(
+                  s.projects.find((p) => p.id === e.target.value)?.bot
+                    ?.channelId ?? "",
+                );
+              }}
+            >
+              <option value="">新建项目</option>
+              {s.projects
+                .filter((p) => !p.controller)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </>}
         {!existing && (
           <>
-            <label>
-              项目名称
-              <input
-                required
-                maxLength={120}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="仅用于插件内标识"
-              />
-            </label>
-            {fields}
             <div className="segmented">
               <button
                 type="button"
@@ -565,14 +541,7 @@ export function ProjectBinding({
                 <select
                   required
                   value={local}
-                  onChange={(e) => {
-                    setLocal(e.target.value);
-                    if (!name)
-                      setName(
-                        catalog.projects.find((p) => p.id === e.target.value)
-                          ?.name ?? "",
-                      );
-                  }}
+                  onChange={(e) => setLocal(e.target.value)}
                 >
                   <option value="">选择 DSH 中已打开的项目</option>
                   {catalog.projects
@@ -596,14 +565,7 @@ export function ProjectBinding({
                   <select
                     required
                     value={project}
-                    onChange={(e) => {
-                      setProject(e.target.value);
-                      if (!name)
-                        setName(
-                          cloud?.projects.find((p) => p.id === e.target.value)
-                            ?.name ?? "",
-                        );
-                    }}
+                    onChange={(e) => setProject(e.target.value)}
                   >
                     <option value="">选择项目</option>
                     {cloud?.projects.map((p) => (
@@ -630,6 +592,7 @@ export function ProjectBinding({
                 </label>
               </>
             )}
+            {fields}
           </>
         )}
       </fieldset>
@@ -645,7 +608,7 @@ export function ProjectBinding({
           <BotAvatar bot={bot} />
           <span>
             {bot.name} →{" "}
-            {(s.projects.find((p) => p.id === existing)?.name ?? name) + "助理"}
+            {(s.projects.find((p) => p.id === existing)?.name ?? projectName ?? "") + "助理"}
           </span>
         </div>
       )}

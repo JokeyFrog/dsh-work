@@ -3200,7 +3200,7 @@ test("adding a local project summarizes during a busy inbox and reviews existing
     assert.ok(data.projects.some((row:any) => row.description.includes("断线重连")));
     return {reviews:[{todoId:todo.id, matches:[{projectId, score:.96, reason:"重连测试属于此项目", messageIds:[m.id]}]}]};
   };
-  const created = await w.createProject({id:projectId, name:target.name, target, chatIds:[], provider:"test", model:"test-model"});
+  const created = await w.createProject({id:projectId, target, chatIds:[], provider:"test", model:"test-model"});
   await started.promise;
   const work = w.controller.refreshCatalog();
   release.resolve();

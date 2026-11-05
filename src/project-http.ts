@@ -131,7 +131,6 @@ export async function projectRoute(
       z
         .object({
           id: z.uuid(),
-          name: text.max(120),
           target: targetSchema,
           chatIds: z.array(text).max(100),
           provider: text,
@@ -169,14 +168,6 @@ export async function projectRoute(
       .strict()
       .parse(input);
     await w.associateProject(v.id, v.chatIds);
-    return { ok: true };
-  }
-  if (route === "projects/rename") {
-    const v = z
-      .object({ id: z.uuid(), name: text.max(120) })
-      .strict()
-      .parse(input);
-    await w.renameProject(v.id, v.name);
     return { ok: true };
   }
   if (route === "projects/bot") {
