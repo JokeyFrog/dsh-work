@@ -218,7 +218,8 @@ export class DshHost implements Host {
       reasoningEffort = supportedEffort(info.reasoning, reasoningEffort);
     }
     const resolved = await this.ctx.llm.resolveCallConfig({ provider, model, reasoningEffort });
-    return { provider: resolved.provider, model: resolved.model, reasoningEffort: resolved.reasoningEffort };
+    return { provider: resolved.provider, model: resolved.model,
+      ...(resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort }) };
   }
   private async create(
     workspaceId: string,

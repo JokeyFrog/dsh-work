@@ -12,7 +12,9 @@ async function fixture(t: TestContext, prompt: () => Promise<void>) {
   const ctx = { on(name: string, fn: (...args: any[]) => void) { handlers.set(name, fn); },
     agents: { get: () => ({ ctx: { tools: { restrict() {} } } }) },
     llm: { resolveCallConfig: async () => ({ provider: "fixture", model: "fixture" }) },
-    sessionController: { create: async () => ({ sessionId: "worker" }), agents: { selectForNextRequest() {} }, prompt },
+    sessionController: { create: async () => ({ sessionId: "worker" }), agents: { selectForNextRequest(_agent: unknown, selection: unknown) {
+      assert.deepEqual(selection, JSON.parse(JSON.stringify(selection)), "DSH session events require JSON data");
+    } }, prompt },
   };
   const host = new DshHost(ctx, root, root);
   return { host, restart: () => new DshHost({ on() {} }, root, root),
