@@ -1,6 +1,7 @@
-import { canResumeInvestigation } from "./todo-tracking.js";
+import { applyLinkedRequest } from "./pull-request-tracking.js";
+import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
-import { activityForTodo, readProjectActivity } from "./project-evidence.js";
+import { activityForTodo, readProjectActivity, recordInvestigationEvidence } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
@@ -256,15 +257,28 @@ export class Controller {
       const projects = this.w.s.projects.filter(project => project.target.kind === "local" &&
         Date.now() - (project.activity?.checkedAt ?? 0) >= 60000 &&
         this.w.s.todos.some(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
-          !["done", "dismissed", "closed"].includes(t.state) && !this.w.isTodoBlocked(t)));
+          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || settledInvestigation(t)) && !this.w.isTodoBlocked(t)));
       await Promise.all(projects.map(async project => {
         if (project.target.kind !== "local") return;
         const path = project.target.path;
-        const activity = await readProjectActivity(path, project.activity, signal);
+        const watched = this.w.s.todos.filter(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
+          !["dismissed","closed"].includes(t.state) && !this.w.isTodoBlocked(t) &&
+          (t.pullRequest || t.implementation || t.state === "tracking" || settledInvestigation(t) || awaitsAssessmentDecision(t,this.w.s.runs)));
+        const activity = await readProjectActivity(path, project.activity, signal, watched);
         if (!signal.aborted && this.project === p && this.w.s.account?.username === owner && !this.w.s.paused &&
-          p.controller?.enabled && this.w.s.projects.includes(project) && project.target.path === path)
+          p.controller?.enabled && this.w.s.projects.includes(project) && project.target.path === path) {
           project.activity = activity;
+          for (const t of watched) {
+            if (!this.w.s.todos.includes(t) || t.projectId !== project.id || t.autoAdvance === false || this.w.isTodoBlocked(t)) continue;
+            recordInvestigationEvidence(t,activity);
+            const request = !activity.unavailable.includes("pullRequests") && activity.requests?.[t.id];
+            if (request && !["closed","dismissed","running"].includes(t.state) && !this.w.s.runs.some(r => r.todoIds.includes(t.id) && (["queued","running","unknown"].includes(r.state) ||
+                  r.id === t.runId && r.delivery && ["validating","publishing"].includes(r.delivery.state))))
+              applyLinkedRequest(t,request);
+          }
+        }
       }));
+      void this.w.merges.tick().catch(() => {});
       await this.advance();
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused || !p.controller?.enabled) return;

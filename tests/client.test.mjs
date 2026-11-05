@@ -9,7 +9,7 @@ const iconFixture = Object.fromEntries(['IconQueueOutlineRegular','IconChecklist
   'IconClockOutlineRegular','IconAlarmClockOutlineRegular','IconDeliverDocRegular','IconApiOutlineRegular','IconSettingsOutlineRegular'].map(name=>[name,name]));
 function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSidebar = false) {
   const native = ()=>{}, workspace = ()=>{};
-  const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}], 'main.conversation':[{component:native}], 'conversation.session':[{component:native}]};
+  const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}], 'main.conversation':[{component:native}], 'conversation.session':[{component:native}], 'conversation.chat.flow':[{component:native}]};
   if (lateSidebar) entries.sidebar = [];
   const slotListeners = new Map();
   let renderedSidebar = native;
@@ -35,6 +35,38 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
+
+test('worker answer and native copy omit the receipt without editing original or subsequent turns',async()=>{
+  const f=fixture(async()=>({...snapshot, projects:[{...snapshot.projects[0],reportSessionIds:['worker']}]}));
+  f.queue[0](); await tick();
+  const report = JSON.stringify({status:'needs_info',summary:'请核对仓位规则。',questions:['是否支持五位数字？'],nextStep:'确认后验证。'});
+  const prose = '已定位正则约束。';
+  const blocks = [{kind:'reasoning',text:'保持原文'}, {kind:'text',text:prose+'\n\nAMR_RESULT'}, {kind:'text',text:report}, {kind:'image',attachment:{id:'image'}}];
+  const original = structuredClone(blocks);
+  function render(data, kind, sessionId='worker', instructed=false) {
+    const props={sessionId,useChat:fn=>fn({locations:{getTurn:()=>['input']},nodes:new Map([['input',{data:{source:{kind:instructed?'amr-worker-report':'user'}}}]])}),renderSlot:(_slot,owner)=>owner.node.data};
+    const flow=f.entries['conversation.chat.flow'][0].component(props);
+    return flow.props.renderSlot('conversation.chat.node',{node:{kind,data}});
+  }
+  const data={turn:1,blocks};
+  for(const visible of [render(data,'assistant-step').blocks,render({turn:1,closing:data},'turn-tail').closing.blocks,
+      render(data,'assistant-step','new-worker',true).blocks]) {
+    assert.deepEqual(Array.from(visible,b=>({...b})),[blocks[0],{kind:'text',text:prose+'\n\n'},blocks[3]]);
+  }
+  assert.deepEqual(blocks,original);
+  for(const raw of ['AMR_RES','AMR_RESULT','AMR_RESULT\r\n{"sta','AMR_RESULT {"status":"ready"}']) {
+    const stream={turn:1,status:'running',blocks:[{kind:'text',text:prose+'\n'+raw}]};
+    assert.equal(render(stream,'assistant-step').blocks[0].text,prose+'\n');
+  }
+  assert.match(render({turn:1,blocks:[{kind:'text',text:'AMR_RESULT\n'+report}]},'assistant-step').blocks[0].text,/请核对仓位规则。\n\n是否支持五位数字？/);
+  for(const example of ['字段 AMR_RESULT 供主控读取。','```text\nAMR_RESULT\n'+report+'\n```\n这个示例用于说明格式。']) {
+    const ordinary={turn:1,blocks:[{kind:'text',text:example}]};
+    assert.equal(render(ordinary,'assistant-step'),ordinary);
+  }
+  assert.equal(render(data,'assistant-step','unrelated'),data);
+  assert.equal(render({...data,turn:2},'assistant-step').blocks,blocks);
+  assert.equal(render(data,'user'),data);
+});
 
 test('controller rotation retains a continuous history surface and native composer; draft and running reply defer navigation',async()=>{
   let current=structuredClone(snapshot);
@@ -85,13 +117,13 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(sidebar.type,f.native);
   assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['messages','todos']);
   assert.equal(sidebar.props.usePanels(x=>x).some(e=>e.id==='projects'),false);
-  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','calendar','documents','bots','settings']);
+  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','calendar','documents','bots','cast','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
   const more = sidebar.props.renderSlot('sidebar.panellist.actions', {
     entries:sidebar.props.usePanels(x=>x), onDismiss:()=>dismissed=true, onOpen:id=>opened=id,
   });
-  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控 Agent','执行记录','日历与会议','云文档','HikBot','设置']);
+  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控 Agent','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']);
   more[1].props.onSelect();assert.equal(dismissed,true);assert.equal(opened,'runs');
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};

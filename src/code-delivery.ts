@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Todo, Target } from "./types.js";
 const exec=promisify(execFile);
@@ -35,12 +35,22 @@ export async function prepareDelivery(root:string, target:Target, todo:Todo, run
   await run(path,"git",["remote","remove","origin"]);
   await run(path,"git",["fetch",remote,targetBranch]);
   await run(path,"git",["checkout","-b",branch,"FETCH_HEAD"]);
+  const checks = await validationChecks(path);
+  return {path,branch,targetBranch,remote,state:"prepared",checks};
+}
+export async function validationChecks(path: string, postMerge = false): Promise<Delivery["checks"]> {
   const checks:Delivery["checks"]=[];
   for(const folder of ["","frontend","backend"]) {
     try {
       const pkg=JSON.parse(await readFile(join(path,folder,"package.json"),"utf8"));
-      for(const script of ["typecheck","test"])if(pkg.scripts?.[script])checks.push({cwd:folder,command:"pnpm",args:["run",script]});
+      for(const script of postMerge ? ["typecheck","build","test"] : ["typecheck","test"])if(pkg.scripts?.[script])checks.push({cwd:folder,command:"pnpm",args:["run",script]});
     }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+  }
+  if (postMerge) {
+    try {
+      const tests = await stat(join(path,"backend/tests"));
+      if (tests.isDirectory()) checks.push({cwd:"",command:"python3",args:["-m","pytest","backend/tests","-q"]});
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   }
   // Repositories can declare their local verification commands before delegation.
   try {
@@ -54,7 +64,7 @@ export async function prepareDelivery(root:string, target:Target, todo:Todo, run
     }
   }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
   if(!checks.length)throw new Error("项目未提供可执行的本地验证入口，请配置 .amr-validation.json");
-  return {path,branch,targetBranch,remote,state:"prepared",checks};
+  return checks;
 }
 export async function publishDelivery(delivery:Delivery,todo:Todo, persist:()=>Promise<void>, run=command) {
   const d=delivery;

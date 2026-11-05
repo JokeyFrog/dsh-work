@@ -1,3 +1,4 @@
+import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, realpath, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
@@ -113,7 +114,12 @@ export const reportSchema = z.object({
   checks: z.array(z.object({ criterion: z.string().min(1), passed: z.boolean(), evidence: z.string().min(1) }).strict()).max(12),
 }).strict();
 
+export function projectInputKey(contentKey: string, project: import("./types.js").WorkProject) {
+  return hash([contentKey, project.id, project.profile?.fingerprint]);
+}
+
 export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
+  if (t.pullRequest || awaitsAssessmentDecision(t,w.s.runs)) return true;
   const p = w.controller.project, c = p?.controller;
   if (t.autoAdvance === false || !c || !c.enabled || c.autoProgress === "off" || w.s.paused) return false;
   const confirmed = t.confirmedProject?.id === t.projectId ? t.confirmedProject : undefined;
@@ -123,9 +129,10 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   if (t.projectId !== p!.id && t.projectId !== match.projectId && t.projectId !== t.progression?.autoProjectId) return false;
   const target = w.s.projects.find(p => p.id === match.projectId && !p.controller);
   if (!target || !(await availableProjects(w)).some(p => p.id === target.id)) return true;
+  if (t.implementation && (!target.activity?.checkedRequestIds?.includes(t.id) || target.activity.unavailable.includes("pullRequests"))) return true;
   const contentKey = todoInputKey(t);
   if(t.progression?.waitKey===contentKey)return true;
-  const inputKey = hash([contentKey, target.id, target.profile?.fingerprint]);
+  const inputKey = projectInputKey(contentKey,target);
   const sameInput = t.progression?.inputKey === inputKey;
   if (sameInput && t.progression?.phase !== "ready") return true;
   const phase = sameInput && t.progression?.phase === "ready" ? "execute" : "investigate";
@@ -229,6 +236,10 @@ export function finishProgression(w: Workbench, run: Run) {
       summary: report.summary, evidence: report.evidence, nextStep: report.nextStep };
     t.progression.errorKind=undefined;t.progression.evidencePending=false;
     t.state = report.status === "completed" && !run.delivery ? "done" : "pending";
+    if (awaitsAssessmentDecision(t,w.s.runs)) {
+      t.state = "pending";
+      t.progression.nextStep = "评估已验证，主控正在核对用户同意的实施范围";
+    }
     if(run.delivery && report.status==="completed")t.progression.nextStep="代码已完成，正在复核验证并创建 PR";
   } catch (e) {
     t.state = "failed"; t.progression.phase = "review";

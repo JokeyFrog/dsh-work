@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readLinkedRequests } from "../src/pull-request-tracking.js";
+import type { Todo } from "../src/types.js";
+import type { ProjectEvidence } from "../src/project-evidence.js";
+
+test("discover the exact todo MR and follow only deployments containing its merged revision",async()=>{
+  const id="0123456789abcdef01234567", todo={id} as Todo;
+  const repo={host:"git.example.test",project:"org/app"}, commit="a".repeat(40),merge="b".repeat(40),release="c".repeat(40);
+  const mr={iid:4,sha:commit,web_url:"https://git.example.test/org/app/-/merge_requests/4",source_project_id:9,target_project_id:9,
+    source_branch:"codex/work-"+id.slice(0,12)+"-fix",target_branch:"develop",description:"处理事项 "+id,state:"opened",merged_at:"",merge_commit_sha:""};
+  const receipt=(sha:string,status:string):ProjectEvidence=>({id:"receipt:"+sha,summary:status,deployment:{environment:"production",revision:sha,status,at:"2026-11-06T01:00:00Z"}});
+  const requests:string[]=[];
+  const api=async(path:string)=>{
+    requests.push(path);
+    if (path.startsWith("/repository/merge_base")) return {id:path.includes(release) ? merge : commit};
+    return [mr,{...mr,iid:8,source_branch:"codex/other",description:id}];
+  };
+  const open=(await readLinkedRequests(repo,[todo],[receipt(commit,"passed")],api))[id]!;
+  assert.equal(open.state,"open");assert.deepEqual(open.deployments,[]);assert.equal(open.branch,mr.source_branch);
+  mr.state="merged";mr.merged_at="2026-11-05T20:00:00Z";mr.merge_commit_sha=merge;
+  const correct=receipt(release,"failed");
+  const merged=(await readLinkedRequests(repo,[todo],[receipt(commit,"passed"),correct],api))[id]!;
+  assert.equal(merged.mergeCommit,merge);assert.deepEqual(merged.deployments,[correct]);
+  assert.ok(requests.every(path=>path.startsWith("/merge_requests?") || path.startsWith("/repository/merge_base?")));
+  assert.equal(merged.productionReceipt,undefined);
+  const passed=receipt(release,"passed");
+  const released=(await readLinkedRequests(repo,[todo],[passed],api))[id]!;
+  assert.equal(released.productionReceipt,passed.id);
+  assert.equal((await readLinkedRequests(repo,[todo],[passed],api,true))[id]!.productionReceipt,undefined);
+  const rollback=receipt(commit,"passed");rollback.deployment!.at="2026-11-07T00:00:00Z";
+  assert.deepEqual((await readLinkedRequests(repo,[todo],[passed,rollback],api))[id]!.deployments,[]);
+  mr.source_project_id=11;
+  assert.deepEqual(await readLinkedRequests(repo,[todo],[],api),{});
+});
+
+test("previously linked requests are checked by number even after they leave the recent list",async()=>{
+  const todo={id:"id",pullRequest:{url:"https://git.example.test/org/app/-/merge_requests/18",branch:"codex/work-id-fix",targetBranch:"develop",commit:"a".repeat(40)}} as Todo;
+  const requests:string[]=[];
+  const result=await readLinkedRequests({host:"git.example.test",project:"org/app"},[todo],[],async path=>{
+    requests.push(path);return path.includes("?")?[]:{iid:18,web_url:todo.pullRequest!.url,source_project_id:2,target_project_id:2,
+      source_branch:todo.pullRequest!.branch,target_branch:"develop",sha:todo.pullRequest!.commit,state:"closed"};
+  });
+  assert.equal(result.id!.state,"closed");assert.ok(requests.includes("/merge_requests/18"));
+});
+
+test("linked MR retargeting refreshes the review and missing merge SHA waits for provider evidence",async()=>{
+  const todo={id:"todo",pullRequest:{url:"https://git.example.test/org/app/-/merge_requests/8",branch:"feature",targetBranch:"old",commit:"a".repeat(40)}} as Todo;
+  const row={iid:8,web_url:todo.pullRequest!.url,source_branch:"feature",target_branch:"develop",source_project_id:1,target_project_id:1,
+    state:"merged",sha:"b".repeat(40),merge_commit_sha:null,squash_commit_sha:null};
+  const got=await readLinkedRequests({host:"git.example.test",project:"org/app"},[todo],[],async path=>path.endsWith("/8") ? row : [row]);
+  assert.equal(got.todo?.state,"merged");assert.equal(got.todo?.targetBranch,"develop");assert.equal(got.todo?.mergeCommit,undefined);
+});

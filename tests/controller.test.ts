@@ -2154,7 +2154,7 @@ test("high-confidence open-project routing investigates, asks, resumes and verif
   assert.equal(starts.length,3); assert.equal(todo.progression?.phase,"executing");
   assert.deepEqual(modes,[true,true,false]);
   host.observe = async () => ({state:"done",result:"AMR_RESULT\n"+JSON.stringify(report("completed"))});
-  await w.monitor(); assert.equal(todo.state,"done"); assert.equal(todo.progression?.phase,"verified");
+  await w.monitor(); assert.equal(todo.state,"tracking"); assert.equal(todo.progression?.phase,"verified");
   assert.equal(w.s.replies.length,0,"automatic progress never sends a group reply");
 });
 
@@ -3020,7 +3020,7 @@ test("default high-match implementation ends with associated PR and never declar
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"定位完成",questions:[],nextStep:"修改",evidence:["src/input.ts"],checks:[]})});
   await w.monitor();await w.controller.advance();assert.equal(todo.progression?.phase,"executing");assert.match(w.s.runs[0]!.delivery!.branch,/^codex\/work-/);
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"completed",summary:"完成",questions:[],nextStep:"提交",evidence:["test passed"],checks:[{criterion:"单深位为 null",passed:true,evidence:"tests pass"}]})});
-  await w.observeRuns();assert.equal(todo.state,"pending");await w.completeDeliveries();assert.equal(todo.state,"done");assert.match(todo.pullRequest!.url,/merge_requests/);assert.equal(todo.pullRequest!.targetBranch,"develop");
+  await w.observeRuns();assert.equal(todo.state,"pending");await w.completeDeliveries();assert.equal(todo.state,"tracking");assert.match(todo.pullRequest!.url,/merge_requests/);assert.equal(todo.pullRequest!.targetBranch,"develop");
 });
 
 test("lifecycle consumes replies received before source questions are sent and continues the same todo",async t=>{
@@ -3349,4 +3349,33 @@ test("a lifecycle model returning coverage as an array receives the exact schema
   };
   await w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!);
   assert.equal(calls,2);assert.ok(todo.review?.checkedAt);
+});
+
+test("approved assessment continues on the same todo through code, tests and an unmerged request",async t=>{
+  const {w,p,local,starts,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"approved-implementation");
+  todo.action="investigate"; todo.requestAction="investigate"; todo.acceptance=["评估草稿流程"];
+  todo.state="done"; todo.projectId=local.id; todo.target=local.target;
+  todo.answers=[{id:"owner-answer",at:1,text:"两个都同意",questions:["导入只生成草稿？","覆盖放弃差异？"]}];
+  todo.progression={phase:"verified",inputKey:"assessed",autoProjectId:local.id};
+  todo.runId="read-run";todo.questions=[];todo.needsClarification=false;
+  w.s.runs.push({id:"read-run",requestId:"read-run",target:local.target,projectId:local.id,todoIds:[todo.id],createdAt:1,state:"done",
+    progression:{phase:"investigate",inputKey:"assessed",score:1,reason:"用户批准两项设计"}});
+  const {applyFollowup}=await import("../src/controller-followup.js");
+  const decision={kind:"implement" as const,messageIds:todo.messageIds,approvalId:"owner-answer",implementationCriteria:["草稿可重导","提交时验证差异"]};
+  reconcileLifecycle(w.s,p,()=>false);assert.equal(todo.state,"pending");
+  assert.throws(()=>applyFollowup(w,todo,{...decision,approvalId:"wrong"},w.s.messages),/确认/);
+  assert.throws(()=>applyFollowup(w,todo,{...decision,messageIds:[]},w.s.messages),/确认/);
+  applyFollowup(w,todo,decision,w.s.messages);
+  await w.controller.advance();assert.equal(starts.length,0,"wait for remote branch deduplication");
+  local.activity={checkedAt:Date.now(),checkedRequestIds:[todo.id],requests:{},sources:{},unavailable:[]};
+  await w.controller.advance();
+  assert.equal(starts.length,1);assert.equal(todo.action,"change");assert.equal(todo.requestAction,"investigate");
+  assert.equal(w.s.runs[0]?.progression?.phase,"execute");assert.equal(todo.implementation?.assessmentRunId,"read-run");
+  const run=w.s.runs[0]!;
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"completed",summary:"代码测试通过",questions:[],nextStep:"审查",evidence:["tests passed"],
+    checks:todo.acceptance!.map(criterion=>({criterion,passed:true,evidence:"test passed"}))})});
+  await w.observeRuns();await w.completeDeliveries();
+  assert.equal(todo.state,"tracking");assert.equal(todo.pullRequest?.branch,run.delivery?.branch);
+  await w.controller.advance();assert.equal(starts.length,1);
 });

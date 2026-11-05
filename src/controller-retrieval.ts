@@ -1,3 +1,4 @@
+import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { ZodError } from "zod";
 import { activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
@@ -35,6 +36,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
+    assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
@@ -189,6 +191,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
           throw new Error("项目评分前必须读取项目资料");
         const followup=result.lifecycleReview?.followup;
+        let assessmentError: string | undefined;
+        if (input.assessmentDecisionRequired && !result.deferred && !result.todoTransitions?.length && !["implement","finish","wait","clarify"].includes(followup?.kind ?? ""))
+          assessmentError = "评估复核须说明接续实施、完成或等待的具体原因";
+        if (followup?.kind === "implement" && (!input.assessmentDecisionRequired ||
+            !todo!.answers?.some(a => a.id === followup.approvalId && a.questions.length) || !followup.implementationCriteria?.length ||
+            !followup.messageIds.some(id => (todo!.requestMessageIds ?? todo!.messageIds).includes(id) && input.history.some(m => m.id === id))))
+          assessmentError = "实施接续须引用原需求消息、用户的方案确认 ID 和代码测试验收条件";
+        if (assessmentError) {
+          if (round >= 4 || input.validationFeedback.length) throw new Error(assessmentError);
+          input.validationFeedback = [assessmentError]; continue;
+        }
         if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
         if(result.automaticReply)throw new Error("事项事件答复必须由新消息入口独立复核");

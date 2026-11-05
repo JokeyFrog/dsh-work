@@ -1,3 +1,5 @@
+import { ProjectMergeQueue } from "../src/project-merge-queue.js";
+import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -102,4 +104,66 @@ test('restart recovers a queued answer from the old form onto its original todo 
   assert.equal(copy.state.todos[0]!.answers?.length,1);
   assert.deepEqual(copy.state.todos[0]!.answers?.[0],{id:m.id,at:1,text:"两个都同意",questions:todo.questions});
   assert.deepEqual(copy.state.triaged,[m.id]);assert.equal(copy.state.todos[0]!.progression?.evidencePending,true);
+});
+
+test('merge stays on the original todo, waits for human approval, then requires actual post-merge checks', async t=>{
+  const {w,todo,project,controller}=await fixture(t);
+  const mr={url:"https://git.example.test/team/work/-/merge_requests/1",branch:"codex/work-fix",targetBranch:"develop",
+    commit:"a".repeat(40),state:"open" as const,deployments:[]};
+  const merged={...mr,state:"merged" as const,mergeCommit:"b".repeat(40),productionReceipt:"deployment"};
+  todo.controllerId=controller.id;controller.controller!.enabled=true; applyLinkedRequest(todo,mr);
+  const target={projectId:project.id,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit};
+  const request={id:todo.id,requestId:randomUUID(),...target};
+  let sends=0,checks=0,fail=true;
+  w.merges=new ProjectMergeQueue(w,async(_,__,before)=>{
+    await before();sends++;return "submitted";
+  },async(_,__,sha,___,____,check)=>{
+    assert.equal(sha,merged.mergeCommit); checks++;
+    await check("target tests",!fail);if(fail)throw Error("验证未通过：target tests");
+  });
+  await w.merges.tick();assert.equal(sends,0);assert.equal(checks,0);
+  await assert.rejects(projectRoute(w,"todos/confirm-merge",false,{...request,commit:merged.mergeCommit}));
+  assert.equal(todo.mergeApprovals,undefined);
+  await Promise.all([1,2].map(()=>projectRoute(w,"todos/confirm-merge",false,request)));
+  await w.merges.tick();assert.equal(sends,1);assert.equal(todo.mergeApprovals!.length,1);assert.equal(todo.mergeApprovals![0]!.state,"sent");
+  assert.equal(todo.state,"tracking");assert.equal(checks,0);
+  applyLinkedRequest(todo,merged); await w.merges.tick();assert.equal(todo.state,"tracking");
+  assert.equal(todo.mergeVerification?.state,"failed");assert.equal(checks,1);
+  fail=false;
+  await projectRoute(w,"todos/retry-merge-validation",false,{id:todo.id,commit:merged.mergeCommit});
+  await w.merges.tick();assert.equal(checks,2);assert.equal(sends,1);assert.equal(todo.state,"done");
+  applyLinkedRequest(todo,{...merged,productionReceipt:undefined});assert.equal(todo.state,"done");
+  applyLinkedRequest(todo,{...merged,mergeCommit:"c".repeat(40)});assert.equal(todo.state,"tracking");
+});
+
+test('a lost merge response never repeats automatically, externally merged work resumes after restart',async t=>{
+  const {w,todo,project,controller}=await fixture(t);
+  const mr={url:"https://git.example.test/team/work/-/merge_requests/7",branch:"feature",targetBranch:"develop",commit:"a".repeat(40),state:"open" as const,deployments:[]};
+  todo.controllerId=controller.id;controller.controller!.enabled=true;applyLinkedRequest(todo,mr);
+  let calls=0,checks=0;
+  w.merges=new ProjectMergeQueue(w, async(_,__,before)=>{await before();calls++;throw Error("lost reply");},
+    async(_,__,___,____,_____,progress)=>{if(++checks===1)throw Error("fetch failed");await progress("tests",true);});
+  const fields={id:todo.id,requestId:randomUUID(),projectId:project.id,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit};
+  todo.autoAdvance=false;await assert.rejects(projectRoute(w,"todos/confirm-merge",false,fields));
+  todo.autoAdvance=true;await projectRoute(w,"todos/confirm-merge",false,fields);await w.merges.tick();
+  assert.equal(todo.mergeApprovals![0]!.state,"uncertain");await w.merges.tick();assert.equal(calls,1);
+  await assert.rejects(projectRoute(w,"todos/confirm-merge",false,{...fields,requestId:randomUUID()}));
+  todo.mergeApprovals![0]!.state="sending"; await w.store.save();
+  const copy=new Store(w.store.root);await copy.load();w.store.state=copy.state;
+  const restored=w.s.todos[0]!;assert.equal(restored.mergeApprovals![0]!.state,"uncertain");
+  applyLinkedRequest(restored,{...mr,state:"merged",mergeCommit:"b".repeat(40)});
+  await w.merges.tick();assert.equal(restored.mergeVerification?.state,"queued");
+  await w.merges.tick();assert.equal(checks,1);
+  restored.mergeVerification!.retryAt=0;await w.merges.tick();
+  assert.equal(restored.state,"done");assert.equal(calls,1);assert.equal(checks,2);
+});
+
+test("a settled investigation can stay in pending for external repairs without starting another worker",async t=>{
+  const {w,todo,controller,inputs}=await fixture(t);
+  controller.controller!.enabled=true;todo.controllerId=controller.id;todo.action="investigate";
+  todo.state="done";todo.progression={phase:"verified",inputKey:"original result"};
+  await projectRoute(w,"todos/track-resolution",false,{id:todo.id});await projectRoute(w,"todos/track-resolution",false,{id:todo.id});
+  assert.equal(todo.state,"tracking");assert.equal(todo.progression.inputKey,"original result");
+  assert.equal(w.s.runs.length,0);assert.deepEqual(inputs,[]);
+  assert.equal(w.s.events.filter(e=>e.title==="原调查继续跟踪项目修复").length,1);
 });

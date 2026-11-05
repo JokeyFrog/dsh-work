@@ -1,3 +1,4 @@
+import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
@@ -70,6 +71,7 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  merges = new ProjectMergeQueue(this);
   delivery = {prepare:prepareDelivery, publish:publishDelivery};
   private busy = false;
   private triaging = false;
@@ -1374,10 +1376,11 @@ export class Workbench {
       if (enabled && !controller) throw new Error("请先配置主控");
       if (!ids.length || ids.length > 100 || new Set(ids).size !== ids.length) throw new Error("每批选择 1–100 个不同事项");
       const todos = ids.map(id => this.s.todos.find(t => t.id === id));
-      if (todos.some(t => !t || (enabled && !["pending", "running"].includes(t.state) && !(t.state === "failed" && t.controllerId === controller?.id)))) throw new Error("部分事项已结束或状态变化，请刷新");
+      if (todos.some(t => !t || (enabled && !["pending", "running","tracking"].includes(t.state) && !(t.state === "failed" && t.controllerId === controller?.id)))) throw new Error("部分事项已结束或状态变化，请刷新");
       for (const t of todos as Todo[]) {
         t.autoAdvance = enabled;
         if (!enabled) continue;
+        if (t.state === "tracking") continue;
         if (t.state === "failed" && !canResumeInvestigation(t, this.s.runs)) continue; // Resume review only; keep the original execution barrier.
         if (t.state === "failed") {
           t.state = "pending";
@@ -1724,7 +1727,7 @@ export class Workbench {
         };
         try {
           current();const pr=await this.delivery.publish(run.delivery!,todo,async()=>{current();await this.store.save();});
-          await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="done";todo.progression!.nextStep="实现与验证完成，等待 PR 审查："+pr.url;await this.store.save();});
+          await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="tracking";todo.progression!.nextStep="实现与验证完成，等待 PR 审查："+pr.url;await this.store.save();});
           this.queueControllerNotice("pr:"+run.id,`**PR 已提交**\n\n${todo.title}\n\n${pr.url}\n\n等待审查，未自动合并。`);
         } catch(e){
           run.delivery!.state="failed";run.delivery!.error=e instanceof Error?e.message:"交付失败";

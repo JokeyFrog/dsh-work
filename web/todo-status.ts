@@ -1,3 +1,4 @@
+import { currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
 import type { Todo } from "../src/types.js";
 import type { Snapshot } from "./ui.js";
 
@@ -20,6 +21,27 @@ export function todoStatus(t: Todo, s: Snapshot) {
     ownership: project ? `项目：${project.name}` : suggested ? `推荐：${suggested.name}` : "未关联项目",
     delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
   const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone });
+  if (t.state === "tracking") {
+    if (t.autoAdvance === false) return status("跟进已暂停", "恢复后核对合入和部署记录");
+    if (!t.pullRequest) return status("跟踪关联修复","调查已完成，正在核对项目提交、MR 和部署记录","blue");
+    if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求");
+    if (t.requestTracking?.state === "merged") {
+      const v=currentVerification(t);
+      if (!t.requestTracking.mergeCommit) return status("待合入提交","等待托管平台返回实际合入的版本");
+      if (v?.state==="queued" && v.retryAt) return status("等待自动重试", v.detail ?? "稍后重新核对合入版本");
+      if (v?.state==="failed") return status("合入验证未通过",v.detail ?? "查看验证记录后可重试");
+      return status("合入后验证中","正在核对目标分支上的实际合入提交并运行本地检查","blue");
+    }
+    const a=currentApproval(t);
+    if (a) {
+      if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试");
+      if (a.state==="uncertain") return status("合入结果待核对",a.detail ?? "正在读取托管平台状态");
+      return status(a.state==="sent" ? "等待合入回执" : "合入命令已确认",a.detail ?? "目标项目正在处理此提交","blue");
+    }
+    return status("待确认合入", "审查任务分支后，点击确认合入", "blue");
+  }
+  if (t.state === "done" && verifiedMerge(t))
+    return status("合入验证通过","已在实际合入版本完成本地验证","green");
   if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");

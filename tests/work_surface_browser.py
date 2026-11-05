@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--lifecycle-review-only', action='store_true')
+parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
 parser.add_argument('--connection-only', action='store_true')
 parser.add_argument('--closure-only', action='store_true')
@@ -22,6 +23,7 @@ parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
+parser.add_argument('--worker-report-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
@@ -45,6 +47,25 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.worker_report_only:
+        page.goto(base + '/shell')
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('tab', name='DSH', exact=True).click()
+        page.get_by_role('button', name='已有执行对话', exact=True).click()
+        answer = page.get_by_role('article')
+        expect(answer).to_contain_text('仓位编码规则只接受四位数字')
+        expect(answer).to_contain_text('是否也支持五位数字？')
+        expect(answer).not_to_contain_text('AMR_RESULT')
+        expect(answer).not_to_contain_text('needs_info')
+        answer.get_by_role('button', name='复制回答').click()
+        page.wait_for_function("async () => (await navigator.clipboard.readText()).includes('五位数字')")
+        assert 'AMR_RESULT' not in page.evaluate('navigator.clipboard.readText()')
+        page.screenshot(path=str(out / 'worker-report.png'))
+        assert not errors, errors
+        browser.close()
+        print('PASS: worker reply and copy show the conclusion and question without the receipt')
+        sys.exit(0)
 
     if args.connection_only:
         url = '**/api/state'
@@ -166,6 +187,44 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.merge_confirmation_only:
+        goto('todos')
+        card = page.locator('.todo-card').filter(has=page.get_by_role('button', name='确认合入', exact=True))
+        todo_id = card.get_attribute('data-todo-id')
+        dialog = page.get_by_role('dialog',name='确认合入')
+        card.get_by_role('button',name='确认合入',exact=True).click()
+        expect(dialog).to_contain_text('codex/work-fixture-excel → develop')
+        expect(dialog).to_contain_text('a' * 40)
+        dialog.get_by_role('button',name='取消').click()
+        def item():
+            return next(t for t in page.request.get(base+'/amr-test-work/api/state').json()['todos'] if t['id']==todo_id)
+        assert not item().get('mergeApprovals')
+        card.get_by_role('button',name='确认合入').click()
+        assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'new-head'}).ok
+        expect(dialog.get_by_role('button',name='同意合入')).to_be_disabled(timeout=12000)
+        dialog.get_by_role('button',name='取消').click()
+        card.get_by_role('button',name='确认合入').click()
+        expect(dialog).to_contain_text('c' * 40)
+        page.set_viewport_size({'width':390,'height':844})
+        fits('merge dialog mobile'); shot('merge-confirmation-mobile')
+        with page.expect_response('**/api/todos/confirm-merge') as saved:
+            dialog.get_by_role('button',name='同意合入').click()
+        assert saved.value.ok
+        expect(dialog).to_have_count(0)
+        saved_card=page.locator('[data-todo-id="'+todo_id+'"]')
+        expect(saved_card).to_contain_text('等待合入回执',timeout=12000)
+        assert len(item()['mergeApprovals'])==1 and item()['state']=='tracking'
+        page.reload()
+        expect(saved_card.get_by_role('button',name='确认合入')).to_have_count(0)
+        assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'merged'}).ok
+        assert item()['state']=='done' and item()['mergeVerification']['commit']=='d' * 40
+        page.get_by_role('button',name='全部',exact=True).click()
+        expect(saved_card).to_contain_text('合入验证通过',timeout=12000)
+        assert not errors,errors
+        print('PASS: cancel, stale approval, single matching project command, persisted receipt and verified completion on original todo')
+        browser.close()
+        sys.exit(0)
 
     if args.answer_submit_only:
         goto('todos')
@@ -615,14 +674,16 @@ with sync_playwright() as p:
         expect(page.get_by_label('自动推进')).to_contain_text('已发送，等待回复')
         fits('source clarification and handoff'); shot('source-clarification-handoff')
 
-        todo.update(state='done', questions=[], sourceQuestions=[], needsClarification=False,
+        todo.update(state='tracking', questions=[], sourceQuestions=[], needsClarification=False,
                     pullRequest={'url': 'https://example.test/project/-/merge_requests/42', 'branch': 'codex/work-fixture', 'targetBranch': 'develop', 'commit': 'abc123'},
                     progression={'phase': 'verified', 'inputKey': 'fixture', 'summary': '本地实现与验证通过', 'nextStep': '等待 PR 审查'})
         goto('todos')
-        page.get_by_role('button', name='本轮结束', exact=True).click()
+        expect(page.locator('.todo-card').filter(has=page.locator('.controller-turn'))).to_contain_text('待确认合入')
         page.locator('.controller-turn > summary').click()
         expect(page.get_by_role('link', name='查看 PR / MR')).to_have_attribute('href', todo['pullRequest']['url'])
-        expect(page.get_by_label('自动推进')).to_contain_text('等待审查，未自动合并')
+        expect(page.get_by_label('自动推进')).to_contain_text('等待用户确认合入')
+        expect(page.get_by_label('代码交付')).to_contain_text('codex/work-fixture → develop')
+        expect(page.get_by_role('button',name='直接执行',exact=True)).to_have_count(0)
         fits('linked pull request'); shot('linked-pull-request')
 
         goto('controller')
@@ -1206,7 +1267,7 @@ with sync_playwright() as p:
     assert navigation.get_by_role('button').all_text_contents() == ['消息', '待办事项', '更多']
     expect(page.get_by_role('button', name='项目管理', exact=True)).to_have_count(0)
     navigation.get_by_role('button', name='更多', exact=True).click()
-    assert page.get_by_role('menuitem').all_text_contents() == ['主控 Agent','执行记录','日历与会议','云文档','HikBot','设置']
+    assert page.get_by_role('menuitem').all_text_contents() == ['主控 Agent','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']
     for label in ['执行记录','日历与会议','云文档','HikBot','设置','主控 Agent']:
         page.get_by_role('menuitem', name=label, exact=True).click()
         expect(page.get_by_role('menu')).to_have_count(0)

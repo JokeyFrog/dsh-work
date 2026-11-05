@@ -1,14 +1,37 @@
 import { activityForTodo } from "./project-evidence.js";
-import { canResumeInvestigation } from "./todo-tracking.js";
+import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
 import type { Workbench } from "./workbench.js";
 import type { Todo, Message } from "./types.js";
 import type { z } from "zod";
 import { followupSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
-import { finishProgression, todoInputKey } from "./controller-progression.js";
+import { finishProgression, projectInputKey, todoInputKey } from "./controller-progression.js";
 
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[]) {
-  if(!decision || t.autoAdvance===false || ["done","dismissed","closed"].includes(t.state))return;
+  if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
+  if (decision.kind === "implement" || decision.kind === "finish" && awaitsAssessmentDecision(t,w.s.runs)) {
+    if (!awaitsAssessmentDecision(t,w.s.runs) || w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state)))
+      throw Error("实施接续需要当前已验证的原事项评估");
+    if (decision.kind === "finish") {
+      t.assessmentReviewedRunId=t.runId; t.state="done"; return;
+    }
+    const answer = t.answers!.find(a => a.id === decision.approvalId && a.questions.length);
+    const project = w.s.projects.find(p => p.id === t.projectId && !p.controller && p.target.kind === "local");
+    const original = decision.messageIds.some(id => (t.requestMessageIds ?? t.messageIds).includes(id) && evidence.some(m => m.id === id && m.chatId === t.chatId));
+    if (!original || !answer || !decision.implementationCriteria?.length || !project || t.needsClarification || t.questions?.length)
+      throw Error("实施接续缺少本人的方案确认、当前本地项目或实施验收条件");
+    t.implementation={assessmentRunId:t.runId!,assessmentCriteria:[...(t.acceptance ?? [])],approvalId:answer.id};
+    t.assessmentReviewedRunId=t.runId;
+    t.action="change"; t.followupAction="change"; t.acceptance=decision.implementationCriteria;
+    t.confirmedProject={id:project.id,action:"change"};
+    t.state="pending";
+    t.progression!.phase="ready";
+    t.progression!.inputKey=projectInputKey(todoInputKey(t),project);
+    delete t.progression!.waitKey;
+    t.progression!.nextStep="方案已确认，继续在任务分支实现、测试并提交 MR 供用户审查";
+    return;
+  }
+  if (t.state === "done") return;
   const messages=decision.messageIds.map(id=>evidence.find(m=>m.id===id));
   if(messages.some(m=>!m || m.chatId!==t.chatId || ![t.senderId,w.s.account?.username].includes(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
   const activity = activityForTodo(w.s,t);
