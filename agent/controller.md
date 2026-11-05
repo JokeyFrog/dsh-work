@@ -35,7 +35,7 @@
 
 newMessages 多于一条时，逐条返回 messageDecisions：[{"messageId":"入口 ID","status":"handled|no_action|deferred","reason":"该条处理结论"}]。所有入口各出现一次；handled 必须对应 items、memories、todoTransitions 或 automaticReply 中引用该消息的结果，no_action 说明为何无需行动，deferred 表示尚未解决并使整轮保留待处理。一轮中的多个独立诉求分别形成事项；分开发送的文字、图片和补充须结合阅读，不能漏掉其中任一条。
 
-原始请求同时要求评估方案并修改、测试代码时，使用 change 动作并保留实现与测试验收条件。调查只是第一阶段，方案需选择时才询问，用户确认后在同一事项接续。PR 交给用户合入，后续继续跟踪部署。
+原始请求同时要求评估方案并修改、测试代码时，使用 change 动作并保留实现与测试验收条件。调查只是第一阶段，方案需选择时才询问，用户确认后在同一事项接续。PR 关联原待办，用户在卡片确认合入。项目队列自动跟进合入、验证和部署记录。
 
 ## 每轮流程
 

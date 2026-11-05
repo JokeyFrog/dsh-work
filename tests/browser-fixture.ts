@@ -1,3 +1,5 @@
+import { ProjectMergeQueue } from "../src/project-merge-queue.js";
+import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import { navigationProjects } from "../src/navigation.js";
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
@@ -232,6 +234,17 @@ const seed = () => {
         controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle",context:{sessions:[{id:"controller-history-0",startedAt:now-1000,archivedAt:now},{id:"controller-empty-0",startedAt:now}]}}}
     ];
     state.todos[1]!.projectId = workerId;
+    if (process.env.FIXTURE_MERGE === "1") {
+      const todo=state.todos[1]!;
+      todo.controllerId=controllerId;
+      state.projects[1]!.controller!.enabled=true;
+      const mr={url:"https://fixture.example/team/fixture/-/merge_requests/1",branch:"codex/work-fixture-excel",
+        targetBranch:"develop",commit:"a".repeat(40),state:"open" as const,deployments:[]};
+      applyLinkedRequest(todo,mr);
+      controllerWorkbench.merges=new ProjectMergeQueue(controllerWorkbench,async(_,__,before)=>{
+        await before(); return "submitted";
+      },async(_,__,___,____,_____,check)=>{await check("fixture project tests",true);});
+    }
     Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
   }
   state.events = [
@@ -345,6 +358,16 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
+    else if (route === "fixture/merge-observation" && process.env.FIXTURE_MERGE === "1") {
+      const todo=state.todos[1]!, mr=todo.requestTracking!;
+      if(input.state==="merged") {
+        if(todo.mergeApprovals?.at(-1)?.state!=="sent") throw Error("approval is missing");
+        applyLinkedRequest(todo,{...mr,state:"merged",mergeCommit:"d".repeat(40)});
+        await controllerWorkbench.merges.tick();
+      } else {
+        applyLinkedRequest(todo,{...mr,commit:"c".repeat(40)});
+      }
+    }
     else if (route === "fixture/rotate-controller") {
       const p=state.projects.find(p=>p.controller)!;
       const segments=p.controller!.context!.sessions;
@@ -353,7 +376,7 @@ const server = createServer(async (req, res) => {
       segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
       output={sessionId:p.chatSessionId};
     }
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/confirm-merge" || route === "todos/retry-merge-validation" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {

@@ -155,6 +155,8 @@ export interface Todo {
   questionItems?: {id:string; text:string; sourceText?:string}[];
   assessmentReviewedRunId?: string;
   implementation?: { assessmentRunId: string; assessmentCriteria: string[]; approvalId: string };
+  mergeApprovals?: import("./merge-state.js").MergeApproval[];
+  mergeVerification?: import("./merge-state.js").MergeVerification;
   requestTracking?: import("./pull-request-tracking.js").TrackedRequest;
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
   projectFindings?: { projectId: string; evidence: import("./project-evidence.js").ProjectEvidence[] };

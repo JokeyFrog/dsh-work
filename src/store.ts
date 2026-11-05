@@ -1,3 +1,4 @@
+import { verifiedMerge } from "./merge-state.js";
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
 import { recoverTodoAnswers } from "./todo-answers.js";
 import { randomUUID } from "node:crypto";
@@ -87,8 +88,13 @@ export class Store {
         run.state = "unknown";
         run.error = "上次启动中断；请核对 DSH / 云端对话后处理";
       }
-    for (const todo of this.state.todos)
-      if (todo.state === "done" && todo.pullRequest && !todo.requestTracking?.productionReceipt) todo.state = "tracking";
+    for (const todo of this.state.todos) {
+      if (todo.state === "done" && todo.pullRequest && !verifiedMerge(todo)) todo.state = "tracking";
+      for (const a of todo.mergeApprovals ?? []) if (a.state === "sending") {
+        a.state = "uncertain"; a.detail = "工作台重启，正在只读核对已发出的合入命令";
+      }
+      if (todo.mergeVerification?.state === "running") todo.mergeVerification.state = "queued";
+    }
     recoverTodoAnswers(this.state);
     await this.save();
   }

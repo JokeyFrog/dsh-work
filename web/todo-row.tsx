@@ -1,3 +1,4 @@
+import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, type MergeTarget } from "../src/merge-state.js";
 import { canResumeInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Snapshot, type RunAction } from "./ui.js";
@@ -26,6 +27,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   onSelect: () => void; onExecute: (ids: string[]) => void;
 }) {
   const [editor, setEditor] = useState<"project" | "answer">();
+  const [approval,setApproval] = useState<MergeTarget & {requestId:string}>();
   const [target, setTarget] = useState("");
   const [answer, setAnswer] = useState("");
   const submission = useRef<{ key: string; id: string } | undefined>(undefined);
@@ -35,6 +37,12 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const resumable = canResumeInvestigation(t,s.runs);
   const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
   const controller = s.projects.find(p => p.controller);
+  const mr = t.requestTracking, approving = currentApproval(t);
+  const canFollow = !s.paused && controller?.controller?.enabled && controller.controller.autoProgress !== "off" &&
+    controller.id === t.controllerId && t.autoAdvance !== false && status.project?.target.kind === "local" &&
+    !s.blockedChatIds?.some(id => id === t.chatId || s.messages.some(m => m.chatId === id && t.messageIds.includes(m.id)));
+  const canApprove = t.state === "tracking" && mr?.state === "open" && canFollow && canConfirmAgain(t, status.project);
+  const sameVersion = approval && matchesMergeTarget(t, approval);
   const result = s.runs.find(r => r.id === t.runId);
   const openProject = () => { setSubmitError(""); setTarget(status.project?.id ?? status.suggested?.id ?? ""); setEditor("project"); };
   const follow = () => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: true }); });
@@ -64,6 +72,11 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </div>
     </details>
     <div className="todo-row-actions">
+      {t.state==="tracking" && mr?.state==="open" && !["queued","sending","sent"].includes(approving?.state ?? "") && <button className="primary" disabled={busy || !canApprove} onClick={()=>{
+        setSubmitError("");setApproval({projectId:t.projectId!,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit,requestId:crypto.randomUUID()});
+      }}>确认合入</button>}
+      {t.state==="tracking" && mr?.state==="merged" && currentVerification(t)?.state==="failed" &&
+        <button disabled={busy || !canFollow} onClick={()=>run(async()=>{await api("todos/retry-merge-validation",{id:t.id,commit:mr.mergeCommit});})}>重新验证</button>}
       {t.state === "tracking" && <button disabled={busy} onClick={() => run(async () => {await api("todos/auto-progress",{ids:[t.id],enabled:t.autoAdvance === false});})}>{t.autoAdvance === false ? "恢复跟进" : "暂停跟进"}</button>}
       {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
       {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button disabled={busy || !controller} onClick={follow}>恢复复核</button>}
@@ -80,6 +93,20 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("dismiss", { ids: [t.id] }); })}>忽略事项</button>}
       </TodoMore>}
     </div>
+    {approval && <Modal title="确认合入" onClose={()=>setApproval(undefined)}>
+      <div className="modal-body">
+        <p><b>{status.project?.name} · {t.title}</b></p>
+        <p><a href={approval.url} target="_blank" rel="noreferrer">查看 PR / MR</a></p>
+        <p style={{overflowWrap:"anywhere"}}>{approval.branch} → <b>{approval.targetBranch}</b><br/>批准提交 <code>{approval.commit}</code></p>
+        <p>同意后，目标项目会收到此版本的合入命令，并在合入后运行本地验证。</p>
+        {!sameVersion && <p className="inline-error" role="status">MR 版本已变化，请关闭窗口并重新审查。</p>}
+        {submitError && <p className="inline-error" role="alert">{submitError}</p>}
+        <div className="modal-actions"><button disabled={busy} onClick={()=>setApproval(undefined)}>取消</button>
+          <button className="primary" disabled={busy || !sameVersion || !canApprove} onClick={()=>run(async()=>{
+            try { await api("todos/confirm-merge",{id:t.id,...approval});setApproval(undefined); }
+            catch(e) {setSubmitError(e instanceof Error ? e.message : "合入确认未保存");}
+          })}>{busy ? "正在保存…" : "同意合入"}</button></div>
+      </div></Modal>}
     {editor && <Modal title={editor === "project" ? "关联项目" : "补充信息"} onClose={() => setEditor(undefined)}>
       <form className="modal-body" onSubmit={e => { e.preventDefault(); run(async () => {
         setSubmitError("");

@@ -1,3 +1,4 @@
+import { currentApproval, verifiedMerge } from "./merge-state.js";
 import type { Todo } from "./types.js";
 import type { ProjectEvidence } from "./project-evidence.js";
 
@@ -8,6 +9,7 @@ export interface TrackedRequest {
   commit: string;
   state: "open" | "closed" | "merged";
   mergeCommit?: string;
+  mergeError?: string;
   mergedAt?: string;
   productionReceipt?: string;
   incompleteDeployments?: boolean;
@@ -48,21 +50,23 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
     const id = github ? row.number : row.iid;
     if (!Number.isSafeInteger(id) || id < 1) continue;
     // GitHub list responses may omit merge details. Read the immutable PR number.
-    if (github && row.state === "closed") row = await api(endpoint + "/" + id);
+    if (github && row.state === "closed" || !github && row.state === "merged" && !row.merge_commit_sha && !row.squash_commit_sha) row = await api(endpoint + "/" + id);
     const url = github ? row.html_url : row.web_url, branch = github ? row.head?.ref : row.source_branch;
     const base = github ? row.base?.ref : row.target_branch, commit = github ? row.head?.sha : row.sha;
     const sameRepo = github ? row.head?.repo?.full_name === repo.project && row.base?.repo?.full_name === repo.project :
       row.source_project_id != null && row.source_project_id === row.target_project_id;
     if (!sameRepo || url !== root + id || !sha(commit) || !branch || !base || branch === base ||
-        prior && (branch !== prior.branch || base !== prior.targetBranch) ||
+        prior && branch !== prior.branch ||
         !prior && (!branch.startsWith("codex/work-" + todo.id.slice(0,12) + "-") || !cites(github ? row.body : row.description,todo.id))) continue;
     const merged = github ? !!row.merged_at : row.state === "merged";
     const state = merged ? "merged" : ["opened","open"].includes(row.state) ? "open" : "closed";
     if (!prior && state === "closed") continue;
     const request: TrackedRequest = {url,branch,targetBranch:base,commit,state,deployments:[]};
+    if (!github && state === "open" && typeof row.merge_error === "string" && row.merge_error.trim())
+      request.mergeError = row.merge_error.trim().slice(0,300);
     if (merged) {
       request.mergedAt = row.merged_at;
-      const merge = row.merge_commit_sha || row.squash_commit_sha || commit;
+      const merge = row.merge_commit_sha || row.squash_commit_sha;
       if (sha(merge)) {
         request.mergeCommit = merge;
         // Compare the newest observation per environment. An older success cannot certify a rolled-back release.
@@ -108,7 +112,10 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
 export function applyLinkedRequest(t: Todo, request: TrackedRequest) {
   t.pullRequest = {url:request.url,branch:request.branch,targetBranch:request.targetBranch,commit:request.commit};
   t.requestTracking = request;
-  t.state = request.productionReceipt ? "done" : "tracking";
-  if (request.productionReceipt && t.progression)
-    t.progression.nextStep = "已合入并取得生产部署回执：" + request.deployments.find(d => d.id === request.productionReceipt)?.summary;
+  const approval = currentApproval(t);
+  if (approval && request.state === "open" && request.mergeError && ["sent","uncertain"].includes(approval.state)) {
+    approval.state = "rejected";
+    approval.detail = "托管平台报告合入失败：" + request.mergeError;
+  }
+  t.state = verifiedMerge(t) ? "done" : "tracking";
 }

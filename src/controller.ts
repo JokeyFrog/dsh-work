@@ -277,6 +277,7 @@ export class Controller {
           }
         }
       }));
+      void this.w.merges.tick().catch(() => {});
       await this.advance();
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused || !p.controller?.enabled) return;

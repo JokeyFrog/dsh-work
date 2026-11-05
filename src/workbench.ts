@@ -1,3 +1,4 @@
+import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
@@ -68,6 +69,7 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  merges = new ProjectMergeQueue(this);
   delivery = {prepare:prepareDelivery, publish:publishDelivery};
   private busy = false;
   private triaging = false;

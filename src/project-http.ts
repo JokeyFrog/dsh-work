@@ -21,6 +21,16 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "todos/confirm-merge") {
+    const {id,requestId,...target}=z.object({id:text,requestId:z.uuid(),projectId:text,url:text,branch:text,targetBranch:text,commit:z.string().regex(/^[a-f0-9]{40,64}$/i)}).strict().parse(input);
+    await w.merges.approve(id,requestId,target);
+    return {ok:true};
+  }
+  if (route === "todos/retry-merge-validation") {
+    const {id,commit}=z.object({id:text,commit:z.string().regex(/^[a-f0-9]{40,64}$/i)}).strict().parse(input);
+    await w.merges.retryVerification(id,commit);
+    return {ok:true};
+  }
   if (route === "todos/transition") {
     const v = z.object({ id: text, kind: z.enum(["close", "reopen"]), reason: text.max(1000).optional() }).strict().parse(input);
     return w.serial(async () => {

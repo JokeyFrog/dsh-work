@@ -43,3 +43,11 @@ test("previously linked requests are checked by number even after they leave the
   });
   assert.equal(result.id!.state,"closed");assert.ok(requests.includes("/merge_requests/18"));
 });
+
+test("linked MR retargeting refreshes the review and missing merge SHA waits for provider evidence",async()=>{
+  const todo={id:"todo",pullRequest:{url:"https://git.example.test/org/app/-/merge_requests/8",branch:"feature",targetBranch:"old",commit:"a".repeat(40)}} as Todo;
+  const row={iid:8,web_url:todo.pullRequest!.url,source_branch:"feature",target_branch:"develop",source_project_id:1,target_project_id:1,
+    state:"merged",sha:"b".repeat(40),merge_commit_sha:null,squash_commit_sha:null};
+  const got=await readLinkedRequests({host:"git.example.test",project:"org/app"},[todo],[],async path=>path.endsWith("/8") ? row : [row]);
+  assert.equal(got.todo?.state,"merged");assert.equal(got.todo?.targetBranch,"develop");assert.equal(got.todo?.mergeCommit,undefined);
+});
