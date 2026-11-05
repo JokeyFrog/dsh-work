@@ -20,11 +20,14 @@ import { BotGateway } from "../src/gateway.js";
 import { FileTransfers, safeFilename } from "../src/files.js";
 import { normalizeMessages } from "../src/hiklink.js";
 import type { Host, Target, BotChannel, Attachment } from "../src/types.js";
-const target: Target = {
+const target: Extract<Target, {kind: "local"}> = {
   kind: "local",
   workspaceId: "local",
   path: "/example/project",
   name: "真实目录名称",
+};
+const secondTarget: typeof target = {
+  kind: "local", workspaceId: "second", path: "/example/second", name: "项目乙",
 };
 const bot: BotChannel = {
   id: "robot1",
@@ -43,7 +46,8 @@ async function fixture(t: any) {
   const host: Host = {
     available: true,
     projects: async () => [
-      { id: "local", path: "/example/project", name: "真实目录名称" },
+      { id: target.workspaceId, path: target.path, name: target.name },
+      { id: secondTarget.workspaceId, path: secondTarget.path, name: secondTarget.name },
     ],
     models: async () => [{ id: "model", provider: "test", name: "测试模型" }],
     openWorkspace: async () => randomUUID(),
@@ -103,14 +107,13 @@ const inbound = (id: string, text: string) => ({
   sender: "owner",
   unsupported: false,
 });
-test("each project has isolated memory; aliases never rename the execution target; duplicate create is idempotent", async (t) => {
+test("project names come from the current catalog; creation is idempotent and rejects duplicate targets", async (t) => {
   const { w } = await fixture(t);
   const input = {
     provider: "test",
     model: "model",
     id: randomUUID(),
-    name: "项目甲",
-    target,
+    target: { ...target, name: "上一次选择" },
     chatIds: ["one"],
   };
   const a = await w.createProject(input),
@@ -118,18 +121,20 @@ test("each project has isolated memory; aliases never rename the execution targe
       provider: "test",
       model: "model",
       id: randomUUID(),
-      name: "项目乙",
-      target,
+      target: secondTarget,
       chatIds: ["two"],
     });
   assert.notEqual(a.assistant.path, b.assistant.path);
   assert.match(
     await readFile(join(a.assistant.path, "MEMORY.md"), "utf8"),
-    /项目甲/,
+    /真实目录名称/,
   );
   assert.equal((await w.createProject(input)).id, a.id);
   assert.equal(w.s.projects.length, 2);
-  await w.renameProject(a.id, "新别名");
+  assert.equal(a.name, target.name);
+  assert.equal(a.assistant.name, target.name + " · 助理");
+  a.name = "旧版别名";
+  await assert.rejects(w.createProject({ ...input, id: randomUUID() }), /执行目标已关联/);
   assert.equal(a.target.name, "真实目录名称");
   assert.equal(w.s.bindings[0]!.projectId, a.id);
   assert.equal(b.name, "项目乙");
@@ -140,7 +145,6 @@ test("same project batches once; projects sharing a target execute in independen
       provider: "test",
       model: "model",
       id: randomUUID(),
-      name: "甲",
       target,
       chatIds: ["one"],
     }),
@@ -148,10 +152,11 @@ test("same project batches once; projects sharing a target execute in independen
       provider: "test",
       model: "model",
       id: randomUUID(),
-      name: "乙",
-      target,
+      target: secondTarget,
       chatIds: ["two"],
     });
+  // Older states can have two plugin projects bound to the same workspace.
+  b.target = { ...a.target };
   await w.botCommand(a, inbound("1", "/task 第一个"));
   await w.botCommand(a, inbound("2", "/task 第二个"));
   await w.botCommand(b, inbound("3", "/task 第三个"));
@@ -166,7 +171,6 @@ test("bot commands only list and dispatch current project tasks", async (t) => {
       provider: "test",
       model: "model",
       id: randomUUID(),
-      name: "甲",
       target,
       chatIds: [],
     }),
@@ -174,8 +178,7 @@ test("bot commands only list and dispatch current project tasks", async (t) => {
       provider: "test",
       model: "model",
       id: randomUUID(),
-      name: "乙",
-      target,
+      target: secondTarget,
       chatIds: [],
     });
   await w.botCommand(a, inbound("1", "/task 甲任务"));
@@ -191,7 +194,6 @@ test("invalid bot model batch is atomic and results after unlink are discarded",
     provider: "test",
     model: "model",
     id: randomUUID(),
-    name: "甲",
     target,
     chatIds: [],
   });
@@ -245,7 +247,6 @@ test("personal notification and cloud-owned bots cannot start local gateways", a
     provider: "test",
     model: "model",
     id: randomUUID(),
-    name: "甲",
     target,
     chatIds: [],
   });
@@ -369,7 +370,6 @@ test("cloud binding uses the established API and does not create another dialogu
     provider: "test",
     model: "model",
     id: randomUUID(),
-    name: "甲",
     target,
     chatIds: [],
   });
@@ -404,7 +404,6 @@ test("duplicate bot messages are processed once and changing channels cannot col
     provider: "test",
     model: "model",
     id: randomUUID(),
-    name: "甲",
     target,
     chatIds: [],
   });
@@ -540,7 +539,6 @@ test("project creation owns its assistant; invalid models cannot create a projec
   await assert.rejects(
     w.createProject({
       id: randomUUID(),
-      name: "无效",
       target,
       chatIds: [],
       provider: "test",
@@ -551,7 +549,6 @@ test("project creation owns its assistant; invalid models cannot create a projec
   assert.equal(w.s.projects.length, 0);
   const p = await w.createProject({
     id: randomUUID(),
-    name: "独立",
     target,
     chatIds: [],
     provider: "test",
@@ -559,7 +556,7 @@ test("project creation owns its assistant; invalid models cannot create a projec
   });
   assert.equal("assistant" in w.s, false);
   assert.equal("policies" in w.s, false);
-  assert.equal(p.assistant.name, "独立 · 助理");
+  assert.equal(p.assistant.name, target.name + " · 助理");
   const directory = p.assistant.path;
   host.models = async () => [
     { id: "second", provider: "test", name: "另一个模型", reasoning: { efforts: [{ id: "deep", name: "深度" }] } },
@@ -578,7 +575,6 @@ test("project policies cannot authorize another project or a reassigned conversa
   const { w, host, sessions } = await fixture(t);
   const a = await w.createProject({
     id: randomUUID(),
-    name: "甲",
     target,
     chatIds: ["one"],
     provider: "test",
@@ -586,8 +582,7 @@ test("project policies cannot authorize another project or a reassigned conversa
   });
   const b = await w.createProject({
     id: randomUUID(),
-    name: "乙",
-    target,
+    target: secondTarget,
     chatIds: ["two"],
     provider: "test",
     model: "model",
@@ -664,36 +659,31 @@ test("execution target catalog excludes internal assistant workspaces", async (t
   );
 });
 
-test("assistant naming follows project defaults, preserves custom names and updates the host title", async t => {
-  const {w,host}=await fixture(t);
-  const renames: string[][]=[];
-  host.renameWorkspace=async(id,name)=>{renames.push([id,name]);};
-  const p=await w.createProject({id:randomUUID(),name:"项目甲",target,chatIds:[],provider:"test",model:"model"});
-  assert.equal(p.assistant.name,"项目甲 · 助理");
-  await w.renameProject(p.id,"项目乙");
-  assert.equal(p.assistant.name,"项目乙 · 助理");
-  assert.deepEqual(renames.at(-1),[p.assistant.workspaceId,"项目乙 · 助理"]);
-  await w.updateAssistant(p.id,"质量顾问","test","model");
-  await w.renameProject(p.id,"项目丙");
-  assert.equal(p.assistant.name,"质量顾问");
-  assert.deepEqual(renames.at(-1),[p.assistant.workspaceId,"质量顾问"]);
-  assert.equal(p.target.name,"真实目录名称");
+test("cloud project name comes from the selected catalog project and excludes the agent", async t => {
+  const { w } = await fixture(t);
+  const project = { id: randomUUID(), name: "云端 / 算法" };
+  const agent = { id: randomUUID(), name: "测试 Agent" };
+  w.cloud.catalog = async () => ({ projects: [project], agents: [agent] });
+  const p = await w.createProject({
+    id: randomUUID(), target: { kind: "cloud", projectId: project.id, agentId: agent.id, name: "旧名称" },
+    chatIds: [], provider: "test", model: "model",
+  });
+  assert.equal(p.name, project.name);
+  assert.equal(p.target.name, project.name + " / " + agent.name);
 });
 
-test("host rename failure does not persist a different assistant or project name", async t => {
-  const {w,host}=await fixture(t);
-  const p=await w.createProject({id:randomUUID(),name:"原项目",target,chatIds:[],provider:"test",model:"model"});
-  host.renameWorkspace=async()=>{throw Error("宿主不可用");};
-  await assert.rejects(w.renameProject(p.id,"新项目"), /宿主不可用/);
-  assert.equal(p.name,"原项目");
-  assert.equal(p.assistant.name,"原项目 · 助理");
-  await assert.rejects(w.updateAssistant(p.id,"新助理","test","model"), /宿主不可用/);
-  assert.equal(p.assistant.name,"原项目 · 助理");
+test("host rename failure preserves the assistant name", async t => {
+  const { w, host } = await fixture(t);
+  const p = await w.createProject({ id: randomUUID(), target, chatIds: [], provider: "test", model: "model" });
+  host.renameWorkspace = async () => { throw Error("宿主不可用"); };
+  await assert.rejects(w.updateAssistant(p.id, "新助理", "test", "model"), /宿主不可用/);
+  assert.equal(p.assistant.name, target.name + " · 助理");
 });
 
 test("startup migrates the generated assistant title only on its matching host workspace", async t => {
   const {w,host}=await fixture(t);
-  const p=await w.createProject({id:randomUUID(),name:"旧项目",target,chatIds:[],provider:"test",model:"model"});
+  const p=await w.createProject({id:randomUUID(),target,chatIds:[],provider:"test",model:"model"});
+  p.name="旧项目";
   p.assistant.name="旧项目助理";
   delete p.assistant.followProjectName;
   await w.store.save();

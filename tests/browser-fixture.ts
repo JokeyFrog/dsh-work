@@ -22,7 +22,10 @@ const target: Target = {
 let state: State = emptyState();
 const downloads: any[] = [];
 const catalog = {
-  projects: [{ id: "demo-project", name: target.name, path: target.path }],
+  projects: [
+    { id: "demo-project", name: target.name, path: target.path },
+    { id: "algo", name: "Algo-Test-Platform", path: "/example/Algo-Test-Platform" },
+  ],
   models: [
     { id: "fixture-model", provider: "fixture", name: "回归测试模型",
       reasoning: { efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }], defaultEffort: "low" } },
@@ -350,7 +353,7 @@ const server = createServer(async (req, res) => {
       segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
       output={sessionId:p.chatSessionId};
     }
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/rename" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {
@@ -369,37 +372,7 @@ const server = createServer(async (req, res) => {
       state.paused = input.paused;
       state.authRecovery = undefined;
     }
-    else if (route === "projects/create") {
-      const p = {
-        id: input.id,
-        name: input.name,
-        target: input.target,
-        assistant: {
-          name: input.name + "助理",
-          provider: input.provider,
-          model: input.model,
-          reasoningEffort: input.reasoningEffort,
-          path: controllerRoot,
-          workspaceId: input.id,
-        },
-        policies: [],
-        createdAt: Date.now(),
-        botMessages: [],
-        memory: "# " + input.name,
-      };
-      state.projects.push(p);
-      for (const chatId of input.chatIds)
-        state.bindings.push({
-          chatId,
-          projectId: p.id,
-          target: p.target,
-          since: Date.now(),
-        });
-      state.todos
-        .filter((t) => !t.projectId)
-        .forEach((t) => (t.projectId = p.id));
-      output = p;
-    } else if (route === "projects/associate") {
+    else if (route === "projects/associate") {
       const p = state.projects.find((p) => p.id === input.id)!;
       for (const chatId of input.chatIds) {
         state.bindings = state.bindings.filter((b) => b.chatId !== chatId);
