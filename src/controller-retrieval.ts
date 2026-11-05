@@ -1,3 +1,5 @@
+import { ZodError } from "zod";
+import { activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,11 +31,12 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
-  const instructions = await readFile(join(w.packageRoot, "agent/controller.md"), "utf8");
+  const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
-    mode: event ? "lifecycle-event" : "message-turn", event, owner, preferences: controller.preferences,
+    projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
+    mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
@@ -47,7 +50,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
-      (todo?.messageIds.includes(m.id) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
+      (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
   const assertCurrent = () => {
     signal.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
@@ -136,7 +139,16 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const requested = new Set<string>();
   for (let round = 0; round <= 4; round++) {
     assertCurrent(); checkBudget();
-    const result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal)));
+    const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
+    const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
+    let result;
+    try {
+      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions)));
+    } catch (error) {
+      if (!(error instanceof ZodError) || round >= 4 || input.validationFeedback.length) throw error;
+      input.validationFeedback = error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message);
+      continue;
+    }
     assertCurrent();
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
@@ -146,6 +158,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }
+      const activity = input.projectActivity;
+      const projectIds = Object.values(activity?.sources ?? {}).flat().map(row => row.id);
+      for (const id of projectIds) ids.add(id);
       const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {
         const unknown = check.sourceIds.filter(id => !ids.has(id));
         return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
@@ -164,12 +179,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
       if (event) {
+        if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
+          throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
+        if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
+          throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
         if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
           throw new Error("事项复核只能提交当前事项的判断，不创建事项或改写授权");
         if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
         if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
           throw new Error("项目评分前必须读取项目资料");
         const followup=result.lifecycleReview?.followup;
+        if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
         if(result.automaticReply)throw new Error("事项事件答复必须由新消息入口独立复核");
       } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
@@ -178,7 +198,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
             decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
         if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
+        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
           throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
       }
       for (const item of result.items) {
@@ -188,9 +208,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
       const summary = result.handoff ?? result.answer;
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
-      return { result, input, history: input.history, versions, summary, assertCurrent };
+      return { result, input, history: input.history, versions, summary, assertCurrent: () => {
+        assertCurrent();
+        if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
+          throw new Error("关闭或重开期间会话已变化，重新核对");
+      } };
     }
-    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
+    if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.todoTransitions?.length || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
     if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {

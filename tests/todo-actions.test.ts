@@ -34,7 +34,8 @@ test('ordinary todo can supply information directly without enabling or resuming
   assert.equal(todo.followupAction, undefined);
   assert.deepEqual(todo.requestMessageIds, ['source']);
   assert.equal(todo.requestAction, 'test');
-  assert.match(inputs[0]!, /设备 A/);
+  assert.deepEqual(inputs, []);
+  assert.match(todo.answers![0]!.text, /设备 A/);
   todo.autoAdvance = false;
   await projectRoute(w, 'controller/clarify', false, { id: todo.id, answer: '追加背景' });
   assert.equal(todo.autoAdvance, false);
@@ -72,4 +73,33 @@ test('stale, foreign-controller and invalid submissions cannot enroll or delegat
   await assert.rejects(w.associateControllerTodo(todo.id, controller.id));
   assert.equal(todo.autoAdvance, undefined);
   assert.equal(inputs.length, 0);
+});
+
+test('an answer is acknowledged and bound to the displayed questions while the model is busy', async t => {
+  const { w, todo } = await fixture(t);
+  todo.questions = ['导入是否只生成草稿？','未提交前是否可覆盖？'];
+  w.controller.run = () => new Promise(() => {});
+  const fields = {id:todo.id, answer:'两个都同意', requestId:randomUUID()};
+  await Promise.race([
+    projectRoute(w,'controller/clarify',false,fields),
+    new Promise((_, reject) => setTimeout(() => reject(Error('waited for the model')),500)),
+  ]);
+  const saved = new Store(w.store.root); await saved.load();
+  assert.deepEqual(saved.state.todos[0]?.answers?.[0]?.questions,todo.questions);
+  assert.equal(saved.state.todos[0]?.answers?.[0]?.text,fields.answer);
+  todo.state='running';
+  await projectRoute(w,'controller/clarify',false,fields);
+  assert.equal(todo.answers?.length,1);
+});
+
+test('restart recovers a queued answer from the old form onto its original todo exactly once', async t=>{
+  const {w,todo,controller}=await fixture(t);
+  todo.controllerId=controller.id;todo.questions=["是否保留草稿？","是否统一提交？"];todo.progression={phase:"waiting",inputKey:"old"};
+  const m={id:randomUUID(),chatId:"bot:"+controller.id,senderId:"fixture",senderName:"fixture",own:false,seq:1,time:1,
+    text:"补充待办 "+todo.id+"（"+todo.title+"）的回答：\n两个都同意"};
+  w.s.messages.push(m,{...m,id:"foreign",senderId:"other"});
+  await w.store.save();const copy=new Store(w.store.root);await copy.load();await copy.load();
+  assert.equal(copy.state.todos[0]!.answers?.length,1);
+  assert.deepEqual(copy.state.todos[0]!.answers?.[0],{id:m.id,at:1,text:"两个都同意",questions:todo.questions});
+  assert.deepEqual(copy.state.triaged,[m.id]);assert.equal(copy.state.todos[0]!.progression?.evidencePending,true);
 });

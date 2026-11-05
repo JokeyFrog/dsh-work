@@ -1,4 +1,8 @@
+import { canResumeInvestigation } from "./todo-tracking.js";
 import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
+import { activityForTodo, readProjectActivity } from "./project-evidence.js";
+import { readClosureReview } from "./controller-closure-review.js";
+import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
 import { retrieveControllerRound } from "./controller-retrieval.js";
@@ -248,6 +252,19 @@ export class Controller {
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
       void this.refreshCatalog();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
+      const signal = this.w.controllerSignal;
+      const projects = this.w.s.projects.filter(project => project.target.kind === "local" &&
+        Date.now() - (project.activity?.checkedAt ?? 0) >= 60000 &&
+        this.w.s.todos.some(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
+          !["done", "dismissed", "closed"].includes(t.state) && !this.w.isTodoBlocked(t)));
+      await Promise.all(projects.map(async project => {
+        if (project.target.kind !== "local") return;
+        const path = project.target.path;
+        const activity = await readProjectActivity(path, project.activity, signal);
+        if (!signal.aborted && this.project === p && this.w.s.account?.username === owner && !this.w.s.paused &&
+          p.controller?.enabled && this.w.s.projects.includes(project) && project.target.path === path)
+          project.activity = activity;
+      }));
       await this.advance();
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused || !p.controller?.enabled) return;
@@ -268,7 +285,10 @@ export class Controller {
       const messages = this.nextMessages();
       reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
       const candidate = nextLifecycleEvent(this.project!);
-      const event = candidate && (!messages.length || lifecycleState(this.project!).messageTurns >= 3) ? candidate : undefined;
+      const queue = lifecycleState(this.project!);
+      const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 :
+        candidate?.closurePriority || candidate?.investigationPriority || (queue.priorityTurns ?? 0) >= 3 ? 1 : 3;
+      const event = candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined;
       try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
@@ -284,13 +304,17 @@ export class Controller {
     const p = this.project;
     const incoming = text ? undefined : event ? [] : this.nextMessages();
     const anchor = incoming?.[0];
-    if (p && !text) {
-      if (event) lifecycleState(p).messageTurns = 0;
-      else if (anchor) lifecycleState(p).messageTurns++;
-    }
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
+      if (p && !text) {
+        if (event) {
+          const state = lifecycleState(p);
+          state.messageTurns = 0;
+          state.priorityTurns = event.closurePriority || event.investigationPriority ? (state.priorityTurns ?? 0) + 1 : 0;
+        }
+        else if (anchor) lifecycleState(p).messageTurns++;
+      }
       return event ? this.eventTurn(event, signal) : this.turn(signal, text, channel, sourceId, incoming);
     });
     if (text) return run();
@@ -342,15 +366,22 @@ export class Controller {
     await w.store.save();
     try {
       await repairProgressionReport(w, todo!, signal);
-      // Repair changes the version; let the reconciler schedule the current result.
-      if (lifecycleVersion(w.s,todo!).version !== event.version) { c.phase="idle"; return; }
-      const round = await retrieveControllerRound(w, p, [], signal, event);
+      // Continue this slot with the new version after a report repair, without waiting behind the inbox again.
+      if (lifecycleVersion(w.s,todo!).version !== event.version) {
+        const state = reconcileLifecycle(w.s,p,t => w.isTodoBlocked(t));
+        const updated = state.pending[todo!.id];
+        if (!updated) { c.phase="idle"; return; }
+        event = updated;
+        current();
+      }
+      const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       await w.serial(async () => {
         current(); round.assertCurrent();
         for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
           throw new Error("取证后待办状态已变化，重新读取后再处理");
         const review = round.result.lifecycleReview!, matches = review.projectMatches;
+        const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()));
         if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
           m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
           throw new Error("事项项目推荐缺少已读取的原始来源");
@@ -360,7 +391,7 @@ export class Controller {
           sourceId: event.id, sourceIds: [], chatId: todo!.chatId, time: Date.now(), summary: round.summary,
           todoIds: [todo!.id], input: round.input, result: round.result,
         });
-        todo!.review = { summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
+        todo!.review = { projectActivityVersion: activityForTodo(w.s,todo!)?.version, summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
           checkedAt: Date.now(), nextCheckAt, eventId: event.id };
         // The review recommends routing; validated follow-up below may absorb evidence without widening scope.
         if (todo!.state === "pending" && matches && !todo!.confirmedProject) {
@@ -368,6 +399,10 @@ export class Controller {
           todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
         }
         applyFollowup(w,todo!,review.followup,round.history);
+        for (const { todo, decision } of transitions) {
+          for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
+          applyTodoTransition(todo, decision, "controller");
+        }
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
@@ -453,6 +488,8 @@ export class Controller {
       let history: Message[] = [];
       let result: import("./controller-schema.js").ControllerResult;
       let round: Awaited<ReturnType<typeof retrieveControllerRound>> | undefined;
+      const nativeVersions = new Map<string, string>();
+      const nativeChats = new Map<string, string>();
       if (anchor) {
         round = await retrieveControllerRound(w, p, newMessages, signal);
         result = round.result;
@@ -499,6 +536,10 @@ export class Controller {
         }
         history = input.history;
         samples = input.styleSamples;
+        for (const t of w.s.todos.filter(t => input.existingTodos.some(row => "id" in row && row.id === t.id))) {
+          nativeVersions.set(t.id, digest(w.s.todos.find(todo => todo.id === t.id)));
+          nativeChats.set(t.chatId, digest(w.s.messages.filter(m => m.chatId === t.chatId)));
+        }
         if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
           c.phase = "idle";
           this.maintain(signal);
@@ -547,6 +588,14 @@ export class Controller {
         for (const [id, version] of round?.versions ?? []) {
           if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
         }
+        if (result.todoTransitions?.length) {
+          for (const d of result.todoTransitions) {
+            const t = w.s.todos.find(t => t.id === d.todoId);
+            if (!round && (!t || nativeVersions.get(d.todoId) !== digest(t) || nativeChats.get(t.chatId) !== digest(w.s.messages.filter(m => m.chatId === t.chatId))))
+              throw new Error("关闭或重开期间事项或会话已变化，请重新核对");
+          }
+        }
+        const transitions = validateTodoTransitions(w, result, [...history, ...newMessages], new Set((round?.versions ?? nativeVersions).keys()));
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -593,12 +642,16 @@ export class Controller {
           result.communicationStyles ?? [], samples, contextState(p).styleProcessed ?? []);
         // Persist referenced expanded evidence for provenance and rule checks,
         // without turning it into a new processing trigger.
-        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
+        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...transitions.flatMap(({decision}) => decision.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
+        for (const { todo, decision } of transitions) {
+          applyTodoTransition(todo, decision, "controller");
+          changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
+        }
         for (const { d, first, old } of validated) {
           if (old) {
-            if (["pending","running"].includes(old.state) || old.state === "failed" && old.progression?.errorKind === "report") {
+            if (["pending","running"].includes(old.state) || canResumeInvestigation(old,w.s.runs)) {
               const before = JSON.stringify(old);
               const latestKnown = Math.max(0, ...w.s.messages.filter(m => old.messageIds.includes(m.id)).map(m => m.time));
               const latestIncoming = Math.max(...d.messageIds.map(id => evidence.get(id)!.time));
@@ -609,7 +662,13 @@ export class Controller {
                 continue;
               }
               const running=old.state==="running";
-              if(old.state==="failed")old.state="pending";
+              if (old.state === "failed") {
+                if (!d.messageIds.some(id => !old.messageIds.includes(id))) continue;
+                old.state = "pending";
+                old.progression!.inputKey = "";
+                delete old.progression!.waitKey;
+                delete old.progression!.errorKind;
+              }
               if (old.progression && d.needsClarification && !running) old.progression.phase = "waiting";
               if(old.progression)old.progression.evidencePending=true;
               Object.assign(old, {
@@ -674,7 +733,7 @@ export class Controller {
         if (anchor && round) {
           const saved = await archive.put("rounds", anchor.id, {
             sourceId: anchor.id, sourceIds: newMessages.map(m => m.id), chatId: anchor.chatId, time: Date.now(), summary: round.summary,
-            todoIds: validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean),
+            todoIds: [...transitions.map(({todo}) => todo.id), ...validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean)],
             input: round.input, result,
           });
           if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {

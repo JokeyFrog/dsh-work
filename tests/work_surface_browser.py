@@ -11,7 +11,9 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--lifecycle-review-only', action='store_true')
+parser.add_argument('--answer-submit-only', action='store_true')
 parser.add_argument('--connection-only', action='store_true')
+parser.add_argument('--closure-only', action='store_true')
 parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
@@ -165,20 +167,81 @@ with sync_playwright() as p:
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
 
+    if args.answer_submit_only:
+        goto('todos')
+        card = page.locator('.todo-card').first
+        todo_id = card.get_attribute('data-todo-id')
+        card.get_by_role('button',name='补充信息',exact=True).click()
+        page.get_by_label('补充回答').fill('两个都同意')
+        with page.expect_response(lambda r: r.url.endswith('/controller/clarify') and r.request.method == 'POST') as saved:
+            page.get_by_role('button',name='提交补充').click()
+        assert saved.value.ok
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        page.reload()
+        card = page.locator('[data-todo-id="' + todo_id + '"]')
+        card.locator(':scope > details > summary').click()
+        card.get_by_text('已保存的补充回答（1）',exact=True).click()
+        expect(card.get_by_text('两个都同意',exact=True)).to_be_visible()
+        shot('saved-clarification'); fits('saved answer')
+        assert not errors, errors
+        print('PASS: real fixture submit acknowledges before model work, dialog closes, original answer survives reload')
+        browser.close()
+        sys.exit(0)
+
+    if args.closure_only:
+        goto('todos')
+        card = page.locator('.todo-card').first
+        todo_id = card.get_attribute('data-todo-id')
+        card.get_by_text('更多', exact=True).click()
+        card.get_by_role('button', name='关闭事项', exact=True).click()
+        expect(page.locator('[data-todo-id="' + todo_id + '"]')).to_have_count(0)
+        page.reload(); page.wait_for_load_state('networkidle')
+        value = page.request.get(base + '/amr-test-work/api/state').json()
+        closed = next(t for t in value['todos'] if t['id'] == todo_id)
+        assert closed['state'] == 'closed' and closed['closure']['actor'] == 'user'
+        page.get_by_role('button', name='已关闭', exact=True).click()
+        card = page.locator('[data-todo-id="' + todo_id + '"]')
+        expect(card.get_by_text('已关闭', exact=True)).to_be_visible()
+        card.locator(':scope > details > summary').click()
+        card.get_by_text('关闭与重开记录', exact=True).click()
+        expect(card.get_by_text('用户关闭事项，必要时可重开', exact=False)).to_be_visible()
+        fits('closed desktop'); shot('closed-todo-desktop')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('closed mobile'); shot('closed-todo-mobile')
+        card.get_by_role('button', name='重开事项', exact=True).click()
+        expect(card).to_have_count(0)
+        page.reload(); page.wait_for_load_state('networkidle')
+        value = page.request.get(base + '/amr-test-work/api/state').json()
+        reopened = next(t for t in value['todos'] if t['id'] == todo_id)
+        assert reopened['state'] == 'pending' and len(reopened['transitions']) == 2
+        assert 'closure' not in reopened
+        assert not errors, errors
+        result = {'result':'PASS','checks':checks + ['close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
+        (out / 'closure-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
+
     if args.lifecycle_review_only:
         def reviewed(route):
             response = route.fetch()
             value = response.json()
+            value['todos'][0].update(state='failed', title='调查报告待复核', progression={'phase': 'review', 'inputKey': 'fixture', 'errorKind': 'report'})
+            todo = value['todos'][0]
+            todo.update(runId='review-run', projectId=value['projects'][0]['id'])
+            value['runs'].append({'id': 'review-run', 'projectId': todo['projectId'], 'todoIds': [todo['id']],
+                'state': 'done', 'progression': {'phase': 'investigate'}})
             value['todos'][0]['review'] = {'summary': '调查已经结束，仍缺少设备型号。等待期间未重新执行。',
                 'nextStep': '补充设备型号后继续核对测试条件。', 'needsAttention': True,
                 'checkedAt': 1793797200000, 'nextCheckAt': 1793883600000, 'eventId': 'fixture-event'}
             route.fulfill(response=response, json=value)
         page.route('**/api/state', reviewed)
         goto('todos')
-        card = page.locator('.todo-card').first
+        card = page.locator('.todo-card').filter(has_text='调查报告待复核')
+        expect(card).to_be_visible()
         card.locator(':scope > details > summary').click()
         card.get_by_text('主控复核 · 需要关注', exact=True).click()
-        expect(card.get_by_text('补充设备型号后继续核对测试条件。', exact=False)).to_be_visible()
+        expect(card.get_by_text('建议下一步：补充设备型号后继续核对测试条件。', exact=True)).to_be_visible()
+        expect(card.get_by_role('button', name='继续调查')).to_be_visible()
+        expect(card.get_by_role('button', name='直接执行')).to_have_count(0)
         expect(card.get_by_text('复核建议不代表已执行', exact=False)).to_be_visible()
         fits('lifecycle review desktop'); shot('lifecycle-review-desktop')
         page.set_viewport_size({'width': 390, 'height': 844})
@@ -404,7 +467,7 @@ with sync_playwright() as p:
         expect(row.locator('.todo-summary')).to_contain_text(project['name'])
         expect(row.locator('.todo-summary')).to_contain_text('待补充信息')
         expect(row.locator('.todo-summary')).to_contain_text('请确认设备型号与完成条件')
-        expect(page.locator('[data-todo-id="ready"] .todo-summary')).to_contain_text('可智能跟进')
+        expect(page.locator('[data-todo-id="ready"] .todo-summary')).to_contain_text('待主控推进')
         assert row.locator('.todo-details').get_attribute('open') is None
         page.screenshot(path=str(out / 'todo-actions-ready-desktop.png'))
         row.get_by_role('button', name='补充信息', exact=True).click()
@@ -433,7 +496,8 @@ with sync_playwright() as p:
         page.get_by_label('补充回答').fill('普通待办也能直接补充')
         page.get_by_role('button', name='提交补充', exact=True).click()
         expect(page.get_by_role('dialog')).to_have_count(0)
-        assert answers[-1] == {'id': ordinary['id'], 'answer': '普通待办也能直接补充'}
+        assert answers[-1]['id'] == ordinary['id'] and answers[-1]['answer'] == '普通待办也能直接补充'
+        assert answers[0]['requestId'] == answers[1]['requestId']
         ordinary_row.get_by_role('button', name='改项目', exact=True).click()
         page.get_by_role('button', name='关联并跟进').click()
         expect(page.get_by_role('dialog')).to_have_count(0)
@@ -519,7 +583,8 @@ with sync_playwright() as p:
         page.get_by_label('补充回答').fill('设备型号 A')
         page.get_by_role('button', name='提交补充').click()
         expect(page.get_by_role('dialog')).to_have_count(0)
-        assert received == [{'id': todo['id'], 'answer': '设备型号 A'}]
+        assert len(received) == 1 and received[0]['id'] == todo['id'] and received[0]['answer'] == '设备型号 A'
+        assert received[0]['questions'] == todo['questions'] and received[0]['requestId']
         fits('auto progress desktop'); shot('auto-progress-desktop')
         handed = []
         def handoff(route):

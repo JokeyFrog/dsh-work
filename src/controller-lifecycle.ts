@@ -1,4 +1,7 @@
 import type { Todo, WorkProject, State } from "./types.js";
+import { canResumeInvestigation } from "./todo-tracking.js";
+import { activityForTodo } from "./project-evidence.js";
+import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
 
 export interface LifecycleEvent {
@@ -10,12 +13,17 @@ export interface LifecycleEvent {
   attempts: number;
   nextAttemptAt: number;
   error?: string;
+  investigationPriority?: boolean;
+  closurePriority?: number;
+  closureAttempts?: number;
+  closureChecked?: { at: number; reason: string };
 }
 export interface LifecycleState {
-  snapshots: Record<string, { version: string; runVersion: string; changedAt: number; nextCheckAt: number }>;
+  snapshots: Record<string, { version: string; runVersion: string; changedAt: number; nextCheckAt: number; closureReviewed?: boolean }>;
   pending: Record<string, LifecycleEvent>;
   completed: string[];
   messageTurns: number;
+  priorityTurns?: number;
 }
 export function lifecycleState(p: WorkProject): LifecycleState {
   return contextState(p).lifecycle ??= { snapshots: {}, pending: {}, completed: [], messageTurns: 0 };
@@ -25,14 +33,17 @@ export function lifecycleVersion(s: State, t: Todo) {
   const { review, routingCheckedAt, catalogReview, catalogRetry, ...business } = t;
   const runs = s.runs.filter(r => r.todoIds.includes(t.id)).slice(0, 5);
   const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
-  return { version: digest([business, runs, supplements]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
+  const activity = activityForTodo(s,t);
+  const inputs: unknown[] = [business, runs, supplements];
+  if (activity) inputs.push(activity.version ?? digest([activity.sources, activity.unavailable]));
+  return { version: digest(inputs), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
 }
 export function reviewDelay(t: Todo) {
   return t.state === "running" ? 30 * 60000 : t.progression?.phase === "waiting" || t.needsClarification ? 24 * 3600000 : 3600000;
 }
 export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) => boolean, now = Date.now()) {
   const state = lifecycleState(p);
-  const relevant = s.todos.filter(t => t.controllerId === p.id && t.state !== "dismissed" && t.autoAdvance !== false && !blocked(t));
+  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
   const ids = new Set(relevant.map(t => t.id));
   for (const id of Object.keys(state.pending)) if (!ids.has(id)) delete state.pending[id];
   for (const id of Object.keys(state.snapshots)) if (!ids.has(id)) delete state.snapshots[id];
@@ -45,21 +56,42 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
       if (!old && t.state === "done") continue;
     }
     const snapshot = state.snapshots[t.id]!;
-    if (!changed && (state.pending[t.id] || t.state === "done" || now < snapshot.nextCheckAt)) continue;
+    const priority = closurePriority(s, t, now);
+    const activity = activityForTodo(s,t);
+    const investigationPriority = !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
+      !!activity?.version && t.review?.projectActivityVersion !== activity.version);
+    const pending = state.pending[t.id];
+    if (!changed && pending) {
+      pending.investigationPriority = investigationPriority;
+      pending.closurePriority = pending.closureChecked ? 0 : priority;
+      continue;
+    }
+    if (!changed && (t.state === "done" || now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
     const kind = changed ? old && old.runVersion !== current.runVersion ? "run_result" : "todo_changed" : "review_due";
     const id = "lifecycle:" + digest([t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt]);
-    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now };
+    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, investigationPriority, closurePriority: priority };
   }
   return state;
 }
 export function nextLifecycleEvent(p: WorkProject, now = Date.now()) {
-  return Object.values(lifecycleState(p).pending).filter(e => e.nextAttemptAt <= now)
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+  const state = lifecycleState(p);
+  const due = Object.values(state.pending).filter(e => e.nextAttemptAt <= now)
+    .sort((a, b) => a.nextAttemptAt - b.nextAttemptAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  if ((state.priorityTurns ?? 0) >= 3) {
+    const ordinary = due.find(e => !e.closurePriority && !e.investigationPriority);
+    if (ordinary) return ordinary;
+  }
+  const investigation = due.find(e => e.investigationPriority);
+  if (investigation && (state.priorityTurns ?? 0) % 3 === 0) return investigation;
+  const candidates = due.filter(e => e.closurePriority);
+  // Within the priority lane, give untried work a turn before another retry.
+  return candidates.sort((a,b) => Number(!!a.closureAttempts) - Number(!!b.closureAttempts) ||
+    (b.closurePriority ?? 0) - (a.closurePriority ?? 0))[0] ?? investigation ?? due[0];
 }
 export function finishLifecycle(s: State, p: WorkProject, t: Todo, event: LifecycleEvent, nextCheckAt: number) {
   const state = lifecycleState(p);
   if (state.pending[t.id]?.id !== event.id) throw new Error("事项事件已变化，请重新核对");
   delete state.pending[t.id];
   state.completed.push(event.id);
-  state.snapshots[t.id] = { ...lifecycleVersion(s, t), changedAt: state.snapshots[t.id]?.changedAt ?? Date.now(), nextCheckAt };
+  state.snapshots[t.id] = { ...lifecycleVersion(s, t), changedAt: state.snapshots[t.id]?.changedAt ?? Date.now(), nextCheckAt, closureReviewed: !!(event.closurePriority || event.closureChecked) };
 }

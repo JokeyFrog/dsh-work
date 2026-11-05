@@ -1,3 +1,4 @@
+import { activityForTodo } from "./project-evidence.js";
 import { createHash } from "node:crypto";
 import type { Workbench } from "./workbench.js";
 import type { Todo, Run, Reply } from "./types.js";
@@ -35,8 +36,11 @@ export async function currentSourceClarification(w: Workbench, r: Reply) {
   const c = w.controller.project;
   const t = w.s.todos.find(t => t.id === info.todoId);
   const run = w.s.runs.find(run => run.id === r.runId);
+  const activity = t && activityForTodo(w.s,t);
+  if (activity?.version && Object.values(activity.sources).some(rows => rows.length) && activity.version !== t?.review?.projectActivityVersion) return false;
+  const lastSource = Math.max(0, ...w.s.messages.filter(m => t?.messageIds.includes(m.id) && m.chatId === t.chatId).map(m => m.seq));
   if(t && run && w.s.messages.some(m=>m.chatId===t.chatId && [t.senderId,w.s.account?.username].includes(m.senderId) &&
-    m.time>run.createdAt && !t.messageIds.includes(m.id) && m.time>(t.review?.checkedAt??0)))return false;
+    m.seq>lastSource && !t.messageIds.includes(m.id) && m.time>(t.review?.checkedAt??0)))return false;
   const target = w.s.projects.find(p => p.id === t?.projectId && !p.controller)?.target;
   return Boolean(!w.s.paused && w.s.account?.username === info.owner &&
     target?.kind === "local" && opened.some(p => p.id === target.workspaceId && p.path === target.path) &&
