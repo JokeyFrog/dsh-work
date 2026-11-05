@@ -37,23 +37,21 @@ window.__ModuleLoader__.load({
       const showPage = (view, addProject = false, projectId) => {
         if (view === "cast") {
           void (async () => {
-            try {
-              const res = await api("cast/start", {});
-              if (res.missingPackage) {
-                const entered = prompt(
-                  `【会议室投屏】未检测到适配当前系统的投屏依赖。\n请提供整合包路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:`,
-                  ""
-                );
-                if (entered && entered.trim()) {
-                  await api("cast/import-package", { zipPath: entered.trim() });
-                  alert("投屏组件整合包导入成功，正在为您唤起投屏...");
+            const handleMissing = async () => {
+              const confirmOnline = confirm(
+                "【会议室投屏】未检测到适配当前系统的投屏依赖。\n\n点击【确定】立即从公司 GitLab 自动下载并安装（推荐）\n点击【取消】手动指定本地 ZIP 包路径"
+              );
+              if (confirmOnline) {
+                try {
+                  await api("cast/download-online", {});
+                  alert("投屏组件在线安装成功，正在唤起投屏...");
                   await api("cast/start", {});
+                } catch (err) {
+                  alert("在线下载安装失败: " + err.message);
                 }
-              }
-            } catch (e) {
-              if (e.message?.includes("MISSING_PACKAGE") || e.message?.includes("未检测到")) {
+              } else {
                 const entered = prompt(
-                  `【会议室投屏】未检测到适配当前系统的投屏依赖。\n请提供整合包路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:`,
+                  "请输入本地投屏整合包 ZIP 路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:",
                   ""
                 );
                 if (entered && entered.trim()) {
@@ -65,6 +63,17 @@ window.__ModuleLoader__.load({
                     alert("导入失败: " + err.message);
                   }
                 }
+              }
+            };
+
+            try {
+              const res = await api("cast/start", {});
+              if (res.missingPackage) {
+                await handleMissing();
+              }
+            } catch (e) {
+              if (e.message?.includes("MISSING_PACKAGE") || e.message?.includes("未检测到")) {
+                await handleMissing();
               } else {
                 alert("启动会议室投屏失败: " + e.message);
               }

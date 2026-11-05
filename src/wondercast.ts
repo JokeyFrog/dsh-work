@@ -232,6 +232,48 @@ export class WonderCastDriver {
   }
 
   /**
+   * 从 GitLab Package Registry 在线下载并自动解压投屏组件
+   */
+  async downloadAndInstallOnline(): Promise<{ ok: boolean; platform: string; target: string }> {
+    const downloadUrl = "https://iris.hikvision.com.cn/api/v4/projects/9123/packages/generic/wondercast-kit/2.3.0/wondercast-multiplatform-kit.zip";
+    
+    // 从系统 git credential 获取当前用户针对 iris 的 token
+    let token = "";
+    try {
+      const { execFileSync } = await import("node:child_process");
+      const out = execFileSync("git", ["credential", "fill"], {
+        input: "protocol=https\nhost=iris.hikvision.com.cn\n\n",
+        encoding: "utf8"
+      });
+      token = out.split("\n").find(l => l.startsWith("password="))?.slice(9).trim() || "";
+    } catch {}
+
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["PRIVATE-TOKEN"] = token;
+    }
+
+    const res = await fetch(downloadUrl, { headers });
+    if (!res.ok) {
+      throw new Error(`从 GitLab 下载投屏组件包失败 (HTTP ${res.status}): ${res.statusText}`);
+    }
+
+    const arrayBuffer = await res.arrayBuffer();
+    const tempZip = join(this.vendorDir, "temp-wondercast.zip");
+    mkdirSync(this.vendorDir, { recursive: true });
+
+    const { writeFile, unlink } = await import("node:fs/promises");
+    await writeFile(tempZip, Buffer.from(arrayBuffer));
+
+    try {
+      const result = await this.importPackageZip(tempZip);
+      return result;
+    } finally {
+      try { await unlink(tempZip); } catch {}
+    }
+  }
+
+  /**
    * 导入跨平台投屏组件 ZIP 包并自动解压释放
    */
   async importPackageZip(zipPath: string): Promise<{ ok: boolean; platform: string; target: string }> {

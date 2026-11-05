@@ -382,6 +382,8 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
         } else if (!read && route === "cast/import-package") {
           const { zipPath } = z.object({ zipPath: z.string().trim().min(1) }).parse(input);
           result = await workbench.wondercast.importPackageZip(zipPath);
+        } else if (!read && route === "cast/download-online") {
+          result = await workbench.wondercast.downloadAndInstallOnline();
         } else {
           res.statusCode = 404;
           result = { error: "操作不存在" };
