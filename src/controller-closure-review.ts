@@ -4,6 +4,7 @@ import type { ControllerResult } from "./controller-schema.js";
 import { lifecycleState, lifecycleVersion, type LifecycleEvent } from "./controller-lifecycle.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { digest } from "./controller-context.js";
+import { readControllerImages } from "./controller-images.js";
 import { CLOSURE_QUIET_MS } from "./controller-closure.js";
 
 // Give the selected model one decision and the complete local conversation. If
@@ -16,8 +17,16 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
   const sources = all.filter(m => sourceIds.has(m.id));
   if (!sources.length || sources.length !== sourceIds.size) return;
   const start = Math.min(...sources.map(m => m.time));
-  const history = structuredClone(all.filter(m => m.time >= start).sort((a,b) => a.seq - b.seq));
-  if (history.some(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read")) return;
+  const tail = all.filter(m => m.time >= start).sort((a,b) => a.seq - b.seq);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
+  const imageBudget = {remaining: 8, bytesLeft: 20 * 1024 * 1024};
+  for (const [index, message] of tail.entries()) {
+    if (!imageBudget.remaining || !imageBudget.bytesLeft) break;
+    if (message.attachment?.kind !== "image" || message.attachment.reading?.state === "read") continue;
+    // Supply nearby messages for image interpretation; the closure decision reads the full tail below.
+    await readControllerImages(w, p.assistant, w.s.account!.username, [], tail.slice(Math.max(0,index-2), index+3), deadline, imageBudget);
+  }
+  const history = structuredClone(tail);
   const snapshot = digest(all), version = digest(todo), resumed = w.s.chatResumedAt?.[todo.chatId];
   const owner = w.s.account?.username;
   const assertCurrent = () => {
@@ -27,6 +36,17 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
         snapshot !== digest(chat()) || version !== digest(todo) || w.s.chatResumedAt?.[todo.chatId] !== resumed || w.isTodoBlocked(todo))
       throw new Error("关闭复核期间事项或会话已变化，重新核对");
   };
+  const recordContinuation = async (reason: string) => w.serial(async () => {
+    assertCurrent();
+    event.closureChecked = {at: Date.now(), reason};
+    event.closurePriority = 0;
+    await w.store.save();
+  });
+  const unread = history.filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
+  if (unread.length) {
+    await recordContinuation(`后续会话仍有 ${unread.length} 张图片未读完整，保留事项继续取证。`);
+    return;
+  }
   const input = {
     mode: "closure-review", title: todo.title, detail: todo.detail, acceptance: todo.acceptance,
     originalSeqs: sources.map(m => m.seq), quietBefore: new Date(Date.now() - CLOSURE_QUIET_MS).toISOString(),
@@ -35,16 +55,15 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
       m.text, ...(m.attachment ? [{kind:m.attachment.kind, name:m.attachment.name, reading:m.attachment.reading?.detail}] : [])]),
   };
   const sessions = new ControllerSessions(w, p);
-  if (sessions.count(input) > Math.min(24000, await sessions.budget() - 2048)) return;
-  const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(input), AbortSignal.any([signal, AbortSignal.timeout(180000)]));
+  if (sessions.count(input) > Math.min(24000, await sessions.budget() - 2048)) {
+    await recordContinuation("完整后文超过本轮模型容量，保留事项继续分段取证。");
+    return;
+  }
+  event.closureAttempts = (event.closureAttempts ?? 0) + 1;
+  const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(input), deadline);
   assertCurrent();
   if (decision.decision === "continue") {
-    await w.serial(async () => {
-      assertCurrent();
-      event.closureChecked = {at: Date.now(), reason: decision.reason};
-      event.closurePriority = 0;
-      await w.store.save();
-    });
+    await recordContinuation(decision.reason);
     return;
   }
   const resolution = history.find(m => m.seq === decision.resolutionSeq);

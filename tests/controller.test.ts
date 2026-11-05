@@ -3107,7 +3107,7 @@ test("mature recipient confirmation gets a focused review before an older unrela
 test("priority retries share turns with untried candidates and ordinary work", async t => {
   const {p}=await fixture(t), state=lifecycleState(p), now=Date.now();
   for (const [id,priority,attempts] of [["retry",3,8],["fresh",2,0],["normal",0,0]] as const) {
-    state.pending[id]={id,todoId:id,kind:"review_due",createdAt:now,version:id,closurePriority:priority,attempts,nextAttemptAt:now};
+    state.pending[id]={id,todoId:id,kind:"review_due",createdAt:now,version:id,closurePriority:priority,attempts,closureAttempts:attempts,nextAttemptAt:now};
   }
   assert.equal(nextLifecycleEvent(p,now)?.todoId,"fresh");
   state.priorityTurns=3; assert.equal(nextLifecycleEvent(p,now)?.todoId,"normal");
@@ -3136,4 +3136,25 @@ test("a priority hint does not close a disputed task or suppress its ordinary re
   await review();
   assert.equal(todo.state,"pending"); assert.equal(w.s.todos[0]!.review?.needsAttention,true);
   assert.equal(lifecycleState(p).completed.length,1);
+});
+
+test("the focused review reads later screenshots and keeps a task open on unreadable evidence", async t => {
+  for (const readable of [true,false]) {
+    const {w,host,todo,resolution,review}=await closureFixture(t);
+    const screenshot={...imageMessage("later-image"), seq:120, time:resolution.time+1000};
+    w.s.messages.push(screenshot);
+    w.files.download=async()=>{};
+    w.files.preview=async()=>({bytes:png,mime:"image/png"});
+    host.readImage=async()=>readable ? {state:"read",detail:"新话题的截图"} : {state:"recognition_failed",detail:"内容无法辨认"};
+    let calls=0;
+    host.reviewClosure=async(_a,input)=>{
+      calls++; assert.match(input,/新话题的截图/);
+      return {decision:"close",reason:"解决后只有其他话题",resolutionSeq:2};
+    };
+    host.control=async(_a,prompt)=>lifecycleResult(JSON.parse(prompt));
+    await review();
+    assert.equal(calls,readable ? 1 : 0);
+    assert.equal(todo.state,readable ? "closed" : "pending");
+    assert.equal(screenshot.attachment?.reading?.state,readable ? "read" : "recognition_failed");
+  }
 });

@@ -273,17 +273,17 @@ export class Controller {
     const p = this.project;
     const incoming = text ? undefined : event ? [] : this.nextMessages();
     const anchor = incoming?.[0];
-    if (p && !text) {
-      if (event) {
-        const state = lifecycleState(p);
-        state.messageTurns = 0;
-        state.priorityTurns = event.closurePriority ? (state.priorityTurns ?? 0) + 1 : 0;
-      }
-      else if (anchor) lifecycleState(p).messageTurns++;
-    }
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
+      if (p && !text) {
+        if (event) {
+          const state = lifecycleState(p);
+          state.messageTurns = 0;
+          state.priorityTurns = event.closurePriority ? (state.priorityTurns ?? 0) + 1 : 0;
+        }
+        else if (anchor) lifecycleState(p).messageTurns++;
+      }
       return event ? this.eventTurn(event, signal) : this.turn(signal, text, channel, sourceId, incoming);
     });
     if (text) return run();

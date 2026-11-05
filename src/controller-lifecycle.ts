@@ -12,6 +12,7 @@ export interface LifecycleEvent {
   nextAttemptAt: number;
   error?: string;
   closurePriority?: number;
+  closureAttempts?: number;
   closureChecked?: { at: number; reason: string };
 }
 export interface LifecycleState {
@@ -72,7 +73,7 @@ export function nextLifecycleEvent(p: WorkProject, now = Date.now()) {
   }
   const candidates = due.filter(e => e.closurePriority);
   // Within the priority lane, give untried work a turn before another retry.
-  return candidates.sort((a,b) => Number(a.attempts > 0) - Number(b.attempts > 0) ||
+  return candidates.sort((a,b) => Number(!!a.closureAttempts) - Number(!!b.closureAttempts) ||
     (b.closurePriority ?? 0) - (a.closurePriority ?? 0))[0] ?? due[0];
 }
 export function finishLifecycle(s: State, p: WorkProject, t: Todo, event: LifecycleEvent, nextCheckAt: number) {
