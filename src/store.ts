@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
+import { recoverTodoAnswers } from "./todo-answers.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { defaultAssistantName } from "./project-names.js";
@@ -86,6 +87,7 @@ export class Store {
         run.state = "unknown";
         run.error = "上次启动中断；请核对 DSH / 云端对话后处理";
       }
+    recoverTodoAnswers(this.state);
     await this.save();
   }
   save() {

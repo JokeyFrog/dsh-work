@@ -43,7 +43,7 @@ export const evidenceAspects = ["conversation", "history", "todos", "projects", 
 const evidenceCheckSchema = z.object({
   status: z.enum(["checked", "not_needed", "needs_clarification"]),
   reason: z.string().trim().min(1).max(500),
-  sourceIds: z.array(z.string().min(1)).max(20),
+  sourceIds: z.array(z.string().min(1)).max(20).default([]),
 }).strict();
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
 export const automaticReplySchema = z.object({

@@ -10,6 +10,8 @@ event 标明 todo_changed（事项或用户补充变化）、run_result（执行
 
 取证方式、八方面 coverage、证据来源及本轮 handoff 沿用消息回合规则。最终返回 answer、items=[]、memories=[]、communicationStyles=[]、coverage、handoff，以及可选的 todoTransitions 和必填的 lifecycleReview：{"todoId":"当前事项 ID","summary":"当前阶段、证据和风险","nextStep":"当前可以做或需要用户决定的下一步","needsAttention":false,"projectMatches":[]}。证据不足可 needsAttention=true 并在 nextStep 列明具体问题；无法给出有依据的复核时 deferred=true。项目推荐只在读过项目完整资料后给出，引用 history 中属于该事项的原始消息；其他事项仅供对照。程序保持实际执行状态、事项 action、验收条件及用户暂停设置；模型通过 followup 建议下一步，由程序核对证据与状态后执行。
 
+existingTodos 中的 answers 是用户直接给该事项的回答，每条保留当时的问题。结合问题理解“都同意”等指代，继续原任务并只列仍有缺口的问题。
+
 projectActivity 包含关联项目最近的本机 Git、origin 默认分支提交、远端部署和项目部署记录。逐项对照需求和完成条件，分别说明已提交、部署回执、业务验收与剩余缺口。发布标签只证明版本配置更新。unavailable 中的来源保留的是上次快照，等待来源恢复。只读调查已结束但报告异常、或等待期间出现相关修复时，可用 followup.kind=investigate，messageIds 引用实际补充，projectEvidenceIds 引用本轮读到的相关记录 id。相同证据只触发一次调查；无关提交无需关联。来源已给出答案时直接吸收，保持原事项 ID。
 
 该模式 newMessages 为空也要处理事件；不产生新事项、不学习记忆或风格。已完成事项仅核对结果；已关闭事项按下文关闭与重开规则处理；失败或不确定执行不能自动重跑。validationFeedback 表示上次结果未提交，按具体问题纠正。后续“只从新消息提取事项”的规则不要求你伪造新消息或 items。

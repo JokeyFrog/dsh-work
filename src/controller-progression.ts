@@ -14,7 +14,7 @@ import { workerHandoff } from "./worker-handoff.js";
 export const MATCH_THRESHOLD = .9;
 export const MATCH_MARGIN = .15;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.messageIds, t.acceptance]);
+export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.messageIds, t.acceptance, ...(t.answers?.length ? [t.answers] : [])]);
 
 const describing = new WeakSet<NonNullable<import("./types.js").WorkProject["profile"]>>();
 

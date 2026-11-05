@@ -3313,3 +3313,19 @@ test("an existing ready investigation with open questions recovers to waiting an
   assert.equal(todo.state,"pending"); assert.equal(todo.progression.phase,"waiting"); assert.deepEqual(todo.questions,report.questions);
   assert.equal(w.s.runs[0]!.result,result);
 });
+
+test("a saved clarification wakes an unchanged waiting project and includes the actual questions in its read-only handoff",async t=>{
+  const {w,p,local,starts}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"confirmed-answer");
+  todo.projectId=local.id;todo.confirmedProject={id:local.id,action:todo.action};todo.target=local.target;
+  todo.questions=["提交前只保存草稿？","删除草稿是否放弃差异？"];
+  const {todoInputKey}=await import("../src/controller-progression.js");
+  todo.progression={phase:"waiting",inputKey:"waiting",waitKey:todoInputKey(todo)};
+  const {projectRoute}=await import("../src/project-http.js");
+  await projectRoute(w,"controller/clarify",false,{id:todo.id,questions:todo.questions,answer:"两个都同意",requestId:randomUUID()});
+  await w.controller.advance(); await w.controller.advance();
+  assert.equal(starts.length,1);assert.equal(w.s.runs[0]?.progression?.phase,"investigate");
+  assert.match(starts[0]!.prompt,/当时的问题：提交前只保存草稿？ \/ 删除草稿是否放弃差异？/);
+  assert.match(starts[0]!.prompt,/用户回答：两个都同意/);
+  assert.equal(todo.autoAdvance,undefined);
+});

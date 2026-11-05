@@ -285,7 +285,10 @@ export class Controller {
       const messages = this.nextMessages();
       reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
       const candidate = nextLifecycleEvent(this.project!);
-      const event = candidate && (!messages.length || lifecycleState(this.project!).messageTurns >= (candidate.closurePriority || candidate.investigationPriority ? 1 : 3)) ? candidate : undefined;
+      const queue = lifecycleState(this.project!);
+      const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 :
+        candidate?.closurePriority || candidate?.investigationPriority || (queue.priorityTurns ?? 0) >= 3 ? 1 : 3;
+      const event = candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined;
       try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
@@ -363,8 +366,14 @@ export class Controller {
     await w.store.save();
     try {
       await repairProgressionReport(w, todo!, signal);
-      // Repair changes the version; let the reconciler schedule the current result.
-      if (lifecycleVersion(w.s,todo!).version !== event.version) { c.phase="idle"; return; }
+      // Continue this slot with the new version after a report repair, without waiting behind the inbox again.
+      if (lifecycleVersion(w.s,todo!).version !== event.version) {
+        const state = reconcileLifecycle(w.s,p,t => w.isTodoBlocked(t));
+        const updated = state.pending[todo!.id];
+        if (!updated) { c.phase="idle"; return; }
+        event = updated;
+        current();
+      }
       const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       await w.serial(async () => {

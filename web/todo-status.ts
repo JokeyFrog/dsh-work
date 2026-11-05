@@ -23,6 +23,8 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
+  if (t.state === "pending" && t.progression?.evidencePending && t.answers?.length && t.autoAdvance !== false)
+    return status("已收到补充", "回答已保存，等待主控继续调查", "blue");
   if (t.state === "failed" || t.progression?.phase === "review") {
     if (t.autoAdvance === false) return status("跟进已暂停", "恢复跟进后继续核对");
     const run = s.runs.find(r => r.id === t.runId);

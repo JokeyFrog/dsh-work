@@ -149,6 +149,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];

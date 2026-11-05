@@ -28,6 +28,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const [editor, setEditor] = useState<"project" | "answer">();
   const [target, setTarget] = useState("");
   const [answer, setAnswer] = useState("");
+  const submission = useRef<{ key: string; id: string } | undefined>(undefined);
   const [submitError, setSubmitError] = useState("");
   const status = todoStatus(t, s);
   const pending = t.state === "pending", active = pending || t.state === "running";
@@ -83,7 +84,12 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
         setSubmitError("");
         try {
           if (editor === "project") await api("controller/associate", { id: t.id, targetProjectId: target });
-          else await api("controller/clarify", { id: t.id, answer: answer.trim() });
+          else {
+            const questions = t.questions ?? [], text = answer.trim(), key = JSON.stringify([t.id,questions,text]);
+            if (submission.current?.key !== key) submission.current = {key, id: crypto.randomUUID()};
+            await api("controller/clarify", {id:t.id, answer:text, questions, requestId:submission.current.id});
+            submission.current = undefined;
+          }
           setEditor(undefined); setAnswer("");
         } catch (error) { setSubmitError(error instanceof Error ? error.message : "提交失败，请重试"); }
       }); }}>

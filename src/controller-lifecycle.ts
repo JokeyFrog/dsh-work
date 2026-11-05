@@ -58,11 +58,11 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
     const activity = activityForTodo(s,t);
-    const investigationPriority = canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
+    const investigationPriority = !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
       !!activity?.version && t.review?.projectActivityVersion !== activity.version);
     const pending = state.pending[t.id];
     if (!changed && pending) {
-      pending.investigationPriority = investigationPriority && !pending.attempts;
+      pending.investigationPriority = investigationPriority;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;
     }
