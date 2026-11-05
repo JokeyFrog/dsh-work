@@ -162,13 +162,6 @@ export function Documents({ s, run }: { s: Snapshot; run: RunAction }) {
   };
   return (
     <>
-      <div className="page-heading">
-        <h1>云文档</h1>
-        <button disabled={loading} onClick={() => setRevision((n) => n + 1)}>
-          <RefreshCw size={14} />
-          刷新
-        </button>
-      </div>
       <form
         className="document-search"
         onSubmit={(e) => {
@@ -186,6 +179,9 @@ export function Documents({ s, run }: { s: Snapshot; run: RunAction }) {
           onChange={(e) => setQuery(e.target.value)}
         />
         <button>搜索</button>
+        <button type="button" disabled={loading} onClick={() => setRevision(n => n + 1)}>
+          <RefreshCw size={14} />刷新
+        </button>
       </form>
       {error && (
         <p role="alert" className="inline-error">

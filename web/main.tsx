@@ -427,16 +427,15 @@ function App() {
                 <button onClick={() => setView("settings")}>查看设置</button>
               </div>
             )}
-            <main className={"content" + (view === "messages" ? " messages-content" : "")}>
+            <main aria-label={nav.find(([id]) => id === view)?.[1] ?? (view === "project-settings" ? "项目设置" : "项目管理")} className={"content" + (view === "messages" ? " messages-content" : "")}>
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
-                <div className="page-heading"><h1>{project.name}</h1></div>
+                <div className="project-page-bar"><span className="project-context-name">{project.name}</span>
                 <nav className="project-tabs" aria-label="项目页面">
                   {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}
-                </nav>
+                </nav></div>
               </>}
               {view === "projects" && <>
-                <div className="page-heading"><h1>项目管理</h1><button onClick={() => setBinding([])}>新建项目</button></div>
-                <p>选择项目，管理设置、待办事项和执行记录。</p>
+                <button onClick={() => setBinding([])}>新建项目</button>
                 {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("todos");}}>{p.name} · 待办事项</button>)}
               </>}
 
@@ -625,13 +624,6 @@ function Todos({
   const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
     <div className="todo-page">
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">ACTION ITEMS</span>
-          <h1>待办事项</h1>
-          <p>主控匹配项目后持续调查、澄清和完成本地工作，提交关联 PR 后等待审查。可以随时暂停跟进。</p>
-        </div>
-      </div>
       <div className="todo-filters">
         <div className="segmented">
           {[
@@ -705,13 +697,6 @@ function Runs({
   const [reply, setReply] = useState<{ id: string; text: string }>();
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">EXECUTION</span>
-          <h1>执行记录</h1>
-          <p>任务状态来自执行回执，反馈草稿保留原会话和 @ 对象。</p>
-        </div>
-      </div>
       <div className="run-list">
         {!s.runs.length ? (
           <Empty title="暂无执行记录">在待办事项中选择任务并确认执行。</Empty>
@@ -906,34 +891,6 @@ function Office({
     setData({ ...data, [key]: value });
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">
-            {kind === "documents" ? "DOCUMENTS" : "CALENDAR"}
-          </span>
-          <h1>{kind === "documents" ? "云文档" : "日历与会议"}</h1>
-          <p>
-            {kind === "documents"
-              ? "检索云文档，查看文件夹内容。"
-              : "查询日程、会议和空闲时间；预约前核对参与人与时间。"}
-          </p>
-        </div>
-        {kind === "calendar" && (
-          <button
-            className="primary"
-            onClick={() =>
-              run(async () => {
-                const r = await api("office/list", { kind: "calendars" });
-                setCalendars(r.items);
-                setForm(true);
-              })
-            }
-          >
-            <Plus size={16} />
-            新建日程 / 会议
-          </button>
-        )}
-      </div>
       <div className="office-toolbar">
         {kind === "calendar" ? (
           <>
@@ -998,6 +955,21 @@ function Office({
           <Search size={15} />
           {kind === "documents" ? "搜索 / 加载" : "查询"}
         </button>
+        {kind === "calendar" && (
+          <button
+            className="primary"
+            onClick={() =>
+              run(async () => {
+                const r = await api("office/list", { kind: "calendars" });
+                setCalendars(r.items);
+                setForm(true);
+              })
+            }
+          >
+            <Plus size={16} />
+            新建日程 / 会议
+          </button>
+        )}
       </div>
       {kind === "calendar" && mode === "meetings" && (
         <p className="muted small-text">
@@ -1288,13 +1260,6 @@ function Preferences({
   const [logout, setLogout] = useState(false);
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">PREFERENCES</span>
-          <h1>设置</h1>
-          <p>管理账号、消息同步和云端连接。</p>
-        </div>
-      </div>
       <div className="settings-grid">
         <section className="settings-card">
           <h2>
