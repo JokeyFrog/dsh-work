@@ -7,6 +7,7 @@ import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
 import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 import { controllerTranscript } from "./controller-transcript.js";
+import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -18,6 +19,19 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "todos/transition") {
+    const v = z.object({ id: text, kind: z.enum(["close", "reopen"]), reason: text.max(1000).optional() }).strict().parse(input);
+    return w.serial(async () => {
+      w.requireLogin();
+      const t = w.s.todos.find(t => t.id === v.id);
+      if (!t) throw new Error("事项不存在");
+      assertTodoTransition(w.s, t, v.kind);
+      applyTodoTransition(t, { kind: v.kind, reason: v.reason ?? (v.kind === "close" ? "用户关闭事项，必要时可重开" : "用户重开事项，继续核对"), messageIds: [] }, "user");
+      w.event("triage", v.kind === "close" ? "已关闭事项" : "已重开事项", t.title, t.projectId);
+      await w.store.save();
+      return { ok: true };
+    });
+  }
   if (route === "chats/block") {
     const v = z.object({ chatId: text, blocked: z.boolean() }).strict().parse(input);
     await w.setChatBlocked(v.chatId, v.blocked);

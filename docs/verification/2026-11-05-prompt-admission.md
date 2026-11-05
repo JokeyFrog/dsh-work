@@ -6,7 +6,7 @@ updated: 2026-11-05
 
 ## 范围与取证
 
-用户授权继续排查 prompt rejected、修复运行状态并升级本地 DSH；保留并行改动。在基于 ab1f3c2 的独立 worktree codex/fix-prompt-admission 实施。主工作区的 agent/controller.md、主控、导航和页面等并行修改不参与本次构建或提交。没有打开的 GitLab 计划或 Issue；验收依据为当前用户指令、持续推进与本机部署契约。AGENTS 引用的 docs/integration-standard/README.md 在此仓库不存在，使用当前 docs/environments/local-dsh.md 与实际安装 SDK 契约取证。
+用户授权继续排查 prompt rejected、修复运行状态并升级本地 DSH；保留并行改动。在基于 ab1f3c2 的独立 worktree codex/fix-prompt-admission 实施。本次修复独立提交；主工作区并行的事项关闭能力由原任务完成提交后组合到独立发布目录，保留其代码、指令和已关闭状态，不覆盖原工作区。编码前没有打开的 GitLab 计划或 Issue；随后建立 Issue #2 并由 MR !3 关联关闭。验收依据为当前用户指令、持续推进与本机部署契约。AGENTS 引用的 docs/integration-standard/README.md 在此仓库不存在，使用当前 docs/environments/local-dsh.md 与实际安装 SDK 契约取证。
 
 真实异常运行 a9f0bd06-07c8-40f9-b415-61be1324a38d 的会话只有创建、权限及模型选择事件，没有任务输入或工具执行。旧版先报告 prompt rejected 后仍被缓存 running，重载后为 unknown。旧日志未保存 SDK 内层 reason，因此不能恢复该次原始异常详情。
 
@@ -33,6 +33,10 @@ updated: 2026-11-05
 | 同入口 tests/dsh-plugin-contract.mjs | PASS |
 
 模型和通道使用隔离合成数据，无真实业务重放或联系人试发。新状态测试涵盖拒绝、重启、后续无关事件、接收等待、交接取消、快速完成。原始测试日志在独立 worktree 的 .runtime/；部署证据在主工作区 .runtime/environment-operations/prompt-admission-20261105/。
+
+## 组合发布验证
+
+并行任务已经将关闭/重开能力部署到本地；不能用旧基线构建回退这些行为。组合源码的 302/302 本地测试、类型检查、构建和四组已安装 SDK 契约均通过。已有异常状态的副本恢复演练通过：仅给已证实未接收的会话提供 failed 回执，现有 observeRuns/finishProgression 将 Run 和关联 Todo 准确收敛至失败，没有外部调用。
 
 ## 部署
 

@@ -6,7 +6,7 @@ import { digest } from "./controller-context.js";
 import { finishProgression, todoInputKey } from "./controller-progression.js";
 
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[]) {
-  if(!decision || t.autoAdvance===false || ["done","dismissed"].includes(t.state))return;
+  if(!decision || t.autoAdvance===false || ["done","dismissed","closed"].includes(t.state))return;
   const messages=decision.messageIds.map(id=>evidence.find(m=>m.id===id));
   if(messages.some(m=>!m || m.chatId!==t.chatId || ![t.senderId,w.s.account?.username].includes(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
   const fresh=messages.some(m=>!t.messageIds.includes(m!.id));

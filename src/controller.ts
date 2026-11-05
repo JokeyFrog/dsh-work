@@ -1,4 +1,5 @@
 import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
+import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
 import { retrieveControllerRound } from "./controller-retrieval.js";
@@ -338,6 +339,7 @@ export class Controller {
         for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
           throw new Error("取证后待办状态已变化，重新读取后再处理");
         const review = round.result.lifecycleReview!, matches = review.projectMatches;
+        const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()));
         if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
           m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
           throw new Error("事项项目推荐缺少已读取的原始来源");
@@ -355,6 +357,10 @@ export class Controller {
           todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
         }
         applyFollowup(w,todo!,review.followup,round.history);
+        for (const { todo, decision } of transitions) {
+          for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
+          applyTodoTransition(todo, decision, "controller");
+        }
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
@@ -440,6 +446,8 @@ export class Controller {
       let history: Message[] = [];
       let result: import("./controller-schema.js").ControllerResult;
       let round: Awaited<ReturnType<typeof retrieveControllerRound>> | undefined;
+      const nativeVersions = new Map<string, string>();
+      const nativeChats = new Map<string, string>();
       if (anchor) {
         round = await retrieveControllerRound(w, p, newMessages, signal);
         result = round.result;
@@ -486,6 +494,10 @@ export class Controller {
         }
         history = input.history;
         samples = input.styleSamples;
+        for (const t of w.s.todos.filter(t => input.existingTodos.some(row => "id" in row && row.id === t.id))) {
+          nativeVersions.set(t.id, digest(w.s.todos.find(todo => todo.id === t.id)));
+          nativeChats.set(t.chatId, digest(w.s.messages.filter(m => m.chatId === t.chatId)));
+        }
         if (!newMessages.length && !input.styleSamples.some(m => m.styleFresh)) {
           c.phase = "idle";
           this.maintain(signal);
@@ -534,6 +546,14 @@ export class Controller {
         for (const [id, version] of round?.versions ?? []) {
           if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
         }
+        if (result.todoTransitions?.length) {
+          for (const d of result.todoTransitions) {
+            const t = w.s.todos.find(t => t.id === d.todoId);
+            if (!round && (!t || nativeVersions.get(d.todoId) !== digest(t) || nativeChats.get(t.chatId) !== digest(w.s.messages.filter(m => m.chatId === t.chatId))))
+              throw new Error("关闭或重开期间事项或会话已变化，请重新核对");
+          }
+        }
+        const transitions = validateTodoTransitions(w, result, [...history, ...newMessages], new Set((round?.versions ?? nativeVersions).keys()));
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -580,9 +600,13 @@ export class Controller {
           result.communicationStyles ?? [], samples, contextState(p).styleProcessed ?? []);
         // Persist referenced expanded evidence for provenance and rule checks,
         // without turning it into a new processing trigger.
-        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
+        const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...transitions.flatMap(({decision}) => decision.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
+        for (const { todo, decision } of transitions) {
+          applyTodoTransition(todo, decision, "controller");
+          changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
+        }
         for (const { d, first, old } of validated) {
           if (old) {
             if (["pending","running"].includes(old.state) || old.state === "failed" && old.progression?.errorKind === "report") {
@@ -661,7 +685,7 @@ export class Controller {
         if (anchor && round) {
           const saved = await archive.put("rounds", anchor.id, {
             sourceId: anchor.id, sourceIds: newMessages.map(m => m.id), chatId: anchor.chatId, time: Date.now(), summary: round.summary,
-            todoIds: validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean),
+            todoIds: [...transitions.map(({todo}) => todo.id), ...validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean)],
             input: round.input, result,
           });
           if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {

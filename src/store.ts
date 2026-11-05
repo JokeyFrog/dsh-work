@@ -25,6 +25,7 @@ export const emptyState = (): State => ({
 export class Store {
   state: State = emptyState();
   private tail = Promise.resolve();
+  private disposed = false;
   constructor(public root: string) {}
   async load() {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
@@ -88,15 +89,18 @@ export class Store {
     await this.save();
   }
   save() {
+    if (this.disposed) return Promise.resolve();
     const snapshot = JSON.stringify(this.state);
     const next = this.tail
       .catch(() => {})
       .then(async () => {
+        if (this.disposed) return;
         const file = join(this.root, "state.json");
         // Reloads can overlap Store instances; their queues do not share ownership.
         const temporary = file + "." + randomUUID() + ".tmp";
         try {
           await writeFile(temporary, snapshot, { mode: 0o600, flag: "wx" });
+          if (this.disposed) return;
           await rename(temporary, file);
         } finally {
           await rm(temporary, { force: true });
@@ -104,6 +108,12 @@ export class Store {
       });
     this.tail = next;
     return next;
+  }
+  dispose() {
+    // Late model/sync completions from an unloaded plugin must never overwrite
+    // the replacement instance. Drain any rename already in flight before reload.
+    this.disposed = true;
+    return this.tail.catch(() => {});
   }
 }
 

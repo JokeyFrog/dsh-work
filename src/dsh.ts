@@ -618,7 +618,7 @@ export class DshHost implements Host {
     return id;
   }
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
-    await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明当前进展和需要我确认的内容。", signal, id, "amr-notice:" + randomUUID());
+    await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明实际变更，只有仍需本人决策的问题才询问；已按规则完成的收尾直接告知。", signal, id, "amr-notice:" + randomUUID());
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string) {
     await this.ask(assistant, text, signal, id, `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`);

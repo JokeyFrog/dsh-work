@@ -47,7 +47,10 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </TodoSummary>
       <div className="todo-body">
         <p>{t.detail}</p>
-        {t.controllerId && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
+        {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
+          {t.transitions.map((entry, i) => <p key={i}>{entry.kind === "close" ? "已关闭" : "已重开"} · {entry.actor === "controller" ? "主控" : "本人"} · {new Date(entry.at).toLocaleString()}<br/>{entry.reason}</p>)}
+        </details>}
+        {t.controllerId && t.state !== "closed" && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
         <details className="todo-guidance"><summary>处理建议与步骤</summary>
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
@@ -58,10 +61,13 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </div>
     </details>
     <div className="todo-row-actions">
+      {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
+      {t.state === "failed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
       {pending && <button disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
       {pending && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>补充信息</button>}
       {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={needsInput ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
       {active && <TodoMore>
+        {pending && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
         {pending && <button disabled={busy || s.paused} onClick={() => onExecute([t.id])}>直接执行</button>}
         {t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("dismiss", { ids: [t.id] }); })}>忽略事项</button>}

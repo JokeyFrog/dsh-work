@@ -32,7 +32,7 @@ export function reviewDelay(t: Todo) {
 }
 export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) => boolean, now = Date.now()) {
   const state = lifecycleState(p);
-  const relevant = s.todos.filter(t => t.controllerId === p.id && t.state !== "dismissed" && t.autoAdvance !== false && !blocked(t));
+  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
   const ids = new Set(relevant.map(t => t.id));
   for (const id of Object.keys(state.pending)) if (!ids.has(id)) delete state.pending[id];
   for (const id of Object.keys(state.snapshots)) if (!ids.has(id)) delete state.snapshots[id];

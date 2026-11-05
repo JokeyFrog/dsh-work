@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--lifecycle-review-only', action='store_true')
+parser.add_argument('--closure-only', action='store_true')
 parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
@@ -108,6 +109,38 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.closure_only:
+        goto('todos')
+        card = page.locator('.todo-card').first
+        todo_id = card.get_attribute('data-todo-id')
+        card.get_by_text('更多', exact=True).click()
+        card.get_by_role('button', name='关闭事项', exact=True).click()
+        expect(page.locator('[data-todo-id="' + todo_id + '"]')).to_have_count(0)
+        page.reload(); page.wait_for_load_state('networkidle')
+        value = page.request.get(base + '/amr-test-work/api/state').json()
+        closed = next(t for t in value['todos'] if t['id'] == todo_id)
+        assert closed['state'] == 'closed' and closed['closure']['actor'] == 'user'
+        page.get_by_role('button', name='已关闭', exact=True).click()
+        card = page.locator('[data-todo-id="' + todo_id + '"]')
+        expect(card.get_by_text('已关闭', exact=True)).to_be_visible()
+        card.locator(':scope > details > summary').click()
+        card.get_by_text('关闭与重开记录', exact=True).click()
+        expect(card.get_by_text('用户关闭事项，必要时可重开', exact=False)).to_be_visible()
+        fits('closed desktop'); shot('closed-todo-desktop')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        fits('closed mobile'); shot('closed-todo-mobile')
+        card.get_by_role('button', name='重开事项', exact=True).click()
+        expect(card).to_have_count(0)
+        page.reload(); page.wait_for_load_state('networkidle')
+        value = page.request.get(base + '/amr-test-work/api/state').json()
+        reopened = next(t for t in value['todos'] if t['id'] == todo_id)
+        assert reopened['state'] == 'pending' and len(reopened['transitions']) == 2
+        assert 'closure' not in reopened
+        assert not errors, errors
+        result = {'result':'PASS','checks':checks + ['close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
+        (out / 'closure-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
     if args.lifecycle_review_only:
         def reviewed(route):
