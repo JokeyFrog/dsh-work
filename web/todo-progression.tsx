@@ -9,6 +9,12 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
   return <section className="todo-guidance" aria-label="自动推进">
     {t.confirmedProject && <p>已确认项目：{projects.find(p=>p.id===t.confirmedProject!.id)?.name ?? "项目已移除"} · {t.autoAdvance !== false ? "自动跟进当前事项" : "跟进已暂停"}</p>}
     {!t.confirmedProject && match && <p><b>匹配项目：{projects.find(p=>p.id===match.projectId)?.name ?? "项目已移除"} · {Math.round(match.score*100)}%</b><br/>{match.reason}<br/><small className="muted">模型评估；达到 90% 且领先其他候选 15 个百分点后进入项目调查。</small></p>}
+    {t.catalogReview && <details><summary>新增项目匹配评估</summary>
+      <small className="muted">{new Date(t.catalogReview.at).toLocaleString()} · 仅供确认项目或交办时参考</small>
+      {t.catalogReview.matches.length ? t.catalogReview.matches.map(m => <p key={m.projectId}>
+        <b>{projects.find(p => p.id === m.projectId)?.name ?? "已移除项目"} · {Math.round(m.score * 100)}%</b><br/>{m.reason}
+      </p>) : <p>现有来源不足以推荐项目。</p>}
+    </details>}
     {t.progression && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
     {t.pullRequest && <p><b>实现与验证已提交：</b><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 PR / MR</a> · 等待审查，未自动合并</p>}
     {t.review && <details><summary>{t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 复核建议不代表已执行</small></details>}

@@ -1,3 +1,4 @@
+import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
 import { prepareDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
@@ -557,6 +558,7 @@ export class Workbench {
       this.associateInternal(p, input.chatIds);
       this.event("confirm", "项目已创建", p.name, p.id);
       await this.store.save();
+      if (p.target.kind === "local") void this.controller.refreshCatalog();
       return p;
     });
   }
@@ -1438,6 +1440,7 @@ export class Workbench {
           t.confirmedProject ??= { id:t.projectId, action:t.action };
         t.requestMessageIds ??= [...t.messageIds]; t.requestAction ??= t.action;
       }
+      if (enabled) await applyDelegatedCatalogMatches(this, todos as Todo[]);
       await this.store.save();
     });
     if (enabled) await this.controller.advance();
