@@ -57,6 +57,7 @@ export const replyVerificationSchema = z.object({
 }).strict();
 export const followupSchema = z.object({
   kind:z.enum(["investigate","wait","execute","clarify","finish"]),
+  projectEvidenceIds: z.array(z.string().min(1).max(180)).max(8).optional(),
   messageIds:z.array(z.string()).max(30), detail:z.string().min(1).max(6000).optional(),
   questions:z.array(z.string().min(1).max(500)).max(8).optional(),
 }).strict();

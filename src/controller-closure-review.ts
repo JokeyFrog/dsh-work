@@ -1,3 +1,4 @@
+import { activityForTodo } from "./project-evidence.js";
 import type { Workbench } from "./workbench.js";
 import type { Todo, WorkProject } from "./types.js";
 import type { ControllerResult } from "./controller-schema.js";
@@ -48,6 +49,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     return;
   }
   const input = {
+    projectActivity: activityForTodo(w.s,todo),
     mode: "closure-review", todo: structuredClone(todo),
     workHistory: structuredClone(w.s.runs.filter(run => run.todoIds.includes(todo.id)).slice(0, 5)),
     originalSeqs: sources.map(m => m.seq), quietBefore: new Date(Date.now() - CLOSURE_QUIET_MS).toISOString(),

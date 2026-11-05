@@ -3245,3 +3245,71 @@ test("catalog scores expand only references within the original batch and todo",
   source = 1;
   await assert.rejects(dsh.assessProjectCatalog(p.assistant,input,new AbortController().signal), /未读取/);
 });
+
+test("repository evidence wakes a failed investigation before its due date and resumes the same todo once", async t => {
+  const {w, p, host, local, starts} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,"cross-host");
+  todo.state = "failed"; todo.projectId = local.id; todo.target = local.target;
+  todo.confirmedProject = {id: local.id, action: todo.action};
+  todo.progression = {phase: "review", inputKey: "old", errorKind: "report"};
+  todo.runId = "old-investigation";
+  w.s.runs.push({id: todo.runId, projectId: local.id, target: local.target, todoIds: [todo.id], state: "done", createdAt: 1,
+    progression: {phase: "investigate", inputKey: "old", reason: "已匹配", score: 1}, requestId: "original"});
+  const {finishLifecycle, lifecycleVersion} = await import("../src/controller-lifecycle.js");
+  reconcileLifecycle(w.s,p,()=>false);
+  const original = nextLifecycleEvent(p)!;
+  finishLifecycle(w.s,p,todo,original,Date.now()+86400000);
+  const commit = {id:"origin:0123456789abcdef", summary:"Excel 草稿重导修复"};
+  local.activity = {checkedAt:Date.now(), sources:{remote:[commit],deployments:[]}, unavailable:[]};
+  reconcileLifecycle(w.s,p,()=>false);
+  const updated = nextLifecycleEvent(p)!;
+  assert.notEqual(updated.id,original.id);
+  assert.equal(updated.investigationPriority,true);
+  local.activity.checkedAt++;
+  assert.equal(lifecycleVersion(w.s,todo).version,updated.version);
+  host.control = async (_a,prompt) => {
+    const input=JSON.parse(prompt);
+    assert.deepEqual(input.projectActivity.sources.remote,[commit]);
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:"已提交修复，尚缺验收",nextStep:"只读核对重导流程",needsAttention:false,
+      followup:{kind:"investigate",messageIds:[],projectEvidenceIds:[commit.id]}}};
+  };
+  await w.controller.run(undefined,undefined,undefined,updated);
+  assert.equal(todo.state,"pending");
+  assert.deepEqual(todo.projectFindings?.evidence,[commit]);
+  await w.controller.advance(); await w.controller.advance();
+  assert.equal(starts.length,1);
+  assert.equal(w.s.runs.length,2);
+  assert.equal(w.s.runs[0]!.progression?.phase,"investigate");
+  assert.match(starts[0]!.prompt,/origin:0123456789abcdef/);
+  // A repeated citation after another malformed report cannot restart the same work.
+  const latest=w.s.runs[0]!; latest.state="done"; todo.state="failed"; todo.progression!.phase="review";
+  const {applyFollowup}=await import("../src/controller-followup.js");
+  applyFollowup(w,todo,{kind:"investigate",messageIds:[],projectEvidenceIds:[commit.id]},[]);
+  assert.equal(todo.state,"failed");
+  assert.throws(()=>applyFollowup(w,todo,{kind:"investigate",messageIds:[],projectEvidenceIds:["other-project"]},[]),/不可用/);
+  assert.equal(w.s.todos.length,1);
+  const {canResumeInvestigation}=await import("../src/todo-tracking.js");
+  latest.state="unknown";
+  assert.equal(canResumeInvestigation(todo,w.s.runs),false);
+  await w.setTodoAutoProgress([todo.id],true); assert.equal(todo.state,"failed"); assert.equal(starts.length,1);
+  latest.state="done"; latest.progression!.phase="execute";
+  await w.setTodoAutoProgress([todo.id],true); assert.equal(todo.state,"failed"); assert.equal(starts.length,1);
+  latest.progression!.phase="investigate";
+  await w.setTodoAutoProgress([todo.id],true);
+  assert.equal(starts.length,2); assert.equal(w.s.runs[0]!.progression?.phase,"investigate");
+});
+
+test("an existing ready investigation with open questions recovers to waiting and preserves the original receipt", async t=>{
+  const {w,p,local}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"legacy-excel");
+  todo.projectId=local.id;todo.state="failed";todo.runId="legacy";
+  todo.progression={phase:"review",inputKey:"legacy",nextStep:"仍有未解决的问题"};
+  const report={status:"ready",summary:"已读草稿导入",nextStep:"等待需求确认",evidence:["draft.ts"],questions:["覆盖重导是否放弃草稿？"],checks:[]};
+  const result="AMR_RESULT\n"+JSON.stringify(report);
+  w.s.runs.push({id:"legacy",requestId:"legacy",createdAt:1,target:local.target,projectId:local.id,todoIds:[todo.id],state:"done",result,
+    progression:{phase:"investigate",inputKey:"legacy",reason:"匹配",score:1},reportRepair:{state:"failed"}});
+  const {repairProgressionReport}=await import("../src/controller-followup.js");
+  await repairProgressionReport(w,todo,w.controllerSignal);
+  assert.equal(todo.state,"pending"); assert.equal(todo.progression.phase,"waiting"); assert.deepEqual(todo.questions,report.questions);
+  assert.equal(w.s.runs[0]!.result,result);
+});

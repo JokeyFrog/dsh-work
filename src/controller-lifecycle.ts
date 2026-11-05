@@ -1,4 +1,6 @@
 import type { Todo, WorkProject, State } from "./types.js";
+import { canResumeInvestigation } from "./todo-tracking.js";
+import { activityForTodo } from "./project-evidence.js";
 import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
 
@@ -11,6 +13,7 @@ export interface LifecycleEvent {
   attempts: number;
   nextAttemptAt: number;
   error?: string;
+  investigationPriority?: boolean;
   closurePriority?: number;
   closureAttempts?: number;
   closureChecked?: { at: number; reason: string };
@@ -30,7 +33,10 @@ export function lifecycleVersion(s: State, t: Todo) {
   const { review, routingCheckedAt, catalogReview, catalogRetry, ...business } = t;
   const runs = s.runs.filter(r => r.todoIds.includes(t.id)).slice(0, 5);
   const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
-  return { version: digest([business, runs, supplements]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
+  const activity = activityForTodo(s,t);
+  const inputs: unknown[] = [business, runs, supplements];
+  if (activity) inputs.push(activity.version ?? digest([activity.sources, activity.unavailable]));
+  return { version: digest(inputs), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
 }
 export function reviewDelay(t: Todo) {
   return t.state === "running" ? 30 * 60000 : t.progression?.phase === "waiting" || t.needsClarification ? 24 * 3600000 : 3600000;
@@ -51,15 +57,19 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     }
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
+    const activity = activityForTodo(s,t);
+    const investigationPriority = canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
+      !!activity?.version && t.review?.projectActivityVersion !== activity.version);
     const pending = state.pending[t.id];
     if (!changed && pending) {
+      pending.investigationPriority = investigationPriority && !pending.attempts;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;
     }
     if (!changed && (t.state === "done" || now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
     const kind = changed ? old && old.runVersion !== current.runVersion ? "run_result" : "todo_changed" : "review_due";
     const id = "lifecycle:" + digest([t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt]);
-    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, closurePriority: priority };
+    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, investigationPriority, closurePriority: priority };
   }
   return state;
 }
@@ -68,13 +78,15 @@ export function nextLifecycleEvent(p: WorkProject, now = Date.now()) {
   const due = Object.values(state.pending).filter(e => e.nextAttemptAt <= now)
     .sort((a, b) => a.nextAttemptAt - b.nextAttemptAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   if ((state.priorityTurns ?? 0) >= 3) {
-    const ordinary = due.find(e => !e.closurePriority);
+    const ordinary = due.find(e => !e.closurePriority && !e.investigationPriority);
     if (ordinary) return ordinary;
   }
+  const investigation = due.find(e => e.investigationPriority);
+  if (investigation && (state.priorityTurns ?? 0) % 3 === 0) return investigation;
   const candidates = due.filter(e => e.closurePriority);
   // Within the priority lane, give untried work a turn before another retry.
   return candidates.sort((a,b) => Number(!!a.closureAttempts) - Number(!!b.closureAttempts) ||
-    (b.closurePriority ?? 0) - (a.closurePriority ?? 0))[0] ?? due[0];
+    (b.closurePriority ?? 0) - (a.closurePriority ?? 0))[0] ?? investigation ?? due[0];
 }
 export function finishLifecycle(s: State, p: WorkProject, t: Todo, event: LifecycleEvent, nextCheckAt: number) {
   const state = lifecycleState(p);

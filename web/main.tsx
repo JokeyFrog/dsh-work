@@ -618,7 +618,7 @@ function Todos({
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const items = s.todos
     .filter(t => !projectId || t.projectId === projectId)
-    .filter((t) => filter === "all" || t.state === filter)
+    .filter((t) => filter === "all" || t.state === filter || filter === "pending" && t.state === "failed")
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));

@@ -1,3 +1,4 @@
+import { canResumeInvestigation } from "./todo-tracking.js";
 import type { Message, State } from "./types.js";
 
 export const MESSAGE_WINDOW_DAYS = 15;
@@ -23,7 +24,7 @@ export function messageTurn(s: State, anchor: Message, eligible: Set<string>, co
 
 export function isClarificationReply(s: State, m: Message): boolean {
   if (m.time < groupMessageCutoff() || isBotMessage(s, m)) return false;
-  return s.todos.some(t => t.autoAdvance !== false && t.controllerId && (["pending","running"].includes(t.state) || t.state==="failed" && t.progression?.errorKind==="report" || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
+  return s.todos.some(t => t.autoAdvance !== false && t.controllerId && (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
     t.chatId === m.chatId && (m.senderId === t.senderId || m.senderId === s.account?.username) &&
     m.time > (t.closure?.at ?? s.replies.filter(r => r.clarification?.todoId === t.id && r.sentAt).at(-1)?.sentAt ?? s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
 }
@@ -33,7 +34,7 @@ export function controllerMessagePolicy(s: State, m: Message, controllerId: stri
   const chat = s.chats.find(c => c.id === m.chatId);
   const canCreate = m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
     (chat?.kind === "group" && isGroupMention(m, s.account?.username));
-  const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || t.state === "failed" && t.progression?.errorKind === "report" || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
+  const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
     (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
     !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(source => source.id === id && s.blockedChatIds?.includes(source.chatId))))
     .map(t => t.id);

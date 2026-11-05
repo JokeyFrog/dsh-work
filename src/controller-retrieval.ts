@@ -1,3 +1,4 @@
+import { activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
+    projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
@@ -148,6 +150,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }
+      const activity = input.projectActivity;
+      const projectIds = Object.values(activity?.sources ?? {}).flat().map(row => row.id);
+      for (const id of projectIds) ids.add(id);
       const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {
         const unknown = check.sourceIds.filter(id => !ids.has(id));
         return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
@@ -176,6 +181,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
           throw new Error("项目评分前必须读取项目资料");
         const followup=result.lifecycleReview?.followup;
+        if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
         if(result.automaticReply)throw new Error("事项事件答复必须由新消息入口独立复核");
       } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");

@@ -17,7 +17,9 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
     </details>}
     {t.progression && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
     {t.pullRequest && <p><b>实现与验证已提交：</b><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 PR / MR</a> · 等待审查，未自动合并</p>}
-    {t.review && <details><summary>{t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
+    {t.projectFindings?.projectId === t.projectId && !!t.projectFindings?.evidence.length && <details><summary>关联的提交与部署记录</summary>
+      <ul>{t.projectFindings.evidence.map(row => <li key={row.id}>{row.id} · {row.summary}</li>)}</ul></details>}
+    {t.review && <details><summary>{t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 下次计划复核 {new Date(t.review.nextCheckAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
     {replies.filter(r=>r.clarification?.todoId===t.id).map(r=><details key={r.id}><summary>HikLink 澄清 · {r.state === "sent" ? "已发送，等待回复" : r.state === "unknown" || r.state === "sending" ? "发送结果待核对，不自动重发" : t.autoAdvance !== false ? "等待发送或事项已更新" : "跟进已暂停"}</summary><p style={{whiteSpace:"pre-wrap"}}>{r.text}</p></details>)}
     {!!t.questions?.length && <><b>待回答的问题</b><ul>{t.questions.map((q,i)=><li key={i}>{q}</li>)}</ul></>}
     {!!t.acceptance?.length && <details><summary>完成条件</summary><ul>{t.acceptance.map((a,i)=><li key={i}>{a}</li>)}</ul></details>}

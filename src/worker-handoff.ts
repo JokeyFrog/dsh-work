@@ -24,6 +24,9 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
   if (todo.steps?.length) sections.push("## 建议核查步骤\n" + todo.steps.map(s => `- ${s}`).join("\n"));
   const previous = todo.progression;
   if (previous?.summary) sections.push("## 上次调查结论（需结合新证据复核）\n" + previous.summary + "\n" + (previous.evidence ?? []).map(e => `- ${e}`).join("\n"));
+  if (todo.projectFindings?.projectId === project.id)
+    sections.push("## 主控关联的项目记录（核对与本事项的关系及验收结果）\n" +
+      todo.projectFindings.evidence.map(row => row.id + " · " + row.summary).join("\n"));
   const evidence: string[] = [];
   for (const m of messages) {
     assertCurrent();

@@ -23,7 +23,11 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
-  if (t.state === "failed" || t.progression?.phase === "review") return status("需核对结果", s.runs.find(r => r.id === t.runId)?.error ?? "查看执行记录，结果不确定时不会自动重试");
+  if (t.state === "failed" || t.progression?.phase === "review") {
+    if (t.autoAdvance === false) return status("跟进已暂停", "恢复跟进后继续核对");
+    const run = s.runs.find(r => r.id === t.runId);
+    return status("需核对结果", t.review?.nextStep ?? run?.error ?? t.progression?.nextStep ?? "查看执行记录，核对本轮结果");
+  }
   if (t.state === "running") return status(t.progression?.phase === "investigating" ? "调查中" : "执行中", t.autoAdvance === false ? "已启动任务继续运行，后续跟进已暂停" : "已启动任务，等待结果", "blue");
   if (!controller) return status("主控未配置", "请先在主控设置中配置 Agent");
   if (s.paused) return status("工作台已暂停", "恢复工作台后才能继续推进");

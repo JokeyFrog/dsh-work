@@ -15,7 +15,7 @@ async function command(cwd:string, cmd:string, args:string[]) {
   const {stdout}=await exec(cmd,args,{cwd,timeout:180000,maxBuffer:2*1024*1024,env:{...process.env,CI:"1",GIT_TERMINAL_PROMPT:"0"}});
   return args.includes("-z")?stdout:stdout.trim();
 }
-function repository(remote:string) {
+export function repository(remote:string) {
   const match=/^(?:git@([^:]+):|https:\/\/([^/@]+)\/)([\w./-]+?)(?:\.git)?$/.exec(remote);
   if(!match) throw new Error("PR 提交只支持无内嵌凭据的 GitLab/GitHub SSH 或 HTTPS origin");
   return {host:match[1]??match[2]!,project:match[3]!.replace(/\.git$/,"")};

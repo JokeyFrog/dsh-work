@@ -201,16 +201,24 @@ with sync_playwright() as p:
         def reviewed(route):
             response = route.fetch()
             value = response.json()
+            value['todos'][0].update(state='failed', title='调查报告待复核', progression={'phase': 'review', 'inputKey': 'fixture', 'errorKind': 'report'})
+            todo = value['todos'][0]
+            todo.update(runId='review-run', projectId=value['projects'][0]['id'])
+            value['runs'].append({'id': 'review-run', 'projectId': todo['projectId'], 'todoIds': [todo['id']],
+                'state': 'done', 'progression': {'phase': 'investigate'}})
             value['todos'][0]['review'] = {'summary': '调查已经结束，仍缺少设备型号。等待期间未重新执行。',
                 'nextStep': '补充设备型号后继续核对测试条件。', 'needsAttention': True,
                 'checkedAt': 1793797200000, 'nextCheckAt': 1793883600000, 'eventId': 'fixture-event'}
             route.fulfill(response=response, json=value)
         page.route('**/api/state', reviewed)
         goto('todos')
-        card = page.locator('.todo-card').first
+        card = page.locator('.todo-card').filter(has_text='调查报告待复核')
+        expect(card).to_be_visible()
         card.locator(':scope > details > summary').click()
         card.get_by_text('主控复核 · 需要关注', exact=True).click()
-        expect(card.get_by_text('补充设备型号后继续核对测试条件。', exact=False)).to_be_visible()
+        expect(card.get_by_text('建议下一步：补充设备型号后继续核对测试条件。', exact=True)).to_be_visible()
+        expect(card.get_by_role('button', name='继续调查')).to_be_visible()
+        expect(card.get_by_role('button', name='直接执行')).to_have_count(0)
         expect(card.get_by_text('复核建议不代表已执行', exact=False)).to_be_visible()
         fits('lifecycle review desktop'); shot('lifecycle-review-desktop')
         page.set_viewport_size({'width': 390, 'height': 844})

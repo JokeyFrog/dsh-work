@@ -209,6 +209,8 @@ export function finishProgression(w: Workbench, run: Run) {
     const raw = run.reportRepair?.result ?? run.result ?? "", marker = raw.lastIndexOf("AMR_RESULT\n");
     if (marker < 0) throw new Error("执行结束但没有结构化验收结果，请查看执行对话");
     const report = reportSchema.parse(JSON.parse(raw.slice(marker + 11).trim()));
+    if (run.progression.phase === "investigate" && report.status === "ready" && report.questions.length)
+      report.status = "needs_info";
     if (report.status === "needs_info" && !report.questions.length) throw new Error("缺少具体澄清问题");
     if (report.status !== "needs_info" && report.questions.length) throw new Error("仍有未解决的问题");
     if (report.status === "completed" && (!t.acceptance?.length || !report.evidence.length ||

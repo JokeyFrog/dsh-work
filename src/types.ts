@@ -114,6 +114,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
+  activity?: import("./project-evidence.js").ProjectActivity;
   profile?: { summary: string; sources: string[]; fingerprint: string; updatedAt: number; available: boolean; understanding?: { summary: string; responsibilities: string[]; keywords: string[] }; attemptedAt?: number; error?: string };
   controller?: ControllerState;
   id: string;
@@ -152,7 +153,8 @@ export interface Todo {
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
-  review?: { summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
+  projectFindings?: { projectId: string; evidence: import("./project-evidence.js").ProjectEvidence[] };
+  review?: { projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
   autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
   followupAction?: Action;
