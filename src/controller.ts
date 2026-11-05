@@ -22,6 +22,8 @@ import {
   type DispatchRule,
 } from "./controller-schema.js";
 
+import { assessCatalogBatch } from "./controller-project-catalog.js";
+
 export class Controller {
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
@@ -221,6 +223,20 @@ export class Controller {
     }
     return [];
   }
+  private catalogWork?: Promise<void>;
+  refreshCatalog() {
+    if (this.catalogWork) return this.catalogWork;
+    const w = this.w, p = this.project, signal = w.controllerSignal;
+    if (!p?.controller?.enabled || !w.s.account || w.s.paused || signal.aborted) return Promise.resolve();
+    this.catalogWork = (async () => {
+      await refreshProjectProfiles(w, true);
+      if (!signal.aborted && this.project === p && p.controller?.enabled && !w.s.paused)
+        await assessCatalogBatch(w, p, signal);
+    })().catch(e => {
+      if (!signal.aborted) w.event("triage", "项目职责与待办匹配待重试", e instanceof Error ? e.message : "项目更新失败", p.id);
+    }).finally(() => { this.catalogWork = undefined; });
+    return this.catalogWork;
+  }
   private supervising?: Promise<void>;
   private advancing?: Promise<void>;
   private draining?: Promise<void>;
@@ -232,7 +248,7 @@ export class Controller {
       await this.w.observeRuns();
       await this.w.completeDeliveries();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
-      await refreshProjectProfiles(this.w);
+      void this.refreshCatalog();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
       await this.advance();
       await this.w.serial(async () => {

@@ -16,9 +16,11 @@ export const MATCH_MARGIN = .15;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.messageIds, t.acceptance]);
 
+const describing = new WeakSet<NonNullable<import("./types.js").WorkProject["profile"]>>();
+
 // Read only bounded project descriptions, never credentials or arbitrary files.
 export async function refreshProjectProfiles(w: Workbench, summarize = false) {
-  const state = w.s;
+  const state = w.s, signal = w.controllerSignal;
   const opened = await w.localProjects();
   if (w.s !== state) return;
   for (const p of w.s.projects.filter(p => !p.controller)) {
@@ -46,6 +48,7 @@ export async function refreshProjectProfiles(w: Workbench, summarize = false) {
       } catch { /* An unreadable description is not a verified project fact. */ }
       finally { await file?.close(); }
     }
+    if (w.s !== state || signal.aborted || !state.projects.includes(p)) return;
     const summary = `${p.name}\n目录：${p.target.path}\n${excerpts.join("\n").slice(0, 6000)}`;
     const fingerprint = hash([p.target, summary]);
     if (p.profile?.fingerprint !== fingerprint || !p.profile.available) {
@@ -54,17 +57,18 @@ export async function refreshProjectProfiles(w: Workbench, summarize = false) {
       for (const t of w.s.todos.filter(t => t.controllerId && t.state === "pending")) { delete t.routingCheckedAt; delete t.projectMatches; }
     }
     if (summarize && w.host.describeProject && p.profile && !p.profile.understanding &&
-      Date.now() - (p.profile.attemptedAt ?? 0) > 300000 && sources.length) {
+      !describing.has(p.profile) && Date.now() - (p.profile.attemptedAt ?? 0) > 300000 && sources.length) {
       const profile = p.profile;
+      describing.add(profile);
       profile.attemptedAt = Date.now();
       try {
-        const understanding = projectUnderstandingSchema.parse(await w.host.describeProject(p.assistant, summary, w.controllerSignal));
-        if (w.s !== state || p.profile !== profile || !w.s.projects.includes(p)) return;
+        const understanding = projectUnderstandingSchema.parse(await w.host.describeProject(p.assistant, summary, signal));
+        if (signal.aborted || w.s !== state || p.profile !== profile || !profile.available || !w.s.projects.includes(p)) return;
         profile.understanding = understanding; delete profile.error;
-      } catch (e) { profile.error = "项目职责提炼未完成，暂用有来源的项目说明；稍后重试"; }
+      } catch (e) { profile.error = "项目职责提炼未完成，暂用有来源的项目说明；稍后重试"; } finally { describing.delete(profile); }
     }
   }
-  if (w.s !== state) return;
+  if (signal.aborted || w.s !== state) return;
   const ids = new Set(w.s.projects.map(p => p.id));
   for (const p of w.s.projects) if (p.controller) {
     const before = p.controller.memories.length;
@@ -78,6 +82,7 @@ export async function refreshProjectProfiles(w: Workbench, summarize = false) {
   for (const t of w.s.todos) {
     if (t.recommendedProjectId && !ids.has(t.recommendedProjectId)) delete t.recommendedProjectId;
     t.projectMatches = t.projectMatches?.filter(m => ids.has(m.projectId));
+    if (t.catalogReview) t.catalogReview.matches = t.catalogReview.matches.filter(m => ids.has(m.projectId));
   }
   await w.store.save();
 }
