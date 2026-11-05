@@ -243,6 +243,181 @@ exit 1
 }
 
 /**
+ * Read saved password from Windows Credential Manager or system storage
+ */
+export async function readSystemCredentialPassword(username) {
+  if (process.platform === "win32") {
+    return readWindowsCredentialPassword(username);
+  }
+  return null;
+}
+
+/**
+ * Save password to Windows Credential Manager or system storage
+ */
+export async function saveSystemCredentialPassword(username, password) {
+  if (!username || !password) return false;
+  if (process.platform === "win32") {
+    return writeWindowsCredentialPassword(username, password);
+  }
+  return false;
+}
+
+function readWindowsCredentialPassword(username) {
+  return new Promise((resolve) => {
+    if (!username) return resolve(null);
+    const target = `HikLink-cli/auth-${username}`;
+    const script = `
+$source = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class WinCredReader {
+    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CredRead(string target, int type, int reservedFlag, out IntPtr credentialPtr);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredFree", SetLastError = true)]
+    public static extern void CredFree(IntPtr credentialPtr);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CREDENTIAL {
+        public int Flags;
+        public int Type;
+        public string TargetName;
+        public string Comment;
+        public long LastWritten;
+        public int CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public int Persist;
+        public int AttributeCount;
+        public IntPtr Attributes;
+        public string TargetAlias;
+        public string UserName;
+    }
+
+    public static string Read(string target) {
+        IntPtr ptr;
+        if (CredRead(target, 1, 0, out ptr)) {
+            try {
+                CREDENTIAL cred = (CREDENTIAL)Marshal.PtrToStructure(ptr, typeof(CREDENTIAL));
+                if (cred.CredentialBlobSize > 0) {
+                    byte[] bytes = new byte[cred.CredentialBlobSize];
+                    Marshal.Copy(cred.CredentialBlob, bytes, 0, cred.CredentialBlobSize);
+                    return Encoding.UTF8.GetString(bytes);
+                }
+            } finally {
+                CredFree(ptr);
+            }
+        }
+        return null;
+    }
+}
+"@
+Add-Type -TypeDefinition $source
+$res = [WinCredReader]::Read('${target.replaceAll("'", "''")}')
+if ($res) {
+    Write-Output $res
+    exit 0
+}
+exit 1
+`;
+    const ps = spawn("powershell", ["-NoProfile", "-Command", script], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+
+    let out = "";
+    ps.stdout.on("data", (d) => {
+      out += d.toString("utf8");
+    });
+
+    ps.on("close", (code) => {
+      if (code === 0 && out.trim()) {
+        try {
+          const parsed = JSON.parse(out.trim());
+          if (parsed && typeof parsed.password === "string" && parsed.password) {
+            return resolve(parsed.password);
+          }
+        } catch {}
+      }
+      resolve(null);
+    });
+
+    ps.on("error", () => resolve(null));
+  });
+}
+
+function writeWindowsCredentialPassword(username, password) {
+  return new Promise((resolve) => {
+    const target = `HikLink-cli/auth-${username}`;
+    const payload = JSON.stringify({ username, password });
+    const script = `
+$source = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class WinCredWriter {
+    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CredWrite([In] ref CREDENTIAL userCredential, [In] uint flags);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CREDENTIAL {
+        public int Flags;
+        public int Type;
+        public string TargetName;
+        public string Comment;
+        public long LastWritten;
+        public int CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public int Persist;
+        public int AttributeCount;
+        public IntPtr Attributes;
+        public string TargetAlias;
+        public string UserName;
+    }
+
+    public static bool Write(string target, string userName, string blob) {
+        byte[] bytes = Encoding.UTF8.GetBytes(blob);
+        IntPtr blobPtr = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, blobPtr, bytes.Length);
+
+        CREDENTIAL cred = new CREDENTIAL();
+        cred.Type = 1; // Generic
+        cred.TargetName = target;
+        cred.CredentialBlobSize = bytes.Length;
+        cred.CredentialBlob = blobPtr;
+        cred.Persist = 2; // Local machine persistence
+        cred.UserName = userName;
+
+        bool result = CredWrite(ref cred, 0);
+        Marshal.FreeHGlobal(blobPtr);
+        return result;
+    }
+}
+"@
+Add-Type -TypeDefinition $source
+$blob = [System.Console]::In.ReadToEnd()
+$ok = [WinCredWriter]::Write('${target.replaceAll("'", "''")}', '${username.replaceAll("'", "''")}', $blob)
+if ($ok) { exit 0 } else { exit 1 }
+`;
+    const ps = spawn("powershell", ["-NoProfile", "-Command", script], {
+      windowsHide: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    ps.stdin.end(payload);
+
+    ps.on("close", (code) => {
+      resolve(code === 0);
+    });
+
+    ps.on("error", () => resolve(false));
+  });
+}
+
+/**
  * Check if a JWT token is expired (with 60-second buffer)
  */
 export function isTokenExpired(token) {

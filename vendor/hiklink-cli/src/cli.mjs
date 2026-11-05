@@ -32,7 +32,9 @@ import {
 } from "./config.mjs";
 import {
   isTokenExpired,
+  readSystemCredentialPassword,
   readSystemCredentialToken,
+  saveSystemCredentialPassword,
   vendorLogin,
 } from "./auth.mjs";
 
@@ -853,7 +855,29 @@ async function resolveActiveToken(config, flags = {}) {
     }
   } catch {}
 
-  // 3. Fallback to existing token if available
+  // 3. Token expired and no valid sysToken, attempt silent auto-relogin using saved system credential password
+  try {
+    const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
+    const savedPassword = await readSystemCredentialPassword(username);
+    if (savedPassword) {
+      if (flags.verbose === "true") console.error(`[HikLink] 检测到登录态已过期，正在使用本地系统凭据钥匙串中的密码静默续期认证: ${username}...`);
+      await vendorLogin(username, savedPassword);
+      const renewedToken = await readSystemCredentialToken(username);
+      if (renewedToken && !isTokenExpired(renewedToken)) {
+        await saveConfig({
+          ...config,
+          accessToken: renewedToken,
+          username: username || config.username,
+        });
+        if (flags.verbose === "true") console.error("[HikLink] 静默续期成功，已同步新 Token。");
+        return renewedToken;
+      }
+    }
+  } catch (reloginErr) {
+    if (flags.verbose === "true") console.error("[HikLink] 静默续期认证失败:", reloginErr.message);
+  }
+
+  // 4. Fallback to existing token if available
   if (token) return token;
 
   throw new Error("尚未登录或登录态已失效。请执行 hiklink login --username <账号>");
@@ -882,6 +906,9 @@ async function login(flags, config) {
     // 登录成功后，从系统凭据管理器中读取新换取的有效 Token
     const token = await readSystemCredentialToken(username);
     if (token) {
+      // 登录成功后同时持久化密码到本地系统凭据安全存储，以便后续 Token 到期时自动静默刷新
+      await saveSystemCredentialPassword(username, password).catch(() => {});
+
       const file = await saveConfig({
         ...config,
         username,
@@ -1010,15 +1037,23 @@ async function runCommand(command, flags, config) {
     expect: command.downloadUrl ? "json" : expect,
   });
 
-  // 如果遇到 401 或 Token 过期，自动尝试从系统凭据管理器重新刷新 Token 并静默重试一次
+  // 如果遇到 401 或 Token 过期，自动尝试从系统凭据管理器或保存的密码重新刷新 Token 并静默重试一次
   if (process.env.HIKLINK_AUTH_SCOPE !== "moa" && isTokenInvalidOrExpired(result)) {
     try {
       const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
-      const refreshedToken = await readSystemCredentialToken(username);
+      let refreshedToken = await readSystemCredentialToken(username);
+      if (!refreshedToken || isTokenExpired(refreshedToken)) {
+        const savedPassword = await readSystemCredentialPassword(username);
+        if (savedPassword) {
+          if (flags.verbose === "true") console.error("[HikLink] 接口 401/失效，正在使用本地凭据钥匙串密码静默重登续期...");
+          await vendorLogin(username, savedPassword);
+          refreshedToken = await readSystemCredentialToken(username);
+        }
+      }
       if (refreshedToken && refreshedToken !== token && !isTokenExpired(refreshedToken)) {
         token = refreshedToken;
         await saveConfig({ ...config, accessToken: token, username });
-        if (flags.verbose === "true") console.error("检测到 Token 过期，已从本地系统凭据同步最新 Token，正在自动重试请求...");
+        if (flags.verbose === "true") console.error("已获取最新有效 Token，正在自动重试请求...");
         result = await requestApi({
           method: command.method,
           url,
