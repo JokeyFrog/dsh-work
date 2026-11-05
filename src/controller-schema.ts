@@ -31,12 +31,28 @@ const evidenceCheckSchema = z.object({
   sourceIds: z.array(z.string().min(1)).max(20),
 }).strict();
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
+export const automaticReplySchema = z.object({
+  messageIds: z.array(z.string().min(1)).min(1).max(8), text: z.string().trim().min(1).max(2000),
+  confidence: z.number().min(0).max(1),
+  claims: z.array(z.object({text:z.string().min(1).max(500),sourceIds:z.array(z.string()).min(1).max(8)}).strict()).min(1).max(8),
+}).strict();
+export const replyVerificationSchema = z.object({
+  confidence:z.number().min(0).max(1), supported:z.boolean(), lowRisk:z.boolean(),
+  alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
+}).strict();
+export const followupSchema = z.object({
+  kind:z.enum(["investigate","wait","execute","clarify","finish"]),
+  messageIds:z.array(z.string()).max(30), detail:z.string().min(1).max(6000).optional(),
+  questions:z.array(z.string().min(1).max(500)).max(8).optional(),
+}).strict();
 export const controllerResultSchema = z
   .object({
     answer: z.string().max(8000),
+    automaticReply: automaticReplySchema.optional(),
     lifecycleReview: z.object({
       todoId: z.string().min(1), summary: z.string().trim().min(1).max(1200),
       nextStep: z.string().trim().min(1).max(1000), needsAttention: z.boolean(),
+      followup: followupSchema.optional(),
       projectMatches: z.array(projectMatchSchema).max(10).optional(),
     }).strict().optional(),
     contextRequests: z.array(contextRequestSchema).max(3).optional(),

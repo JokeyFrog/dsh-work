@@ -1,4 +1,6 @@
-import { finishProgression, refreshProjectProfiles } from "./controller-progression.js";
+import { currentAutomaticReply } from "./automatic-reply.js";
+import { prepareDelivery, publishDelivery } from "./code-delivery.js";
+import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { channelChunks, progressNotice } from "./controller-output.js";
 import { currentSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
@@ -64,6 +66,7 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  delivery = {prepare:prepareDelivery, publish:publishDelivery};
   private busy = false;
   private triaging = false;
   private processing = new Map<string, number>();
@@ -1468,6 +1471,7 @@ export class Workbench {
           !matchesRule(rule, todo, this.s.messages))
       )
         throw new Error("派发规则已失效");
+      if(rule && ["change","test"].includes(todo.action))throw new Error("自动代码任务必须经独立工作副本、验证和 PR 流程推进");
       const textOnly = !!rule && !rule.allowTools;
       if (
         textOnly &&
@@ -1563,7 +1567,7 @@ export class Workbench {
           })),
         );
       try {
-        if (automatic && run.target.kind === "cloud")
+        if ((automatic || dispatch) && run.target.kind === "cloud")
           throw new Error("云端自动执行暂不开放，请手动确认");
         run.sessionId =
           run.target.kind === "cloud"
@@ -1578,6 +1582,7 @@ export class Workbench {
                   await this.store.save();
                 },
                 automatic,
+                !!dispatch,
               );
         run.state = "running";
         this.event(
@@ -1692,6 +1697,7 @@ export class Workbench {
   }
   async monitor() {
     await this.observeRuns();
+    await this.completeDeliveries();
     await this.serial(async () => {
     await this.syncControllerConversation();
     await this.flushControllerNotices();
@@ -1721,6 +1727,7 @@ export class Workbench {
         }
       }
     await this.flushSourceClarifications();
+    await this.flushAutomaticReplies();
     });
   }
   async flushSourceClarifications() {
@@ -1729,6 +1736,53 @@ export class Workbench {
       try { await this.sendInternal(reply.id, reply.text); }
       catch { this.event("reply", "澄清消息发送结果待核对", "请查看来源会话；系统不会自动重复发送", reply.clarification!.todoId); }
     }
+  }
+  async flushAutomaticReplies() {
+    for(const reply of this.s.replies.filter(r=>r.automatic && r.state==="draft")) {
+      if(!currentAutomaticReply(this,reply))continue;
+      try{await this.sendInternal(reply.id,reply.text);}
+      catch{this.event("reply","助理答复发送结果待核对","不会自动重发");}
+    }
+  }
+  private deliveries = new Map<string,Promise<void>>();
+  async completeDeliveries() {
+    for(const run of this.s.runs.filter(r=>r.delivery && r.state==="done" && r.delivery.state!=="submitted" && r.delivery.state!=="failed")) {
+      const todo=this.s.todos.find(t=>t.runId===run.id);
+      if(!todo || todo.progression?.phase!=="verified" || todo.progression.evidencePending || this.deliveries.has(run.id))continue;
+      const owner=this.s.account?.username, signal=this.controllerSignal, version=todoInputKey(todo);
+      const task=(async()=>{
+        const current=()=>{
+          signal.throwIfAborted();
+          const controller=this.controller.project, project=this.s.projects.find(p=>p.id===run.projectId);
+          if(!controller?.controller?.enabled || controller.controller.autoProgress==="off" || controller.id!==todo.controllerId ||
+            !project || project.profile?.available===false || this.s.paused || this.s.account?.username!==owner ||
+            todo.runId!==run.id || todoInputKey(todo)!==version || todo.autoAdvance===false || this.isTodoBlocked(todo))throw new Error("代码交付已暂停");
+          if(this.s.messages.some(m=>m.chatId===todo.chatId && [todo.senderId,owner].includes(m.senderId) &&
+            m.time>run.createdAt && !todo.messageIds.includes(m.id) && m.time>(todo.review?.checkedAt??0))) {
+            todo.state="pending";todo.progression!.phase="review";todo.progression!.evidencePending=true;
+            todo.progression!.nextStep="发布前收到新回复，先复核补充再继续";
+            throw new Error("发布前收到尚未复核的新证据");
+          }
+        };
+        try {
+          current();const pr=await this.delivery.publish(run.delivery!,todo,async()=>{current();await this.store.save();});
+          await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="done";todo.progression!.nextStep="实现与验证完成，等待 PR 审查："+pr.url;await this.store.save();});
+          this.queueControllerNotice("pr:"+run.id,`**PR 已提交**\n\n${todo.title}\n\n${pr.url}\n\n等待审查，未自动合并。`);
+        } catch(e){
+          run.delivery!.state="failed";run.delivery!.error=e instanceof Error?e.message:"交付失败";
+          await this.serial(async()=>{
+            if(this.s.account?.username!==owner)return;
+            if(todo.runId===run.id && todoInputKey(todo)===version && !todo.progression?.evidencePending) {
+              todo.state="failed";todo.progression!.errorKind="delivery";todo.progression!.nextStep=run.delivery!.error;
+            }
+            await this.store.save();
+          });
+        }
+      })().finally(()=>this.deliveries.delete(run.id));
+      this.deliveries.set(run.id,task);
+    }
+    // Independent publication must not hold up message intake or other receipts.
+    await Promise.race([Promise.allSettled([...this.deliveries.values()]),new Promise<void>(r=>{const timer=setTimeout(r,1000);timer.unref?.();})]);
   }
   async sendMessage(owner: string, chatId: string, requestId: string,
     content: {text: string} | {path: string; digest: string; kind?: "file" | "image"}) {
@@ -1774,6 +1828,7 @@ export class Workbench {
     if (r.clarification && !await currentSourceClarification(this, r)) throw new Error("澄清事项、自动推进开关或来源已变化");
     if (!r.at.length || r.at.some((a) => !a))
       throw new Error("缺少任务关联账号，无法发送");
+    if(r.automatic && (text!==r.text || !currentAutomaticReply(this,r)))throw new Error("自动答复已过期或内容被改写");
     r.text = text;
     r.state = "sending";
     await this.store.save();
@@ -1793,7 +1848,7 @@ export class Workbench {
           "--at",
           r.at.join(","),
         ]);
-        if (r.clarification && (!response || ![0, "0"].includes(response.errcode))) throw new Error("澄清发送回执不完整");
+        if ((r.clarification || r.automatic) && (!response || ![0, "0"].includes(response.errcode))) throw new Error("澄清发送回执不完整");
       }
       r.state = "sent";
       r.sentAt = Date.now();

@@ -123,6 +123,8 @@ async function fixture(t: any) {
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
+  w.delivery={prepare:async(_root,_target,todo,runId)=>({path:root,branch:"codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8),targetBranch:"develop",remote:"git@example.test:team/repo.git",state:"prepared",checks:[{cwd:"",command:"test",args:[]}]}),
+    publish:async(d)=>{d.state="submitted";d.url="https://example.test/team/repo/merge_requests/1";return {url:d.url,branch:d.branch,targetBranch:d.targetBranch,commit:"verified-commit"};}};
   await w.init();
   // Most fixtures exercise extraction with local context; remote expansion has a dedicated test.
   w.history = async () => [];
@@ -326,7 +328,7 @@ test("automatic code/test dispatch uses existing local DSH worker, snapshots the
   assert.equal(starts.length, 1);
 });
 
-test("automatic cloud dispatch requires tool permission and calls the existing cloud worker adapter", async (t) => {
+test("automatic cloud code dispatch stays pending because isolated PR delivery is local only", async (t) => {
   const { w, host, p, local, rule, starts } = await fixture(t);
   const cloudProject = structuredClone(local);
   cloudProject.id = randomUUID();
@@ -373,9 +375,10 @@ test("automatic cloud dispatch requires tool permission and calls the existing c
   host.control = async () => ({ ...empty(), items: [draft(a)] });
   await w.controller.run();
   await w.setTodoAutoProgress(w.s.todos.map(t => t.id), true);
-  assert.equal(calls, 1);
+  assert.equal(calls, 0);
   assert.equal(starts.length, 0);
-  assert.equal(w.s.runs[0]!.sessionId, "cloud-session");
+  assert.equal(w.s.runs.length, 0);
+  assert.equal(w.s.todos[0]!.state, "pending");
 });
 
 test("rules revalidate every source and action; text-only rules retain real tool restrictions", async (t) => {
@@ -406,7 +409,7 @@ test("rules revalidate every source and action; text-only rules retain real tool
   assert.equal(starts[0]!.textOnly, true);
 });
 
-test("worker capacity queues pending work and releases it after the previous result; unrelated projects do not duplicate starts", async (t) => {
+test("worker capacity releases after a malformed report without falsely declaring code delivered", async (t) => {
   const { w, host, p, starts, rule } = await fixture(t);
   p.controller!.maxWorkers = 1;
   p.controller!.rules = [rule()];
@@ -420,12 +423,14 @@ test("worker capacity queues pending work and releases it after the previous res
   await w.setTodoAutoProgress(w.s.todos.map(t => t.id), true);
   assert.equal(starts.length, 1);
   assert.equal(w.s.todos[1]!.state, "pending");
+  await assert.rejects(w.dispatchController(w.s.todos[1]!.id,p.controller!.rules[0]!.targetProjectId,p.controller!.rules[0]!.id),/独立工作副本/);
   host.observe = async () => ({ state: "done", result: "测试通过" });
   await w.monitor();
   p.controller!.lastFinishedAt = 0;
   await w.controller.run();
   assert.equal(starts.length, 2);
-  assert.equal(w.s.todos[0]!.state, "done");
+  assert.equal(w.s.todos[0]!.state, "failed");
+  assert.equal(w.s.todos[0]!.progression?.errorKind, "report");
 });
 
 test("all unbound private/group chats are scanned; one failed chat preserves its cursor without starving others", async (t) => {
@@ -2253,16 +2258,16 @@ async function clarificationFixture(t: any) {
   await w.controller.run();
   const todo=w.s.todos[0]!;
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"已找到重连实现",questions:["请确认设备型号？","是否允许调整测试范围？"],sourceQuestions:["请确认设备型号？"],nextStep:"等待型号和范围确认",evidence:["src/reconnect.ts:10"],checks:[]})});
-  await w.monitor();
+  await w.observeRuns();
   return {...f,m,todo,sends};
 }
 
-test("default preparation investigates but does not send questions or execute changes before delegation", async t=>{
+test("default investigation clarifies once and resumes implementation without per-item delegation", async t=>{
   const {w,todo,sends,starts,host}=await clarificationFixture(t);
   assert.equal(todo.autoAdvance,undefined);assert.equal(starts.length,1);assert.equal(sends.length,0);
   assert.equal(w.s.replies[0]!.state,"draft");
   assert.match(w.s.replies[0]!.text,/设备型号/);assert.doesNotMatch(w.s.replies[0]!.text,/测试范围|reconnect.ts/);
-  await w.controller.advance();await w.monitor();assert.equal(sends.length,0);assert.equal(starts.length,1);
+  await w.controller.advance();await w.monitor();assert.equal(sends.length,1);assert.equal(starts.length,1);
   await w.setTodoAutoProgress([todo.id],true);await w.monitor();
   assert.equal(sends.length,1);assert.equal(w.s.replies[0]!.state,"sent");
   const args=sends[0]!;assert.equal(args[args.indexOf("--chat-no")+1],"group");assert.equal(args[args.indexOf("--at")+1],"alice");
@@ -2436,8 +2441,8 @@ test("learned style reaches worker questions, preserving source recipient and de
   const question = "重连这个问题，麻烦确认下设备型号和复现步骤？";
   host.observe = async () => ({ state: "done", result: "AMR_RESULT\n" + JSON.stringify({ status: "needs_info", summary: "缺少环境信息", questions: [question], sourceQuestions: [question], nextStep: "等待回复", evidence: ["src/test.ts:1"], checks: [] }) });
   await w.monitor();
-  assert.equal(sends.length, 0);
-  assert.equal(w.s.replies[0]!.text.split("\n").slice(2).join("\n"), question);
+  assert.equal(sends.length, 1);
+  assert.equal(w.s.replies[0]!.text.split("\n").slice(3).join("\n"), question);
   assert.ok(w.s.replies[0]!.text.includes(m.text));
   assert.doesNotMatch(w.s.replies[0]!.text, /已完成初步调查|直接回复本会话/);
   await w.setTodoAutoProgress([w.s.todos[0]!.id], true); await w.monitor();
@@ -2792,7 +2797,7 @@ test("investigation handoff delivers original images with a readable brief inste
     review: {summary:"internal-review-marker",nextStep:"retry",needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:"internal-event"} };
   w.s.todos.push(todo);
   let submitted: any;
-  const ctx = {on:()=>{}, agents:{get:()=>({ctx:{tools:{restrict:()=>{}}}})},
+  const ctx = {on:()=>{}, agents:{get:()=>({ctx:{tools:{restrict:()=>{},guard:()=>{}}}})},
     attachments:{saveImages:async (images:any[])=>images.map(image=>{assert.deepEqual(image.data,png);return {attachmentId:"sha256:fixture",mediaType:image.mediaType};})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"}),resolveModelInfo:async()=>({inputModalities:["text","image"]})},
     sessionController:{create:async()=>({sessionId:"handoff-session"}),agents:{selectForNextRequest:()=>{}},prompt:async (request:any)=>{submitted=request;}}};
@@ -2858,4 +2863,122 @@ test("worker image admission fails before session creation for unsupported model
   await assert.rejects(start(Array(9).fill(image)),/读取额度/);
   await assert.rejects(start([{...image,bytes:Buffer.alloc(10*1024*1024+1)}]),/读取额度/);
   assert.equal(created,0);
+});
+
+test("automatic answers use assistant label, independently verified originals, and never duplicate sends", async t=>{
+  const {w,host,cli}=await fixture(t);
+  const m=imageMessage("http-image");m.attachment!.reading={state:"read",detail:"400 HTTP request sent to HTTPS port",attemptedAt:Date.now()};w.s.messages.push(m);
+  const sends:string[][]=[];cli.call=async args=>{sends.push(args);return {errcode:0};};
+  w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  let verified=0;
+  host.verifyReply=async(_a,input,images)=>{verified++;assert.equal(images.length,1);assert.deepEqual(images[0]!.bytes,png);assert.match(input,/http-image/);return {confidence:.999,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"原图明确提示协议不匹配"};};
+  host.control=async()=>({...empty(),automaticReply:{messageIds:[m.id],text:"请使用 HTTPS，当前报错是访问协议不匹配。",confidence:.999,claims:[{text:"协议不匹配",sourceIds:[m.id]}]}});
+  await w.controller.run();
+  assert.equal(verified,1);assert.equal(sends.length,1);assert.equal(w.s.todos.length,0);
+  assert.match(sends[0]![sends[0]!.indexOf("--content")+1]!,/^【工作台助理】\n/);
+  await w.monitor();await w.monitor();assert.equal(sends.length,1);assert.equal(w.s.replies[0]!.state,"sent");
+});
+
+for(const mode of ["low","answered","wait","unsafe","race","disabled","timeout"] as const)test(`automatic reply ${mode} never sends unsupported or stale content`,async t=>{
+  const {w,host,cli}=await fixture(t);const m=message("reply-"+mode);w.s.messages.push(m);
+  let sends=0;cli.call=async()=>{sends++;if(mode==="timeout")throw Error("timeout");return {errcode:0};};
+  host.verifyReply=async()=>{if(mode==="disabled")w.controller.project!.controller!.autoProgress="off";if(mode==="race")w.s.messages.push({...message("new-human-answer"),own:true,text:"已解决"});return {confidence:mode==="low"?.9:1,supported:true,lowRisk:mode!=="unsafe",alreadyAnswered:mode==="answered",waitRequested:mode==="wait",recipientClear:true,reason:"复核结果"};};
+  host.control=async()=>({...empty(),automaticReply:{messageIds:[m.id],text:"请检查协议",confidence:1,claims:[{text:"协议",sourceIds:[m.id]}]}});
+  if(mode==="race"||mode==="disabled")await assert.rejects(w.controller.run(),/变化/);else await w.controller.run();
+  assert.equal(sends,mode==="timeout"?1:0);
+  if(mode==="low"||mode==="unsafe")assert.equal(w.s.todos.length,1,"failed confidence becomes evidence work");
+  if(mode==="answered"||mode==="wait")assert.equal(w.s.todos.length,0);
+  if(mode==="timeout"){assert.equal(w.s.replies[0]!.state,"unknown");await w.monitor();assert.equal(sends,1);}
+});
+
+test("running investigation absorbs single-depth null reply and rejects its stale report",async t=>{
+  const {w,host,p,local,starts}=await fixture(t);const m=message("single-depth-image");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),projectMatches:[{projectId:local.id,score:.99,reason:"职责匹配",messageIds:[m.id]}],acceptance:["单深位为 null"]}]});
+  askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;assert.equal(todo.state,"running");
+  const reply={...message("single-depth-answer"),text:"单深位 binGroupCode 需要 JSON null",time:Date.now()+1000};w.s.messages.push(reply);
+  host.control=async()=>({...empty(),items:[{...draft(reply),todoId:todo.id,detail:reply.text,questions:[],acceptance:["单深位为 null"]}]});askFor(host,()=>[{kind:"todo",id:todo.id}]);p.controller!.lastFinishedAt=0;
+  await w.controller.run();assert.equal(w.s.todos.length,1);assert.equal(todo.state,"running");assert.ok(todo.messageIds.includes(reply.id));
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"旧调查",questions:["单深还是双深？"],sourceQuestions:["单深还是双深？"],nextStep:"等待",evidence:["代码"],checks:[]})});
+  await w.monitor();assert.equal(todo.state,"pending");assert.deepEqual(todo.questions,[]);assert.equal(w.s.replies.length,0);
+  await w.controller.advance();assert.equal(starts.length,2);assert.match(starts[1]!.prompt,/JSON null/);
+});
+
+test("stable question IDs permit polite wording and malformed legacy reports get one repair",async t=>{
+  const {w,host,local}=await fixture(t);const m=message("repair-source");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();
+  const todo=w.s.todos[0]!,report={status:"needs_info",summary:"需补充",questions:["设备型号？"],sourceQuestions:["麻烦确认设备型号？"],nextStep:"等待",evidence:["代码"],checks:[]};
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify(report)});await w.monitor();assert.equal(todo.progression?.errorKind,"report");
+  let repairs=0;host.repairReport=async()=>{repairs++;return "AMR_RESULT\n"+JSON.stringify({...report,sourceQuestions:["设备型号？"],questionItems:[{id:"device-model",text:"设备型号？",sourceText:"麻烦确认设备型号？"}]});};
+  const {repairProgressionReport}=await import("../src/controller-followup.js");
+  await repairProgressionReport(w,todo,w.controllerSignal);await repairProgressionReport(w,todo,w.controllerSignal);
+  assert.equal(repairs,1);assert.equal(todo.progression?.phase,"waiting");assert.equal(todo.questionItems?.[0]?.id,"device-model");assert.match(w.s.replies[0]!.text,/麻烦确认设备型号/);
+});
+
+test("default high-match implementation ends with associated PR and never declares done before publication",async t=>{
+  const {w,host,local}=await fixture(t);const m=message("automatic-code");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),action:"change",acceptance:["单深位为 null"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"定位完成",questions:[],nextStep:"修改",evidence:["src/input.ts"],checks:[]})});
+  await w.monitor();await w.controller.advance();assert.equal(todo.progression?.phase,"executing");assert.match(w.s.runs[0]!.delivery!.branch,/^codex\/work-/);
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"completed",summary:"完成",questions:[],nextStep:"提交",evidence:["test passed"],checks:[{criterion:"单深位为 null",passed:true,evidence:"tests pass"}]})});
+  await w.observeRuns();assert.equal(todo.state,"pending");await w.completeDeliveries();assert.equal(todo.state,"done");assert.match(todo.pullRequest!.url,/merge_requests/);assert.equal(todo.pullRequest!.targetBranch,"develop");
+});
+
+test("lifecycle consumes replies received before source questions are sent and continues the same todo",async t=>{
+  const {w,host,p,local}=await fixture(t);const m=message("late-source");w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;
+  const reply={...message("late-null"),text:"单深位，两个字段都应该为 JSON null",time:Date.now(),seq:2};w.s.messages.push(reply);
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"needs_info",summary:"需确认",questions:["单深还是双深？"],sourceQuestions:["单深还是双深？"],nextStep:"等待",evidence:["代码"],checks:[]})});
+  await w.monitor();assert.ok(w.s.replies.every(r=>r.state==="draft"));
+  reconcileLifecycle(w.s,p,t=>w.isTodoBlocked(t));const event=nextLifecycleEvent(p)!;
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.ok(input.history.some((m:Message)=>m.id===reply.id));return {...empty(),lifecycleReview:{todoId:todo.id,summary:"问题已回答",nextStep:"定位生成逻辑",needsAttention:false,followup:{kind:"investigate",messageIds:[reply.id],detail:reply.text,questions:[]}}};};
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(todo.detail,reply.text);assert.deepEqual(todo.questions,[]);assert.equal(todo.state,"pending");assert.equal(w.s.todos.length,1);
+});
+
+test("worker delivery guard persists and refuses Git publishing or writes outside its work copy",async t=>{
+  const {root,local}=await fixture(t);const handlers=new Map<string,any>();let guard:any;let allowed:string[]=[];
+  const agent={id:"delivery-worker",session:{},ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:(fn:any)=>{guard=fn;}}}};
+  const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},tokenMeter:{...tokenMeter,measure:()=>({totalTokens:10})},
+    llm:{resolveCallConfig:async()=>({provider:"test",model:"test"}),resolveModelInfo:async()=>({context:{contextWindow:100000}})},
+    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{selectForNextRequest:()=>{},selectionFor:()=>({current:{provider:"test",model:"test"}})}}};
+  const host=new DshHost(ctx,root,resolve("."));await host.start(local.target,local.assistant,"work","request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-fixture"});
+  assert.ok(allowed.includes("bash"));assert.match(guard({name:"bash",arguments:{command:"git push origin main"}}),/禁止/);assert.match(guard({name:"write",arguments:{path:"../outside.ts"}}),/工作副本/);
+  assert.equal(guard({name:"bash",arguments:{command:"pnpm test"}}),undefined);
+  new DshHost(ctx,root,resolve("."));guard=undefined;
+  await handlers.get("agent/pre-step")({agent,signal:new AbortController().signal},async()=>({kind:"enter",messages:[]}));
+  assert.match(guard({name:"bash",arguments:{command:"glab mr merge"}}),/禁止/);
+});
+
+
+for(const mode of ["evidence","unread","disabled","removed","failure"] as const)test(`code publication ${mode} stops and preserves current requirements`,async t=>{
+  const {w,host,local,p}=await fixture(t);const m=message("publication-"+mode);w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),action:"change",acceptance:["单深位为 null"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"定位完成",questions:[],nextStep:"修改",evidence:["src/input.ts"],checks:[]})});
+  await w.monitor();await w.controller.advance();
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"completed",summary:"完成",questions:[],nextStep:"提交",evidence:["test passed"],checks:[{criterion:"单深位为 null",passed:true,evidence:"tests pass"}]})});
+  await w.observeRuns();
+  let published=false;
+  const publish=w.delivery.publish;
+  w.delivery.publish=async(d,t,persist)=>{
+    if(mode==="evidence"){todo.detail="增加双深位回归";todo.state="pending";todo.progression!.evidencePending=true;}
+    if(mode==="unread")w.s.messages.push({...message("unread-before-pr"),seq:2,time:Date.now()+1000,text:"还需要保留双深位行为"});
+    if(mode==="disabled")p.controller!.enabled=false;
+    if(mode==="removed")w.s.projects=w.s.projects.filter(project=>project.id!==local.id);
+    if(mode==="failure")throw new Error("validation failed");
+    await persist();published=true;return publish(d,t,persist);
+  };
+  await w.completeDeliveries();assert.equal(published,false);assert.equal(todo.pullRequest,undefined);
+  assert.equal(todo.state,["evidence","unread"].includes(mode)?"pending":"failed");
+  if(mode==="evidence"){assert.equal(todo.detail,"增加双深位回归");assert.equal(todo.progression?.errorKind,undefined);}
+});
+
+test("source clarification does not repeat a question when an already asked set shrinks",async t=>{
+  const {w,todo}=await clarificationFixture(t);
+  const reply=w.s.replies[0]!;reply.state="sent";
+  reply.clarification!.questions.push("固件版本？");reply.clarification!.questionIds!.push("firmware");
+  todo.questions=["请问固件版本是什么？"];todo.sourceQuestions=["请问固件版本是什么？"];
+  todo.questionItems=[{id:"firmware",text:"请问固件版本是什么？",sourceText:"麻烦提供固件版本"}];
+  const {queueSourceClarification}=await import("../src/source-clarification.js");
+  queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
+  assert.equal(w.s.replies.length,1);
 });

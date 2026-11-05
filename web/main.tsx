@@ -605,7 +605,7 @@ function Todos({
         <div>
           <span className="eyebrow">ACTION ITEMS</span>
           <h1>待办事项</h1>
-          <p>关联项目、补充信息后，交给主控持续跟进。智能跟进会向原始来源澄清并推进当前本地工作。</p>
+          <p>主控匹配项目后持续调查、澄清和完成本地工作，提交关联 PR 后等待审查。可以随时暂停跟进。</p>
         </div>
       </div>
       <div className="todo-filters">

@@ -24,7 +24,8 @@ export function lifecycleState(p: WorkProject): LifecycleState {
 export function lifecycleVersion(s: State, t: Todo) {
   const { review, routingCheckedAt, ...business } = t;
   const runs = s.runs.filter(r => r.todoIds.includes(t.id)).slice(0, 5);
-  return { version: digest([business, runs]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
+  const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
+  return { version: digest([business, runs, supplements]), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
 }
 export function reviewDelay(t: Todo) {
   return t.state === "running" ? 30 * 60000 : t.progression?.phase === "waiting" || t.needsClarification ? 24 * 3600000 : 3600000;

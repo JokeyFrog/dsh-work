@@ -19,7 +19,7 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
       throw new Error("账号或事项状态已变化，调查输入准备已取消");
   };
   const sections = [`# ${todo.title}`, `## 问题与目标\n${todo.detail}`];
-  if (todo.questions?.length) sections.push("## 待确认事项\n" + todo.questions.map(q => `- ${q}`).join("\n"));
+  if (todo.questions?.length) sections.push("## 待确认事项\n" + todo.questions.map(q => {const id=todo.questionItems?.find(item=>item.text===q)?.id;return `- ${id ? "[问题 " + id + "] " : ""}${q}`;}).join("\n"));
   sections.push("## 完成条件\n" + (todo.acceptance?.length ? todo.acceptance.map(a => `- ${a}`).join("\n") : "尚未明确；调查中列出需要确认的完成条件，不自行假定。"));
   if (todo.steps?.length) sections.push("## 建议核查步骤\n" + todo.steps.map(s => `- ${s}`).join("\n"));
   const previous = todo.progression;

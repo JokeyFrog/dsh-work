@@ -21,7 +21,7 @@ function fixture() {
 
 test("todo row distinguishes current blockers from handoff and an already running worker", () => {
   const { t, s, controller, project } = fixture();
-  assert.equal(todoStatus(t, s).label, "可智能跟进");
+  assert.equal(todoStatus(t, s).label, "待主控推进");
   t.autoAdvance = true; t.followupAction = t.action;
   assert.equal(todoStatus(t, s).label, "待主控推进");
   t.followupAction = "investigate";
@@ -58,7 +58,7 @@ test("recommendations never appear as associated projects; readiness uses the se
     t.projectMatches = [{ projectId: "worker", score, reason: "设备职责", messageIds: [...ids] }, { projectId: "second", score: runnerUp, reason: "其他", messageIds: ["message"] }];
     const status = todoStatus(t, s);
     assert.equal(status.ownership, "推荐：设备回归");
-    assert.equal(status.label, highMatch(t) ? "可智能跟进" : "待确认项目");
+    assert.equal(status.label, highMatch(t) ? "待主控推进" : "待确认项目");
   }
 });
 
@@ -72,7 +72,7 @@ test("unknown availability and stale automatic association cannot claim readines
   t.acceptance = ["设备测试通过"];
   assert.equal(todoStatus(t, s).label, "待确认项目");
   t.confirmedProject = { id: project.id, action: t.action };
-  assert.equal(todoStatus(t, s).label, "可智能跟进");
+  assert.equal(todoStatus(t, s).label, "待主控推进");
   t.state = "failed";
   assert.equal(todoStatus(t, s).label, "需核对结果");
 });

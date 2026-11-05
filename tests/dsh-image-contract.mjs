@@ -24,6 +24,7 @@ try {
   const bytes = await readFile("assets/bot-avatars/2.png");
   let submitted = false;
   let workerInput, allowed;
+  let verifying = false;
   const host = new DshHost({ on: () => {}, attachments, tokenMeter,
     agents: {get: () => ({ctx: {tools: {restrict: ({allow}) => {allowed = allow;}}}})},
     sessionController: {create: async () => ({sessionId: "worker-image-contract"}), agents: {selectForNextRequest() {}},
@@ -37,7 +38,7 @@ try {
       assert.ok(contentHasImage(content));
       assert.deepEqual(input.tools, []);
       assert.equal(input.maxTokens, 64000);
-      const ref = content[1].attachment;
+      const ref = content.find(block => block.type === "image").attachment;
       assert.match(ref.attachmentId, /^sha256:/);
       const stored = await attachments.readImage(ref, input.signal);
       assert.ok(stored.data.byteLength > 0);
@@ -45,13 +46,18 @@ try {
       assert.ok(request.data.byteLength > 0);
       assert.ok(request.mediaType.startsWith("image/"));
       assert.equal(contentHasImage(projectImagesForTextModel(input.messages)[0].content), false);
-      yield { type: "text-delta", text: '{"state":"read","detail":"synthetic provider receipt"}' };
+      yield { type: "text-delta", text: verifying ? JSON.stringify({confidence:.999,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"synthetic receipt"}) : '{"state":"read","detail":"synthetic provider receipt"}' };
       yield { type: "finish", reason: { kind: "stop" } };
     },
   } }, root, resolve("."));
   const assistant = { provider: "fixture", model: "vision", name: "fixture", workspaceId: "fixture", path: root };
   assert.equal((await host.readImage(assistant, { bytes, mime: "image/png", name: "fixture.png" }, "same-chat context", new AbortController().signal)).state, "read");
   assert.ok(submitted);
+  verifying = true;
+  const verified = await host.verifyReply(assistant, '{"proposal":{"text":"Use HTTPS"}}', [{bytes,mime:"image/png",name:"fixture.png",sourceId:"source-image"}], new AbortController().signal);
+  assert.equal(verified.supported, true);
+  verifying = false;
+  console.log("PASS: independent verifier receives decodable original image through installed SDK; tools disabled, provider mocked");
   await assert.rejects(host.readImage(assistant, { bytes: Buffer.from("corrupt"), mime: "image/png", name: "bad.png" }, "{}", new AbortController().signal));
   await host.start({kind: "local", workspaceId: "fixture", path: root, name: "fixture"}, assistant,
     "# 调查简报\n核对原图", "image-request", async () => {}, false, true, "standard",
