@@ -158,14 +158,6 @@
   gap: 15px;
   margin-bottom: 23px;
 }
-.page-heading p {
-  color: var(--muted);
-  font-size: var(--work-font-caption);
-  margin-top: 9px;
-}
-.page-heading .eyebrow {
-  font-size: var(--work-font-caption);
-}
 .metrics {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1338,13 +1330,6 @@ dialog::backdrop {
   .content {
     padding: 18px 14px;
   }
-  .page-heading h1 {
-    font-size: var(--work-font-heading);
-  }
-  .page-heading p {
-    font-size: var(--work-font-caption);
-    max-width: 230px;
-  }
   .metrics {
     gap: 8px;
     margin-bottom: 14px;
@@ -1528,18 +1513,6 @@ dialog::backdrop {
 .page-heading {
   margin-bottom: 18px;
   align-items: center;
-}
-.page-heading h1 {
-  font-size: var(--work-font-heading);
-}
-.page-heading h1 small {
-  font-size: var(--work-font-caption);
-  color: var(--muted);
-  margin-left: 8px;
-}
-.page-heading .eyebrow,
-.page-heading p {
-  display: none;
 }
 .message-summary {
   display: flex;
@@ -2124,9 +2097,6 @@ dialog::backdrop {
   }
   .message-summary b {
     font-size: var(--work-font-section);
-  }
-  .page-heading h1 {
-    font-size: var(--work-font-heading);
   }
   .settings-grid {
     grid-template-columns: 1fr;
@@ -2793,7 +2763,6 @@ dialog::backdrop {
 }
 .controller-page { width: 100%; }
 .controller-heading { gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.heading-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .controller-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--card-gap); }
 .controller-settings > .settings-card { padding: var(--card-padding); }
 .controller-settings h2 { color: var(--ink); font-size: var(--work-font-section); margin-bottom: 8px; }
@@ -2983,7 +2952,9 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .confirm-row select { width: 100%; margin-top: 5px; }
 .target-path { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--muted); }
 
-.project-tabs { display: flex; margin: 0 0 24px; flex-wrap: wrap; }
+.project-page-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 20px; }
+.project-context-name { font-weight: 600; overflow-wrap: anywhere; }
+.project-tabs { display: flex; flex-wrap: wrap; }
 
 .settings-grid + .settings-grid { margin-top: 24px; }
 

@@ -1,6 +1,7 @@
 """UI regression against the configured, synthetic test:browser service only."""
 import argparse
 import base64
+import re
 import sys
 import json
 import time
@@ -205,6 +206,8 @@ with sync_playwright() as p:
                      'project-settings&project=11111111-1111-4111-8111-111111111111']:
             goto(view)
             typography(page)
+            expect(page.locator('main.content')).to_have_attribute('aria-label', re.compile('.+'))
+            expect(page.locator('main.content h1, main.content .page-heading .eyebrow')).to_have_count(0)
             fits('1920 style ' + view)
             if view in ['messages', 'controller', 'todos', 'documents', 'settings']:
                 shot('style-' + view)
@@ -423,7 +426,7 @@ with sync_playwright() as p:
         page.get_by_role('button', name='确认跟进', exact=True).click()
         expect(page.get_by_role('dialog')).to_have_count(0)
         assert received[-1]['ids'] == [t['id'] for t in snapshot['todos']]
-        expect(page.get_by_role('heading', name='待办事项', exact=True)).to_be_visible()
+        expect(page.get_by_role('main', name='待办事项', exact=True)).to_be_visible()
         checks.append('one batch dialog defaults to followup; direct row action selects execution; mixed handoff stays in todo view')
         # The batch toolbar has no wrapping control labels even with 100 selected items.
         snapshot['todos'].extend(dict(copy.deepcopy(ready), id='extra-' + str(i), title='校验设备接入回归结果 ' + str(i)) for i in range(99))
@@ -828,7 +831,7 @@ with sync_playwright() as p:
         assert page.get_by_role('menuitem').count() == 6
         shot('sidebar-icons-more')
         page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
-        expect(page.frame_locator('iframe').get_by_role('heading', name='主控 Agent', exact=True)).to_be_visible()
+        expect(page.frame_locator('iframe').get_by_role('main', name='主控 Agent', exact=True)).to_be_visible()
         controller.click()
         expect(page.locator('main')).to_contain_text('controller-session')
         checks.append('native icon slots and More icons render; controller icon aligns with folders and opens native chat')
@@ -1232,7 +1235,7 @@ with sync_playwright() as p:
     target_select.select_option('11111111-1111-4111-8111-111111111111')
     shot('batch-confirm-projects')
     page.get_by_role('button', name='确认并执行', exact=True).click()
-    expect(page.get_by_role('heading', name='执行记录', exact=True)).to_be_visible()
+    expect(page.get_by_role('main', name='执行记录', exact=True)).to_be_visible()
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert len(state['runs']) == 1 and set(state['runs'][0]['todoIds']) == {'task-a', 'task-b'}
     assert all(t['state'] == 'running' for t in state['todos'])
@@ -1282,12 +1285,12 @@ with sync_playwright() as p:
     frame = page.frame_locator('iframe')
     expect(frame.get_by_role('navigation', name='项目页面')).to_be_visible()
     expect(frame.get_by_role('navigation', name='项目页面').get_by_role('button')).to_have_count(3)
-    expect(frame.get_by_role('heading', name='待办事项', exact=True)).to_be_visible()
+    expect(frame.get_by_role('main', name='待办事项', exact=True)).to_be_visible()
     assert frame.get_by_role('navigation', name='项目页面').get_by_role('button').all_text_contents() == ['待办事项', '执行记录', '项目设置']
     expect(frame.get_by_role('textbox', name='助理名称')).to_have_count(0)
     for name in ['待办事项','执行记录','项目设置']:
         frame.get_by_role('navigation', name='项目页面').get_by_role('button', name=name).click()
-        expect(frame.get_by_role('heading', name='设备接入回归', exact=True)).to_be_visible()
+        expect(frame.locator('.project-context-name')).to_have_text('设备接入回归')
     project_group.get_by_role('button', name='收起设备接入回归', exact=True).click()
     expect(project_group.locator('.amr-project-contents')).to_have_count(0)
     expect(frame.get_by_role('navigation', name='项目页面')).to_be_visible()
@@ -1315,7 +1318,7 @@ with sync_playwright() as p:
     project_group.get_by_role('button', name='设备接入回归项目菜单').click()
     expect(summary).not_to_be_visible()
     page.get_by_role('menuitem', name='执行记录', exact=True).click()
-    expect(frame.get_by_role('heading', name='执行记录', exact=True)).to_be_visible()
+    expect(frame.get_by_role('main', name='执行记录', exact=True)).to_be_visible()
     checks.append('project hover shows full chat count, target path and scoped todo counts; native menu switches project pages')
     expect(project_group.locator('.amr-project-assistant')).to_have_count(0)
     project_group.get_by_role('button', name='已有助理对话', exact=True).click()

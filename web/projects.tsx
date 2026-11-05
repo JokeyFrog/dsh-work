@@ -38,9 +38,7 @@ export function Bots({ s, run }: { s: Snapshot; run: RunAction }) {
   return (
     <>
       <div className="page-heading">
-        <h1>
-          HikBot <small>{s.bots.length} / 5</small>
-        </h1>
+        <small className="muted">已用 {s.bots.length} / 5 个 Bot 名额</small>
         <div className="button-row">
           <button
             onClick={() =>
