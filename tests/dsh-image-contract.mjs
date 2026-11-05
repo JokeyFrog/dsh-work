@@ -61,7 +61,8 @@ try {
   await assert.rejects(host.readImage(assistant, { bytes: Buffer.from("corrupt"), mime: "image/png", name: "bad.png" }, "{}", new AbortController().signal));
   await host.start({kind: "local", workspaceId: "fixture", path: root, name: "fixture"}, assistant,
     "# 调查简报\n核对原图", "image-request", async () => {}, false, true, "standard",
-    [{bytes, mime: "image/png", name: "fixture.png", sourceId: "source-image"}]);
+    [{bytes, mime: "image/png", name: "fixture.png", sourceId: "source-image"},
+      {bytes: await readFile("assets/bot-avatars/1.png"), mime: "image/png", name: "fixture.png", sourceId: "second-source"}]);
   assert.deepEqual(allowed, ["read", "glob", "grep"]);
   assert.ok(contentHasImage(workerInput.content));
   const admitted = await attachments.admitPromptContent(workerInput.content);
@@ -69,7 +70,9 @@ try {
   assert.equal(workerInput.content[2].mediaType, "image/png");
   // Reproduce the old boundary error: durable LLM references are not prompt uploads.
   await assert.rejects(attachments.admitPromptContent(admitted), /Received undefined/);
-  assert.match(workerInput.content[1].text, /source-image/);
+  assert.equal(workerInput.content[1].text, "本条消息上方的第 1 张图片对应来源消息 source-image。点击缩略图可查看原图。");
+  assert.equal(workerInput.content[3].text, "本条消息上方的第 2 张图片对应来源消息 second-source。点击缩略图可查看原图。");
+  assert.notEqual(admitted[2].attachment.attachmentId, admitted[4].attachment.attachmentId);
   const persisted = JSON.parse(JSON.stringify(admitted[2].attachment));
   const restarted = new LocalAttachmentStore(new Context(), {dshHome: root});
   assert.ok((await restarted.readImage(persisted, new AbortController().signal)).data.byteLength > 0);

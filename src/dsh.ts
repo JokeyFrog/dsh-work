@@ -251,8 +251,8 @@ export class DshHost implements Host {
           requestId,
           mode: "followup",
           clientTimeZone: "Asia/Shanghai",
-          content: [{ type: "text", text }, ...images.flatMap(image => [
-            { type: "text", text: `来源消息 ${image.sourceId} 的原图：` },
+          content: [{ type: "text", text }, ...images.flatMap((image, index) => [
+            { type: "text", text: `本条消息上方的第 ${index + 1} 张图片对应来源消息 ${image.sourceId}。点击缩略图可查看原图。` },
             { type: "image", data: Buffer.from(image.bytes).toString("base64"), mediaType: image.mime, name: image.name },
           ])],
         },
