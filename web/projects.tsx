@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { Bot, RefreshCw, Plus, FolderOpen, Cloud, Link2 } from "lucide-react";
+import { ProjectMemory } from "./todo-progression.js";
+import { useModelChoice } from "./model-choice.js";
+import { useEffect, useState, type ReactNode } from "react";
+import { Bot, RefreshCw, Plus, FolderOpen, Cloud, Link2, SlidersHorizontal, BookOpen, ListChecks } from "lucide-react";
 import type { BotChannel, WorkProject, Target } from "../src/types.js";
 import type { CloudCatalog } from "../src/cloud.js";
 import { api, type Snapshot, type Catalog, type RunAction } from "./ui.js";
@@ -163,15 +165,24 @@ export function Bots({ s, run }: { s: Snapshot; run: RunAction }) {
     </>
   );
 }
-export function ProjectSettings({
-  s,
-  p,
-  run,
-}: {
+const projectSections = [
+  { label: "常规", Icon: SlidersHorizontal },
+  { label: "通道与会话", Icon: Link2 },
+  { label: "自动处理", Icon: ListChecks },
+  { label: "项目记忆", Icon: BookOpen },
+] as const;
+
+export function ProjectSettings({ s, p, catalog, run, children }: {
   s: Snapshot;
   p: WorkProject;
+  catalog: Catalog;
   run: RunAction;
+  children: ReactNode;
 }) {
+  const [section, setSection] = useState<(typeof projectSections)[number]["label"]>(
+    p.controller ? "通道与会话" : "常规"
+  );
+  const { fields, selection } = useModelChoice(catalog.models, p.assistant);
   const [name, setName] = useState(p.name),
     [channel, setChannel] = useState(p.bot?.channelId ?? ""),
     [rebind, setRebind] = useState(false);
@@ -181,155 +192,148 @@ export function ProjectSettings({
     setRebind(false);
   }, [p.id, p.name, p.bot?.channelId]);
   const bot = s.bots.find((b) => b.id === channel);
+  const modelChanged = selection && (selection.provider !== p.assistant.provider ||
+    selection.model !== p.assistant.model || selection.reasoningEffort !== p.assistant.reasoningEffort);
   return (
-    <>
-      <div className="settings-grid">
-        <section className="settings-card">
-          <h2>
-            <FolderOpen size={17} />
-            项目设置
-          </h2>
-          {!p.controller && (
+    <div className="project-preferences" data-controller={p.controller ? true : undefined}>
+      {!p.controller && <nav aria-label="项目设置分类" className="project-preference-nav">
+        {projectSections.map(({label, Icon}) => <button key={label}
+          aria-current={section === label ? "page" : undefined} onClick={() => setSection(label)}>
+          <Icon size={16} aria-hidden="true" />{label}
+        </button>)}
+      </nav>}
+      <div className="project-preference-panel">
+        {section === "常规" && <>
+          <section className="project-preference-group">
+            <form onSubmit={e => {
+              e.preventDefault();
+              if (selection) run(async () => {
+                await api("projects/assistant", { id: p.id, name: p.assistant.name, ...selection });
+              });
+            }}>
+              <header className="section-title">
+                <h2>执行模型</h2>
+                <button disabled={!modelChanged}>保存执行模型</button>
+              </header>
+              {fields}
+            </form>
+          </section>
+          <section className="project-preference-group">
+            <h2>项目信息</h2>
+            <form onSubmit={e => {
+              e.preventDefault();
+              run(async () => { await api("projects/rename", { id: p.id, name }); });
+            }}>
+              <div className="project-name-row">
+                <label htmlFor="project-settings-name">项目名称</label>
+                <div><input id="project-settings-name" value={name} onChange={e => setName(e.target.value)}
+                  required maxLength={120} />
+                  {name !== p.name && <button>保存名称</button>}
+                </div>
+              </div>
+            </form>
+            <dl className="project-facts">
+              <dt>执行目标</dt>
+              <dd>{p.target.name}{p.target.kind === "local" && <small className="target-path">{p.target.path}</small>}</dd>
+            </dl>
+          </section>
+        </>}
+        {section === "通道与会话" && <>
+          <section className="project-preference-group">
+            <header className="section-title"><h2>HikBot 通道</h2>
+              <span className="badge">{p.bot ? botState[p.bot.state] : "未关联"}</span>
+            </header>
+            {p.bot?.error && <p className="inline-error">{p.bot.error}</p>}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 run(async () => {
-                  await api("projects/rename", { id: p.id, name });
+                  await api("projects/bot", {
+                    id: p.id,
+                    channelId: channel,
+                    rebind,
+                  });
                 });
               }}
             >
-              <label>
-                项目名称
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  maxLength={120}
-                />
-              </label>
-              <p className="small-text muted">
-                保存后更新项目名称，对话与执行目录保持原有归属。
-              </p>
-              <button>保存名称</button>
-            </form>
-          )}
-          {p.controller && (
-            <p>
-              主控对话与 HikBot
-              共用同一份待办和记忆，模型及派发规则在“记忆与派发”中设置。
-            </p>
-          )}
-          <dl className="project-facts">
-            {!p.controller && (
-              <>
-                <dt>执行目标</dt>
-                <dd>{p.target.name}{p.target.kind === "local" && <small className="target-path">{p.target.path}</small>}</dd>
-              </>
-            )}
-            <dt>执行模型</dt>
-            <dd>{p.assistant.provider} / {p.assistant.model}</dd>
-          </dl>
-        </section>
-        <section className="settings-card">
-          <h2>
-            <Bot size={17} />
-            HikBot 通道{" "}
-            <span className="badge">
-              {p.bot ? botState[p.bot.state] : "未关联"}
-            </span>
-          </h2>
-          {p.bot?.error && <p className="inline-error">{p.bot.error}</p>}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                await api("projects/bot", {
-                  id: p.id,
-                  channelId: channel,
-                  rebind,
-                });
-              });
-            }}
-          >
-            <BotSelect
-              s={s}
-              projectId={p.id}
-              value={channel}
-              onChange={setChannel}
-            />
-            {bot?.bound && bot.dialogueId !== p.cloudDialogueId && (
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={rebind}
-                  onChange={(e) => setRebind(e.target.checked)}
-                />
-                解除原云端对话并切换到此项目
-              </label>
-            )}
-            <div className="button-row">
-              <button
-                className="primary"
-                disabled={
-                  !channel ||
-                  (bot?.bound &&
-                    bot.dialogueId !== p.cloudDialogueId &&
-                    !rebind)
-                }
-              >
-                关联 / 重新连接
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  run(async () => {
-                    await api("bots/sync", {});
-                  })
-                }
-              >
-                同步列表
-              </button>
-              {p.bot && (
+              <BotSelect
+                s={s}
+                projectId={p.id}
+                value={channel}
+                onChange={setChannel}
+              />
+              {bot?.bound && bot.dialogueId !== p.cloudDialogueId && (
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={rebind}
+                    onChange={(e) => setRebind(e.target.checked)}
+                  />
+                  解除原云端对话并切换到此项目
+                </label>
+              )}
+              <div className="button-row">
+                <button
+                  className="primary"
+                  disabled={
+                    !channel ||
+                    (bot?.bound &&
+                      bot.dialogueId !== p.cloudDialogueId &&
+                      !rebind)
+                  }
+                >
+                  关联 / 重新连接
+                </button>
                 <button
                   type="button"
                   onClick={() =>
                     run(async () => {
-                      await api("projects/unbind-bot", { id: p.id });
+                      await api("bots/sync", {});
                     })
                   }
                 >
-                  解除关联
+                  同步列表
                 </button>
-              )}
-            </div>
-          </form>
-          {p.controller ? (
-            <p>
-              直接发送文字给主控，可补充待办、查询进展和说明工作习惯。自动派发按主控规则执行，未匹配事项在工作清单中确认。
-            </p>
-          ) : (
-            <div className="command-list">
-              <code>/todos</code>
-              <span>查看待办</span>
-              <code>/task 事项</code>
-              <span>新增待办</span>
-              <code>/run 编号</code>
-              <span>确认执行</span>
-              <code>/status</code>
-              <span>查看进度</span>
-            </div>
-          )}
-          {p.target.kind === "local" && (
-            <small className="muted">本地通道在 DSH 运行时接收本人消息。</small>
-          )}
-        </section>
-        {!p.controller && (
-          <>
-            <section className="settings-card">
-              <h2>
-                <Link2 size={17} />
-                关联会话
-              </h2>
+                {p.bot && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      run(async () => {
+                        await api("projects/unbind-bot", { id: p.id });
+                      })
+                    }
+                  >
+                    解除关联
+                  </button>
+                )}
+              </div>
+            </form>
+            {p.controller ? (
+              <p>
+                直接发送文字给主控，可补充待办、查询进展和说明工作习惯。自动派发按主控规则执行，未匹配事项在工作清单中确认。
+              </p>
+            ) : (
+              <details className="project-commands"><summary>通道命令</summary>
+              <div className="command-list">
+                <code>/todos</code>
+                <span>查看待办</span>
+                <code>/task 事项</code>
+                <span>新增待办</span>
+                <code>/run 编号</code>
+                <span>确认执行</span>
+                <code>/status</code>
+                <span>查看进度</span>
+              </div></details>
+            )}
+            {p.target.kind === "local" && (
+              <small className="muted">本地通道在 DSH 运行时接收本人消息。</small>
+            )}
+            {p.controller && <dl className="project-facts">
+              <dt>主控模型</dt><dd>{p.assistant.provider} / {p.assistant.model}</dd>
+            </dl>}
+          </section>
+          {!p.controller && <section className="project-preference-group">
+              <h2>关联会话</h2>
               {s.bindings
                 .filter((b) => b.projectId === p.id)
                 .map((b) => (
@@ -351,15 +355,12 @@ export function ProjectSettings({
               {!s.bindings.some((b) => b.projectId === p.id) && (
                 <p className="muted">在消息页批量选择会话后关联此项目。</p>
               )}
-            </section>
-            <section className="settings-card">
-              <h2>项目记忆</h2>
-              <pre>{p.memory}</pre>
-            </section>
-          </>
-        )}
+          </section>}
+        </>}
+        {section === "自动处理" && children}
+        {section === "项目记忆" && <ProjectMemory project={p} run={run}/>}
       </div>
-    </>
+    </div>
   );
 }
 function BotSelect({
@@ -431,11 +432,11 @@ export function ProjectBinding({
     [agent, setAgent] = useState(""),
     [name, setName] = useState(""),
     [channel, setChannel] = useState(""),
-    [model, setModel] = useState(""),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
     [created, setCreated] = useState(""),
     [rebind, setRebind] = useState(false);
+  const { fields, selection } = useModelChoice(catalog.models, undefined, "项目执行模型");
   const bot = s.bots.find((b) => b.id === channel);
   useEffect(() => {
     if (kind === "cloud" && !existing)
@@ -469,16 +470,14 @@ export function ProjectBinding({
             name: cp.name + " / " + ca.name,
           };
         else throw new Error("请选择执行项目和功能 Agent");
-        const selectedModel = catalog.models[Number(model)];
-        if (model === "" || !selectedModel)
+        if (!selection)
           throw new Error("请选择项目执行模型");
         await api("projects/create", {
           id,
           name,
           target,
           chatIds: ids,
-          provider: selectedModel.provider,
-          model: selectedModel.id,
+          ...selection,
         });
         pid = id;
         setCreated(id);
@@ -543,21 +542,7 @@ export function ProjectBinding({
                 placeholder="仅用于插件内标识"
               />
             </label>
-            <label>
-              项目执行模型
-              <select
-                required
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              >
-                <option value="">选择 DSH 已配置模型</option>
-                {catalog.models.map((m, i) => (
-                  <option key={m.provider + m.id} value={i}>
-                    {m.name} · {m.provider}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {fields}
             <div className="segmented">
               <button
                 type="button"

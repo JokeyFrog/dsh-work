@@ -562,9 +562,15 @@ test("project creation owns its assistant; invalid models cannot create a projec
   assert.equal(p.assistant.name, "独立 · 助理");
   const directory = p.assistant.path;
   host.models = async () => [
-    { id: "second", provider: "test", name: "另一个模型" },
+    { id: "second", provider: "test", name: "另一个模型", reasoning: { efforts: [{ id: "deep", name: "深度" }] } },
+    { id: "fixed", provider: "test", name: "固定模型" },
   ];
+  await w.updateAssistant(p.id, "项目专用助理", "test", "second", "deep");
+  assert.equal(p.assistant.reasoningEffort, "deep");
+  await assert.rejects(w.updateAssistant(p.id, "项目专用助理", "test", "fixed", "deep"), /思考等级/);
+  assert.equal(p.assistant.model, "second");
   await w.updateAssistant(p.id, "项目专用助理", "test", "second");
+  assert.equal(p.assistant.reasoningEffort, undefined);
   assert.equal(p.assistant.path, directory);
   assert.equal(p.assistant.model, "second");
 });

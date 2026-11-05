@@ -1,7 +1,7 @@
-import { ProjectMemory } from "./todo-progression.js";
 import { ControllerPanel } from "./controller.js";
 import React, {
   useEffect,
+  useRef,
   useState,
   useCallback,
   type FormEvent,
@@ -28,7 +28,6 @@ import {
   X,
   Check,
   LogOut,
-  ShieldCheck,
   AlertCircle,
   Send,
   Inbox,
@@ -49,7 +48,7 @@ import type {
 import type { CloudCatalog } from "../src/cloud.js";
 import "./style.css";
 import { followHostTheme } from "./theme.js";
-import { api, type Snapshot, type Catalog } from "./ui.js";
+import { api, WorkbenchConnectionError, type Snapshot, type Catalog } from "./ui.js";
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
@@ -233,21 +232,46 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [binding, setBinding] = useState<string[] | undefined>(() => new URLSearchParams(location.search).has("addProject") ? [] : undefined);
   const [batch, setBatch] = useState<{ ids: string[]; mode: "follow" | "execute" }>();
-  const refresh = useCallback(
-    async () => setS(await api<Snapshot>("state")),
-    [],
-  );
+  const [stateError, setStateError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const stateRequest = useRef(0);
+  const refresh = useCallback(async () => {
+    const current = ++stateRequest.current;
+    try {
+      const snapshot = await api<Snapshot>("state");
+      if (stateRequest.current === current) { setS(snapshot); setStateError(""); }
+    } catch (e) {
+      if (stateRequest.current === current) setStateError(e instanceof Error ? e.message : "无法读取工作台状态");
+    }
+  }, []);
   useEffect(() => {
-    void refresh().catch((e) => setError(e.message));
-    void api<Catalog>("catalog")
-      .then(setCatalog)
-      .catch((e) => setError(e.message));
-    const t = setInterval(
-      () => void refresh().catch((e) => setError(e.message)),
-      3000,
-    );
-    return () => clearInterval(t);
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await refresh();
+      if (!disposed) timer = setTimeout(poll, 3000);
+    };
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); };
   }, [refresh]);
+  const needsModelCatalog = !!binding || view === "controller" || view === "project-settings";
+  useEffect(() => {
+    if (!needsModelCatalog) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const next = await api<Catalog>("catalog");
+        if (!disposed) { setCatalog(next); setCatalogError(""); }
+      } catch (e) {
+        if (disposed) return;
+        setCatalogError(e instanceof Error ? e.message : "无法读取工作台模型");
+        if (e instanceof WorkbenchConnectionError) timer = setTimeout(load, 3000);
+      }
+    };
+    void load();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [needsModelCatalog, binding, projectId]);
   useEffect(() => {
     if (view !== "todos" || !s?.account || document.visibilityState === "hidden") return;
     const ids = s.todos.filter(t => (!projectId || t.projectId === projectId) && !(s.seenTodoIds ?? []).includes(t.id)).map(t => t.id).slice(0, 1000);
@@ -261,9 +285,6 @@ function App() {
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [view, projectId, s, refresh]);
-  useEffect(() => {
-    if (binding) void api<Catalog>("catalog").then(setCatalog).catch(e => setError(e.message));
-  }, [binding]);
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -277,11 +298,12 @@ function App() {
       setBusy(false);
     }
   };
+  const visibleError = error || stateError || (needsModelCatalog && catalogError);
   if (!s)
     return (
       <div className="loading">
         <Mark />
-        <p>{error || "正在连接本地工作台…"}</p>
+        <p>{visibleError || "正在连接本地工作台…"}</p>
         <button onClick={() => void refresh()}>重试</button>
       </div>
     );
@@ -309,11 +331,13 @@ function App() {
     : s;
   return (
     <div aria-busy={busy} className="app">
-      {error && (
+      {visibleError && (
         <div role="alert" className="toast">
           <AlertCircle size={18} />
-          <span>{error}</span>
-          <button aria-label="关闭提示" onClick={() => setError("")}>
+          <span>{visibleError}</span>
+          <button aria-label="关闭提示" onClick={() => {
+            if (error) setError(""); else if (stateError) setStateError(""); else setCatalogError("");
+          }}>
             <X size={16} />
           </button>
         </div>
@@ -456,15 +480,15 @@ function App() {
                 <Documents s={s} run={(fn) => void run(fn)} />
               )}
               {view === "bots" && <Bots s={s} run={(fn) => void run(fn)} />}
-              {view === "project-settings" && project && <>
-                <ProjectSettings s={s} p={project} run={(fn) => void run(fn)} />
-                {!project.controller && <ProjectExecutionSettings key={project.id} s={s} p={project} catalog={catalog} run={(fn) => void run(fn)} />}
-              </>}
+              {view === "project-settings" && project && (
+                <ProjectSettings key={project.id} s={s} p={project} catalog={catalog} run={run}>
+                  <ProjectRules s={s} p={project} run={run} />
+                </ProjectSettings>
+              )}
               {view === "settings" && (
                 <Preferences
                   onSignIn={setReauth}
                   s={s}
-                  catalog={catalog}
                   run={(fn) => void run(fn)}
                 />
               )}
@@ -516,7 +540,6 @@ function App() {
             onClose={() => setBinding(undefined)}
             onComplete={async (id) => {
               await refresh();
-              setCatalog(await api("catalog"));
               setBinding(undefined);
               setProjectId(id);
               setView("project-settings");
@@ -1251,12 +1274,10 @@ function Office({
 function Preferences({
   onSignIn,
   s,
-  catalog,
   run,
 }: {
   s: Snapshot;
   onSignIn: (base: string) => void;
-  catalog: Catalog;
   run: (fn: () => Promise<void>) => void;
 }) {
   const [base, setBase] = useState(s.cloudUrl || "http://10.43.104.178:32083");
@@ -1376,143 +1397,80 @@ function Preferences({
     </>
   );
 }
-function ProjectExecutionSettings({
-  s,
-  p,
-  catalog,
-  run,
-}: {
+function ProjectRules({ s, p, run }: {
   s: Snapshot;
   p: WorkProject;
-  catalog: Catalog;
   run: (fn: () => Promise<void>) => void;
 }) {
-  const projectId = p.id,
-    policies = p.policies;
+  const projectId = p.id, policies = p.policies;
   const [rule, setRule] = useState<Policy>();
-  const [selection, setSelection] = useState(
-    String(
-      catalog.models.findIndex(
-        (m) =>
-          m.id === p.assistant.model && m.provider === p.assistant.provider,
-      ),
-    ),
-  );
-  useEffect(() => {
-    setSelection(String(catalog.models.findIndex(m => m.id === p.assistant.model && m.provider === p.assistant.provider)));
-  }, [p.id, p.assistant.name, p.assistant.model, p.assistant.provider, catalog.models]);
   return (
     <>
-      <div className="settings-grid">
-        <ProjectMemory project={p} run={run}/>
-        <section className="settings-card">
-          <h2>
-            <Workflow size={18} />
-            执行模型
-          </h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const m = catalog.models[Number(selection)];
-              if (m)
-                run(async () => {
-                  await api("projects/assistant", {
-                    id: p.id,
-                    name: p.assistant.name,
-                    provider: m.provider,
-                    model: m.id,
-                  });
-                });
-            }}
+      <section className="project-preference-group">
+        <div className="section-title">
+          <h2>自动处理规则</h2>
+          <button
+            onClick={() =>
+              setRule({
+                id: crypto.randomUUID(),
+                name: "",
+                chatIds: [],
+                senderIds: [],
+                actions: ["summarize"],
+                keyword: "",
+                autoExecute: false,
+                autoReply: false,
+                expiresAt: Date.now() + 7 * 86400000,
+                enabled: true,
+              })
+            }
           >
-            <label>
-              模型
-              <select
-                value={selection}
-                onChange={(e) => setSelection(e.target.value)}
-              >
-                <option value="-1" disabled>
-                  请选择可用模型
-                </option>
-                {catalog.models.map((m, i) => (
-                  <option key={m.provider + m.id} value={i}>
-                    {m.name} · {m.provider}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="secondary">保存执行模型</button>
-          </form>
-        </section>
-        <section className="settings-card">
-          <div className="section-title">
-            <h2>
-              <ShieldCheck size={18} />
-              自动处理规则
-            </h2>
-            <button
-              onClick={() =>
-                setRule({
-                  id: crypto.randomUUID(),
-                  name: "",
-                  chatIds: [],
-                  senderIds: [],
-                  actions: ["summarize"],
-                  keyword: "",
-                  autoExecute: false,
-                  autoReply: false,
-                  expiresAt: Date.now() + 7 * 86400000,
-                  enabled: true,
-                })
-              }
-            >
-              <Plus size={15} />
-              新增规则
-            </button>
+            <Plus size={15} />
+            新增规则
+          </button>
+        </div>
+        <p className="muted">
+          规则同时匹配会话、发起人、关键词和事项类型。自动执行仅允许无工具的答复和摘要；发送反馈单独授权。
+        </p>
+        {!p.policies.length ? (
+          <div className="settings-empty">
+            尚未配置规则。所有事项默认需要确认。
           </div>
-          <p className="muted">
-            规则同时匹配会话、发起人、关键词和事项类型。自动执行仅允许无工具的答复和摘要；发送反馈单独授权。
-          </p>
-          {!p.policies.length ? (
-            <div className="settings-empty">
-              尚未配置规则。所有事项默认需要确认。
-            </div>
-          ) : (
-            p.policies.map((p) => (
-              <div className="policy" key={p.id}>
-                <div>
-                  <b>{p.name}</b>
-                  <p>
-                    {p.senderIds.join("、")} · 包含「{p.keyword}」 ·{" "}
-                    {p.actions.map((a) => labels[a]).join("、")}
-                  </p>
-                  <small>
-                    有效至 {date(p.expiresAt)} ·{" "}
-                    {p.autoExecute ? "允许自动文本处理" : "需确认执行"} ·{" "}
-                    {p.autoReply ? "允许自动反馈" : "需确认发送"}
-                  </small>
-                </div>
-                <Badge>{p.enabled ? "启用" : "停用"}</Badge>
-                <button onClick={() => setRule(structuredClone(p))}>
-                  编辑
-                </button>
-                <button
-                  onClick={() =>
-                    run(async () => {
-                      await api("projects/policies", {
-                        id: projectId,
-                        policies: policies.filter((x) => x.id !== p.id),
-                      });
-                    })
-                  }
-                >
-                  删除
-                </button>
+        ) : (
+          p.policies.map((p) => (
+            <div className="policy" key={p.id}>
+              <div>
+                <b>{p.name}</b>
+                <p>
+                  {p.senderIds.join("、")} · 包含「{p.keyword}」 ·{" "}
+                  {p.actions.map((a) => labels[a]).join("、")}
+                </p>
+                <small>
+                  有效至 {date(p.expiresAt)} ·{" "}
+                  {p.autoExecute ? "允许自动文本处理" : "需确认执行"} ·{" "}
+                  {p.autoReply ? "允许自动反馈" : "需确认发送"}
+                </small>
               </div>
-            ))
-          )}
-        </section>
-      </div>
+              <Badge>{p.enabled ? "启用" : "停用"}</Badge>
+              <button onClick={() => setRule(structuredClone(p))}>
+                编辑
+              </button>
+              <button
+                onClick={() =>
+                  run(async () => {
+                    await api("projects/policies", {
+                      id: projectId,
+                      policies: policies.filter((x) => x.id !== p.id),
+                    });
+                  })
+                }
+              >
+                删除
+              </button>
+            </div>
+          ))
+        )}
+      </section>
       {rule && (
         <Modal title="配置自动处理范围" onClose={() => setRule(undefined)}>
           <form

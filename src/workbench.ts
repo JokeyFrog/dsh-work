@@ -400,24 +400,23 @@ export class Workbench {
     name: string,
     provider: string,
     model: string,
+    reasoningEffort?: string,
   ) {
     return this.serial(async () => {
       const project = this.project(id);
-      await this.validateModel(provider, model);
+      await this.validateModel(provider, model, reasoningEffort);
       if (this.host.renameWorkspace && project.assistant.name !== name)
         await this.host.renameWorkspace(project.assistant.workspaceId, name);
-      project.assistant = { ...project.assistant, name, provider, model,
+      project.assistant = { ...project.assistant, name, provider, model, reasoningEffort,
         followProjectName: name === defaultAssistantName(project.name) };
       await this.store.save();
     });
   }
-  private async validateModel(provider: string, model: string) {
-    if (
-      !(await this.host.models()).some(
-        (m) => m.provider === provider && m.id === model,
-      )
-    )
-      throw new Error("请选择 DSH 中当前可用的模型");
+  async validateModel(provider: string, model: string, reasoningEffort?: string) {
+    const selected = (await this.host.models()).find(m => m.provider === provider && m.id === model);
+    if (!selected) throw new Error("请选择 DSH 中当前可用的模型");
+    if (reasoningEffort !== undefined && !selected.reasoning?.efforts.some(level => level.id === reasoningEffort))
+      throw new Error("DSH 中该模型的思考等级已不可用，请刷新后重新选择");
   }
   async updatePolicies(id: string, policies: Policy[]) {
     return this.serial(async () => {
@@ -500,6 +499,7 @@ export class Workbench {
     chatIds: string[];
     provider: string;
     model: string;
+    reasoningEffort?: string;
   }) {
     return this.serial(async () => {
       this.requireLogin();
@@ -508,7 +508,7 @@ export class Workbench {
       if (this.s.projects.some((p) => p.name === input.name))
         throw new Error("已有同名项目，请选择已有项目或修改名称");
       await this.validateTarget(input.target);
-      await this.validateModel(input.provider, input.model);
+      await this.validateModel(input.provider, input.model, input.reasoningEffort);
       if (
         input.chatIds.some(
           (id) =>
@@ -541,6 +541,7 @@ export class Workbench {
         assistant: {
           provider: input.provider,
           model: input.model,
+          reasoningEffort: input.reasoningEffort,
           name: defaultAssistantName(input.name),
           followProjectName: true,
           workspaceId,

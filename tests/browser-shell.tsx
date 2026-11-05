@@ -10,7 +10,7 @@ function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => () => clearTimeout(timer.current), []);
   return <div onMouseEnter={() => {timer.current = setTimeout(() => setOpen(true), openDelayMs);}} onMouseLeave={() => {clearTimeout(timer.current);setOpen(false);}}>
-    {anchor}{open && !disabled && <div role="tooltip" style={{position:"fixed",left:285,top:450,zIndex:100,background:"var(--dsw-alias-bg-layer-3,#fff)",padding:16,borderRadius:12,boxShadow:"0 8px 30px #0003"}}>{content}</div>}
+    {anchor}{open && !disabled && <div role="tooltip" style={{position:"fixed",left:285,top:450,zIndex:100,background:"var(--dsw-hovercard-bg,#2c2c2e)",padding:16,borderRadius:12,boxShadow:"0 8px 30px #0003"}}>{content}</div>}
   </div>;
 }
 const primitiveFixture = {

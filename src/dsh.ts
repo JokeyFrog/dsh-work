@@ -11,6 +11,9 @@ import { replyVerificationSchema, controllerResultSchema } from "./controller-sc
 import { draftSchema } from "./validation.js";
 import { z } from "zod";
 type Result = { state: Run["state"]; result?: string; error?: string };
+function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
+  return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
+}
 const ASSISTANT_TIMEOUT_MS = 20 * 60 * 1000;
 type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
 const investigationContextSchema = z.object({
@@ -195,20 +198,10 @@ export class DshHost implements Host {
       .map((p: any) => ({ id: String(p.id), name: p.title, path: p.path }));
   }
   async models(): Promise<Model[]> {
-    const groups = await Promise.all(
-      this.ctx.llm.listProviders().map(async (p: any) => {
-        try {
-          return (await this.ctx.llm.listModels(p.id)).map((m: any) => ({
-            provider: String(p.id),
-            id: String(m.id),
-            name: String(m.name ?? m.id),
-          }));
-        } catch {
-          return [];
-        }
-      }),
+    const { groups } = await this.ctx.sessionController.modelCatalog();
+    return groups.flatMap((group: { id: string; models: Omit<Model, "provider">[] }) =>
+      group.models.map(({ id, name, reasoning }) => ({ provider: group.id, id, name, reasoning })),
     );
-    return groups.flat();
   }
   async openWorkspace(path: string, name: string) {
     const w = await this.ctx.workspaceRegistry.create(path, name);
@@ -219,25 +212,27 @@ export class DshHost implements Host {
     if (!workspace) throw new Error("助理工作区不存在");
     if (workspace.title !== name) await workspace.setTitle(name);
   }
+  private async sessionModel({ provider, model, reasoningEffort }: Assistant) {
+    if (reasoningEffort) {
+      const info = await this.ctx.llm.resolveModelInfo(provider, model);
+      reasoningEffort = supportedEffort(info.reasoning, reasoningEffort);
+    }
+    const resolved = await this.ctx.llm.resolveCallConfig({ provider, model, reasoningEffort });
+    return { provider: resolved.provider, model: resolved.model, reasoningEffort: resolved.reasoningEffort };
+  }
   private async create(
     workspaceId: string,
     assistant: Assistant,
     textOnly: boolean,
   ): Promise<string> {
+    const model = await this.sessionModel(assistant);
     const { sessionId } = await this.ctx.sessionController.create({
       workspaceId,
     });
     const agent = this.ctx.agents.get(sessionId);
     if (!agent) throw new Error("DSH 未创建执行 Agent");
-    const resolved = await this.ctx.llm.resolveCallConfig({
-      provider: assistant.provider,
-      model: assistant.model,
-    });
-    // Keep selection local to this Agent; do not change the user's DSH default model.
-    this.ctx.sessionController.agents.selectForNextRequest(agent, {
-      provider: resolved.provider,
-      model: resolved.model,
-    });
+    // Keep the project selection local to this Agent.
+    this.ctx.sessionController.agents.selectForNextRequest(agent, model);
     if (textOnly) {
       agent.ctx.tools.restrict({ allow: [] });
       agent.ctx.tools.guard(() => "amr-test-work 自动文本任务禁止工具执行");
@@ -351,14 +346,7 @@ export class DshHost implements Host {
       const agent = resolved.agent;
       agent.ctx.tools.restrict({ allow: [] });
       agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
-      const model = await this.ctx.llm.resolveCallConfig({
-        provider: assistant.provider,
-        model: assistant.model,
-      });
-      this.ctx.sessionController.agents.selectForNextRequest(agent, {
-        provider: model.provider,
-        model: model.model,
-      });
+      this.ctx.sessionController.agents.selectForNextRequest(agent, await this.sessionModel(assistant));
       this.owned.add(id);
       this.results.set(id, { state: "queued" });
     }
@@ -465,11 +453,11 @@ export class DshHost implements Host {
     const bounded = AbortSignal.any([signal, timeout]);
     bounded.throwIfAborted();
     try {
-      const { maxTokens, inputTokens } = await this.modelLimits(assistant, bounded);
+      const { maxTokens, inputTokens, reasoningEffort } = await this.modelLimits(assistant, bounded);
       const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content };
       if (this.ctx.tokenMeter.estimateMessage(message) > inputTokens) throw new Error("主控整理输入超过 token 预算");
       for await (const chunk of await this.ctx.llm.stream({
-        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens,
+        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens, reasoningEffort,
         messages: [message],
       })) {
         bounded.throwIfAborted();
@@ -523,7 +511,7 @@ export class DshHost implements Host {
   private async modelLimits(assistant: Assistant, signal?: AbortSignal) {
     const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model, signal);
     const maxTokens = info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS;
-    return { maxTokens, inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens) };
+    return { maxTokens, reasoningEffort: supportedEffort(info.reasoning, assistant.reasoningEffort), inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens) };
   }
   async controllerBudget(assistant: Assistant) {
     return (await this.modelLimits(assistant)).inputTokens;
@@ -613,8 +601,7 @@ export class DshHost implements Host {
       resolved.agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
       this.controllerSessions.add(id);
     }
-    const model = await this.ctx.llm.resolveCallConfig({provider: assistant.provider, model: assistant.model});
-    this.ctx.sessionController.agents.selectForNextRequest(resolved.agent, {provider: model.provider, model: model.model});
+    this.ctx.sessionController.agents.selectForNextRequest(resolved.agent, await this.sessionModel(assistant));
     return id;
   }
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {

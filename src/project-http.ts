@@ -49,6 +49,7 @@ export async function projectRoute(
         .object({
           provider: text,
           model: text,
+          reasoningEffort: text.optional(),
           enabled: z.boolean(),
           autoProgress: z.enum(["off", "investigate", "execute"]).optional(),
           intervalSeconds: z.number().int().min(30).max(3600),
@@ -108,6 +109,7 @@ export async function projectRoute(
           chatIds: z.array(text).max(100),
           provider: text,
           model: text,
+          reasoningEffort: text.optional(),
         })
         .strict()
         .parse(input),
@@ -119,10 +121,11 @@ export async function projectRoute(
         name: text.max(120),
         provider: text,
         model: text,
+        reasoningEffort: text.optional(),
       })
       .strict()
       .parse(input);
-    await w.updateAssistant(v.id, v.name, v.provider, v.model);
+    await w.updateAssistant(v.id, v.name, v.provider, v.model, v.reasoningEffort);
     return { ok: true };
   }
   if (route === "projects/policies") {

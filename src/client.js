@@ -17,10 +17,22 @@ window.__ModuleLoader__.load({
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
       const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
       const api = async (path, data) => {
-        const r = await fetch("amr-test-work/api/" + path, {method:data===undefined?"GET":"POST",headers:{"x-hikwork-client":"1","Content-Type":"application/json"},body:data===undefined?undefined:JSON.stringify(data)});
-        const result = await r.json();
-        if (!r.ok) throw new Error(result.error ?? "无法连接工作台");
-        return result;
+        const readOnly = data === undefined || path === "controller/transcript";
+        const body = data === undefined ? undefined : JSON.stringify(data);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const r = await fetch("amr-test-work/api/" + path, {method:data===undefined?"GET":"POST",headers:{"x-hikwork-client":"1","Content-Type":"application/json"},body});
+            const result = await r.json();
+            if (!r.ok) throw new Error(result.error ?? "工作台请求失败");
+            return result;
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+            if (!readOnly || attempt > 0) throw new Error(readOnly
+              ? "与本地工作台的连接中断，请检查 DSH 是否正在运行。"
+              : "与本地工作台的连接中断，操作结果尚未确认。请刷新核对后再试。");
+            await new Promise(resolve => setTimeout(resolve,350));
+          }
+        }
       };
       const showPage = (view, addProject = false, projectId) => { navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
       const refresh = async () => {
@@ -297,6 +309,7 @@ window.__ModuleLoader__.load({
             .amr-project-actions{display:inline-flex;align-items:center;gap:15px;visibility:hidden}
             .amr-project-heading:hover .amr-project-actions,.amr-project-heading:focus-within .amr-project-actions,.amr-project-actions[data-open]{visibility:visible}
             .amr-project-heading button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:2px;border-radius:3px}
+            div:has(>.amr-project-summary){--dsw-hovercard-bg:var(--dsw-alias-bg-layer-1,Canvas);border:1px solid var(--dsw-alias-border-l2,#0000001a)}
             .amr-project-summary{display:flex;flex-direction:column;gap:8px;max-width:320px;font:12px/18px var(--dsw-font-family,system-ui);color:var(--dsw-alias-label-secondary,#61666b)}
             .amr-project-summary strong{font-size:14px;color:var(--dsw-alias-label-primary,#0f1115);overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
             .amr-project-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border-top:1px solid var(--dsw-alias-border-l2,#0000001a);padding-top:8px}

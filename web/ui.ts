@@ -21,25 +21,39 @@ export type Catalog = {
   models: Model[];
 };
 export type RunAction = (fn: () => Promise<void>) => void;
-export async function api<T = any>(route: string, data?: unknown): Promise<T> {
-  const r = await fetch("./api/" + route, {
+export class WorkbenchConnectionError extends Error {}
+
+async function request<T>(route: string, init: RequestInit, decode: (response: Response) => Promise<T>) {
+  const readOnly = init.method === "GET" || route === "history";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch("./api/" + route, init);
+      if (!response.ok) {
+        const value = await response.json();
+        throw new Error(value.error ?? "工作台请求失败");
+      }
+      return await decode(response);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      if (!readOnly || attempt > 0) throw new WorkbenchConnectionError(readOnly
+        ? "与本地工作台的连接中断，请检查 DSH 是否正在运行。"
+        : "与本地工作台的连接中断，操作结果尚未确认。请刷新核对后再试。");
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+  }
+}
+
+export function api<T = any>(route: string, data?: unknown): Promise<T> {
+  return request(route, {
     method: data === undefined ? "GET" : "POST",
     headers: { "Content-Type": "application/json", "X-Hikwork-Client": "1" },
     body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const value = await r.json();
-  if (!r.ok) throw new Error(value.error ?? "请求失败");
-  return value;
+  }, response => response.json());
 }
-export async function binary(route: string, body?: File) {
-  const r = await fetch("./api/" + route, {
+export function binary(route: string, body?: File) {
+  return request(route, {
     method: body ? "POST" : "GET",
     headers: { "X-Hikwork-Client": "1" },
     body,
-  });
-  if (!r.ok) {
-    const v = await r.json();
-    throw new Error(v.error ?? "文件操作失败");
-  }
-  return r;
+  }, async response => response);
 }

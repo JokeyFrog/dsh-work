@@ -23,7 +23,11 @@ let state: State = emptyState();
 const downloads: any[] = [];
 const catalog = {
   projects: [{ id: "demo-project", name: target.name, path: target.path }],
-  models: [{ id: "fixture-model", provider: "fixture", name: "回归测试模型" }],
+  models: [
+    { id: "fixture-model", provider: "fixture", name: "回归测试模型",
+      reasoning: { efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }], defaultEffort: "low" } },
+    { id: "fixed", provider: "fixture", name: "固定模型" },
+  ],
 };
 await mkdir(resolve(".runtime"), { recursive: true });
 const controllerRoot = await mkdtemp(resolve(".runtime/browser-controller-"));
@@ -374,6 +378,7 @@ const server = createServer(async (req, res) => {
           name: input.name + "助理",
           provider: input.provider,
           model: input.model,
+          reasoningEffort: input.reasoningEffort,
           path: controllerRoot,
           workspaceId: input.id,
         },
