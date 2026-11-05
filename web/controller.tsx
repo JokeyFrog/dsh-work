@@ -46,10 +46,7 @@ export function ControllerPanel({
   return (
     <div className="controller-page">
       <div className="page-heading controller-heading">
-        <div className="heading-title">
-          <h1>主控 Agent</h1>
-          <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
-        </div>
+        <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
         <div className="action-group">
           {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}>通道设置</button>}
