@@ -48,7 +48,8 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     return;
   }
   const input = {
-    mode: "closure-review", title: todo.title, detail: todo.detail, acceptance: todo.acceptance,
+    mode: "closure-review", todo: structuredClone(todo),
+    workHistory: structuredClone(w.s.runs.filter(run => run.todoIds.includes(todo.id)).slice(0, 5)),
     originalSeqs: sources.map(m => m.seq), quietBefore: new Date(Date.now() - CLOSURE_QUIET_MS).toISOString(),
     messages: history.map(m => [m.seq, new Date(m.time).toISOString(),
       m.own && m.senderId === w.s.account?.username ? "本人" : m.senderId === todo.senderId ? "发起人" : "其他",

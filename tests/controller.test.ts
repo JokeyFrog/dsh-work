@@ -3131,7 +3131,14 @@ test("closure review rejects another sender's confirmation and changes that arri
 
 test("a priority hint does not close a disputed task or suppress its ordinary review", async t => {
   const {w,p,host,todo,review}=await closureFixture(t);
-  host.reviewClosure=async()=>({decision:"continue",reason:"后续报告同一问题复现"});
+  todo.progression={phase:"review",inputKey:"new-result",evidence:["调查回执：仍有复现"]};
+  w.s.runs.push({id:"failed-check",state:"failed",todoIds:[todo.id],target:todo.target,createdAt:Date.now(),requestId:"req",error:"仍有复现"});
+  host.reviewClosure=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);
+    assert.deepEqual(input.todo.progression.evidence,["调查回执：仍有复现"]);
+    assert.equal(input.workHistory[0].error,"仍有复现");
+    return {decision:"continue",reason:"后续报告同一问题复现"};
+  };
   host.control=async(_a,json)=>lifecycleResult(JSON.parse(json));
   await review();
   assert.equal(todo.state,"pending"); assert.equal(w.s.todos[0]!.review?.needsAttention,true);
