@@ -5,10 +5,10 @@ window.__ModuleLoader__.load({
     const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, MarkdownText, IconFolderOpenRegular, IconFolderCloseRegular,
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
-      IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
+      IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular, IconTvOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
     const menuIcons = {messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
-      bots:IconApiOutlineRegular, settings:IconSettingsOutlineRegular};
+      bots:IconApiOutlineRegular, cast:IconTvOutlineRegular ?? IconDeliverDocRegular, settings:IconSettingsOutlineRegular};
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "messages", projects: [], account: undefined }, previous;
@@ -34,7 +34,46 @@ window.__ModuleLoader__.load({
           }
         }
       };
-      const showPage = (view, addProject = false, projectId) => { navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work"); };
+      const showPage = (view, addProject = false, projectId) => {
+        if (view === "cast") {
+          void (async () => {
+            try {
+              const res = await api("cast/start", {});
+              if (res.missingPackage) {
+                const entered = prompt(
+                  `【会议室投屏】未检测到适配当前系统的投屏依赖。\n请提供整合包路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:`,
+                  ""
+                );
+                if (entered && entered.trim()) {
+                  await api("cast/import-package", { zipPath: entered.trim() });
+                  alert("投屏组件整合包导入成功，正在为您唤起投屏...");
+                  await api("cast/start", {});
+                }
+              }
+            } catch (e) {
+              if (e.message?.includes("MISSING_PACKAGE") || e.message?.includes("未检测到")) {
+                const entered = prompt(
+                  `【会议室投屏】未检测到适配当前系统的投屏依赖。\n请提供整合包路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:`,
+                  ""
+                );
+                if (entered && entered.trim()) {
+                  try {
+                    await api("cast/import-package", { zipPath: entered.trim() });
+                    alert("投屏组件整合包导入成功，正在唤起投屏...");
+                    await api("cast/start", {});
+                  } catch (err) {
+                    alert("导入失败: " + err.message);
+                  }
+                }
+              } else {
+                alert("启动会议室投屏失败: " + e.message);
+              }
+            }
+          })();
+          return;
+        }
+        navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
+      };
       const refresh = async () => {
         const s = await api("navigation");
         const nextController = s.projects.find(p=>p.controller);
@@ -231,7 +270,7 @@ window.__ModuleLoader__.load({
         function Sidebar(props) {
           const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
-          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控 Agent"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["settings","设置"]].map(([id,label])=>({id,label}));
+          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控 Agent"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
             usePanels: selector=>selector(mode==="amr"?entries:panels),
             useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>e.id):pins),

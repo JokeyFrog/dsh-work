@@ -361,6 +361,27 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             previews.delete(id);
             return workbench.cli.call(preview.args);
           });
+        } else if (!read && route === "cast/start") {
+          const account = workbench.s.account;
+          const userName = account?.username || "用户";
+          const shortName = account?.username || "user";
+          try {
+            result = await workbench.wondercast.openProjection({ userName, shortName });
+          } catch (err: any) {
+            if (err?.message?.startsWith("MISSING_PACKAGE:")) {
+              res.statusCode = 422;
+              result = {
+                missingPackage: true,
+                error: err.message.slice("MISSING_PACKAGE:".length),
+                platform: process.platform,
+              };
+            } else {
+              throw err;
+            }
+          }
+        } else if (!read && route === "cast/import-package") {
+          const { zipPath } = z.object({ zipPath: z.string().trim().min(1) }).parse(input);
+          result = await workbench.wondercast.importPackageZip(zipPath);
         } else {
           res.statusCode = 404;
           result = { error: "操作不存在" };

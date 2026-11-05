@@ -40,6 +40,8 @@ import { BotClient } from "./bots.js";
 import { BotGateway, type BotInbound } from "./gateway.js";
 import type { WorkProject } from "./types.js";
 
+import { WonderCastDriver } from "./wondercast.js";
+
 export const targetKey = (t: Target) =>
   t.kind === "local"
     ? `local:${t.workspaceId}`
@@ -101,6 +103,7 @@ export class Workbench {
   }
   files: FileTransfers;
   bots: BotClient;
+  wondercast: WonderCastDriver;
   private gateways = new Map<string, BotGateway>();
   constructor(
     public store: Store,
@@ -114,6 +117,7 @@ export class Workbench {
       this.bots.documentCommand(owner, cli, args),
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
+    this.wondercast = new WonderCastDriver(packageRoot);
     host.onControllerRecord?.(id => {
       if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
       void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
@@ -180,6 +184,7 @@ export class Workbench {
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.supervisionTimer);
+    this.wondercast.stop();
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
