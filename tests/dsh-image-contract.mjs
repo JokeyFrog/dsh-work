@@ -64,8 +64,13 @@ try {
     [{bytes, mime: "image/png", name: "fixture.png", sourceId: "source-image"}]);
   assert.deepEqual(allowed, ["read", "glob", "grep"]);
   assert.ok(contentHasImage(workerInput.content));
+  const admitted = await attachments.admitPromptContent(workerInput.content);
+  assert.equal(workerInput.content[2].data, bytes.toString("base64"));
+  assert.equal(workerInput.content[2].mediaType, "image/png");
+  // Reproduce the old boundary error: durable LLM references are not prompt uploads.
+  await assert.rejects(attachments.admitPromptContent(admitted), /Received undefined/);
   assert.match(workerInput.content[1].text, /source-image/);
-  const persisted = JSON.parse(JSON.stringify(workerInput.content[2].attachment));
+  const persisted = JSON.parse(JSON.stringify(admitted[2].attachment));
   const restarted = new LocalAttachmentStore(new Context(), {dshHome: root});
   assert.ok((await restarted.readImage(persisted, new AbortController().signal)).data.byteLength > 0);
   console.log("PASS: worker prompt carries original image with source ID; durable reference readable after store restart; no live model calls");
