@@ -33,3 +33,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 方案回答和已验证评估可在同一事项接续代码、测试和 MR。MR 合入由用户决定，主控按仓库回执和版本关系跟踪部署；详见[契约](../../../docs/controller-progression.md#已确认的评估接续实现与部署跟踪)及[验证](../../../docs/verification/2026-11-05-approved-assessment-mr.md)。
 
 原事项的合入确认绑定项目、MR、两条分支和源提交。主控读取托管平台合入提交，对目标分支的实际版本运行本地验证，通过后结束事项。部署证据继续更新。[合入确认与验证](../../../docs/verification/2026-11-05-merge-confirmation.md)
+
+已完成的调查继续检查近期同事项 MR，选择“跟踪关联修复”后原事项返回待处理。明确引用事项 ID 的提交及其同版本部署作为证据保留。[调查跟进验收](../../../docs/verification/2026-11-05-merge-confirmation.md)

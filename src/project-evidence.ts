@@ -31,6 +31,19 @@ export function activityForTodo(s: State, t: Todo) {
   return s.projects.find(p => p.id === t.projectId && !p.controller)?.activity;
 }
 
+// A tracked investigation may have a commit and a deployment before anyone creates an MR.
+export function recordInvestigationEvidence(t: Todo, activity: ProjectActivity) {
+  if (t.state !== "tracking" || t.pullRequest || !t.projectId) return;
+  const rows = (source: Source) => activity.unavailable.includes(source) ? [] : activity.sources[source] ?? [];
+  const previous = t.projectFindings?.projectId === t.projectId ? t.projectFindings.evidence : [];
+  const commits = [...rows("local"), ...rows("remote")].filter(row => row.summary.split(/[^a-zA-Z0-9_-]+/).includes(t.id));
+  const revisions = new Set([...previous,...commits].filter(row => /^(local|origin):[a-f0-9]{40,64}$/i.test(row.id))
+    .map(row => row.id.split(":")[1]));
+  const receipts = [...rows("records"), ...rows("deployments")].filter(row => row.deployment && revisions.has(row.deployment.revision));
+  const additions = [...commits,...receipts].filter(row => !previous.some(existing => existing.id === row.id));
+  if (additions.length) t.projectFindings = {projectId:t.projectId,evidence:[...previous,...additions].slice(-32)};
+}
+
 async function readJson(root: string, file: string) {
   const path = await realpath(join(root, file)), rel = relative(root, path);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw Error("记录路径超出项目");

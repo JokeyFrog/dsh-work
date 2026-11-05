@@ -1,3 +1,4 @@
+import { settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
 import { recordTodoAnswer } from "./todo-answers.js";
 import { readFile } from "node:fs/promises";
@@ -21,6 +22,23 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "todos/track-resolution") {
+    const {id} = z.object({id:text}).strict().parse(input);
+    return w.serial(async () => {
+      w.requireLogin();
+      const t = w.s.todos.find(t => t.id === id), c = w.controller.project;
+      if (!t || !c?.controller?.enabled || c.controller.autoProgress === "off" || t.controllerId !== c.id ||
+          w.s.paused || w.isTodoBlocked(t) || t.autoAdvance === false ||
+          !w.s.projects.some(p => p.id === t.projectId && p.target.kind === "local"))
+        throw Error("事项或目标项目状态已变化，请刷新");
+      if (t.state === "tracking") return {ok:true};
+      if (!settledInvestigation(t)) throw Error("仅已完成的项目调查可以跟踪后续修复");
+      t.state = "tracking";
+      w.event("triage","原调查继续跟踪项目修复",t.title,t.projectId);
+      await w.store.save();
+      return {ok:true};
+    });
+  }
   if (route === "todos/confirm-merge") {
     const {id,requestId,...target}=z.object({id:text,requestId:z.uuid(),projectId:text,url:text,branch:text,targetBranch:text,commit:z.string().regex(/^[a-f0-9]{40,64}$/i)}).strict().parse(input);
     await w.merges.approve(id,requestId,target);

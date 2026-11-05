@@ -23,6 +23,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
   const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone });
   if (t.state === "tracking") {
     if (t.autoAdvance === false) return status("跟进已暂停", "恢复后核对合入和部署记录");
+    if (!t.pullRequest) return status("跟踪关联修复","调查已完成，正在核对项目提交、MR 和部署记录","blue");
     if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求");
     if (t.requestTracking?.state === "merged") {
       const v=currentVerification(t);

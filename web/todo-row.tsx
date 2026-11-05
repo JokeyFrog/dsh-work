@@ -1,5 +1,5 @@
 import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, type MergeTarget } from "../src/merge-state.js";
-import { canResumeInvestigation } from "../src/todo-tracking.js";
+import { canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import type { Todo } from "../src/types.js";
@@ -72,6 +72,9 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       </div>
     </details>
     <div className="todo-row-actions">
+      {settledInvestigation(t) && <button disabled={busy || !canFollow} onClick={() => run(async () => {
+        await api("todos/track-resolution",{id:t.id});
+      })}>跟踪关联修复</button>}
       {t.state==="tracking" && mr?.state==="open" && !["queued","sending","sent"].includes(approving?.state ?? "") && <button className="primary" disabled={busy || !canApprove} onClick={()=>{
         setSubmitError("");setApproval({projectId:t.projectId!,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit,requestId:crypto.randomUUID()});
       }}>确认合入</button>}

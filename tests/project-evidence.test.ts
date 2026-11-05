@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readProjectActivity } from "../src/project-evidence.js";
+import { recordInvestigationEvidence, readProjectActivity } from "../src/project-evidence.js";
 
 test("poll local Git, another host's origin commit, deployment status and scoped environment receipts without changing the checkout", async t => {
   const root = await mkdtemp(join(tmpdir(),"project-evidence-"));
@@ -47,4 +47,14 @@ esac\n`,{mode:0o700});
   assert.deepEqual(offline.sources.remote,first.sources.remote);
   assert.equal(git("rev-parse","HEAD"),head);
   assert.equal(git("status","--porcelain"),before);
+});
+
+
+test("a tracked investigation retains explicitly linked cross-host commits and exact deployment receipts",()=>{
+  const todo={id:"abc123",projectId:"project",state:"tracking"} as import("../src/types.js").Todo;
+  const sha="a".repeat(40), linked={id:"origin:"+sha,summary:"fix case [abc123]"};
+  const receipt={id:"deployment:1",summary:"test deployment",deployment:{environment:"test",revision:sha,status:"passed",at:"today"}};
+  const activity={checkedAt:1,unavailable:[],sources:{remote:[linked,{id:"origin:other",summary:"fix abc1234"}],deployments:[receipt]}};
+  recordInvestigationEvidence(todo,activity);recordInvestigationEvidence(todo,activity);
+  assert.deepEqual(todo.projectFindings?.evidence,[linked,receipt]);assert.equal(todo.state,"tracking");
 });

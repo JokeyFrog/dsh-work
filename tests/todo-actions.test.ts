@@ -157,3 +157,13 @@ test('a lost merge response never repeats automatically, externally merged work 
   restored.mergeVerification!.retryAt=0;await w.merges.tick();
   assert.equal(restored.state,"done");assert.equal(calls,1);assert.equal(checks,2);
 });
+
+test("a settled investigation can stay in pending for external repairs without starting another worker",async t=>{
+  const {w,todo,controller,inputs}=await fixture(t);
+  controller.controller!.enabled=true;todo.controllerId=controller.id;todo.action="investigate";
+  todo.state="done";todo.progression={phase:"verified",inputKey:"original result"};
+  await projectRoute(w,"todos/track-resolution",false,{id:todo.id});await projectRoute(w,"todos/track-resolution",false,{id:todo.id});
+  assert.equal(todo.state,"tracking");assert.equal(todo.progression.inputKey,"original result");
+  assert.equal(w.s.runs.length,0);assert.deepEqual(inputs,[]);
+  assert.equal(w.s.events.filter(e=>e.title==="原调查继续跟踪项目修复").length,1);
+});

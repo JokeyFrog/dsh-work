@@ -17,3 +17,9 @@ export function awaitsAssessmentDecision(t: Todo, runs: Run[]) {
   return runs.some(r => r.id === t.runId && r.todoIds.includes(t.id) && r.projectId === t.projectId &&
     r.state === "done" && r.progression?.phase === "investigate" && !r.delivery);
 }
+
+// A completed investigation can keep observing the fix on the same project without repeating the worker.
+export function settledInvestigation(t: Todo) {
+  return t.state === "done" && !!t.projectId && !!t.controllerId && t.controllerId !== t.projectId &&
+    t.action === "investigate" && t.progression?.phase === "verified" && !t.pullRequest;
+}

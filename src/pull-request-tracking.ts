@@ -35,7 +35,7 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
       return prior ? url === prior.url : typeof branch === "string" && branch.startsWith("codex/work-" + todo.id.slice(0,12) + "-") &&
         cites(github ? row.body : row.description,todo.id);
     });
-    if (!github && !prior && !rows.length) {
+    if (!github && !prior && !rows.length && (todo.state !== "done" || todo.answers?.length || todo.implementation)) {
       const older = await api(endpoint + "?scope=all&state=all&in=description&search=" + encodeURIComponent(todo.id) + "&per_page=20");
       if (!Array.isArray(older)) throw Error("无法核对事项关联的 MR");
       rows.push(...older.filter(row => row.source_branch?.startsWith("codex/work-" + todo.id.slice(0,12) + "-") &&
