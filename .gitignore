@@ -12,8 +12,6 @@ __pycache__/
 .env.local
 .env.*.local
 vendor/hiklink-cli/bin/vendor/*
-vendor/HikWonderCast/**/*.dll
-vendor/HikWonderCast/**/*.exe
-vendor/HikWonderCast/**/*.sys
+vendor/HikWonderCast/
 vendor/ezDesk/
 
