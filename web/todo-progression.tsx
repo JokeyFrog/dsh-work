@@ -21,10 +21,13 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
 
 export function ProjectMemory({ project: p, run }: { project: WorkProject; run: RunAction }) {
   const [removing, setRemoving] = useState(false);
-  return <section className="settings-card">
+  return <section className="project-preference-group project-memory">
     <h2>主控项目记忆</h2>
     <p className="section-description">项目打开后自动刷新说明和职责，用于匹配待办。关闭的项目暂停自动推进。</p>
     {p.profile ? <><p>{p.profile.available ? "当前可用" : "当前已关闭"} · 更新于 {new Date(p.profile.updatedAt).toLocaleString()}</p><p>{p.profile.understanding?.summary ?? p.profile.error ?? "依据项目说明等待提炼职责"}</p>{p.profile.understanding && <ul>{p.profile.understanding.responsibilities.map((x,i)=><li key={i}>{x}</li>)}</ul>}<details><summary>项目资料与来源</summary><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{p.profile.summary}</p><small>来源：{p.profile.sources.join("、") || "仅项目名称和目录，尚无可读取的说明"}</small></details></> : <p>等待主控刷新项目资料</p>}
-    {removing ? <><p>移除插件中的「{p.name}」并清理对应主控记忆和推荐。源码目录与历史执行记录保留。</p><button onClick={()=>run(async()=>{await api("projects/remove",{id:p.id});})}>确认移除项目</button><button onClick={()=>setRemoving(false)}>取消</button></> : <button onClick={()=>setRemoving(true)}>移除项目</button>}
+    <details><summary>项目记忆原文</summary><pre>{p.memory || "暂无项目记忆。"}</pre></details>
+    <div className="project-remove">
+    {removing ? <><p>移除插件中的「{p.name}」并清理对应主控记忆和推荐。源码目录与历史执行记录保留。</p><button onClick={()=>run(async()=>{await api("projects/remove",{id:p.id});})}>确认移除项目</button><button onClick={()=>setRemoving(false)}>取消</button></> : <button className="danger-text" onClick={()=>setRemoving(true)}>移除项目</button>}
+    </div>
   </section>;
 }

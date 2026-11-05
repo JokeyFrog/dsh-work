@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--lifecycle-review-only', action='store_true')
+parser.add_argument('--connection-only', action='store_true')
 parser.add_argument('--closure-only', action='store_true')
 parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
@@ -41,6 +42,59 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.connection_only:
+        url = '**/api/state'
+        page.route(url, lambda route: route.abort('connectionreset'))
+        page.goto(base + '/amr-test-work/')
+        expect(page.get_by_role('button', name='重试')).to_be_visible()
+        page.wait_for_function("!document.body.innerText.includes('正在连接本地工作台')")
+        message = page.locator('.loading p').inner_text()
+        assert '工作台' in message and '连接' in message, message
+        page.get_by_role('button', name='重试').click()
+        page.unroute(url)
+        expect(page.locator('.app')).to_be_visible(timeout=10000)
+        expect(page.get_by_role('alert')).to_have_count(0)
+        page.route(url, lambda route: route.abort('connectionreset'))
+        expect(page.get_by_role('alert')).to_contain_text('连接中断', timeout=10000)
+        page.unroute(url)
+        expect(page.get_by_role('alert')).to_have_count(0, timeout=10000)
+
+        pending = []
+        page.route(url, lambda route: pending.append(route))
+        with page.expect_request(url):
+            page.reload()
+        page.wait_for_timeout(3400)
+        assert len(pending) == 1, 'slow state polling must not stack requests'
+        pending[0].continue_()
+        page.unroute(url)
+        expect(page.locator('.app')).to_be_visible()
+
+        pid = '11111111-1111-4111-8111-111111111111'
+        page.route('**/api/catalog', lambda route: route.abort('connectionreset'))
+        page.goto(base + '/amr-test-work/?view=project-settings&project=' + pid)
+        expect(page.get_by_role('alert')).to_contain_text('连接中断')
+        page.unroute('**/api/catalog')
+        expect(page.get_by_label('思考等级')).to_be_visible(timeout=10000)
+        expect(page.get_by_role('alert')).to_have_count(0)
+        calls = []
+        def lost_reply(route):
+            calls.append(route.request.post_data_json)
+            assert route.fetch().ok
+            route.abort('connectionreset')
+        page.route('**/api/projects/assistant', lost_reply)
+        page.get_by_label('思考等级').select_option('high')
+        page.get_by_role('button', name='保存执行模型').click()
+        expect(page.get_by_role('alert')).to_contain_text('操作结果尚未确认')
+        page.wait_for_timeout(3500)
+        expect(page.get_by_role('alert')).to_contain_text('操作结果尚未确认')
+        assert len(calls) == 1 and calls[0]['reasoningEffort'] == 'high', calls
+        page.reload()
+        expect(page.get_by_label('思考等级')).to_have_value('high')
+        assert not errors, errors
+        print('PASS: interrupted reads recover, lost write response is submitted once and kept for review')
+        browser.close()
+        sys.exit(0)
 
     if args.controller_history_only:
         page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
@@ -198,7 +252,7 @@ with sync_playwright() as p:
             route.fulfill(response=response, json=value)
         page.route('**/api/state', overview_error)
         goto('messages')
-        error_hint = page.get_by_label('消息同步异常提示', exact=True)
+        error_hint = page.get_by_label('消息同步提示', exact=True)
         error_hint.hover()
         tooltip = error_hint.get_by_role('tooltip')
         expect(tooltip).to_be_visible()
@@ -521,6 +575,7 @@ with sync_playwright() as p:
         removed = []
         page.route('**/amr-test-work/api/projects/remove', lambda route: (removed.append(route.request.post_data_json), route.fulfill(json={'ok': True})))
         goto('project-settings&project=' + project['id'])
+        page.get_by_role('navigation', name='项目设置分类').get_by_role('button', name='项目记忆').click()
         expect(page.get_by_text('设备接入与回归验证', exact=True)).to_be_visible()
         page.get_by_role('button', name='移除项目', exact=True).click()
         fits('project memory lifecycle'); shot('project-memory-lifecycle')
@@ -935,14 +990,12 @@ with sync_playwright() as p:
 
     goto('controller')
     page.get_by_role('button', name='通道设置', exact=True).click()
-    cards = page.locator('.settings-grid > .settings-card')
-    expect(cards).to_have_count(2)
-    boxes = [cards.nth(i).bounding_box() for i in range(2)]
-    assert abs(boxes[0]['height'] - boxes[1]['height']) < 1, boxes
-    assert abs(boxes[0]['width'] - boxes[1]['width']) < 1, boxes
-    fits('1920 project channel cards'); shot('channel-cards-desktop')
+    expect(page.locator('.project-preferences .settings-card')).to_have_count(0)
+    expect(page.get_by_role('heading', name='HikBot 通道')).to_be_visible()
+    expect(page.get_by_role('button', name='同步列表')).to_be_visible()
+    fits('1920 controller channel settings'); shot('controller-channel-settings')
     expect(page.locator('.shell.embedded > .activity')).not_to_be_visible()
-    checks.append('equal row card widths and heights; embedded page has no duplicate activity panel')
+    checks.append('controller channel settings open directly in a single column')
 
     goto('todos')
     details = page.locator('.todo-list > .todo-card > details')
@@ -1280,6 +1333,17 @@ with sync_playwright() as p:
     expect(summary).to_contain_text('/example/device-tests')
     expect(summary).to_contain_text('待确认 1')
     expect(summary).to_contain_text('执行中 0')
+    for theme, surface, primary, secondary in [
+        ('light', 'rgb(255, 255, 255)', 'rgb(15, 17, 21)', 'rgb(97, 102, 107)'),
+        ('dark', 'rgb(38, 40, 44)', 'rgb(245, 245, 245)', 'rgb(196, 198, 202)')]:
+        for prop, value in [('bg-layer-1', surface), ('label-primary', primary), ('label-secondary', secondary)]:
+            page.evaluate('([k,v]) => document.documentElement.style.setProperty("--dsw-alias-"+k,v)', [prop,value])
+        assert summary.evaluate('(e) => getComputedStyle(e.parentElement).backgroundColor') == surface
+        assert summary.evaluate('(e) => getComputedStyle(e).color') == secondary
+        assert summary.locator('strong').evaluate('(e) => getComputedStyle(e).color') == primary
+        summary.locator('..').screenshot(path=str(out / ('project-hover-' + theme + '.png')))
+    for prop in ['bg-layer-1','label-primary','label-secondary']:
+        page.evaluate('k => document.documentElement.style.removeProperty("--dsw-alias-"+k)', prop)
     shot('project-hover-desktop'); fits('1920 native project row')
     project_group.get_by_role('button', name='设备接入回归项目菜单').click()
     expect(summary).not_to_be_visible()
@@ -1301,6 +1365,26 @@ with sync_playwright() as p:
     project_group.get_by_role('button', name='设备接入回归', exact=True).click()
     frame.get_by_role('navigation', name='项目页面').get_by_role('button', name='项目设置', exact=True).click()
     expect(frame.get_by_role('button', name='保存执行模型')).to_be_visible()
+    sections = frame.get_by_role('navigation', name='项目设置分类')
+    for section, heading in [('通道与会话', '关联会话'), ('自动处理', '自动处理规则'), ('项目记忆', '主控项目记忆'), ('常规', '执行模型')]:
+        sections.get_by_role('button', name=section, exact=True).click()
+        expect(frame.get_by_role('heading', name=heading, exact=True)).to_be_visible()
+    expect(frame.locator('.project-preferences .settings-card')).to_have_count(0)
+    levels = frame.get_by_label('思考等级')
+    expect(levels).to_contain_text('跟随 DSH 默认（低）')
+    levels.select_option('high')
+    with page.expect_response('**/api/projects/assistant') as saved:
+        frame.get_by_role('button', name='保存执行模型').click()
+    assert saved.value.ok
+    frame.get_by_role('navigation', name='项目页面').get_by_role('button', name='待办事项', exact=True).click()
+    frame.get_by_role('navigation', name='项目页面').get_by_role('button', name='项目设置', exact=True).click()
+    expect(levels).to_have_value('high')
+    shot('project-reasoning-settings')
+    selector = frame.get_by_role('combobox', name='模型', exact=True)
+    selector.select_option(label='固定模型 · fixture')
+    expect(levels).to_have_count(0)
+    selector.select_option(label='回归测试模型 · fixture')
+    expect(levels).to_have_value('')
     expect(frame.locator('.project-facts')).to_contain_text('/example/device-tests')
     frame.get_by_role('textbox', name='项目名称', exact=True).fill('新项目名称')
     frame.get_by_role('button', name='保存名称', exact=True).click()

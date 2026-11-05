@@ -65,6 +65,7 @@ export interface Assistant {
   followProjectName?: boolean;
   provider: string;
   model: string;
+  reasoningEffort?: string;
   workspaceId: string;
   path: string;
 }
@@ -299,6 +300,7 @@ export interface State {
   coverage?: string;
 }
 export interface Model {
+  reasoning?: { efforts: { id: string; name: string }[]; defaultEffort?: string };
   provider: string;
   id: string;
   name: string;

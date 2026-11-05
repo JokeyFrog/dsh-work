@@ -60,6 +60,7 @@ export class Controller {
   async configure(input: {
     provider: string;
     model: string;
+    reasoningEffort?: string;
     enabled: boolean;
     autoProgress?: "off" | "investigate" | "execute";
     intervalSeconds: number;
@@ -70,12 +71,7 @@ export class Controller {
     return this.w.serial(async () => {
       const w = this.w;
       w.requireLogin();
-      if (
-        !(await w.host.models()).some(
-          (m) => m.provider === input.provider && m.id === input.model,
-        )
-      )
-        throw new Error("请选择可用模型");
+      await w.validateModel(input.provider, input.model, input.reasoningEffort);
       let p = this.project;
       if (p?.controller?.phase === "running")
         throw new Error("主控正在整理，请稍后保存设置");
@@ -136,6 +132,7 @@ export class Controller {
       }
       p.assistant.provider = input.provider;
       p.assistant.model = input.model;
+      p.assistant.reasoningEffort = input.reasoningEffort;
       Object.assign(p.controller!, {
         enabled: input.enabled,
         autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",

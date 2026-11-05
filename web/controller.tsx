@@ -1,3 +1,4 @@
+import { useModelChoice } from "./model-choice.js";
 import React, { useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
 import { api } from "./ui.js";
@@ -17,9 +18,9 @@ export function ControllerPanel({
 }) {
   const p = s.projects.find((p) => p.controller),
     c = p?.controller;
-  const modelKey = (provider: string, id: string) => JSON.stringify([provider,id]);
-  const [model, setModel] = useState(p ? modelKey(p.assistant.provider,p.assistant.model) : "");
-  const selectedModel = model || (catalog.models[0] ? modelKey(catalog.models[0].provider,catalog.models[0].id) : "");
+  const first = catalog.models[0];
+  const { fields, selection } = useModelChoice(catalog.models, p?.assistant ??
+    (first && { provider: first.provider, model: first.id }));
   const [enabled, setEnabled] = useState(c?.enabled ?? true),
     [interval, setInterval] = useState(c?.intervalSeconds ?? 60);
   const [maxWorkers, setMaxWorkers] = useState(c?.maxWorkers ?? 3);
@@ -30,11 +31,9 @@ export function ControllerPanel({
   const targets = s.projects.filter((x) => !x.controller);
   const save = () =>
     run(async () => {
-      const m = catalog.models.find(m=>modelKey(m.provider,m.id)===selectedModel);
-      if (!m) throw new Error("请选择模型");
+      if (!selection) throw new Error("请选择模型");
       await api<{chatSessionId?: string}>("controller/configure", {
-        provider: m.provider,
-        model: m.id,
+        ...selection,
         enabled,
         autoProgress: enabled ? "investigate" : "off",
         intervalSeconds: interval,
@@ -54,7 +53,7 @@ export function ControllerPanel({
         <div className="action-group">
           {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}>通道设置</button>}
-          <button className="primary" disabled={!selectedModel || c?.phase === "running"} onClick={save}>保存配置</button>
+          <button className="primary" disabled={!selection || c?.phase === "running"} onClick={save}>保存配置</button>
         </div>
       </div>
       {c?.error && (
@@ -67,17 +66,7 @@ export function ControllerPanel({
           <section className="settings-card">
             <h2>扫描与记忆</h2>
             <p className="section-description">优先整理私聊与 @ 我的消息，结合近 15 天历史完善待办。</p>
-            <label>
-              模型
-              <select value={selectedModel} onChange={(e) => setModel(e.target.value)}>
-                {model && !catalog.models.some(m=>modelKey(m.provider,m.id)===model) && <option value={model}>{p?.assistant.model}（暂不可用）</option>}
-                {catalog.models.map((m, i) => (
-                  <option value={modelKey(m.provider,m.id)} key={i}>
-                    {m.name} · {m.provider}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {fields}
             <div className="controller-limits">
             <label>
               整理间隔（秒）

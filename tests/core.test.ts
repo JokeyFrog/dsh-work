@@ -482,10 +482,14 @@ test("DSH text-only execution applies actual tool restrictions before prompt", a
   const ctx = {
     on: (_name: string, fn: any) => (handler = fn),
     agents: { get: () => agent },
-    llm: { resolveCallConfig: async () => ({ provider: "p", model: "m" }) },
+    llm: {
+      resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "high", name: "高" }] } }),
+      resolveCallConfig: async (choice: unknown) => choice,
+    },
     sessionController: {
       create: async () => ({ sessionId: "s1" }),
-      agents: { selectForNextRequest: () => {} },
+      agents: { selectForNextRequest: (_agent: unknown, selection: unknown) =>
+        assert.deepEqual(selection, { provider: "p", model: "m", reasoningEffort: "high" }) },
       prompt: async () => {
         order.push("prompt");
         handler(
@@ -505,7 +509,7 @@ test("DSH text-only execution applies actual tool restrictions before prompt", a
   const host = new DshHost(ctx, root, resolve("."));
   await host.start(
     local,
-    { name: "助理", path: root, workspaceId: "w", provider: "p", model: "m" },
+    { name: "助理", path: root, workspaceId: "w", provider: "p", model: "m", reasoningEffort: "high" },
     "合成测试",
     "req",
     async () => {},
