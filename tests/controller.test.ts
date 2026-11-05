@@ -1995,14 +1995,16 @@ test('large-model context grows with declared capacity while reserving output an
 
 test('background extraction admits Unicode evidence by tokens rather than UTF-8 bytes', async t => {
   const {w,host,p,root}=await fixture(t);
+  const capacity=65536; // Leave room for the evolving controller instructions as well as evidence.
   const source='设备编号事实。'.repeat(5000);
-  assert.ok(Buffer.byteLength(source)>84940);assert.ok(countTokens(source)<inputBudget(32768));
+  assert.ok(Buffer.byteLength(source)>84940);assert.ok(countTokens(source)<inputBudget(capacity));assert.ok(Buffer.byteLength(source)>inputBudget(capacity));
   let calls=0;
-  const dsh=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:32768}}),stream:async function* (input:any){
+  const dsh=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:capacity}}),stream:async function* (input:any){
     calls++;assert.match(input.messages[0].content[0].text,/设备编号事实/);
     yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};
   }}},root,resolve('.'));
   host.control=(...args)=>dsh.control(...args);
+  host.controllerBudget=(...args)=>dsh.controllerBudget(...args);
   await w.controller.run(source);
   assert.equal(calls,1);assert.equal(p.controller!.context!.lastBudget!.unit,'tokens');
   assert.ok(p.controller!.context!.lastBudget!.estimated<=p.controller!.context!.lastBudget!.limit);
