@@ -302,6 +302,12 @@ export interface Draft {
   action: Action;
   messageIds: string[];
 }
+export interface WorkerImage {
+  bytes: Uint8Array;
+  mime: string;
+  name: string;
+  sourceId: string;
+}
 export interface Host {
   available: boolean;
   projects(): Promise<{ id: string; name: string; path: string }[]>;
@@ -323,6 +329,7 @@ export interface Host {
     textOnly?: boolean,
     readOnly?: boolean,
     contextComplexity?: import("./context-budget.js").ContextComplexity,
+    images?: WorkerImage[],
   ): Promise<string>;
   observe(
     sessionId: string,

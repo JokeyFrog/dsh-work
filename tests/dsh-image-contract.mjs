@@ -23,7 +23,13 @@ try {
   const tokenMeter = new TokenMeter(meterContext);
   const bytes = await readFile("assets/bot-avatars/2.png");
   let submitted = false;
-  const host = new DshHost({ on: () => {}, attachments, tokenMeter, llm: {
+  let workerInput, allowed;
+  const host = new DshHost({ on: () => {}, attachments, tokenMeter,
+    agents: {get: () => ({ctx: {tools: {restrict: ({allow}) => {allowed = allow;}}}})},
+    sessionController: {create: async () => ({sessionId: "worker-image-contract"}), agents: {selectForNextRequest() {}},
+      prompt: async request => {workerInput = request;}},
+    llm: {
+    resolveCallConfig: async () => ({provider: "fixture", model: "vision"}),
     resolveModelInfo: async () => ({ inputModalities: ["text", "image"], context: { contextWindow: 1000000 }, defaultMaxTokens: 64000 }),
     stream: async function* (input) {
       submitted = true;
@@ -47,6 +53,16 @@ try {
   assert.equal((await host.readImage(assistant, { bytes, mime: "image/png", name: "fixture.png" }, "same-chat context", new AbortController().signal)).state, "read");
   assert.ok(submitted);
   await assert.rejects(host.readImage(assistant, { bytes: Buffer.from("corrupt"), mime: "image/png", name: "bad.png" }, "{}", new AbortController().signal));
+  await host.start({kind: "local", workspaceId: "fixture", path: root, name: "fixture"}, assistant,
+    "# 调查简报\n核对原图", "image-request", async () => {}, false, true, "standard",
+    [{bytes, mime: "image/png", name: "fixture.png", sourceId: "source-image"}]);
+  assert.deepEqual(allowed, ["read", "glob", "grep"]);
+  assert.ok(contentHasImage(workerInput.content));
+  assert.match(workerInput.content[1].text, /source-image/);
+  const persisted = JSON.parse(JSON.stringify(workerInput.content[2].attachment));
+  const restarted = new LocalAttachmentStore(new Context(), {dshHome: root});
+  assert.ok((await restarted.readImage(persisted, new AbortController().signal)).data.byteLength > 0);
+  console.log("PASS: worker prompt carries original image with source ID; durable reference readable after store restart; no live model calls");
   console.log("PASS: installed DSH image admission, decoding, normalized reference, request bytes, corrupt image rejection; model stream mocked");
 } finally {
   await rm(root, { recursive: true, force: true });

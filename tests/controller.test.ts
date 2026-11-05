@@ -2778,3 +2778,84 @@ test('a slow receipt read cannot block other receipts and repeated ticks reuse t
     await w.observeRuns();assert.equal(calls,1);
   } finally {gate.resolve();await w.observeRuns();}
 });
+
+
+test("investigation handoff delivers original images with a readable brief instead of controller internals", async t => {
+  const { w, host, p, local, root } = await fixture(t);
+  const m = imageMessage("handoff-image");
+  m.attachment!.reading = { state: "read", detail: "红框中 binGroupCode 为空", attemptedAt: Date.now() };
+  w.s.messages.push(m);
+  const todo = { ...draft(m), id: "handoff-todo", controllerId: p.id, projectId: p.id,
+    target: local.target, state: "pending" as const, createdAt: Date.now(), chatId: m.chatId,
+    senderId: m.senderId, senderName: m.senderName, acceptance: ["定位空值原因"],
+    projectMatches: [{projectId:local.id,score:.96,reason:"internal-routing-marker",messageIds:[m.id]}],
+    review: {summary:"internal-review-marker",nextStep:"retry",needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:"internal-event"} };
+  w.s.todos.push(todo);
+  let submitted: any;
+  const ctx = {on:()=>{}, agents:{get:()=>({ctx:{tools:{restrict:()=>{}}}})},
+    attachments:{saveImages:async (images:any[])=>images.map(image=>{assert.deepEqual(image.data,png);return {attachmentId:"sha256:fixture",mediaType:image.mediaType};})},
+    llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"}),resolveModelInfo:async()=>({inputModalities:["text","image"]})},
+    sessionController:{create:async()=>({sessionId:"handoff-session"}),agents:{selectForNextRequest:()=>{}},prompt:async (request:any)=>{submitted=request;}}};
+  const dsh = new DshHost(ctx,root,resolve("."));
+  host.start = dsh.start.bind(dsh);
+  w.files.download = async () => {};
+  w.files.preview = async () => ({bytes:png,mime:"image/png"});
+  await w.controller.advance();
+  assert.ok(submitted, "must create an investigation");
+  assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1,"original image must reach worker, not only its summary");
+  const text = submitted.content.filter((b:any)=>b.type==="text").map((b:any)=>b.text).join("\n");
+  assert.match(text,/## 问题与目标/);
+  assert.match(text,/红框中 binGroupCode 为空/);
+  assert.match(text,/handoff-image/);
+  assert.doesNotMatch(text,/internal-routing-marker|internal-review-marker|"inputKey"|"projectMatches"/);
+  Object.assign(todo,{autoAdvance:true,followupAction:"test"});
+  host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"原图与代码核对完成",questions:[],nextStep:"执行验证",evidence:["src/example.ts:1"],checks:[]})});
+  await w.monitor();
+  submitted=undefined;
+  await w.controller.advance();
+  assert.ok(submitted,"execution must also receive a prepared handoff");
+  assert.equal(submitted.content.filter((b:any)=>b.type==="image").length,1);
+  assert.match(submitted.content[0].text,/原图与代码核对完成/);
+});
+
+
+test("investigation handoff refuses incomplete image evidence and respects cancellation", async t => {
+  const { workerHandoff } = await import("../src/worker-handoff.js");
+  const { w, local, p } = await fixture(t);
+  const m=imageMessage("handoff-failure");w.s.messages.push(m);
+  const todo={...draft(m),id:"handoff",controllerId:p.id,projectId:p.id,target:local.target,state:"pending" as const,createdAt:Date.now(),chatId:m.chatId,senderId:m.senderId,senderName:m.senderName};
+  w.files.download=async()=>{throw Error("下载失败");};
+  await assert.rejects(workerHandoff(w,todo,local),/下载失败/);
+  w.files.download=async()=>{};
+  w.files.preview=async()=>{throw Error("损坏的图片");};
+  await assert.rejects(workerHandoff(w,todo,local),/损坏的图片/);
+  w.files.download=async()=>{w.s.paused=true;};
+  await assert.rejects(workerHandoff(w,todo,local),/取消/);
+  w.s.paused=false;
+  w.files.download=async()=>{w.s.account=undefined;};
+  await assert.rejects(workerHandoff(w,todo,local),/取消/);
+  w.s.account={username:"owner",network:"blue"};w.files.download=async()=>{};
+  w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  const images=Array.from({length:9},(_,i)=>imageMessage("limit-"+i));w.s.messages.push(...images);
+  await assert.rejects(workerHandoff(w,{...todo,messageIds:images.map(m=>m.id)},local),/读取额度/);
+  await assert.rejects(workerHandoff(w,{...todo,messageIds:["missing-source"]},local),/来源消息.*缺失/);
+  const text=message("text-only-handoff");w.s.messages.push(text);
+  const handoff=await workerHandoff(w,{...todo,messageIds:[text.id]},local);
+  assert.deepEqual(handoff.images,[]);assert.match(handoff.prompt,/请测试设备重连/);
+});
+
+test("worker image admission fails before session creation for unsupported models or corrupt attachments", async t => {
+  const {root,local}=await fixture(t);
+  let imagesSupported=false,created=0;
+  const ctx={on:()=>{},llm:{resolveModelInfo:async()=>({inputModalities:imagesSupported?["image"]:["text"]})},
+    attachments:{saveImages:async()=>{throw Error("图片解码失败");}},sessionController:{create:async()=>{created++;throw Error("must not create");}}};
+  const host=new DshHost(ctx,root,resolve("."));
+  const start=(images:any[])=>host.start(local.target,local.assistant,"brief","request",async()=>{},false,true,"standard",images);
+  const image={bytes:png,mime:"image/png",name:"fixture.png",sourceId:"image-source"};
+  await assert.rejects(start([image]),/目标项目模型未声明读图能力/);
+  imagesSupported=true;
+  await assert.rejects(start([image]),/图片解码失败/);
+  await assert.rejects(start(Array(9).fill(image)),/读取额度/);
+  await assert.rejects(start([{...image,bytes:Buffer.alloc(10*1024*1024+1)}]),/读取额度/);
+  assert.equal(created,0);
+});
