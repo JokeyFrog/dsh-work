@@ -14,6 +14,7 @@ updated: 2026-11-06
 |---|---|---|
 | 插件宿主 `lib/index.js` | 按选定提交重新构建 | SHA256、安装链接、新进程、实际行为 |
 | 客户端 `lib/client.js` 与 `dist/` | 随同宿主构建 | SHA256 与真实 Work 页面 |
+| HikLink 官方认证程序 `vendor/hiklink-cli/bin/vendor/` | 显式补入目标平台文件；Git 忽略项不会随 worktree 创建而复制 | 按 `vendor/PROVENANCE.md` 核对 SHA256、执行权限；在实际安装目录调用 `getVendorBinaryPath()` 和 `execVendor(['login', '--help'])` |
 | 指令 `agent/` | 与源码版本一致 | 启动复制至主控工作区 |
 | DSH 应用和 SDK | 保留安装版本 | 真实 SDK 契约测试 |
 | `~/.dsh/profiles/desktop` | 保留配置 | 配置摘要前后对比 |
@@ -37,6 +38,8 @@ updated: 2026-11-06
 上述 macOS 环境是已有主控验收的适用目标，不能当作本次 Windows 机器事实。本轮仅投屏任务目标为 Windows x64、Node.js 22.22.0、当前桌面 `http://127.0.0.1:51514`，desktop profile 的插件 junction 指向本项目工作树。授权是在线投屏安装和保留未安装状态供用户本人试用，不扩大为主控/worker 生产验收。
 
 组件按需安装到 `~/.dsh/hikwork/components/wondercast/2.3.0-win32`（自定义 dataDir 时相应改变），不写插件 vendor；官方 HikLink、DSH 配置和全部业务数据保留。实际下载和启动验证使用本工作树 Git 忽略的隔离目录；只清理该次拥有的投屏进程树，不按名称结束 DSH 或官方客户端。真实运行后端尚需正常重载，不能把 bundle 构建当作已生效。详见[在线投屏验收](../verification/2026-11-06-cast-online.md)。
+
+2026-11-06 登录故障确认：发布 worktree `66cad85888f9` 缺少被 Git 忽略的 macOS 认证二进制，旧令牌失效后首次重新认证才暴露；构建、单元测试和页面可用不能证明认证组件完整。以后每次发布须在切换安装链接前完成上表认证程序检查。用户明确授权后，仅补入与来源摘要一致的缺失文件，无需重启；用户重新登录成功且真实只读接口返回 errcode 0。见[认证程序补齐验收](../verification/2026-11-06-hiklink-login.md)。
 
 ## 已观测的桌面启动问题
 

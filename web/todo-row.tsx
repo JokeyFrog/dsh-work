@@ -1,5 +1,5 @@
 import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, type MergeTarget } from "../src/merge-state.js";
-import { canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
+import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import type { Todo } from "../src/types.js";
@@ -35,6 +35,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const status = todoStatus(t, s);
   const pending = t.state === "pending", active = pending || t.state === "running";
   const resumable = canResumeInvestigation(t,s.runs);
+  const canAnswer = canClarifyTodo(t,s.runs);
   const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
   const controller = s.projects.find(p => p.controller);
   const mr = t.requestTracking, approving = currentApproval(t);
@@ -87,7 +88,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       {t.state === "failed" && t.controllerId && t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
       {t.state === "failed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
       {pending && <button disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
-      {pending && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>补充信息</button>}
+      {canAnswer && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>{status.question ? "回答澄清" : "补充信息"}</button>}
       {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={needsInput ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
       {active && <TodoMore>
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
@@ -110,7 +111,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
             catch(e) {setSubmitError(e instanceof Error ? e.message : "合入确认未保存");}
           })}>{busy ? "正在保存…" : "同意合入"}</button></div>
       </div></Modal>}
-    {editor && <Modal title={editor === "project" ? "关联项目" : "补充信息"} onClose={() => setEditor(undefined)}>
+    {editor && <Modal title={editor === "project" ? "关联项目" : status.question ? "回答澄清" : "补充信息"} onClose={() => setEditor(undefined)}>
       <form className="modal-body" onSubmit={e => { e.preventDefault(); run(async () => {
         setSubmitError("");
         try {
@@ -126,7 +127,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       }); }}>
         <p><b>{t.title}</b></p>
         {submitError && <p className="inline-error" role="alert">{submitError}</p>}
-        {!pending && <p className="inline-error" role="status">事项状态已变化，请关闭窗口后查看最新进展。</p>}
+        {!(editor === "project" ? pending : canAnswer) && <p className="inline-error" role="status">事项状态已变化，请关闭窗口后查看最新进展。</p>}
         {editor === "project" ? <>
           <label>执行项目<select aria-label="执行项目" required autoFocus value={target} onChange={e => setTarget(e.target.value)}>
             <option value="">选择项目</option>{s.projects.filter(p => !p.controller).map(p => <option key={p.id} value={p.id}>{p.name}{p.target.kind === "cloud" ? " · 云端" : ""}</option>)}
@@ -137,7 +138,7 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
           <label>补充回答<textarea autoFocus required maxLength={8000} value={answer} onChange={e => setAnswer(e.target.value)} placeholder="补充后，主控重新判断下一步"/></label>
         </>}
         <div className="modal-actions"><button type="button" onClick={() => setEditor(undefined)}>取消</button>
-          <button className="primary" disabled={busy || !pending || (editor === "project" ? !s.projects.some(p => p.id === target && !p.controller) : !answer.trim())}>{busy ? "处理中…" : editor === "project" ? "关联并跟进" : "提交补充"}</button>
+          <button className="primary" disabled={busy || (editor === "project" ? !pending || !s.projects.some(p => p.id === target && !p.controller) : !canAnswer || !answer.trim())}>{busy ? "处理中…" : editor === "project" ? "关联并跟进" : "提交补充"}</button>
         </div>
       </form>
     </Modal>}

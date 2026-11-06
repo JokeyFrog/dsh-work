@@ -114,6 +114,30 @@ export const reportSchema = z.object({
   checks: z.array(z.object({ criterion: z.string().min(1), passed: z.boolean(), evidence: z.string().min(1) }).strict()).max(12),
 }).strict();
 
+export function readProgressionReport(raw: string) {
+  const marker=raw.lastIndexOf("AMR_RESULT\n");
+  if(marker<0)throw Error("执行结束但没有结构化验收结果，请查看执行对话");
+  const value=JSON.parse(raw.slice(marker+11).trim());
+  // At this external boundary, preserve every evidence item while accepting a list of citations.
+  if(Array.isArray(value?.checks))for(const check of value.checks) {
+    if(Array.isArray(check?.evidence) && check.evidence.length && check.evidence.every((e:unknown)=>typeof e==="string" && e.trim()))
+      check.evidence=check.evidence.join("\n");
+  }
+  const report=reportSchema.parse(value);
+  if(report.sourceQuestions)report.sourceQuestions=report.sourceQuestions.map(q=>
+    report.questions.includes(q) ? q : report.questionItems?.find(item=>item.sourceText===q && report.questions.includes(item.text))?.text ?? q);
+  if(report.status==="ready" && report.questions.length)report.status="needs_info";
+  if(report.status==="needs_info" && !report.questions.length)throw Error("缺少具体澄清问题");
+  if(report.status!=="needs_info" && report.questions.length)throw Error("仍有未解决的问题");
+  if(report.sourceQuestions?.some(q=>!report.questions.includes(q)) || report.sourceQuestions?.length && report.status!=="needs_info")
+    throw Error("来源澄清必须是未解决问题的子集");
+  const items=report.questionItems;
+  if(items && (new Set(items.map(q=>q.id)).size!==items.length || new Set(items.map(q=>q.text)).size!==items.length || items.length!==report.questions.length ||
+    items.some(q=>!report.questions.includes(q.text) || q.sourceText && !report.sourceQuestions?.includes(q.text)) ||
+    report.sourceQuestions?.some(text=>!items.some(q=>q.text===text && q.sourceText))))throw Error("问题标识或来源引用无效");
+  return report;
+}
+
 export function projectInputKey(contentKey: string, project: import("./types.js").WorkProject) {
   return hash([contentKey, project.id, project.profile?.fingerprint]);
 }
@@ -212,23 +236,13 @@ export function finishProgression(w: Workbench, run: Run) {
     if (run.progression.contentKey && run.progression.contentKey !== todoInputKey(t) || t.progression.evidencePending) {
       t.state="pending";t.progression.phase="review";t.progression.nextStep="调查期间收到补充，复核新证据后继续";return;
     }
-    const raw = run.reportRepair?.result ?? run.result ?? "", marker = raw.lastIndexOf("AMR_RESULT\n");
-    if (marker < 0) throw new Error("执行结束但没有结构化验收结果，请查看执行对话");
-    const report = reportSchema.parse(JSON.parse(raw.slice(marker + 11).trim()));
-    if (run.progression.phase === "investigate" && report.status === "ready" && report.questions.length)
-      report.status = "needs_info";
-    if (report.status === "needs_info" && !report.questions.length) throw new Error("缺少具体澄清问题");
-    if (report.status !== "needs_info" && report.questions.length) throw new Error("仍有未解决的问题");
+    const report = readProgressionReport(run.reportRepair?.result ?? run.result ?? "");
     if (report.status === "completed" && (!t.acceptance?.length || !report.evidence.length ||
       !t.acceptance.every(a => report.checks.some(c => c.criterion === a && c.passed && c.evidence.trim())) ||
       report.checks.some(c => !c.passed) || (run.progression.phase === "investigate" && ["change", "test"].includes(t.action))))
       throw new Error("执行结束但验收证据不完整");
     if (report.status === "ready" && (run.progression.phase === "execute" || !report.evidence.length)) throw new Error("需要补充调查或验收证据");
-    if (report.sourceQuestions?.some(q => !report.questions.includes(q)) ||
-      (report.sourceQuestions?.length && report.status !== "needs_info")) throw new Error("来源澄清必须是未解决问题的子集");
     const questions=report.questionItems ?? report.questions.map(text=>({id:hash([t.id,text]).slice(0,16),text,sourceText:report.sourceQuestions?.includes(text)?text:undefined}));
-    if(new Set(questions.map(q=>q.id)).size!==questions.length || new Set(questions.map(q=>q.text)).size!==questions.length || questions.length!==report.questions.length ||
-      questions.some(q=>!report.questions.includes(q.text) || q.sourceText && !report.sourceQuestions?.includes(q.text)) || report.sourceQuestions?.some(text=>!questions.some(q=>q.text===text && q.sourceText)))throw new Error("问题标识或来源引用无效");
     t.questionItems=questions;
     t.sourceQuestions = questions.filter(q=>q.sourceText).map(q=>q.text);
     t.questions = report.questions; t.needsClarification = report.status === "needs_info";

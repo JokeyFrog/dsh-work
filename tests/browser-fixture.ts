@@ -246,6 +246,18 @@ const seed = () => {
       },async(_,__,___,____,_____,check)=>{await check("fixture project tests",true);});
     }
     Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
+    if(process.env.FIXTURE_REVIEW_BLOCKERS === "1") {
+      for(const [i,todo] of state.todos.entries()) {
+        Object.assign(todo,{controllerId,projectId:workerId,state:'failed',runId:'failed-'+i,action:'change',
+          title:i===0?'按规范修正仓位编码与 Schema 校验':'修复 Excel 删除后重导冲突',
+          questions:i===0?['协议升版采用新建草稿还是统一迁移？']:[],needsClarification:i===0,
+          progression:{phase:'review',inputKey:'failed-'+i,errorKind:i===0?'report':'execution'},
+          review:{summary:'已定位问题，需要继续处理',nextStep:i===0?'确认协议升版方式后继续':'重新核对后在任务分支修复',needsAttention:i===0,checkedAt:now,nextCheckAt:now+3600000,eventId:'failed-'+i}});
+        state.runs.push({id:todo.runId!,projectId:workerId,todoIds:[todo.id],target,state:i===0?'done':'failed',createdAt:now,requestId:'failed-'+i,
+          progression:{phase:'execute',inputKey:'failed-'+i,score:1,reason:'fixture'},
+          ...(i===0?{delivery:{path:'/fixture/task',branch:'codex/work-fixture',targetBranch:'develop',remote:'https://example.test/fixture.git',state:'prepared',checks:[]}}:{})});
+      }
+    }
   }
   state.events = [
     {

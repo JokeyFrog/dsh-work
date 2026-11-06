@@ -3335,6 +3335,27 @@ test("a saved clarification wakes an unchanged waiting project and includes the 
   assert.equal(todo.autoAdvance,undefined);
 });
 
+test("answering a rejected execution starts one read-only investigation and preserves the rejected receipt",async t=>{
+  const {w,p,local,starts,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"rejected-execution-answer");
+  todo.state="failed";todo.action="change";todo.requestAction="investigate";
+  todo.projectId=local.id;todo.target=local.target;todo.confirmedProject={id:local.id,action:todo.action};
+  todo.runId="rejected-execution";todo.questions=["是否继续核对修复方案？"];
+  todo.progression={phase:"review",inputKey:"rejected",errorKind:"execution",evidencePending:true};
+  const rejected={id:todo.runId,projectId:local.id,todoIds:[todo.id],target:local.target,state:"failed" as const,
+    createdAt:1,requestId:"rejected",error:"宿主未接收请求",progression:{phase:"execute" as const,inputKey:"rejected",score:1,reason:"matched"}};
+  w.s.runs.push(rejected);
+  const start=host.start;
+  host.start=async(...args)=>{assert.equal(args[6],true,"recovery uses read-only tools");return start(...args);};
+  const {projectRoute}=await import("../src/project-http.js");
+  await projectRoute(w,"controller/clarify",false,{id:todo.id,questions:todo.questions,answer:"继续核对，在任务分支提供修复方案",requestId:randomUUID()});
+  await w.controller.advance();await w.controller.advance();
+  assert.equal(starts.length,1);assert.equal(w.s.runs[0]?.progression?.phase,"investigate");
+  assert.equal(w.s.runs[0]?.delivery,undefined);assert.equal(rejected.state,"failed");
+  assert.match(starts[0]!.prompt,/继续核对，在任务分支提供修复方案/);
+  assert.equal(todo.action,"change");assert.equal(todo.requestAction,"investigate");
+});
+
 test("a lifecycle model returning coverage as an array receives the exact schema correction within the same event", async t=>{
   const {w,p,host}=await fixture(t);
   const todo=addLifecycleTodo(w,p,"review-shape");

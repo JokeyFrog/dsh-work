@@ -5,7 +5,7 @@ import type { Todo, Message } from "./types.js";
 import type { z } from "zod";
 import { followupSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
-import { finishProgression, projectInputKey, todoInputKey } from "./controller-progression.js";
+import { finishProgression, readProgressionReport, projectInputKey, todoInputKey } from "./controller-progression.js";
 
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[]) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
@@ -43,7 +43,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   const newRows = cited.flatMap(row => row && !previous.some(old => old.id === row.id) ? [row] : []);
   const run = w.s.runs.find(r => r.id === t.runId);
   const projectUpdate = newRows.length > 0 && t.state !== "running" && !run?.delivery &&
-    (!run || run.progression?.phase === "investigate" && ["done", "failed"].includes(run.state));
+    (!run || (run.progression?.phase === "investigate" || canResumeInvestigation(t,w.s.runs)) && ["done", "failed"].includes(run.state));
   if (projectUpdate && t.projectId) t.projectFindings = { projectId: t.projectId, evidence: [...previous,...newRows].slice(-32) };
   const fresh=messages.some(m=>!t.messageIds.includes(m!.id));
   if(fresh || projectUpdate && decision.kind === "investigate") {
@@ -54,6 +54,11 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     if(t.progression)t.progression.evidencePending=true;
   }
   if(t.state==="running")return;
+  if(decision.kind==="clarify" && decision.questions?.length){
+    t.questions=decision.questions;t.needsClarification=true;t.sourceQuestions=[];t.questionItems=[];
+    if(t.progression && t.state!=="failed")t.progression.phase="waiting";
+    return;
+  }
   if(decision.kind==="investigate" && (fresh || projectUpdate) && (t.state === "failed" ? canResumeInvestigation(t,w.s.runs) : !run?.delivery && (!t.progression?.errorKind || t.progression.errorKind==="report"))) {
     t.state="pending";
     if(t.progression){t.progression.phase="review";t.progression.errorKind=undefined;delete t.progression.waitKey;t.progression.inputKey="";t.progression.nextStep="已吸收补充，继续核对剩余问题";}
@@ -62,16 +67,18 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   // Execution remains bound to the same requested action; a review cannot widen it.
   if(decision.kind==="execute" && t.progression?.phase==="ready" && !t.needsClarification && t.acceptance?.length)t.state="pending";
   if(decision.kind==="wait" && t.progression){t.progression.phase="waiting";t.progression.waitKey=todoInputKey(t);t.progression.nextStep="等待新的有效证据，不重复调查";}
-  if(decision.kind==="clarify" && t.progression && decision.questions?.length){t.questions=decision.questions;t.needsClarification=true;t.progression.phase="waiting";}
 }
 
 export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSignal) {
   const run=w.s.runs.find(r=>r.id===t.runId);
-  if (run?.state === "done" && run.progression?.phase === "investigate" && t.state === "failed" &&
-      t.progression?.nextStep === "仍有未解决的问题" && !t.progression.evidencePending) {
-    finishProgression(w,run);
-    await w.store.save();
-    if (t.progression.phase !== "review") return;
+  // Recover explicit questions locally; transport failure of the one model repair must not hide them.
+  if(run?.state==="done" && run.progression && t.state==="failed" && t.progression &&
+    (!t.progression.errorKind || t.progression.errorKind==="report") && !t.progression.evidencePending) {
+    let report;try{report=readProgressionReport(run.reportRepair?.result ?? run.result ?? "");}catch{}
+    if(report?.status==="needs_info" && report.questions.length){
+      finishProgression(w,run);await w.store.save();
+      if(t.progression.phase!=="review")return;
+    }
   }
   if(!run || run.state!=="done" || !run.progression || run.reportRepair || t.progression?.phase!=="review" || t.progression.evidencePending ||
     t.progression.errorKind && t.progression.errorKind!=="report" || !w.host.repairReport) return;
