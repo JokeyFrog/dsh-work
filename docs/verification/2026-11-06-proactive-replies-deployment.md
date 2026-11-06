@@ -17,11 +17,12 @@ updated: 2026-11-06
 - 消息和事项进展答复可引用已读项目记录及完成的调查，独立复核逐条事实并在发送前重验版本，保存 sending 后仅 errcode=0 标 sent；unknown 不自动重发。
 - 插件在 init 前通过 Cordis ctx.effect 注册清理，并禁止卸载后迟到初始化启动。实际 SDK 回归先复现 0/2 计时器清理，修复后 2/2。
 - 实际失败响应包含原样重复的同一 JSON。读取按 SDK 文本块 index 收集，block-end 完成文本覆盖临时 deltas；真实 SDK 重复 Responses delta 回归先失败后通过，严格 JSON 校验保留。
+- 完整重启后仍捕获最终文本原样重复两遍，按两半逐字相同才折叠后进行严格解析；不同对象、额外文字、截断继续拒绝。该真实边界已覆盖 Host 与安装 SDK 的 Responses 完成项回归。热加载保留旧模块路径的观测要求升级后完整重启。
 - 无效 JSON 的最近一次响应私密保留在发布目录 .runtime/model-failures/latest.json，不写入 UI 错误文本；固定一个文件避免无限堆积，诊断写失败不替代原始错误。
 
 ## 本地验证
 
-386/386 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
+387/387 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
 
 知识审计 strict-all、本地图 export 和 bootstrap 通过；本地资料缺口为 0。原仓库引用的 integration-standard/README.md、development/local-checks.md 未提供，采用当前消息回合、持续推进、生命周期和本机部署契约。
 

@@ -3517,6 +3517,15 @@ test("DSH uses completed text blocks instead of duplicated provisional deltas",a
   assert.equal((await host.control(p.assistant,'{}',new AbortController().signal)).answer,expected.answer);
 });
 
+test("DSH accepts two identical complete JSON payloads but rejects conflicting payloads",async t=>{
+  const {root,p}=await fixture(t);const value={...empty(),answer:"原问题仍需答复"},raw=JSON.stringify(value);
+  for(const [response,accepted] of [[raw+raw,true],[raw+JSON.stringify({...value,answer:"不同结论"}),false],[raw+"extra",false]] as const){
+    const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',index:0,text:response};yield {type:'block-end',index:0,block:{type:'text',text:response}};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+    const result=host.control(p.assistant,'{}',new AbortController().signal);
+    if(accepted)assert.equal((await result).answer,value.answer);else await assert.rejects(result,SyntaxError);
+  }
+});
+
 test("a plugin disabled during asynchronous initialization cannot later restart itself",async t=>{
   const {root}=await fixture(t);const {apply}=await import('../src/index.js');const entered=deferred(),resume=deferred();
   const original={init:Workbench.prototype.init,start:Workbench.prototype.start,stop:Workbench.prototype.stop};let starts=0,stops=0,registered=0;const disposers:(()=>unknown)[]=[];

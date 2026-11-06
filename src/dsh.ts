@@ -545,13 +545,17 @@ export class DshHost implements Host {
         if (quoted && char==="\\") escaped=true;
         else if (char==='"') quoted=!quoted;
       }
-      try { return JSON.parse(json); }
+      // Some configured gateways repeat the entire completed payload. Only
+      // collapse byte-identical halves; conflicting or incomplete JSON still fails.
+      const half=json.length/2;
+      const payload=Number.isInteger(half) && json.slice(0,half)===json.slice(half) ? json.slice(0,half) : json;
+      try { return JSON.parse(payload); }
       catch (error) {
         try {
           const folder=join(this.packageRoot,".runtime","model-failures");
           await mkdir(folder,{recursive:true,mode:0o700});
           const file=join(folder,randomUUID()+".tmp");
-          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,error:String(error),response:answer}),{mode:0o600});
+          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,error:String(error),response:answer,textBlocks:[...textBlocks]}),{mode:0o600});
           await rename(file,join(folder,"latest.json"));
         } catch { /* Diagnostic storage must not replace the original model failure. */ }
         throw error;

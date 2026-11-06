@@ -86,7 +86,7 @@ try {
   globalThis.fetch=async(url,options)=>{
     assert.equal(String(url),'https://fixture.invalid/v1/responses');
     const request=JSON.parse(options.body);wireLimits.push(request.max_output_tokens);wireEfforts.push(request.reasoning?.effort);
-    const text='{"answer":"configured output","items":[],"memories":[]}';
+    const payload='{"answer":"configured output","items":[],"memories":[]}',text=payload+payload;
     const part={type:'output_text',text,annotations:[]};
     const item={id:'msg_fixture',type:'message',role:'assistant',status:'completed',content:[part]};
     const events=[
