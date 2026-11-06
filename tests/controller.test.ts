@@ -3517,7 +3517,7 @@ test("a plugin disabled during asynchronous initialization cannot later restart 
   t.after(()=>Object.assign(Workbench.prototype,original));
   Workbench.prototype.init=async function(){entered.resolve();await resume.promise;};
   Workbench.prototype.start=function(){starts++;};Workbench.prototype.stop=function(){stops++;return Promise.resolve(undefined);};
-  const ctx={on(name:string,callback:()=>unknown){if(name==='dispose')disposers.push(callback);},effect(fn:()=>unknown){return fn();},webServer:{register(){registered++;return ()=>{};}}};
+  const ctx={on(){},effect(fn:()=>unknown){const cleanup=fn();if(typeof cleanup==='function')disposers.push(cleanup as ()=>unknown);return cleanup;},webServer:{register(){registered++;return ()=>{};}}};
   const pending=apply(ctx,{dataDir:root});await entered.promise;
   for(const stop of disposers)await stop();resume.resolve();await pending;
   assert.equal(starts,0);assert.equal(registered,0);assert.ok(stops>0);

@@ -14,17 +14,32 @@ try {
   await build({entryPoints:['src/dsh.ts'],outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
   const pluginFile=join(root,'plugin.mjs');
   await build({entryPoints:['src/index.ts'],outfile:pluginFile,bundle:true,platform:'node',format:'esm',packages:'external'});
-  const {inject}=await import(pathToFileURL(pluginFile));
+  const {inject,apply:applyWorkbench}=await import(pathToFileURL(pluginFile));
   const {DshHost}=await import(pathToFileURL(outfile));
   const session=Session.create('channel-contract');
   let flushed=0;
-  const ctx={on(){},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
+  const ctx={on(){},webServer:{register(){return ()=>{};}},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
   const services=await runtime.plugin({name:'contract-services',apply(provider){
     for(const name of new Set([...inject,'sessions'])) provider.provide(name,ctx[name]??{});
   }});
+  // Exercise the actual bundled entrypoint: a disposed Cordis scope must stop
+  // Workbench timers, not merely make its injected service proxies inactive.
+  const setTimer=globalThis.setTimeout,clearTimer=globalThis.clearTimeout;
+  const timers=new Set(),cleared=new Set();
+  globalThis.setTimeout=(fn,delay,...args)=>{const handle=setTimer(fn,delay,...args);if(delay===1000)timers.add(handle);return handle;};
+  globalThis.clearTimeout=handle=>{if(timers.has(handle))cleared.add(handle);return clearTimer(handle);};
+  try {
+    const actual=await runtime.plugin({name:'actual-workbench-lifecycle',inject,apply:scoped=>applyWorkbench(scoped,{dataDir:join(root,'lifecycle')})});
+    assert.equal(timers.size,2,'actual plugin starts its two independent timers');
+    await actual.dispose();
+    assert.equal(cleared.size,timers.size,'actual plugin disposal must clear both timers');
+  } finally {
+    for(const handle of timers)clearTimer(handle);
+    globalThis.setTimeout=setTimer;globalThis.clearTimeout=clearTimer;
+  }
   let brokenHost;
   const missingDependency=await runtime.plugin({name:'missing-session-injection',inject:inject.filter(name=>name!=='sessions'),apply(scoped){
     brokenHost=new DshHost(scoped,root,resolve('.'));
