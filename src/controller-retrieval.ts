@@ -17,7 +17,7 @@ import { readControllerImages } from "./controller-images.js";
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
 export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
-  const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id));
+  const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId);
   const minutes=focused ? 10 : 3;
   const deadline = AbortSignal.timeout(minutes*60000);
   try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), event); }
@@ -28,7 +28,7 @@ export async function retrieveControllerRound(w: Workbench, p: WorkProject, mess
 }
 
 async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
-  const expansionLimit=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) ? 12 : 4;
+  const expansionLimit=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId) ? 12 : 4;
   const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
   if (event && !todo) throw new Error("事项不存在或不可访问");
   const chatId = todo?.chatId ?? messages[0]!.chatId;

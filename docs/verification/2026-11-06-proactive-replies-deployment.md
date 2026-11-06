@@ -22,7 +22,7 @@ updated: 2026-11-06
 
 ## 本地验证
 
-387/387 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
+389/389 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
 
 知识审计 strict-all、本地图 export 和 bootstrap 通过；本地资料缺口为 0。原仓库引用的 integration-standard/README.md、development/local-checks.md 未提供，采用当前消息回合、持续推进、生命周期和本机部署契约。
 
@@ -31,6 +31,12 @@ updated: 2026-11-06
 发布使用独立、不可变 worktree；完整宿主、客户端、指令、依赖锁和官方认证二进制校验后安装。314c4af 在原生任务完成后正常退出应用，确认后端与 CLI 子进程退出，再完整备份、切换链接并启动。后续诊断版使用已修正的 SDK 清理，禁用后确认持久状态停止变化，再备份并更新。备份与每次安装日志均在 .runtime/environment-operations/proactive-replies-20261106/，不删除旧发布或新增会话。
 
 原六个项目、152 个事项、25 个运行 ID 均保留；545 个原会话文件无缺失，正常运行中部分文件因追加/压缩发生变化。账号及无关 profile 配置与停机备份一致。原生插件卡片唯一且启用。主控配置及原生模型选择均为 gpt / gpt-6.1-terra / max。
+
+## 指定事项继续处理
+
+11666 已真实归并到原事项 `16651a8e7ddee51e8bb254e8`，保留 11659、11665 等原来源。通过页面关联到用户已指定的 TencentDB-Agent-Memory 后，真实只读调查 5285bc33、接续 9b38a34b 与 db68a816 已完成，未修改该项目代码或部署。原事项回答 f1061089 保存已有授权与线上未核实边界，未向用户再次申请许可。原生重复说明的结构化整理出现来源校验失败，不宣称该入口已成功。
+
+观察到 92 项待复核事项与启动原生输入恢复占用通道，新增指定活动事项优先入口，复用原准入/版本/证据/独立复核/发送校验。启动实际模拟链路证明先完成指定事项发送，再遇原生输入错误；七次扩展长链及关闭事项拒绝通过。真实发信结果仍待核对。
 
 ## 业务结果与剩余边界
 

@@ -36,6 +36,7 @@ export interface ControllerContextState {
   messageRetries?: Record<string, { attempts: number; nextAttemptAt: number; error: string }>;
   selectionCount?: number;
   messagePriority?: string[];
+  todoPriority?: string[];
   completedRound?: { sourceId: string; sessionId: string; summary: string; record: string; archive: string };
   captureSince?: number;
   completedInputs?: string[];

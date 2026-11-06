@@ -3543,3 +3543,29 @@ test("explicitly selected intake can finish a longer bounded evidence chain",asy
   host.control=async()=>{calls++;return calls<=6 ? {...empty(),contextRequests:[{kind:"search",scope:"todos",query:"相关证据"+calls}]} : {...empty(),items:[draft(m)]};};
   await w.controller.run();assert.equal(calls,7);assert.ok(w.s.triaged.includes(m.id));assert.equal(w.s.todos.length,1);
 });
+
+test("explicit todo priority validates scope and sends a reviewed progress reply before native input recovery",async t=>{
+  const {w,host,cli,p,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"focused-progress");todo.projectId=local.id;todo.target=local.target;
+  const source=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;
+  w.s.runs.push({id:"focused-read",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"focused-read",result:"已核对字段权重；上线状态尚未核实"});
+  const drain=w.controller.drain;w.controller.drain=async()=>{};
+  await assert.rejects(projectRoute(w,"controller/todo-priority",false,{ids:["missing"]}));
+  await projectRoute(w,"controller/todo-priority",false,{ids:[todo.id]});
+  assert.deepEqual(contextState(p).todoPriority,[todo.id]);
+  w.controller.drain=drain;
+  host.ensureControllerSession=async(_a,id,save)=>{await save(id??"focused-session");return id??"focused-session";};
+  host.controllerHistory=async()=>[{id:"native-blocked",role:"user",text:"未整理输入",input:true,time:Date.now()}];contextState(p).captureSince=0;
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"完成调查有依据"});
+  host.control=async(_a,json)=>{const input=JSON.parse(json);if(input.mode!=="lifecycle-event"){assert.equal(sends,1);throw Error("blocked native input");}assert.equal(input.event.todoId,todo.id);return {...lifecycleResult(input),automaticReply:{messageIds:[source.id],text:"字段权重已核对，上线状态尚未核实。",confidence:1,claims:[{text:"字段权重已核对",sourceIds:["focused-read"]}]}};};
+  await assert.rejects(w.controller.initialize(),/blocked native input/);
+  assert.equal(sends,1);assert.equal(w.s.replies[0]?.state,"sent");assert.deepEqual(contextState(p).todoPriority,[]);
+});
+
+test("explicit todo priority precedes inbox work and allows bounded longer evidence retrieval",async t=>{
+  const {w,host,p}=await fixture(t);const todo=addLifecycleTodo(w,p,"focused-queue");w.s.messages.push(message("new-inbox"));
+  const drain=w.controller.drain;w.controller.drain=async()=>{};await projectRoute(w,"controller/todo-priority",false,{ids:[todo.id]});w.controller.drain=drain;
+  let calls=0;const modes:string[]=[];host.control=async(_a,json)=>{const input=JSON.parse(json);modes.push(input.mode);if(input.mode!=="lifecycle-event")return empty();calls++;return calls<=6 ? {...empty(),contextRequests:[{kind:"search",scope:"todos",query:"证据"+calls}]} : lifecycleResult(input);};
+  await w.controller.drain();assert.equal(modes[0],"lifecycle-event");assert.equal(calls,7);assert.ok(todo.review?.checkedAt);assert.deepEqual(contextState(p).todoPriority,[]);
+  todo.state="closed";await assert.rejects(projectRoute(w,"controller/todo-priority",false,{ids:[todo.id]}));
+});

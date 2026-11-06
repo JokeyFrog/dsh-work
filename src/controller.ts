@@ -193,6 +193,9 @@ export class Controller {
       });
       signal.throwIfAborted();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
+      reconcileLifecycle(this.w.s,p,t=>this.w.isTodoBlocked(t));
+      const focused=this.nextFocusedEvent();
+      if(focused)await this.eventTurn(focused,signal);
       // Accepted native user turns have durable source IDs; retry only inputs first seen by this version.
       const entries = await this.sessions.history();
       const state = contextState(p);
@@ -225,6 +228,30 @@ export class Controller {
       await w.store.save();
     });
     void this.drain().catch(()=>{});
+  }
+  async prioritizeTodos(ids:string[]) {
+    const w=this.w,p=this.project;
+    await w.serial(async()=>{
+      w.requireLogin();
+      if(!p?.controller?.enabled || w.s.paused || this.project!==p)throw new Error("主控未启用或工作台已暂停");
+      if(!ids.length || ids.length>8 || new Set(ids).size!==ids.length || ids.some(id=>!w.s.todos.some(t=>t.id===id && t.controllerId===p.id && t.autoAdvance!==false && !["closed","dismissed"].includes(t.state) && !w.isTodoBlocked(t))))throw new Error("只能优先复核当前主控可访问的活动事项");
+      const state=reconcileLifecycle(w.s,p,t=>w.isTodoBlocked(t));
+      if(ids.some(id=>!state.pending[id]))throw new Error("事项当前没有待复核变化");
+      contextState(p).todoPriority=[...new Set([...ids,...(contextState(p).todoPriority ?? [])])].slice(0,8);
+      for(const id of ids)state.pending[id]!.nextAttemptAt=0;
+      w.event("triage","已优先复核指定事项",`${ids.length} 项，沿用原取证与答复校验`,p.id);
+      await w.store.save();
+    });
+    void this.drain().catch(()=>{});
+  }
+  private nextFocusedEvent() {
+    const p=this.project;
+    if(!p?.controller)return;
+    return contextState(p).todoPriority?.flatMap(id=>{
+      const t=this.w.s.todos.find(t=>t.id===id && t.controllerId===p.id && t.autoAdvance!==false && !["closed","dismissed"].includes(t.state) && !this.w.isTodoBlocked(t));
+      const event=lifecycleState(p).pending[id];
+      return t && event && event.nextAttemptAt<=Date.now() ? [event] : [];
+    })[0];
   }
   private nextMessages() {
     const p = this.project;
@@ -318,12 +345,13 @@ export class Controller {
       if (this.queued || this.batch || this.w.s.paused || !this.project?.controller?.enabled) return;
       const messages = this.nextMessages();
       reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
-      const candidate = nextLifecycleEvent(this.project!);
+      const focusedTodo=this.nextFocusedEvent();
+      const candidate = focusedTodo ?? nextLifecycleEvent(this.project!);
       const queue = lifecycleState(this.project!);
       const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 :
         candidate?.closurePriority || candidate?.investigationPriority || (queue.priorityTurns ?? 0) >= 3 ? 1 : 3;
       const focused=messages.some(m=>contextState(this.project!).messagePriority?.includes(m.id));
-      const event = !focused && candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined;
+      const event = focusedTodo ?? (!focused && candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined);
       try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
@@ -444,6 +472,7 @@ export class Controller {
         if(automatic?.reply)recordAutomaticReply(w,automatic.reply);
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
+        if(contextState(p).todoPriority)contextState(p).todoPriority=contextState(p).todoPriority!.filter(id=>id!==todo!.id);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
           sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
           record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}`,

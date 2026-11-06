@@ -92,6 +92,11 @@ export async function projectRoute(
     await w.controller.prioritizeMessages(ids);
     return {ok:true,messageIds:ids};
   }
+  if (route === "controller/todo-priority") {
+    const {ids}=z.object({ids:z.array(text).min(1).max(8)}).strict().parse(input);
+    await w.controller.prioritizeTodos(ids);
+    return {ok:true,todoIds:ids};
+  }
   if (route === "controller/configure") {
     const project = await w.controller.configure(
       z
