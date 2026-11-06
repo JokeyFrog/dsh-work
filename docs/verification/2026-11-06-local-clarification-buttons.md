@@ -26,4 +26,12 @@ updated: 2026-11-06
 
 本地验证：`pnpm test` 364/364、`pnpm build`、`git diff --check` 通过。沿用既有浏览器入口执行 `--review-blockers-only`（4362）、`--todo-actions-only`（4363）、`--merge-confirmation-only`（4364）：PASS，覆盖失败卡回答、重载持久化、键盘、动态状态、合入版本检查、批量及 1920/1280/900/390 布局。截图已目视复核。日志在根工作区 `.runtime/todo-button-{tests,build,browser,actions-browser,merge-browser}.log`，截图在开发 worktree 的 `.runtime/verification/work-surface/`。
 
-本记录先记录实现和离线验证；紧凑按钮的本机更新完成后另补运行版本与实际页面证据。
+## 紧凑按钮本机生效：ee883da
+
+样式提交 `ee883da` 已推送到 develop 和 codex/todo-recommended-action。发布目录 `.runtime/releases/ee883da`，上一版 `839be5cdecdb` 保留用于回滚。宿主 lib/index.js 的 SHA256 与已通过 SDK 契约的上一版本字节一致，依赖锁、完整依赖树、官方认证二进制和指令也保持相同输入；更新本轮已验证的客户端 bundle。组件清单与逐文件摘要见 `.runtime/environment-operations/compact-actions-20261106/plan.json`。
+
+在原生 DSH 普通用户对话结束后正常退出；退出提示中的主控后台整理随宿主停止，原业务 worker 为零。确认 36466/36490 退出后完成独立的完整停机备份，再原子切换链接和运行安装脚本。profile 仅插件发布路径变化，其余字段与 patch 不变，启动前 state 字节不变。正常启动后新进程 77149/77173，实际插件指向新发布目录，构建文件摘要全部匹配。
+
+真实原生 Algo-Test-Platform 页面目视确认：Schema 原卡“补充信息”深色高亮，Excel 原卡“继续调查”深色高亮，两条合入卡保持“确认合入”主操作；辅助按钮弱化边框且整体更紧凑。实际页面截图在本次工具会话中记录，未以模拟页面替代本机生效证明，没有代填回答或点击业务执行/合入。
+
+最终原 5 个项目、152 个事项、23 个运行、1048 个会话文件与账号均保留；消息逐条验证仍在活动状态或既有归档，profile 非插件路径部分保持原样。受限备份、进程、摘要和验收位于 `.runtime/environment-operations/compact-actions-20261106/`，`acceptance.json` 为 passed。主控语义跟进仍依赖模型服务可用性，未将按钮更新宣称为两项业务已完成。
