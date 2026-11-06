@@ -119,7 +119,7 @@ export class Workbench {
       this.bots.documentCommand(owner, cli, args),
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
-    this.wondercast = new WonderCastDriver(packageRoot);
+    this.wondercast = new WonderCastDriver(store.root);
     host.onControllerRecord?.(id => {
       if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
       void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
@@ -186,11 +186,11 @@ export class Workbench {
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.supervisionTimer);
-    this.wondercast.stop();
+    const castStopped = this.wondercast.stop();
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
-    return this.store.dispose();
+    return Promise.all([castStopped, this.store.dispose()]).then(() => undefined);
   }
   private scheduleSupervision(delay: number) {
     if (this.stopped) return;

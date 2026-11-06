@@ -10,6 +10,7 @@ import { Workbench } from "./workbench.js";
 import { text, cloudBase } from "./validation.js";
 import { IntegrationError, rows } from "./hiklink.js";
 import { emptyState } from "./store.js";
+import { CastError } from "./cast-package.js";
 
 const network = z.enum([
   "blue",
@@ -361,29 +362,17 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             previews.delete(id);
             return workbench.cli.call(preview.args);
           });
-        } else if (!read && route === "cast/start") {
-          const account = workbench.s.account;
-          const userName = account?.username || "用户";
-          const shortName = account?.username || "user";
-          try {
-            result = await workbench.wondercast.openProjection({ userName, shortName });
-          } catch (err: any) {
-            if (err?.message?.startsWith("MISSING_PACKAGE:")) {
-              res.statusCode = 422;
-              result = {
-                missingPackage: true,
-                error: err.message.slice("MISSING_PACKAGE:".length),
-                platform: process.platform,
-              };
-            } else {
-              throw err;
-            }
-          }
-        } else if (!read && route === "cast/import-package") {
-          const { zipPath } = z.object({ zipPath: z.string().trim().min(1) }).parse(input);
-          result = await workbench.wondercast.importPackageZip(zipPath);
-        } else if (!read && route === "cast/download-online") {
-          result = await workbench.wondercast.downloadAndInstallOnline();
+        } else if (read && route === "cast/status") {
+          result = workbench.wondercast.status();
+        } else if (!read && (route === "cast/start" || route === "cast/download-online")) {
+          z.object({}).strict().parse(input);
+          const user = {
+            userName: workbench.s.account?.username || "用户",
+            shortName: workbench.s.account?.username || "user",
+          };
+          result = route === "cast/download-online"
+            ? await workbench.wondercast.downloadAndOpen(user)
+            : await workbench.wondercast.openProjection(user);
         } else {
           res.statusCode = 404;
           result = { error: "操作不存在" };
@@ -392,7 +381,9 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
       res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode =
-        e instanceof IntegrationError
+        e instanceof CastError
+          ? e.code === "MISSING_PACKAGE" ? 422 : e.code === "UNSUPPORTED_PLATFORM" ? 400 : e.code === "GITLAB_AUTH" ? 403 : 409
+          : e instanceof IntegrationError
           ? e.kind === "auth"
             ? 401
             : e.kind === "permission"
@@ -403,6 +394,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             : 409;
       res.end(
         JSON.stringify({
+          ...(e instanceof CastError ? { code: e.code, missingPackage: e.code === "MISSING_PACKAGE" } : {}),
           error:
             e instanceof z.ZodError
               ? "输入内容不完整或格式无效"

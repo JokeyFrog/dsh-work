@@ -32,6 +32,12 @@ updated: 2026-11-05
 
 本流程不删除备份、会话或缓存。记录实际命令、结果、源码提交、构建摘要、前后进程及未验证项目；报告不得将旧健康进程或仅编译成功当作部署成功。
 
+## 2026-11-06 Windows 投屏任务的局部环境
+
+上述 macOS 环境是已有主控验收的适用目标，不能当作本次 Windows 机器事实。本轮仅投屏任务目标为 Windows x64、Node.js 22.22.0、当前桌面 `http://127.0.0.1:51514`，desktop profile 的插件 junction 指向本项目工作树。授权是在线投屏安装和保留未安装状态供用户本人试用，不扩大为主控/worker 生产验收。
+
+组件按需安装到 `~/.dsh/hikwork/components/wondercast/2.3.0-win32`（自定义 dataDir 时相应改变），不写插件 vendor；官方 HikLink、DSH 配置和全部业务数据保留。实际下载和启动验证使用本工作树 Git 忽略的隔离目录；只清理该次拥有的投屏进程树，不按名称结束 DSH 或官方客户端。真实运行后端尚需正常重载，不能把 bundle 构建当作已生效。详见[在线投屏验收](../verification/2026-11-06-cast-online.md)。
+
 ## 已观测的桌面启动问题
 
 2026-11-04 本机重复重启后出现 `desktop welcome: Web authentication failed`。宿主为不同监听端口生成不同名称的 dsh-auth-* Cookie，已有 71 条本机 Cookie 形成约 16KB 请求头。停机备份 Cookie 数据库后，仅清理 127.0.0.1 的旧握手记录，重新启动恢复，账号和 profile 保持原样。见[部署记录](../verification/2026-11-04-followup-deployment.md)。这是本次有备份的局部恢复，不是常规清理授权；再次出现时先核对日志及 Cookie 元数据，不输出值、不直接清理账号凭据或整个用户目录。

@@ -23,7 +23,9 @@ window.__ModuleLoader__.load({
           try {
             const r = await fetch("amr-test-work/api/" + path, {method:data===undefined?"GET":"POST",headers:{"x-hikwork-client":"1","Content-Type":"application/json"},body});
             const result = await r.json();
-            if (!r.ok) throw new Error(result.error ?? "工作台请求失败");
+            if (!r.ok) throw Object.assign(new Error(result.error ?? "工作台请求失败"), {
+              status:r.status, code:result.code, missingPackage:result.missingPackage,
+            });
             return result;
           } catch (error) {
             if (!(error instanceof TypeError)) throw error;
@@ -34,51 +36,46 @@ window.__ModuleLoader__.load({
           }
         }
       };
+      let castBusy = false, castRequest = 0;
+      const closeCast = () => {
+        if (["starting","installing"].includes(state.cast?.phase)) return;
+        castRequest++; castBusy = false; publish({cast:undefined});
+      };
+      const castAvailability = status => ({status, phase:status.supported && status.downloadAvailable ? "ready" : "unavailable"});
+      const runCast = async (action = "check") => {
+        if (castBusy) return;
+        castBusy = true;
+        const request = ++castRequest;
+        let status = state.cast?.status;
+        publish({cast:{status,phase:action === "check" ? "checking" : action === "download" ? "installing" : "starting"}});
+        try {
+          if (action === "check") {
+            status = await api("cast/status");
+            if (request !== castRequest) return;
+            if (!status.supported || !status.installed) { publish({cast:castAvailability(status)}); return; }
+            action = "start";
+            publish({cast:{status,phase:"starting"}});
+          }
+          // download-online owns installation AND launch; never issue a second start.
+          await api(action === "download" ? "cast/download-online" : "cast/start", {});
+          if (request === castRequest) publish({cast:undefined});
+        } catch (error) {
+          if (request !== castRequest) return;
+          if (action === "start" && (error.missingPackage || error.code === "MISSING_PACKAGE")) {
+            try {
+              status = await api("cast/status");
+              if (request === castRequest) publish({cast:castAvailability(status)});
+            } catch (failure) {
+              if (request === castRequest) publish({cast:{phase:"error",action:"check",error:failure.message}});
+            }
+          } else publish({cast:{status,phase:"error",action,error:error.message}});
+        } finally {
+          if (request === castRequest) castBusy = false;
+        }
+      };
       const showPage = (view, addProject = false, projectId) => {
         if (view === "cast") {
-          void (async () => {
-            const handleMissing = async () => {
-              const confirmOnline = confirm(
-                "【会议室投屏】未检测到适配当前系统的投屏依赖。\n\n点击【确定】立即从公司 GitLab 自动下载并安装（推荐）\n点击【取消】手动指定本地 ZIP 包路径"
-              );
-              if (confirmOnline) {
-                try {
-                  await api("cast/download-online", {});
-                  alert("投屏组件在线安装成功，正在唤起投屏...");
-                  await api("cast/start", {});
-                } catch (err) {
-                  alert("在线下载安装失败: " + err.message);
-                }
-              } else {
-                const entered = prompt(
-                  "请输入本地投屏整合包 ZIP 路径（例如：E:\\知识汇总\\projects\\rea\\wondercast-multiplatform-kit.zip）:",
-                  ""
-                );
-                if (entered && entered.trim()) {
-                  try {
-                    await api("cast/import-package", { zipPath: entered.trim() });
-                    alert("投屏组件整合包导入成功，正在唤起投屏...");
-                    await api("cast/start", {});
-                  } catch (err) {
-                    alert("导入失败: " + err.message);
-                  }
-                }
-              }
-            };
-
-            try {
-              const res = await api("cast/start", {});
-              if (res.missingPackage) {
-                await handleMissing();
-              }
-            } catch (e) {
-              if (e.message?.includes("MISSING_PACKAGE") || e.message?.includes("未检测到")) {
-                await handleMissing();
-              } else {
-                alert("启动会议室投屏失败: " + e.message);
-              }
-            }
-          })();
+          if (!state.cast) void runCast();
           return;
         }
         navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
@@ -141,8 +138,51 @@ window.__ModuleLoader__.load({
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
           h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
+      function CastDialog() {
+        const {cast} = useMode(), dialog = React.useRef(null), primary = React.useRef(null);
+        const open = !!cast;
+        React.useEffect(() => {
+          if (!open) return;
+          const previousFocus = document.activeElement, node = dialog.current;
+          node.showModal();
+          return () => {
+            node.close();
+            const target = previousFocus?.isConnected && previousFocus !== document.body ? previousFocus
+              : document.querySelector('[aria-label="工作模式"] [aria-selected="true"]');
+            target?.focus();
+          };
+        }, [open]);
+        React.useEffect(() => { if (open) (primary.current ?? dialog.current)?.focus(); }, [open,cast?.phase]);
+        if (!cast) return null;
+        const busy = ["checking","starting","installing"].includes(cast.phase);
+        const locked = ["starting","installing"].includes(cast.phase);
+        const action = cast.phase === "ready" ? "download" : cast.phase === "error" ? cast.action : undefined;
+        const unavailable = cast.status?.platform === "darwin"
+          ? "暂未提供 macOS 投屏版本，当前系统无法下载或启动。"
+          : "暂未提供当前系统的投屏组件，当前无法在线下载。";
+        const description = cast.phase === "checking" ? "正在检查本机投屏组件…"
+          : cast.phase === "starting" ? "正在启动投屏…"
+          : cast.phase === "installing" ? "正在从公司 GitLab 下载并安装，完成后将自动启动投屏，请稍候。"
+          : cast.phase === "unavailable" ? unavailable
+          : cast.phase === "error" ? "操作未完成，请检查下方错误后重试。"
+          : "本机尚未安装投屏组件。点击下方按钮，从公司 GitLab 下载并安装后自动启动投屏。";
+        return h("dialog",{ref:dialog,tabIndex:-1,role:"dialog","aria-modal":true,"aria-labelledby":"amr-cast-title","aria-describedby":"amr-cast-description","aria-busy":busy,className:"amr-cast-dialog",onCancel:event=>{event.preventDefault();closeCast();}},
+          h("style",null,`
+            .amr-cast-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:24px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
+            .amr-cast-dialog::backdrop{background:#0006}.amr-cast-dialog h2{font:600 20px/28px var(--dsw-font-family,system-ui);margin:0 0 12px}.amr-cast-dialog p{margin:0;color:var(--dsw-alias-label-secondary,#61666b);overflow-wrap:anywhere}
+            .amr-cast-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-cast-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:24px}
+            .amr-cast-actions button{min-height:36px;padding:6px 14px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-md,12px);font:inherit;cursor:pointer;background:var(--dsw-alias-bg-layer-1,Canvas);color:inherit}.amr-cast-actions button[data-primary]{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-layer-1,Canvas);border-color:transparent}
+            .amr-cast-actions button:hover:not(:disabled){filter:brightness(.94)}.amr-cast-actions button:disabled{opacity:.5;cursor:wait}.amr-cast-actions button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:3px}
+          `),
+          h("h2",{id:"amr-cast-title"},"会议室投屏"),
+          h("p",{id:"amr-cast-description",role:busy ? "status" : undefined,"aria-live":"polite"},description),
+          cast.error && h("p",{role:"alert"},cast.error),
+          h("div",{className:"amr-cast-actions"},
+            h("button",{type:"button",disabled:locked,onClick:closeCast},cast.phase === "unavailable" ? "关闭" : "取消"),
+            action && h("button",{ref:primary,type:"button","data-primary":true,disabled:busy,onClick:()=>void runCast(action)},action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
+      }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs));
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog));
       }
       ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));

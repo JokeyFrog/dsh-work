@@ -14,7 +14,8 @@
     "lib",
     "dist",
     "agent",
-    "vendor",
+    "vendor/hiklink-cli",
+    "vendor/PROVENANCE.md",
     "docs",
     "README.md",
     "cordis.patch.yml",
@@ -58,12 +59,16 @@
     "lucide-react": "1.14.0",
     "react": "19.2.5",
     "react-dom": "19.2.5",
+    "ws": "8.22.1",
+    "yauzl": "3.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "@types/ws": "8.18.2",
+    "@types/yauzl": "3.4.0",
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
