@@ -2557,9 +2557,10 @@ test('single-message evidence is requested explicitly and only its anchor is ack
   host.control=async(_a,json)=>({...empty(),items:[draft(JSON.parse(json).newMessages[0])]});
   await w.controller.run('重连测试事项');
   const todo=w.s.todos[0]!;
-  const anchor={...message('focus'),seq:100,time:Date.now()+2,text:'设备 D42 仍有问题，参照前面的回复'};
+  const now=Date.now();
+  const anchor={...message('focus'),seq:100,time:now+2,text:'设备 D42 仍有问题，参照前面的回复'};
   const nearby={...message('nearby'),seq:99,mentions:[],text:'D42 固件 2.0，重连超时'};
-  const noise={...message('unrelated'),seq:900,time:Date.now()+1,text:'完全无关的采购计划'};
+  const noise={...message('unrelated'),seq:900,time:now+1,text:'完全无关的采购计划'};
   w.s.messages.push(anchor,noise);
   w.history=async(id,seq,window)=>{assert.equal(id,'group');assert.equal(seq,100);assert.deepEqual(window,{before:3,after:2});return [nearby,noise];};
   const shapes:number[]=[];
