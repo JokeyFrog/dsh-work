@@ -36,4 +36,4 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 
 已完成的调查继续检查近期同事项 MR，选择“跟踪关联修复”后原事项返回待处理。明确引用事项 ID 的提交及其同版本部署作为证据保留。[调查跟进验收](../../../docs/verification/2026-11-05-merge-confirmation.md)
 
-失败事项可以保存具体澄清及本人回答；没有代码交付且已失败的执行可以接续新的只读调查，unknown 及验证/发布中的交付仍阻止接续。报告的证据数组和有明确映射的来源措辞在输入边界归一，ready 带问题转等待，即使旧模型修复失败也能恢复问题入口。详见[当前契约](../../../docs/controller-lifecycle.md#失败事项的澄清和接续)及[2026-11-06 验证](../../../docs/verification/2026-11-06-review-clarification.md)。本轮只完成本地测试和真实记录隔离重放，未部署到本机 DSH。
+失败事项可以保存具体澄清及本人回答；没有代码交付且已失败的执行可以接续新的只读调查，unknown 及验证/发布中的交付仍阻止接续。报告的证据数组和有明确映射的来源措辞在输入边界归一，ready 带问题转等待，即使旧模型修复失败也能恢复问题入口。详见[当前契约](../../../docs/controller-lifecycle.md#失败事项的澄清和接续)及[2026-11-06 验证](../../../docs/verification/2026-11-06-review-clarification.md)。已在 2026-11-06 将 develop `839be5c` 部署到本机 DSH，原失败卡的补充弹窗、Excel 继续调查和插件启用状态已核对。原报告的具体问题仍由生命周期复核恢复，没有替用户提交回答。部署与按钮调整见[验收记录](../../../docs/verification/2026-11-06-local-clarification-buttons.md)。

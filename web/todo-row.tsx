@@ -37,6 +37,8 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const resumable = canResumeInvestigation(t,s.runs);
   const canAnswer = canClarifyTodo(t,s.runs);
   const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
+  const answerFirst = canAnswer && (needsInput || t.state === "failed" && !resumable && t.autoAdvance !== false);
+  const projectFirst = pending && !needsInput && !status.project;
   const controller = s.projects.find(p => p.controller);
   const mr = t.requestTracking, approving = currentApproval(t);
   const canFollow = !s.paused && controller?.controller?.enabled && controller.controller.autoProgress !== "off" &&
@@ -80,16 +82,16 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
         setSubmitError("");setApproval({projectId:t.projectId!,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit,requestId:crypto.randomUUID()});
       }}>确认合入</button>}
       {t.state==="tracking" && mr?.state==="merged" && currentVerification(t)?.state==="failed" &&
-        <button disabled={busy || !canFollow} onClick={()=>run(async()=>{await api("todos/retry-merge-validation",{id:t.id,commit:mr.mergeCommit});})}>重新验证</button>}
-      {t.state === "tracking" && <button disabled={busy} onClick={() => run(async () => {await api("todos/auto-progress",{ids:[t.id],enabled:t.autoAdvance === false});})}>{t.autoAdvance === false ? "恢复跟进" : "暂停跟进"}</button>}
+        <button className="primary" disabled={busy || !canFollow} onClick={()=>run(async()=>{await api("todos/retry-merge-validation",{id:t.id,commit:mr.mergeCommit});})}>重新验证</button>}
+      {t.state === "tracking" && <button className={t.autoAdvance === false ? "primary" : "quiet-button"} disabled={busy} onClick={() => run(async () => {await api("todos/auto-progress",{ids:[t.id],enabled:t.autoAdvance === false});})}>{t.autoAdvance === false ? "恢复跟进" : "暂停跟进"}</button>}
       {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
-      {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button disabled={busy || !controller} onClick={follow}>恢复复核</button>}
-      {resumable && <button className="primary" disabled={busy || !controller || s.paused} onClick={follow}>继续调查</button>}
-      {t.state === "failed" && t.controllerId && t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
-      {t.state === "failed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
-      {pending && <button disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
-      {canAnswer && <button className={needsInput ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>{status.question ? "回答澄清" : "补充信息"}</button>}
-      {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={needsInput ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
+      {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button className={answerFirst ? "" : "primary"} disabled={busy || !controller} onClick={follow}>恢复复核</button>}
+      {resumable && <button className={answerFirst ? "" : "primary"} disabled={busy || !controller || s.paused} onClick={follow}>继续调查</button>}
+      {t.state === "failed" && t.controllerId && t.autoAdvance !== false && <button className="quiet-button" disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
+      {t.state === "failed" && <button className="quiet-button" disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
+      {pending && <button className={projectFirst ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
+      {canAnswer && <button className={answerFirst ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>{status.question ? "回答澄清" : "补充信息"}</button>}
+      {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={answerFirst || projectFirst ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
       {active && <TodoMore>
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
         {pending && <button disabled={busy || s.paused} onClick={() => onExecute([t.id])}>直接执行</button>}
