@@ -22,7 +22,7 @@ updated: 2026-11-06
 
 ## 本地验证
 
-390/390 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
+392/392 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
 
 知识审计 strict-all、本地图 export 和 bootstrap 通过；本地资料缺口为 0。原仓库引用的 integration-standard/README.md、development/local-checks.md 未提供，采用当前消息回合、持续推进、生命周期和本机部署契约。
 
@@ -39,6 +39,10 @@ updated: 2026-11-06
 观察到 92 项待复核事项与启动原生输入恢复占用通道，新增指定活动事项优先入口，复用原准入/版本/证据/独立复核/发送校验。启动实际模拟链路证明先完成指定事项发送，再遇原生输入错误；七次扩展长链及关闭事项拒绝通过。真实发信结果仍待核对。
 
 16:18 原私聊中本人要求等模型修好再试，16:31 的真实主控复核保留该等待。原事项补充 7e855f46 记录本次模型成功回执、历史读取 errcode=0 与恢复要求，未宣称业务服务健康或升级。十分钟真实取证超时后，指定事项上限调整为二十分钟，并预读已关联项目。另针对“已结束取证计时器在独立复核后仍作废结果”的完整 Controller 回归先失败后通过；提交继续检查主控取消、账号、暂停和证据版本。
+
+## 严格答复与复核反馈
+
+实际候选第一次未按完整 schema 输出 confidence，且带了不支持的 todoId，已本轮纠正；提示词补上可由当前 schema 直接校验的结构。独立复核确认事实、低风险、收件人与等待条件，但给出 0.94，原 0.99 阈值继续阻断，未伪造发送。复核提示明确只评价候选实际断言，未知状态按其准确边界判断；保留独立否决。低分反馈现在含实际/要求分数并保留在原事件供下回合收紧陈述；测试证明0.94不发送且Host不抬高模型评分。
 
 ## 业务结果与剩余边界
 

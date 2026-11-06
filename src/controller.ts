@@ -486,6 +486,7 @@ export class Controller {
       return round.result.answer;
     } catch (e) {
       c.phase = "error"; c.error = e instanceof Error ? e.message : "事项复核失败";
+      if(lifecycleState(p).pending[event.todoId]?.id===event.id)event.error=c.error;
       throw e;
     } finally { c.lastFinishedAt = Date.now(); await w.store.save(); }
   }

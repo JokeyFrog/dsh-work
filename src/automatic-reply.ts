@@ -115,7 +115,7 @@ export async function prepareAutomaticReply(w:Workbench, candidate:unknown, mess
   signal.throwIfAborted();
   if(check.alreadyAnswered || check.waitRequested) return {suppressed:true,reason:check.reason};
   if(!check.supported || !check.lowRisk || !check.recipientClear || check.confidence<AUTO_REPLY_THRESHOLD)
-    return {suppressed:false,reason:check.reason};
+    return {suppressed:false,reason:`独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}`};
   const text=ASSISTANT_LABEL+"\n"+proposal.text.replace(/^【工作台助理】\s*/,"");
   const reply:Reply={id,runId:id,chatId:source.chatId,at:[source.senderId],text,state:"draft",automatic:{
     owner,controllerId:p.id,sourceIds:proposal.messageIds,snapshot,text,confidence:Math.min(check.confidence,proposal.confidence),verifiedAt:Date.now(),evidence:bindings}};

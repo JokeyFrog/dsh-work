@@ -3583,3 +3583,18 @@ test("completed retrieval deadlines do not expire independent reply verification
   finally {AbortSignal.timeout=originalTimeout;}
  }
 });
+
+test("low independent confidence still blocks sending and is retained as actionable event feedback",async t=>{
+ const {w,host,cli,p,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"verifier-feedback");todo.projectId=local.id;todo.target=local.target;
+ const source=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;w.s.runs.push({id:"confidence-read",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"read",result:"字段权重已核对；上线尚未核实"});
+ let calls=0,sends=0;cli.call=async()=>{sends++;return {errcode:0};};host.verifyReply=async()=>({confidence:calls===1?0.94:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"说明证据支持与未知范围"});
+ host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);if(calls===2)assert.match(input.event.error,/0\.94.*0\.99/);return {...lifecycleResult(input),automaticReply:{messageIds:[source.id],text:"字段权重已核对，上线尚未核实。",confidence:1,claims:[{text:"字段权重已核对",sourceIds:["confidence-read"]}]}};};
+ const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/0\.94.*0\.99/);assert.equal(sends,0);assert.equal(w.s.replies.length,0);assert.match(event.error!,/0\.94/);
+ await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.equal(w.s.replies[0]?.state,"sent");
+});
+
+test("the DSH verifier never raises the model's reported confidence",async t=>{
+ const {root,p}=await fixture(t);const result={confidence:0.94,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"仍有具体不确定"};
+ const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:JSON.stringify(result)};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+ assert.deepEqual(await host.verifyReply(p.assistant,'{}',[],new AbortController().signal),result);
+});
