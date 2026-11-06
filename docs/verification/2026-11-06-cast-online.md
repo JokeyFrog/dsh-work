@@ -79,6 +79,16 @@ python .agents/skills/webapp-testing/scripts/with_server.py --server "pnpm run t
 
 第二轮全量（新增两项缺陷回归后）：347 项，337 通过、10 失败；除上述 9 项外，overlapping Store loads 并发加载出现一个 fulfilled、一个 rejected，具体底层错误未在断言中展示，不能据此断言是占锁。未声称该新增单例已在基线复现。源码和精确基线结果不支持“全量测试通过”的结论；本轮不改这些范围外功能或弱化断言。日志位于 `.runtime/cast-full-tests.log`、`.runtime/cast-full-tests-final.log`、`.runtime/cast-baseline-fe51040-tests.log`。
 
+### 整合远端 develop 后的最终回归
+
+本轮远端由 `fe51040` 前进到 `d78e7b6`，包含 8 个并行提交（待办跟踪、审查合并和 worker 报告展示）。投屏实现 rebase 后为 `bb9b5b3`；浏览器入口冲突保留两个独立分支，文档图从合并后的源文档重新生成，没有覆盖远端功能。
+
+- 聚焦测试再次通过 **46/46**（后端 19、投屏客户端 12、原生客户端 15）；`pnpm build` 通过。
+- 相同既有浏览器入口在端口 4362 的全新 fixture 上再次通过 7 组流程，浅色/深色等截图复核；临时 fixture 按独占端口和进程命令核实后清理，未停止桌面。
+- 全量 `pnpm test` 最终为 **360 项，347 通过、13 失败**。除早先列出的失败外，涉及旧 core overview 清理 EBUSY、远端新增 merge-command 用例失败/清理 EBUSY、Store 两个并发用例失败。没有在新远端基线逐项复现这 13 项，因此不能概称全部为基线问题，更不能把聚焦通过当作全量通过。范围外源码和断言保持原样。
+- 最终日志为 `.runtime/cast-focused-rebased.log`、`.runtime/cast-build-rebased.log`、`.runtime/cast-browser-rebased.log`、`.runtime/cast-full-tests-rebased.log`。先前结果保留用于追溯，不覆盖为新数字。
+- 归档白名单 dry-run 不含 ezDesk 或按需投屏二进制。实际用户投屏目录继续不存在；隔离原生 smoke 和 UI 验证不会消除首次下载场景。
+
 ## 实际宿主生效与未执行项
 
 当前插件链接指向本工作树，原生 DSH URL 为 `http://127.0.0.1:51514`。本轮只读 `GET /amr-test-work/api/cast/status` 仍返回 404“操作不存在”，说明实际宿主尚未加载最新后端；浏览器 root 无认证返回 401，未提取用户 Cookie 或握手密钥绕过认证。没有把文件构建成功当作实际热重载成功，也没有再次强杀桌面。
