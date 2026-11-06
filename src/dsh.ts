@@ -501,6 +501,7 @@ export class DshHost implements Host {
   private async modelJson(assistant: Assistant, content: object[], signal: AbortSignal) {
     // Structured extraction is a tool-free model call, not another visible DSH session.
     let answer = "", finished = false;
+    const textBlocks=new Map<number,string>();
     const timeout = AbortSignal.timeout(ASSISTANT_TIMEOUT_MS);
     const bounded = AbortSignal.any([signal, timeout]);
     bounded.throwIfAborted();
@@ -513,7 +514,11 @@ export class DshHost implements Host {
         messages: [message],
       })) {
         bounded.throwIfAborted();
-        if (chunk.type === "text-delta") answer += chunk.text;
+        if (chunk.type === "text-delta") textBlocks.set(chunk.index ?? 0,(textBlocks.get(chunk.index ?? 0) ?? "")+chunk.text);
+        // DSH's completed block is authoritative; Responses providers can revise
+        // provisional deltas when output_item.done arrives.
+        if (chunk.type === "block-end" && chunk.block.type === "text") textBlocks.set(chunk.index ?? 0,chunk.block.text);
+        answer=[...textBlocks].sort(([a],[b])=>a-b).map(([,text])=>text).join("");
         if (answer.length > 1000000) throw new Error("主控返回内容过长");
         if (chunk.type === "finish") {
           if (chunk.reason.kind !== "stop") {

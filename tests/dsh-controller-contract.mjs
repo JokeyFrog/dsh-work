@@ -94,6 +94,7 @@ try {
       {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress',content:[]}},
       {type:'response.content_part.added',output_index:0,content_index:0,part:{...part,text:''}},
       {type:'response.output_text.delta',output_index:0,content_index:0,delta:text},
+      {type:'response.output_text.delta',output_index:0,content_index:0,delta:text},
       {type:'response.output_text.done',output_index:0,content_index:0,text},
       {type:'response.content_part.done',output_index:0,content_index:0,part},
       {type:'response.output_item.done',output_index:0,item},

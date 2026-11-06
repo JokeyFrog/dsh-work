@@ -3511,6 +3511,12 @@ test("DSH never invents missing JSON fields or closing syntax",async t=>{
   await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),SyntaxError);
 });
 
+test("DSH uses completed text blocks instead of duplicated provisional deltas",async t=>{
+  const {root,p}=await fixture(t);const expected={...empty(),answer:"已核对原消息"};const raw=JSON.stringify(expected);
+  const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',index:1,text:raw};yield {type:'text-delta',index:1,text:raw};yield {type:'block-end',index:1,block:{type:'text',text:raw}};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  assert.equal((await host.control(p.assistant,'{}',new AbortController().signal)).answer,expected.answer);
+});
+
 test("a plugin disabled during asynchronous initialization cannot later restart itself",async t=>{
   const {root}=await fixture(t);const {apply}=await import('../src/index.js');const entered=deferred(),resume=deferred();
   const original={init:Workbench.prototype.init,start:Workbench.prototype.start,stop:Workbench.prototype.stop};let starts=0,stops=0,registered=0;const disposers:(()=>unknown)[]=[];
