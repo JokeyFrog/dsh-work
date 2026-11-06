@@ -4,6 +4,8 @@
 
 按时间核对原问题、本人或原发起人的后续说明，以及 answers 中的用户回答和当时的问题。把已经澄清的事实写入 detail，从 questions 中删去已经回答的问题。用 investigate 继续定位或验证，引用本轮已读的相关消息。无需等用户重复回答。项目提交或部署与事项相关时，引用其完整 id 并写明已证实的进度与剩余条件。代码提交、发布标签、部署回执和业务验收分别判断。unavailable 标识的来源暂不可用于推进。复核建议由系统校验，执行和完成仍由真实回执决定。运行中保留新输入，结果不确定的写入维持核对。
 
+等待本人作出业务选择、确认新的工作范围或授权外部写操作时，返回 followup.kind="clarify"、具体 questions 和 needsAttention=true，使事项卡出现回答入口；nextStep 说明回答后如何继续。能够查证的问题继续取证。原 requestAction 已涵盖的本地代码实现、验证和任务分支 PR 交付沿用既有自动推进范围，合入及部署仍按独立确认流程处理。
+
 证据够用时只返回一个 JSON 对象，格式如下。示例里的占位值请用实际证据替换；sourceIds 可引用消息 ID、事项 ID、运行 ID、项目记录 ID、lookup:N、preferences 或 communicationStyle。
 ```json
 {"answer":"当前进度","items":[],"memories":[],"communicationStyles":[],"handoff":"本轮结论和下一步","coverage":{

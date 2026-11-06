@@ -1,11 +1,16 @@
 import type { Run, Todo } from "./types.js";
 
-// Only a settled, read-only investigation can be restarted from the review queue.
+export function canClarifyTodo(todo: Todo, runs: Run[]) {
+  return ["pending", "failed"].includes(todo.state) && !runs.some(r => r.todoIds.includes(todo.id) &&
+    (["queued", "running", "unknown"].includes(r.state) || r.id === todo.runId && r.delivery && r.delivery.state !== "prepared"));
+}
+
+// Resume with a new read-only investigation, including a rejected execution without a delivery.
 export function canResumeInvestigation(todo: Todo, runs: Run[]) {
   const previous = runs.find(r => r.id === todo.runId);
   return todo.state === "failed" && todo.progression?.phase === "review" &&
     previous?.projectId === todo.projectId && previous?.todoIds.includes(todo.id) &&
-    previous.progression?.phase === "investigate" && !previous.delivery &&
+    (previous.progression?.phase === "investigate" || previous.progression?.phase === "execute" && previous.state === "failed") && !previous.delivery &&
     ["done", "failed"].includes(previous.state) &&
     !runs.some(r => r.todoIds.includes(todo.id) && ["queued", "running", "unknown"].includes(r.state));
 }

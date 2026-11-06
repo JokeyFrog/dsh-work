@@ -9,7 +9,7 @@ export function recordTodoAnswer(todo: Todo, id: string, text: string, at: numbe
     todo.progression.phase = "review";
     todo.progression.nextStep = "已收到补充，等待主控结合项目资料继续调查";
     delete todo.progression.waitKey;
-    delete todo.progression.errorKind;
+    if(todo.state!=="failed")delete todo.progression.errorKind;
   }
   todo.sourceQuestions = [];
 }

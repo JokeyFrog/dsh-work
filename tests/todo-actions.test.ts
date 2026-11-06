@@ -9,6 +9,11 @@ import { Workbench } from "../src/workbench.js";
 import { Store } from "../src/store.js";
 import { Cloud } from "../src/cloud.js";
 import { projectRoute } from "../src/project-http.js";
+import { applyFollowup } from "../src/controller-followup.js";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { TodoRow } from "../web/todo-row.js";
+import { workProgress } from "../src/work-progress.js";
 import type { Host, Todo, WorkProject } from "../src/types.js";
 
 async function fixture(t: TestContext) {
@@ -27,6 +32,61 @@ async function fixture(t: TestContext) {
   t.after(async () => { w.stop(); await rm(root, { recursive: true, force: true }); });
   return { w, project, controller, todo, inputs };
 }
+
+test('failed execution exposes clarification, saves the answer and resumes only a read-only review', async t => {
+  const {w,todo,controller,project}=await fixture(t);
+  todo.controllerId=controller.id;todo.state='failed';todo.runId='rejected';
+  todo.progression={phase:'review',inputKey:'rejected',errorKind:'execution'};
+  w.s.runs.push({id:'rejected',projectId:project.id,todoIds:[todo.id],target:todo.target,state:'failed',createdAt:1,requestId:'rejected',
+    progression:{phase:'execute',inputKey:'rejected',score:1,reason:'matched'},error:'宿主未接收请求'});
+  applyFollowup(w,todo,{kind:'clarify',messageIds:[],questions:['是否继续修复重导冲突？']},[]);
+  assert.deepEqual(todo.questions,['是否继续修复重导冲突？']);
+  const html=renderToStaticMarkup(createElement(TodoRow,{todo,s:{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]},
+    run:async()=>{},busy:false,selected:false,disabled:false,onSelect:()=>{},onExecute:()=>{}}));
+  assert.match(html,/>回答澄清<\/button>/);
+  await projectRoute(w,'controller/clarify',false,{id:todo.id,questions:todo.questions,answer:'同意在任务分支修复',requestId:randomUUID()});
+  assert.equal(todo.state,'pending');assert.equal(todo.progression.phase,'review');
+  assert.equal(todo.answers?.[0]?.questions[0],'是否继续修复重导冲突？');
+  assert.equal(w.s.runs.length,1);assert.equal(w.s.runs[0]?.state,'failed');
+});
+
+test('report format variants recover real questions even after the model repair service failed', async t=>{
+  const {w,todo,project,controller}=await fixture(t);
+  todo.controllerId=controller.id;todo.state='failed';todo.runId='report';todo.action='change';
+  todo.progression={phase:'review',inputKey:'report',errorKind:'report'};
+  const question='协议如何升版？', polite='请确认协议如何升版？';
+  const result='AMR_RESULT\n'+JSON.stringify({status:'ready',summary:'已定位旧正则',questions:[question],sourceQuestions:[polite],
+    questionItems:[{id:'Q1',text:question,sourceText:polite}],nextStep:'确认后继续',evidence:['schema.py'],
+    checks:[{criterion:'编码正确',passed:true,evidence:['schema.py','tests passed']}]});
+  w.s.runs.push({id:'report',projectId:project.id,todoIds:[todo.id],target:todo.target,state:'done',createdAt:1,requestId:'report',result,
+    progression:{phase:'execute',inputKey:'report',score:1,reason:'matched'},reportRepair:{state:'failed',error:'503'},
+    delivery:{path:'/fixture/task',branch:'codex/work-task',targetBranch:'develop',remote:'https://example.test/task.git',state:'prepared',checks:[]}});
+  const {repairProgressionReport}=await import('../src/controller-followup.js');
+  await repairProgressionReport(w,todo,w.controllerSignal);
+  assert.equal(todo.state,'pending');assert.equal(todo.progression.phase,'waiting');
+  assert.deepEqual(todo.questions,[question]);assert.deepEqual(todo.sourceQuestions,[question]);
+  assert.equal(w.s.runs[0]?.result,result);assert.equal(w.s.runs[0]?.delivery?.state,'prepared');
+  await projectRoute(w,'controller/clarify',false,{id:todo.id,questions:[question],answer:'新建协议草稿后人工发布'});
+  assert.equal(todo.answers?.length,1);assert.equal(todo.progression.evidencePending,true);
+  assert.equal(w.s.runs.length,1);
+});
+
+test('clarification cannot bypass uncertain runs, delivery publication or changed questions',async t=>{
+  const {w,todo,project}=await fixture(t);
+  todo.state='failed';todo.runId='barrier';todo.questions=['当前问题？'];
+  todo.progression={phase:'review',inputKey:'barrier',errorKind:'uncertain'};
+  const run={id:'barrier',projectId:project.id,todoIds:[todo.id],target:todo.target,state:'unknown' as const,createdAt:1,requestId:'barrier'};
+  w.s.runs.push(run);
+  await assert.rejects(projectRoute(w,'controller/clarify',false,{id:todo.id,answer:'继续'}),/执行需核对/);
+  w.s.runs[0]!.state='done';
+  for(const state of ['validating','publishing','submitted','failed'] as const){
+    w.s.runs[0]!.delivery={path:'/fixture/task',branch:'codex/work-task',targetBranch:'develop',remote:'https://example.test/task.git',state,checks:[]};
+    await assert.rejects(projectRoute(w,'controller/clarify',false,{id:todo.id,answer:'继续'}),/执行需核对/);
+  }
+  delete w.s.runs[0]!.delivery;
+  await assert.rejects(projectRoute(w,'controller/clarify',false,{id:todo.id,questions:['旧问题？'],answer:'继续'}),/问题已更新/);
+  assert.equal(todo.answers,undefined);assert.equal(w.s.runs.length,1);
+});
 
 test('ordinary todo can supply information directly without enabling or resuming followup', async t => {
   const { w, todo, controller, inputs } = await fixture(t);

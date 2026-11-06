@@ -1,4 +1,4 @@
-import { settledInvestigation } from "./todo-tracking.js";
+import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
 import { recordTodoAnswer } from "./todo-answers.js";
 import { readFile } from "node:fs/promises";
@@ -125,15 +125,16 @@ export async function projectRoute(
         await w.store.save();
         return {ok:true};
       }
-      if (item.state !== "pending" || w.s.runs.some(r => r.todoIds.includes(item.id) &&
-        (["queued","running","unknown"].includes(r.state) || r.id === item.runId && r.delivery)))
+      if (!canClarifyTodo(item,w.s.runs))
         throw new Error("事项仍有执行需核对或状态已变化，请刷新后重试");
       if (v.questions && JSON.stringify(v.questions) !== JSON.stringify(item.questions ?? []))
         throw new Error("待回答的问题已更新，请核对后再提交");
       item.controllerId = controller.id;
       item.requestMessageIds ??= [...item.messageIds];
       item.requestAction ??= item.action;
+      const resume = canResumeInvestigation(item,w.s.runs);
       recordTodoAnswer(item,v.requestId ?? randomUUID(),v.answer,Date.now());
+      if (resume) {item.state = "pending";if(item.progression)delete item.progression.errorKind;}
       await w.store.save();
       if (controller.controller?.enabled && !w.s.paused && item.autoAdvance !== false)
         void w.controller.advance().catch(() => {}); // The periodic supervisor retries from the saved answer.
