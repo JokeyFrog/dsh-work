@@ -23,3 +23,5 @@ updated: 2026-11-06
 保留的实际模型响应为同一 JSON 原样拼接两遍。检查安装 SDK 的 Responses 转换后，确认 output_item.done 的完成文本覆盖临时 deltas；DshHost 原先只累加 deltas。改为按文本块 index 收集并用 block-end 的最终文本替换临时片段，保留多块顺序、正常完成与严格 JSON 校验。新增模拟重复 deltas/完成块的 Host 回归，以及真实 SDK 的重复 Responses delta 场景，两者先失败后通过；没有截取任意 JSON 或忽略互相矛盾的对象。
 
 热加载仍使用旧模块目录，随后完整重启才载入 55e4be4。真实失败响应再次证明最终文本也包含原样相同的两个完整 JSON；因此除使用完成块外，只折叠逐字相同的两半，再交严格 JSON/schema/证据校验。不同对象、额外文字和截断仍拒绝；Host 回归先失败后通过，SDK Responses 完成项重复场景通过。不据安装链接或合成 SDK 测试宣称真实模型已通过。
+
+7017917 保存的实际文本块为 index 4（JSON 加准备说明）和 index 6（最终有效 JSON）。这证明根因不是单块正文重复，而是 Responses commentary 与 final_answer 被拼接。当前实现只解析最后一个完成文本块；完成块内部仍严格解析，无效最终块不回退先前对象。删除临时两半相同折叠路径。回归覆盖准备文字、最终对象、无效最终对象及实际安装 SDK 的 commentary/final_answer 输出项。

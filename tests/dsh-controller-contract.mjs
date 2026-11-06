@@ -86,19 +86,23 @@ try {
   globalThis.fetch=async(url,options)=>{
     assert.equal(String(url),'https://fixture.invalid/v1/responses');
     const request=JSON.parse(options.body);wireLimits.push(request.max_output_tokens);wireEfforts.push(request.reasoning?.effort);
-    const payload='{"answer":"configured output","items":[],"memories":[]}',text=payload+payload;
+    const text='{"answer":"configured output","items":[],"memories":[]}';
     const part={type:'output_text',text,annotations:[]};
-    const item={id:'msg_fixture',type:'message',role:'assistant',status:'completed',content:[part]};
+    const item={id:'msg_fixture',type:'message',phase:'final_answer',role:'assistant',status:'completed',content:[part]};
+    const commentary={id:'msg_commentary',type:'message',phase:'commentary',role:'assistant',status:'completed',content:[{type:'output_text',text:text+' preparing final answer',annotations:[]}]};
     const events=[
       {type:'response.created',response:{id:'resp_fixture',status:'in_progress',output:[]}},
-      {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress',content:[]}},
-      {type:'response.content_part.added',output_index:0,content_index:0,part:{...part,text:''}},
-      {type:'response.output_text.delta',output_index:0,content_index:0,delta:text},
-      {type:'response.output_text.delta',output_index:0,content_index:0,delta:text},
-      {type:'response.output_text.done',output_index:0,content_index:0,text},
-      {type:'response.content_part.done',output_index:0,content_index:0,part},
-      {type:'response.output_item.done',output_index:0,item},
-      {type:'response.completed',response:{id:'resp_fixture',status:'completed',output:[item],usage:{input_tokens:100,output_tokens:20,total_tokens:120}}},
+      {type:'response.output_item.added',output_index:0,item:{...commentary,status:'in_progress',content:[]}},
+      {type:'response.output_text.delta',output_index:0,content_index:0,delta:commentary.content[0].text},
+      {type:'response.output_item.done',output_index:0,item:commentary},
+      {type:'response.output_item.added',output_index:1,item:{...item,status:'in_progress',content:[]}},
+      {type:'response.content_part.added',output_index:1,content_index:0,part:{...part,text:''}},
+      {type:'response.output_text.delta',output_index:1,content_index:0,delta:text},
+      {type:'response.output_text.delta',output_index:1,content_index:0,delta:text},
+      {type:'response.output_text.done',output_index:1,content_index:0,text},
+      {type:'response.content_part.done',output_index:1,content_index:0,part},
+      {type:'response.output_item.done',output_index:1,item},
+      {type:'response.completed',response:{id:'resp_fixture',status:'completed',output:[commentary,item],usage:{input_tokens:100,output_tokens:20,total_tokens:120}}},
     ];
     return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
   };

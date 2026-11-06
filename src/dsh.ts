@@ -502,6 +502,7 @@ export class DshHost implements Host {
     // Structured extraction is a tool-free model call, not another visible DSH session.
     let answer = "", finished = false;
     const textBlocks=new Map<number,string>();
+    const completedText=new Map<number,string>();
     const timeout = AbortSignal.timeout(ASSISTANT_TIMEOUT_MS);
     const bounded = AbortSignal.any([signal, timeout]);
     bounded.throwIfAborted();
@@ -517,7 +518,10 @@ export class DshHost implements Host {
         if (chunk.type === "text-delta") textBlocks.set(chunk.index ?? 0,(textBlocks.get(chunk.index ?? 0) ?? "")+chunk.text);
         // DSH's completed block is authoritative; Responses providers can revise
         // provisional deltas when output_item.done arrives.
-        if (chunk.type === "block-end" && chunk.block.type === "text") textBlocks.set(chunk.index ?? 0,chunk.block.text);
+        if (chunk.type === "block-end" && chunk.block.type === "text") {
+          textBlocks.set(chunk.index ?? 0,chunk.block.text);
+          completedText.set(chunk.index ?? 0,chunk.block.text);
+        }
         answer=[...textBlocks].sort(([a],[b])=>a-b).map(([,text])=>text).join("");
         if (answer.length > 1000000) throw new Error("主控返回内容过长");
         if (chunk.type === "finish") {
@@ -531,6 +535,10 @@ export class DshHost implements Host {
       }
       bounded.throwIfAborted();
       if (!finished) throw new Error("主控整理未收到完成回执");
+      // Responses can emit commentary text before the final answer. DSH exposes
+      // these as separate indexed blocks; structured extraction uses the last
+      // completed text block, never a concatenation with the preparation text.
+      if(completedText.size)answer=completedText.get(Math.max(...completedText.keys()))!;
       const raw=answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
       // Some models emit literal newlines inside quoted strings. Escape only
       // those control characters; incomplete syntax still fails normal parsing.
@@ -545,11 +553,7 @@ export class DshHost implements Host {
         if (quoted && char==="\\") escaped=true;
         else if (char==='"') quoted=!quoted;
       }
-      // Some configured gateways repeat the entire completed payload. Only
-      // collapse byte-identical halves; conflicting or incomplete JSON still fails.
-      const half=json.length/2;
-      const payload=Number.isInteger(half) && json.slice(0,half)===json.slice(half) ? json.slice(0,half) : json;
-      try { return JSON.parse(payload); }
+      try { return JSON.parse(json); }
       catch (error) {
         try {
           const folder=join(this.packageRoot,".runtime","model-failures");
