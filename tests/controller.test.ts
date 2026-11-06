@@ -3569,3 +3569,17 @@ test("explicit todo priority precedes inbox work and allows bounded longer evide
   await w.controller.drain();assert.equal(modes[0],"lifecycle-event");assert.equal(calls,7);assert.ok(todo.review?.checkedAt);assert.deepEqual(contextState(p).todoPriority,[]);
   todo.state="closed";await assert.rejects(projectRoute(w,"controller/todo-priority",false,{ids:[todo.id]}));
 });
+
+test("completed retrieval deadlines do not expire independent reply verification but controller cancellation still does",async t=>{
+ for(const cancelController of [false,true]){
+  const {w,host,cli,p,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"deadline-"+cancelController);todo.projectId=local.id;todo.target=local.target;
+  const source=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;w.s.runs.push({id:"deadline-read",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"read",result:"代码已核对，尚未核实上线"});
+  const drain=w.controller.drain;w.controller.drain=async()=>{};await projectRoute(w,"controller/todo-priority",false,{ids:[todo.id]});w.controller.drain=drain;
+  const deadline=new AbortController(),originalTimeout=AbortSignal.timeout;AbortSignal.timeout=ms=>ms===1200000?deadline.signal:originalTimeout(ms);
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),automaticReply:{messageIds:[source.id],text:"代码已核对，尚未核实上线。",confidence:1,claims:[{text:"代码已核对",sourceIds:["deadline-read"]}]}});
+  host.verifyReply=async()=>{deadline.abort();if(cancelController)(w as any).abort.abort();return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"事实充分"};};
+  try {const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;if(cancelController)await assert.rejects(w.controller.run(undefined,undefined,undefined,event));else await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,cancelController?0:1);}
+  finally {AbortSignal.timeout=originalTimeout;}
+ }
+});

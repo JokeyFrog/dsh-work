@@ -18,16 +18,16 @@ import { readControllerImages } from "./controller-images.js";
 // whether a source concerns an existing todo or several independent requests.
 export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
   const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId);
-  const minutes=focused ? 10 : 3;
+  const minutes=event && contextState(p).todoPriority?.includes(event.todoId) ? 20 : focused ? 10 : 3;
   const deadline = AbortSignal.timeout(minutes*60000);
-  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), event); }
+  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), signal, event); }
   catch (error) {
     if (deadline.aborted && !signal.aborted) throw new Error(`主控回合取证超过 ${minutes} 分钟，入口保留待处理`, { cause: error });
     throw error;
   }
 }
 
-async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
+async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, commitSignal: AbortSignal, event?: LifecycleEvent) {
   const expansionLimit=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId) ? 12 : 4;
   const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
   if (event && !todo) throw new Error("事项不存在或不可访问");
@@ -57,8 +57,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
       (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
-  const assertCurrent = () => {
-    signal.throwIfAborted();
+  const assertCurrent = (cancellation=signal) => {
+    cancellation.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
       throw new Error("主控取证已取消");
     for (const [id, resumed] of resumes) if (w.s.blockedChatIds?.includes(id) || w.s.chatResumedAt?.[id] !== resumed)
@@ -138,6 +138,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   if (todo) {
     if(input.projectActivity && todo.projectId)input.projectActivities[todo.projectId]=input.projectActivity;
     await request({ kind: "todo", id: todo.id });
+    if(todo.projectId && (await availableProjects(w)).some(project=>project.id===todo.projectId))
+      await request({kind:"project",id:todo.projectId});
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
     const latest=Math.max(0,...original.map(m=>m.seq));
     const supplements=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest).sort((a,b)=>a.seq-b.seq).slice(0,15);
@@ -230,7 +232,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const summary = result.handoff ?? result.answer;
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
       return { result, input, history: input.history, versions, summary, assertCurrent: () => {
-        assertCurrent();
+        assertCurrent(commitSignal);
         if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
           throw new Error("关闭或重开期间会话已变化，重新核对");
       } };

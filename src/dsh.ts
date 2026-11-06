@@ -553,7 +553,17 @@ export class DshHost implements Host {
         if (quoted && char==="\\") escaped=true;
         else if (char==='"') quoted=!quoted;
       }
-      try { return JSON.parse(json); }
+      try {
+        const value=JSON.parse(json);
+        try {
+          const folder=join(this.packageRoot,".runtime","model-responses");
+          await mkdir(folder,{recursive:true,mode:0o700});
+          const file=join(folder,randomUUID()+".tmp");
+          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,response:value}),{mode:0o600});
+          await rename(file,join(folder,"latest.json"));
+        } catch { /* Diagnostics are optional and never change a successful result. */ }
+        return value;
+      }
       catch (error) {
         try {
           const folder=join(this.packageRoot,".runtime","model-failures");
