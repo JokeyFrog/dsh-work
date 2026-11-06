@@ -1,11 +1,11 @@
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { ZodError } from "zod";
-import { activityForTodo } from "./project-evidence.js";
+import { type ProjectActivity, activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
-import type { Message, Todo, WorkProject } from "./types.js";
+import type { Message, Run, Todo, WorkProject } from "./types.js";
 import { controllerResultSchema, evidenceCoverageSchema, type ContextRequest } from "./controller-schema.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
@@ -38,12 +38,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const input = {
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
+    projectActivities: {} as Record<string, ProjectActivity>,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
     existingTodos: [] as Todo[], todoCandidates: [] as object[], projects: [] as { id: string; name: string; description?: string; sources?: string[] }[],
-    memories: [] as object[], workHistory: [] as object[], roundSummaries: [] as object[], styleSamples: [] as Message[],
+    memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: 4, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
@@ -104,6 +105,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const project = (await availableProjects(w)).find(p => p.id === q.id);
       if (!project) throw new Error("项目不存在或已关闭");
       input.projects = [...input.projects.filter(p => p.id !== project.id), project]; count = 1;
+      const activity=w.s.projects.find(p=>p.id===project.id)?.activity;
+      if(activity)input.projectActivities[project.id]=structuredClone(activity);
     } else {
       const offset = q.offset ?? 0;
       const page = <T>(rows: T[]) => { nextOffset = rows.length > offset + 5 ? offset + 5 : undefined; const selected = rows.slice(offset, offset + 5); count = selected.length; return selected; };
@@ -130,6 +133,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     checkBudget();
   };
   if (todo) {
+    if(input.projectActivity && todo.projectId)input.projectActivities[todo.projectId]=input.projectActivity;
     await request({ kind: "todo", id: todo.id });
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
     const latest=Math.max(0,...original.map(m=>m.seq));
@@ -160,8 +164,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }
-      const activity = input.projectActivity;
-      const projectIds = Object.values(activity?.sources ?? {}).flat().map(row => row.id);
+      const projectIds = Object.values(input.projectActivities).flatMap(activity=>Object.entries(activity.sources).flatMap(([kind,rows])=>
+        activity.unavailable.includes(kind as ProjectActivity["unavailable"][number]) ? [] : (rows ?? []).map(row=>row.id)));
       for (const id of projectIds) ids.add(id);
       const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {
         const unknown = check.sourceIds.filter(id => !ids.has(id));
@@ -204,7 +208,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
-        if(result.automaticReply)throw new Error("事项事件答复必须由新消息入口独立复核");
+        if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
       } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
       if (messages.length > 1) {
         const decisions = result.messageDecisions ?? [];

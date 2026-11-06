@@ -1784,7 +1784,16 @@ export class Workbench {
     if (r.clarification && !await currentSourceClarification(this, r)) throw new Error("澄清事项、自动推进开关或来源已变化");
     if (!r.at.length || r.at.some((a) => !a))
       throw new Error("缺少任务关联账号，无法发送");
-    if(r.automatic && (text!==r.text || !currentAutomaticReply(this,r)))throw new Error("自动答复已过期或内容被改写");
+    if (r.automatic) {
+      const projects = new Set((r.automatic.evidence ?? []).flatMap(binding => binding.kind === "project" ? [binding.id] :
+        binding.kind === "todo" ? [this.s.todos.find(t => t.id === binding.id)?.projectId].filter((id): id is string => !!id) : []));
+      for (const projectId of projects) {
+        const project=this.s.projects.find(p=>p.id===projectId && !p.controller);
+        if (!project) throw new Error("自动答复关联项目已移除");
+        await this.validateTarget(project.target);
+      }
+      if (text!==r.text || !currentAutomaticReply(this,r)) throw new Error("自动答复已过期或内容被改写");
+    }
     r.text = text;
     r.state = "sending";
     await this.store.save();

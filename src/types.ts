@@ -214,7 +214,7 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  automatic?: {owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
+  automatic?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
   clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[] };
   id: string;
   runId: string;

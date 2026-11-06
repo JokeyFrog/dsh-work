@@ -41,4 +41,4 @@ updated: 2026-11-05
 
 实现：[入口调度](../src/controller.ts)、[取证循环](../src/controller-retrieval.ts)、[私聊切分](../src/message-context.ts)、[会话交接](../src/controller-sessions.ts)、[主控指令](../agent/controller.md)。验收见[本次记录](verification/2026-11-04-controller-message-turn.md)。
 
-已完整读取的 running 事项可吸收原发起人/当前用户的同会话补充，保留 runId 和运行状态，不另建事项；报告格式失败可恢复为待复核，实际执行失败不自动重跑。automaticReply 仅在消息回合产生，由无工具的独立原图复核和发送前快照校验决定发送；生命周期回合不能携带自动答复。自动答复或来源澄清正文统一标记【工作台助理】。规则见[持续推进与自动答复](controller-progression.md)。
+已完整读取的 running 事项可吸收原发起人/当前用户的同会话补充，保留 runId 和运行状态，不另建事项；报告格式失败可恢复为待复核，实际执行失败不自动重跑。automaticReply 可在消息回合产生；已有事项的修复进展也可在生命周期复核中产生，由无工具的独立证据/原图复核和发送前会话、项目、执行版本校验决定发送。自动答复或来源澄清正文统一标记【工作台助理】。规则见[持续推进与自动答复](controller-progression.md)。
