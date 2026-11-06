@@ -1,6 +1,6 @@
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
-import { prepareAutomaticReply, currentAutomaticReply, replySnapshot } from "./automatic-reply.js";
+import { prepareAutomaticReply, currentAutomaticReply, recordAutomaticReply } from "./automatic-reply.js";
 import { activityForTodo, readProjectActivity, recordInvestigationEvidence } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
@@ -390,8 +390,11 @@ export class Controller {
       }
       const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
+      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id} : undefined) : undefined;
+      if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
       await w.serial(async () => {
         current(); round.assertCurrent();
+        if(automatic?.reply && !currentAutomaticReply(w,automatic.reply))throw new Error("进展答复证据已变化");
         for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
           throw new Error("取证后待办状态已变化，重新读取后再处理");
         const review = round.result.lifecycleReview!, matches = review.projectMatches;
@@ -417,6 +420,7 @@ export class Controller {
           for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
           applyTodoTransition(todo, decision, "controller");
         }
+        if(automatic?.reply)recordAutomaticReply(w,automatic.reply);
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
@@ -426,6 +430,7 @@ export class Controller {
         w.event("triage", review.needsAttention ? "事项需要关注" : "主控已复核事项", review.summary, p.id);
         await w.store.save();
       });
+      await w.serial(()=>w.flushAutomaticReplies());
       this.maintain(signal, "batch");
       c.phase = "idle";
       return round.result.answer;
@@ -564,7 +569,7 @@ export class Controller {
         result = controllerResultSchema.parse(
           await w.processMessages(newMessages, () => w.host.control!(
             p.assistant,
-            JSON.stringify(input),
+            JSON.stringify({...input,mode:"interaction"}),
             signal,
           )),
         );
@@ -574,7 +579,7 @@ export class Controller {
       }
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       if (result.automaticReply) {
-        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal);
+        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
         if (!automatic.reply && !automatic.suppressed && !result.items.length) {
           const source=newMessages.find(m=>result.automaticReply!.messageIds.includes(m.id))!;
           result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:result.automaticReply.messageIds,
@@ -734,11 +739,7 @@ export class Controller {
             createdAt: Date.now(),
           });
         }
-        if (automatic?.reply) {
-          automatic.reply.automatic!.snapshot=replySnapshot(w,automatic.reply.chatId);
-          const old=w.s.replies.find(r=>r.id===automatic.reply!.id);
-          if(!old)w.s.replies.push(automatic.reply);else if(old.state==="draft")Object.assign(old,automatic.reply);
-        }
+        if (automatic?.reply) recordAutomaticReply(w,automatic.reply);
         if (changes.length) {
           const notice = "**待办变化**\n\n" + changes.join("\n");
           result.answer += "\n\n" + notice;

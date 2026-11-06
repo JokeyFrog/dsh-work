@@ -3400,3 +3400,66 @@ test("approved assessment continues on the same todo through code, tests and an 
   assert.equal(todo.state,"tracking");assert.equal(todo.pullRequest?.branch,run.delivery?.branch);
   await w.controller.advance();assert.equal(starts.length,1);
 });
+
+test("lifecycle replies explain an owner's local fix with project and investigation evidence without another inbound message", async t => {
+  const {w,host,cli,p,local}=await fixture(t);
+  const request={...message("wiki-tuning"),text:"请确认自定义 kind 映射和字段权重，升级后告知"};w.s.messages.push(request);
+  host.control=async()=>({...empty(),items:[{...draft(request,"wiki-tuning"),action:"answer"}]});
+  await w.controller.run();const todo=w.s.todos[0]!;todo.projectId=local.id;
+  local.activity={checkedAt:Date.now(),version:"wiki-v1",unavailable:[],sources:{local:[{id:"local:"+"a".repeat(40),summary:"实现 kind 映射与标题、描述加权；尚无部署回执"}]}};
+  w.s.runs.push({id:"wiki-investigation",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"wiki-check",result:"已只读核对：flow/process/entry/domain 映射 page；字段权重 title A、description B、tags C、content D；部署尚未核实"});
+  let sends=0,verified=0;
+  cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async(_a,prompt)=>{verified++;assert.match(prompt,/title A/);assert.match(prompt,/wiki-investigation/);assert.match(prompt,/尚无部署回执/);return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐项有来源，未冒充上线"};};
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:"已修复，待上线复测",nextStep:"等待部署回执",needsAttention:false},automaticReply:{messageIds:[request.id],text:"已完成改动：自定义 kind 映射 page；已包含 title/description 加权。上线状态尚未核实。",confidence:1,claims:[{text:"映射及权重",sourceIds:["wiki-investigation","local:"+"a".repeat(40)]}]}});
+  let event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(verified,1);assert.equal(sends,1);assert.equal(w.s.replies[0]!.state,"sent");assert.equal(w.s.todos.length,1);
+  // A new review/event and different wording cannot repeat the same evidence update.
+  todo.suggestion="等待复测";event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await w.controller.run(undefined,undefined,undefined,event);await w.monitor();assert.equal(sends,1);
+});
+
+test("message-turn project reads expose current activity for independently verified fix replies",async t=>{
+  const {w,host,cli,local}=await fixture(t);const m=message("wiki-followup");w.s.messages.push(m);
+  local.activity={checkedAt:Date.now(),version:"wiki-v2",unavailable:[],sources:{local:[{id:"local:"+"b".repeat(40),summary:"title A、description B 已实现；未部署"}]}};
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.match(JSON.stringify(input.projectActivities),/title A/);return {...empty(),automaticReply:{messageIds:[m.id],text:"字段加权已实现，尚未核实上线。",confidence:1,claims:[{text:"已实现加权",sourceIds:["local:"+"b".repeat(40)]}]}};};
+  askFor(host,()=>[{kind:"project",id:local.id}]);let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async(_a,prompt)=>{assert.match(prompt,/title A/);return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"来源充分"};};
+  await w.controller.run();assert.equal(sends,1);assert.equal(w.s.todos.length,0);
+});
+
+for (const mode of ["unavailable","unread","failed-run","paused","project-race","run-race","todo-race","answered","wait","timeout","closed-project","post-verify-race"] as const) test(`progress reply ${mode} preserves evidence and delivery boundaries`,async t=>{
+  const {w,host,cli,p,local}=await fixture(t);
+  const m={...message("progress-"+mode),time:Date.now()-2*86400000};w.s.messages.push(m);w.s.triaged.push(m.id);
+  const todo={...draft(m),id:"progress-todo",controllerId:p.id,projectId:local.id,chatId:m.chatId,senderId:m.senderId,senderName:m.senderName,state:"pending" as const,createdAt:m.time,target:local.target};w.s.todos.push(todo);
+  local.profile={available:true,summary:"知识库服务",sources:["README.md"],fingerprint:"wiki-profile",updatedAt:Date.now()};
+  const record={id:"local:"+"c".repeat(40),summary:"kind 映射已经修复，尚未上线"};
+  local.activity={checkedAt:Date.now(),version:"progress-v1",unavailable:mode==="unavailable"?["local"]:[],sources:{local:[record]}};
+  const run={id:"progress-run",todoIds:[todo.id],projectId:local.id,target:local.target,state:mode==="failed-run"?"failed" as const:"done" as const,createdAt:Date.now(),requestId:"progress-check",result:"已核对 kind 映射，未核实上线"};w.s.runs.push(run);
+  const proposal={messageIds:[m.id],text:"kind 映射已修复，尚未核实上线。",confidence:1,claims:[{text:"修复进展",sourceIds:mode==="unread"?["local:missing"]:mode==="failed-run"?[run.id]:[record.id,run.id]}]};
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:"已修改",nextStep:"待上线",needsAttention:false},automaticReply:proposal});
+  let sends=0;cli.call=async()=>{sends++;if(mode==="timeout")throw Error("timeout");return {errcode:0};};
+  host.verifyReply=async()=>{
+    if(mode==="closed-project")host.projects=async()=>[];
+    if(mode==="paused")w.s.paused=true;
+    if(mode==="project-race")local.activity!.version="new-version";
+    if(mode==="run-race")run.result="新证据推翻旧结论";
+    if(mode==="todo-race")todo.detail="用户改变需求";
+    return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:mode==="answered",waitRequested:mode==="wait",recipientClear:true,reason:"独立复核"};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(["unavailable","unread","failed-run","paused","project-race","run-race","todo-race"].includes(mode)) {
+    await assert.rejects(w.controller.run(undefined,undefined,undefined,event));assert.equal(sends,0);
+  }else{
+    if(mode==="post-verify-race")w.flushAutomaticReplies=async()=>{};
+    await w.controller.run(undefined,undefined,undefined,event);
+    if(mode==="post-verify-race") {
+      const {currentAutomaticReply}=await import("../src/automatic-reply.js");
+      assert.equal(currentAutomaticReply(w,w.s.replies[0]!),true);
+      run.result="新证据已到达";assert.equal(currentAutomaticReply(w,w.s.replies[0]!),false);
+    }
+    assert.equal(sends,mode==="timeout"?1:0);
+    if(mode==="timeout") {assert.equal(w.s.replies[0]!.state,"unknown");await w.monitor();assert.equal(sends,1);}
+  }
+});
