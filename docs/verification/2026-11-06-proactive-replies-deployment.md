@@ -4,46 +4,90 @@ updated: 2026-11-06
 ---
 # 主控主动答复本机部署与真实消息验收
 
-结论：PARTIAL PASS（业务回执待核对）。用户明确要求合入 develop、加载本机 DSH，并真实回复 xiehuanhuan；另明确指定 DSH 已配置的 GPT Terra、思考 Max。该授权包含原会话的例行技术答复；不包含 TencentDB-Agent-Memory 平台服务升级。
+结论：PASS，限定本次合入 develop、本机 DSH 加载和向 xiehuanhuan 原私聊真实答复。2026-11-06 17:22:42，主控经独立复核后发送【工作台助理】答复，原私聊回读 errcode=0、序号 **11673**，正文与保存的发送事务逐字一致；DSH 消息页面亦已显示。独立复核策略评分 0.99，事实支持、低风险和收件人明确均通过，未已答复、未要求继续等待。不代表对方已读，也不代表 TencentDB 服务已升级。
 
-## 消息为何没有生成待办
+## 授权、源码与实际环境
 
-[初查](2026-11-06-proactive-fix-replies.md)确认原消息已同步但没有整理成功。继续运行定位到多项具体阻碍：较新且已到重试时间的失败消息持续占据近期入口，未尝试消息无法得到机会；结构化模型响应有截断、裸控制字符和 JSON 后多余内容；人工指定入口有较长取证链；旧插件卸载清理使用了实际 SDK 不触发的事件，热加载后旧实例仍写入旧状态。不能把所有历史错误归结为同一个当前模型故障。
+用户明确要求合入 develop、加载 DSH 并保障主控真实回复谢欢欢；另明确指定 DSH 已配置的 GPT Terra、思考 Max。当前本机为 DeepSeek Harness 0.2.1-rc.5。插件运行源码 **491dbb6**，安装链接指向独立发布目录 `.runtime/releases/491dbb6/`；主控保存为 `gpt / gpt-6.1-terra / max`，业务项目原模型保留。develop 已包含该源码，最终文档提交另记于 Git 收尾。
 
-## 实现
+TencentDB-Agent-Memory 现有修复 97fc2cac600bd78d3bef2b0e8e65dbcdff13740f、合并提交 cd5201ab00ace156eea63e3198e0312ea8f747c3 已只读核对；这不是本次插件发布所执行的服务升级。当前服务运行版本、格式 4 全量索引重建与三库复测尚未核实。
 
-- 最近入口优先未尝试消息，保留每四轮最老入口的全队列公平性。显式优先入口仍验证账号、准入、未处理状态，不伪造 triaged、待办或回复。
-- 模型返回语法错误允许本轮一次有界纠正；仅等值转义 JSON 字符串内裸控制字符，不补齐结构。人工指定入口最多十二轮取证/十三次调用、十分钟，普通后台上限不变；源码核对交项目只读调查。
-- 消息和事项进展答复可引用已读项目记录及完成的调查，独立复核逐条事实并在发送前重验版本，保存 sending 后仅 errcode=0 标 sent；unknown 不自动重发。
-- 插件在 init 前通过 Cordis ctx.effect 注册清理，并禁止卸载后迟到初始化启动。实际 SDK 回归先复现 0/2 计时器清理，修复后 2/2。
-- 实际失败响应包含原样重复的同一 JSON。读取按 SDK 文本块 index 收集，block-end 完成文本覆盖临时 deltas；真实 SDK 重复 Responses delta 回归先失败后通过，严格 JSON 校验保留。
-- 真实块级记录最终定位为 index 4 的准备说明与 index 6 的最终 JSON 被拼接。当前仅解析最后一个完成文本块；无效最终块不采用较早的 JSON。已删除临时重复正文折叠路径；单个最终块中不同对象、额外文字、截断仍拒绝。Host 与实际 SDK 的 commentary/final_answer 输出项回归通过。热加载保留旧模块路径的观测要求升级后完整重启。
-- 无效 JSON 的最近一次响应私密保留在发布目录 .runtime/model-failures/latest.json，不写入 UI 错误文本；固定一个文件避免无限堆积，诊断写失败不替代原始错误。
+## 为什么最新请求没有对应整理结果
+
+[初查证据](2026-11-06-proactive-fix-replies.md)确认最新消息已同步但未整理成功，不能推断被模型判定为无需行动。继续运行定位到：
+
+- 较新失败消息到达重试时间后反复占据近期入口，未尝试消息得不到机会；保留每四轮最老入口轮转，近期入口优先未尝试来源。
+- 模型流包含准备说明和最终答案，原代码将文本块拼接为无效 JSON。当前只解析最后完成文本块，使用该块最终内容覆盖临时 deltas；严格拒绝该最终块中的截断、额外文字或多个对象。仅等值转义字符串中的裸控制字符，并允许本轮一次格式纠正。
+- 原 `ctx.on("dispose")` 在真实 SDK 中没有执行清理。改用 init 前注册的 `ctx.effect` 清理，禁止卸载后迟到初始化重新启动；实际 SDK 回归从 0/2 变为 2/2 个计时器停止。完整退出应用清除旧实例，持续状态检查不再出现交替旧写入。热加载曾保留旧模块目录，源码升级通过完整重启确认生效。
+- 实际队列有 92 项复核，原生重复补充整理又触发跨会话来源校验。新增经准入校验的指定事项优先复核，启动先处理指定事项再恢复原生输入；不创建业务回执或修改 triaged。该原生入口的来源校验限制仍保留，本次项目线索及恢复要求通过原待办补充入口提交。
+- 取证完成后的旧超时信号会在独立复核结束时作废结果。提交改为继续检查主控取消、账号、暂停和事实版本，不再受已结束取证计时器影响。普通取证三分钟、指定消息十分钟不变；明确指定事项允许二十分钟，最多十二次扩展/十三次调用，预读仍打开的已关联项目。
+- 首份候选遗漏 confidence 且多出 todoId，严格 schema 拒绝并完成本轮纠正。生命周期提示现提供通过实际 schema 校验的完整例子。独立复核曾给 0.94，即使其他布尔项全正也未发送；阈值始终为 0.99。明确评分只衡量候选实际断言的证据完整性，并保留具体拒绝反馈供收紧陈述，程序不抬高模型评分。
+
+原私聊 16:18 本人说明“等模型修好再试”，首次真实复核保留此有条件等待。原事项补充 7e855f46 保存本次有效模型复核回执、只读历史 errcode=0 和恢复答复要求后，等待条件解除；没有把只读通道可用解释为对方通道或业务服务健康。
+
+## 真实事项与发送链路
+
+11666 真实归并到原知识库事项 `16651a8e7ddee51e8bb254e8`，保留 11659、11665 等原来源，未伪造 triaged 或另建重复事项。页面关联到用户指定的 TencentDB-Agent-Memory；真实只读调查 5285bc33、接续 9b38a34b、db68a816 已完成。报告核实分类及权重，并明确本轮未改文件、未重跑该项目测试、未部署或发信。既有 96 项测试只是该项目已有日志，答复未宣称本次重跑。
+
+实际答复由主控生命周期回合生成，原始候选评分 0.995，独立复核评分 0.99；仅在复核通过、原收件人与证据版本有效后，经正式发送事务写入 sent。记录 ID 为 `answer:update:384e5ae16512546d919e6b2183773336212f8657df46ec407ca6abb04b2ec7cb`，收件人为 xiehuanhuan，原私聊 `20020201214129976`。随后官方 HikLink 历史回读 errcode=0、序号 11673，正文逐字匹配，页面显示同一时间与内容。未绕过自动门槛、未手写 sent、未直接替主控调用发信。
+
+答复覆盖：自定义 kind 依结构文件名、合法 kind、合法旧 type、目录提示、page 的优先级分类；无其他依据才回退 page，合法枚举九种。title A、完整 content D 原有，新增 description B、tags C、长度归一化，保留层级优先。明确当前运行版本及格式 4 重建未核实，升级通知单独跟踪。
 
 ## 本地验证
 
-392/392 测试通过，npm run build 通过（含 TypeScript）。已安装 DSH SDK 的 dsh-controller-contract、dsh-channel-contract、dsh-plugin-contract 通过；真实加载卸载入口测试无需账号、网络或模型。日志在本机忽略目录 .runtime/proactive-replies/。
+| 实际命令/检查 | 结果 |
+| --- | --- |
+| `npm test` | PASS，392/392，review-scope-tests.log |
+| `npm run build` | PASS，含 TypeScript，review-scope-build.log |
+| 安装 Electron 下 `tests/dsh-controller-contract.mjs` | PASS，实际 SDK，合成模型；含 commentary/final_answer、重复 delta、模型及思考档位/输出上限 |
+| 安装 Electron 下 `tests/dsh-channel-contract.mjs` | PASS，实际插件加载卸载、2/2 计时器清理、记录 append/flush、私密输入边界 |
+| 安装 Electron 下 `tests/dsh-plugin-contract.mjs` | PASS，唯一激活、迁移、重复安装、卸载与数据/配置保留 |
+| `git diff --check` | PASS |
+| `node scripts/codegraph/knowledge.mjs audit --strict-all`、`export`、`bootstrap` | PASS，本地资料缺口 0；外部未获取链接保留分类 |
+| 官方认证二进制 SHA256、执行权限、实际安装目录 `execVendor(['login','--help'])` | PASS |
+| 真实模型 + 正式发送 + 官方历史回读 + DSH 页面 | PASS，17:22:42、11673 |
 
-知识审计 strict-all、本地图 export 和 bootstrap 通过；本地资料缺口为 0。原仓库引用的 integration-standard/README.md、development/local-checks.md 未提供，采用当前消息回合、持续推进、生命周期和本机部署契约。
+回归另覆盖同一事实不重复发送、结果不明不自动重发、等待/已答复抑制、不可用/未读来源、项目关闭、账号/暂停/事项/运行/证据并发变化；取证结束后独立复核期间超时回归先失败后通过，主控取消仍拒绝。0.94 低分依然阻断、错误反馈可重读、Host 原样保留模型评分通过。日志在本机 Git 忽略目录 `.runtime/proactive-replies/`。
 
-## 部署与数据
+## 部署保留与证据
 
-发布使用独立、不可变 worktree；完整宿主、客户端、指令、依赖锁和官方认证二进制校验后安装。314c4af 在原生任务完成后正常退出应用，确认后端与 CLI 子进程退出，再完整备份、切换链接并启动。后续诊断版使用已修正的 SDK 清理，禁用后确认持久状态停止变化，再备份并更新。备份与每次安装日志均在 .runtime/environment-operations/proactive-replies-20261106/，不删除旧发布或新增会话。
+宿主 lib、客户端 lib/client.js 与 dist、agent、依赖锁和官方认证文件完整准备；选定提交构建后安装到独立 release。确认无活动 worker、原生任务已完成后正常退出 DSH，验证后端/CLI 退出，完整备份持久目录和 profile，再切换安装链接与重新启动。保留全部旧发布和备份。仅恢复调度意图的同版本禁用/启用操作先确认存储静止，并逐字核对业务数组不变。
 
-原六个项目、152 个事项、25 个运行 ID 均保留；545 个原会话文件无缺失，正常运行中部分文件因追加/压缩发生变化。账号及无关 profile 配置与停机备份一致。原生插件卡片唯一且启用。主控配置及原生模型选择均为 gpt / gpt-6.1-terra / max。
+原六个项目、152 个事项、25 个运行 ID 均保留；545 个原会话文件无缺失，正常追加/压缩的文件允许发生变化。账号和无关 profile 设置与备份一致。最终原生插件列表仅一个 dsh-amr-test-work 卡片且启用，真实 Work 消息页面显示该答复。
 
-## 指定事项继续处理
+私密证据目录为 `.runtime/environment-operations/proactive-replies-20261106/`：plan.json、acceptance.json、完整停机备份、安装日志、构建摘要、business-reply-receipt.json 与 independent-verification.json。文件 0600、目录 0700，不入 Git，不记录凭据值。
 
-11666 已真实归并到原事项 `16651a8e7ddee51e8bb254e8`，保留 11659、11665 等原来源。通过页面关联到用户已指定的 TencentDB-Agent-Memory 后，真实只读调查 5285bc33、接续 9b38a34b 与 db68a816 已完成，未修改该项目代码或部署。原事项回答 f1061089 保存已有授权与线上未核实边界，未向用户再次申请许可。原生重复说明的结构化整理出现来源校验失败，不宣称该入口已成功。
+本轮开放 Issue 查询为空，未发现关联计划。仓库引用的 integration-standard/README.md、development/local-checks.md 缺失，采用当前消息回合、持续推进、生命周期和本机部署契约。未创建 GitHub Actions，所有验证均在本地。
 
-观察到 92 项待复核事项与启动原生输入恢复占用通道，新增指定活动事项优先入口，复用原准入/版本/证据/独立复核/发送校验。启动实际模拟链路证明先完成指定事项发送，再遇原生输入错误；七次扩展长链及关闭事项拒绝通过。真实发信结果仍待核对。
+## 修改文件
 
-16:18 原私聊中本人要求等模型修好再试，16:31 的真实主控复核保留该等待。原事项补充 7e855f46 记录本次模型成功回执、历史读取 errcode=0 与恢复要求，未宣称业务服务健康或升级。十分钟真实取证超时后，指定事项上限调整为二十分钟，并预读已关联项目。另针对“已结束取证计时器在独立复核后仍作废结果”的完整 Controller 回归先失败后通过；提交继续检查主控取消、账号、暂停和证据版本。
+- [agent/controller-lifecycle.md](../../agent/controller-lifecycle.md)
+- [agent/controller.md](../../agent/controller.md)
+- [codegraph/knowledge/current/controller-progression.md](../../codegraph/knowledge/current/controller-progression.md)
+- [codegraph/knowledge/history/20261106-proactive-fix-replies.md](../../codegraph/knowledge/history/20261106-proactive-fix-replies.md)
+- [codegraph/knowledge/history/20261106-proactive-replies-deployment.md](../../codegraph/knowledge/history/20261106-proactive-replies-deployment.md)
+- [codegraph/knowledge/sources/project-source-map.md](../../codegraph/knowledge/sources/project-source-map.md)
+- [codegraph/snapshots/documents.jsonl](../../codegraph/snapshots/documents.jsonl)
+- [docs/controller-lifecycle.md](../../docs/controller-lifecycle.md)
+- [docs/controller-message-turn.md](../../docs/controller-message-turn.md)
+- [docs/controller-progression.md](../../docs/controller-progression.md)
+- [docs/verification/2026-11-06-proactive-fix-replies.md](../../docs/verification/2026-11-06-proactive-fix-replies.md)
+- [docs/verification/2026-11-06-proactive-replies-deployment.md](../../docs/verification/2026-11-06-proactive-replies-deployment.md)
+- [src/automatic-reply.ts](../../src/automatic-reply.ts)
+- [src/controller-context.ts](../../src/controller-context.ts)
+- [src/controller-retrieval.ts](../../src/controller-retrieval.ts)
+- [src/controller.ts](../../src/controller.ts)
+- [src/dsh.ts](../../src/dsh.ts)
+- [src/index.ts](../../src/index.ts)
+- [src/project-http.ts](../../src/project-http.ts)
+- [src/types.ts](../../src/types.ts)
+- [src/workbench.ts](../../src/workbench.ts)
+- [tests/controller.test.ts](../../tests/controller.test.ts)
+- [tests/dsh-channel-contract.mjs](../../tests/dsh-channel-contract.mjs)
+- [tests/dsh-controller-contract.mjs](../../tests/dsh-controller-contract.mjs)
 
-## 严格答复与复核反馈
+## 剩余边界
 
-实际候选第一次未按完整 schema 输出 confidence，且带了不支持的 todoId，已本轮纠正；提示词补上可由当前 schema 直接校验的结构。独立复核确认事实、低风险、收件人与等待条件，但给出 0.94，原 0.99 阈值继续阻断，未伪造发送。复核提示明确只评价候选实际断言，未知状态按其准确边界判断；保留独立否决。低分反馈现在含实际/要求分数并保留在原事件供下回合收紧陈述；测试证明0.94不发送且Host不抬高模型评分。
-
-## 业务结果与剩余边界
-
-待补实际待办、执行和发送回执。当前不能宣称已经回复。TencentDB-Agent-Memory 现有 97fc2cac 修复、cd5201ab 合入事实和本地验收报告只读核对；没有更新的线上部署回执时，答复不得声称该服务已升级或重新索引生效。
+- 业务服务上线、当前运行版本、格式 4 重建和三库业务复测仍需实际回执；本次没有执行 TencentDB 平台升级或代做复测。原事项未据此标为全部验收完成。
+- 原生主控跨会话补充曾被来源校验拒绝，本次通过原事项补充入口完成，不把该入口未成功当作整个主动答复能力已修复的证明。
+- 本机一次真实联系人的答复通过；合成回归和一次实发不代表所有通道与业务场景均已联调。
