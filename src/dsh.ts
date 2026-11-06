@@ -540,7 +540,17 @@ export class DshHost implements Host {
         if (quoted && char==="\\") escaped=true;
         else if (char==='"') quoted=!quoted;
       }
-      return JSON.parse(json);
+      try { return JSON.parse(json); }
+      catch (error) {
+        try {
+          const folder=join(this.packageRoot,".runtime","model-failures");
+          await mkdir(folder,{recursive:true,mode:0o700});
+          const file=join(folder,randomUUID()+".tmp");
+          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,error:String(error),response:answer}),{mode:0o600});
+          await rename(file,join(folder,"latest.json"));
+        } catch { /* Diagnostic storage must not replace the original model failure. */ }
+        throw error;
+      }
     } catch (e) {
       if (signal.aborted) throw new Error("主控整理已取消", { cause: e });
       if (timeout.aborted) throw new Error("主控整理请求超过 20 分钟，已取消本轮处理", { cause: e });
