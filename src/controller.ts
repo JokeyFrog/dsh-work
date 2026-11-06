@@ -219,7 +219,10 @@ export class Controller {
       .sort((a, b) => b.time - a.time || b.seq - a.seq || a.id.localeCompare(b.id));
     // Three recent inputs, then the oldest eligible input: priority without starvation.
     const eligible = new Set(rows.map(m => m.id));
-    const ordered = (state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : rows;
+    // A slow failed newest input may be retry-ready before the next slot. Give
+    // unattempted inputs the recent slots so that retry cannot starve the runner-up.
+    const recent = [...rows.filter(m => !state.messageRetries?.[m.id]), ...rows.filter(m => state.messageRetries?.[m.id])];
+    const ordered = (state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
     for (const seed of ordered) {
       const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
       if (messages.length) return messages;

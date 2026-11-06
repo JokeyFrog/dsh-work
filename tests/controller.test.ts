@@ -3463,3 +3463,18 @@ for (const mode of ["unavailable","unread","failed-run","paused","project-race",
     if(mode==="timeout") {assert.equal(w.s.replies[0]!.state,"unknown");await w.monitor();assert.equal(sends,1);}
   }
 });
+
+test("a retry-ready newer failure cannot starve an unattempted request",async t=>{
+  const {w,host,p}=await fixture(t);
+  const latest={...message("retry-ready-newest"),time:Date.now()-4000};w.s.messages.push(latest);
+  host.control=async()=>{throw Error("temporary evidence failure");};
+  await assert.rejects(w.controller.run(),/temporary evidence failure/);
+  contextState(p).messageRetries![latest.id]!.nextAttemptAt=0;
+  const request={...message("waiting-real-request"),time:latest.time-1000};w.s.messages.push(request);
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.newMessages[0].id,request.id,"an older unattempted request must get the next recent-input slot");return {...empty(),items:[draft(request)]};};
+  await w.controller.run();
+  assert.ok(w.s.todos.some(todo=>todo.messageIds.includes(request.id)));
+  assert.ok(!w.s.triaged.includes(latest.id),"the failed newer input must stay queued");
+  contextState(p).messageRetries![latest.id]!.nextAttemptAt=0;
+  assert.equal((w.controller as any).nextMessages()[0].id,latest.id,"retries remain runnable once unattempted input is consumed");
+});
