@@ -33,11 +33,13 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     new Cloud(root),
     packageRoot,
   );
+  let disposed=false;
+  ctx.on("dispose", () => { disposed=true; return workbench.stop(); });
   await workbench.init();
+  if (disposed) return;
   const handler = createHandler(workbench, packageRoot);
   ctx.effect(() =>
     ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
   );
-  ctx.on("dispose", () => workbench.stop());
   workbench.start();
 }

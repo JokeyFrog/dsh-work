@@ -3510,3 +3510,15 @@ test("DSH never invents missing JSON fields or closing syntax",async t=>{
   const {root,p}=await fixture(t);const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:'{"answer":"incomplete'};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
   await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),SyntaxError);
 });
+
+test("a plugin disabled during asynchronous initialization cannot later restart itself",async t=>{
+  const {root}=await fixture(t);const {apply}=await import('../src/index.js');const entered=deferred(),resume=deferred();
+  const original={init:Workbench.prototype.init,start:Workbench.prototype.start,stop:Workbench.prototype.stop};let starts=0,stops=0,registered=0;const disposers:(()=>unknown)[]=[];
+  t.after(()=>Object.assign(Workbench.prototype,original));
+  Workbench.prototype.init=async function(){entered.resolve();await resume.promise;};
+  Workbench.prototype.start=function(){starts++;};Workbench.prototype.stop=function(){stops++;return Promise.resolve(undefined);};
+  const ctx={on(name:string,callback:()=>unknown){if(name==='dispose')disposers.push(callback);},effect(fn:()=>unknown){return fn();},webServer:{register(){registered++;return ()=>{};}}};
+  const pending=apply(ctx,{dataDir:root});await entered.promise;
+  for(const stop of disposers)await stop();resume.resolve();await pending;
+  assert.equal(starts,0);assert.equal(registered,0);assert.ok(stops>0);
+});
