@@ -28,6 +28,7 @@ export async function retrieveControllerRound(w: Workbench, p: WorkProject, mess
 }
 
 async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
+  const expansionLimit=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) ? 12 : 4;
   const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
   if (event && !todo) throw new Error("事项不存在或不可访问");
   const chatId = todo?.chatId ?? messages[0]!.chatId;
@@ -49,7 +50,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
-    retrieval: { remainingRounds: 4, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
+    retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
   };
   const resumes = new Map<string, number | undefined>([[chatId, w.s.chatResumedAt?.[chatId]]]);
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
@@ -145,7 +146,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   assertCurrent(); checkBudget();
   await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
   const requested = new Set<string>();
-  for (let round = 0; round <= 4; round++) {
+  for (let round = 0; round <= expansionLimit; round++) {
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
     const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
@@ -153,7 +154,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     try {
       result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions)));
     } catch (error) {
-      if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= 4 || input.validationFeedback.length) throw error;
+      if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || input.validationFeedback.length) throw error;
       input.validationFeedback = error instanceof ZodError ? error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message) :
         ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown，保留已读取证据和未解决问题。"];
       continue;
@@ -178,7 +179,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (invalid.length) {
         // One correction stays inside the existing call, token and time budgets.
         // Never accept a fabricated citation or repeat the same opaque failure forever.
-        if (round < 4 && !input.validationFeedback.length) {
+        if (round < expansionLimit && !input.validationFeedback.length) {
           input.validationFeedback = invalid;
           continue;
         }
@@ -206,7 +207,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             !followup.messageIds.some(id => (todo!.requestMessageIds ?? todo!.messageIds).includes(id) && input.history.some(m => m.id === id))))
           assessmentError = "实施接续须引用原需求消息、用户的方案确认 ID 和代码测试验收条件";
         if (assessmentError) {
-          if (round >= 4 || input.validationFeedback.length) throw new Error(assessmentError);
+          if (round >= expansionLimit || input.validationFeedback.length) throw new Error(assessmentError);
           input.validationFeedback = [assessmentError]; continue;
         }
         if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
@@ -235,7 +236,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       } };
     }
     if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.todoTransitions?.length || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
-    if (round === 4) throw new Error("本回合取证次数已达上限，消息保留待处理");
+    if (round === expansionLimit) throw new Error("本回合取证次数已达上限，消息保留待处理");
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {
       const key = JSON.stringify(q);

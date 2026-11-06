@@ -3522,3 +3522,9 @@ test("a plugin disabled during asynchronous initialization cannot later restart 
   for(const stop of disposers)await stop();resume.resolve();await pending;
   assert.equal(starts,0);assert.equal(registered,0);assert.ok(stops>0);
 });
+
+test("explicitly selected intake can finish a longer bounded evidence chain",async t=>{
+  const {w,host}=await fixture(t);const m=message("focused-evidence-chain");w.s.messages.push(m);w.controller.drain=async()=>{};await projectRoute(w,"controller/message-priority",false,{ids:[m.id]});let calls=0;
+  host.control=async()=>{calls++;return calls<=6 ? {...empty(),contextRequests:[{kind:"search",scope:"todos",query:"相关证据"+calls}]} : {...empty(),items:[draft(m)]};};
+  await w.controller.run();assert.equal(calls,7);assert.ok(w.s.triaged.includes(m.id));assert.equal(w.s.todos.length,1);
+});
