@@ -210,6 +210,22 @@ export class Controller {
       this.maintain(signal);
     });
   }
+  async prioritizeMessages(ids: string[]) {
+    const w=this.w, p=this.project;
+    await w.serial(async () => {
+      w.requireLogin();
+      if (!p?.controller?.enabled || w.s.paused || this.project!==p) throw new Error("主控未启用或工作台已暂停");
+      const pending=new Set(pendingMessages(w.s,{controllerId:p.id,since:p.controller.since}).map(m=>m.id));
+      if (!ids.length || ids.length>8 || new Set(ids).size!==ids.length || ids.some(id=>!pending.has(id)))
+        throw new Error("只能优先整理当前账号尚未处理且符合准入的消息");
+      const state=contextState(p);
+      state.messagePriority=[...new Set([...ids,...(state.messagePriority ?? [])])].filter(id=>pending.has(id)).slice(0,8);
+      for(const id of ids)if(state.messageRetries?.[id])state.messageRetries[id]!.nextAttemptAt=0;
+      w.event("triage","已优先整理指定消息",`${ids.length} 条消息，沿用原取证与答复校验`,p.id);
+      await w.store.save();
+    });
+    void this.drain().catch(()=>{});
+  }
   private nextMessages() {
     const p = this.project;
     if (!p?.controller?.enabled) return [];
@@ -222,7 +238,8 @@ export class Controller {
     // A slow failed newest input may be retry-ready before the next slot. Give
     // unattempted inputs the recent slots so that retry cannot starve the runner-up.
     const recent = [...rows.filter(m => !state.messageRetries?.[m.id]), ...rows.filter(m => state.messageRetries?.[m.id])];
-    const ordered = (state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
+    const focused=(state.messagePriority ?? []).flatMap(id=>rows.filter(m=>m.id===id));
+    const ordered = focused.length ? [...focused,...rows.filter(m=>!focused.includes(m))] : (state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
     for (const seed of ordered) {
       const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
       if (messages.length) return messages;
@@ -305,7 +322,8 @@ export class Controller {
       const queue = lifecycleState(this.project!);
       const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 :
         candidate?.closurePriority || candidate?.investigationPriority || (queue.priorityTurns ?? 0) >= 3 ? 1 : 3;
-      const event = candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined;
+      const focused=messages.some(m=>contextState(this.project!).messagePriority?.includes(m.id));
+      const event = !focused && candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined;
       try { await this.run(undefined, undefined, undefined, event); }
       catch (e) {
         if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
@@ -767,6 +785,7 @@ export class Controller {
         ];
         const context = contextState(p);
         context.completedInputs = [...new Set([...(context.completedInputs ?? []), ...newMessages.filter(m=>m.id.startsWith("native:") && w.s.triaged.includes(m.id)).map(m=>m.id)])];
+        if(contextState(p).messagePriority)contextState(p).messagePriority=contextState(p).messagePriority!.filter(id=>!w.s.triaged.includes(id));
         c.lastRun = Date.now();
         p.memory = JSON.stringify(
           { preferences: c.preferences, memories: c.memories },

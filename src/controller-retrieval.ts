@@ -17,10 +17,12 @@ import { readControllerImages } from "./controller-images.js";
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
 export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
-  const deadline = AbortSignal.timeout(180000);
+  const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id));
+  const minutes=focused ? 10 : 3;
+  const deadline = AbortSignal.timeout(minutes*60000);
   try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), event); }
   catch (error) {
-    if (deadline.aborted && !signal.aborted) throw new Error("主控回合取证超过 3 分钟，入口保留待处理", { cause: error });
+    if (deadline.aborted && !signal.aborted) throw new Error(`主控回合取证超过 ${minutes} 分钟，入口保留待处理`, { cause: error });
     throw error;
   }
 }
@@ -151,8 +153,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     try {
       result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions)));
     } catch (error) {
-      if (!(error instanceof ZodError) || round >= 4 || input.validationFeedback.length) throw error;
-      input.validationFeedback = error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message);
+      if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= 4 || input.validationFeedback.length) throw error;
+      input.validationFeedback = error instanceof ZodError ? error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message) :
+        ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown，保留已读取证据和未解决问题。"];
       continue;
     }
     assertCurrent();

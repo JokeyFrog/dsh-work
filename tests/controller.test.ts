@@ -3478,3 +3478,23 @@ test("a retry-ready newer failure cannot starve an unattempted request",async t=
   contextState(p).messageRetries![latest.id]!.nextAttemptAt=0;
   assert.equal((w.controller as any).nextMessages()[0].id,latest.id,"retries remain runnable once unattempted input is consumed");
 });
+
+test("one malformed JSON response is corrected inside the same evidence round",async t=>{
+  const {w,host}=await fixture(t);const m=message("json-recovery");w.s.messages.push(m);let calls=0;
+  host.control=async(_a,prompt)=>{calls++;if(calls===1)throw new SyntaxError("Unexpected end of JSON input");assert.match(JSON.parse(prompt).validationFeedback.join(" "),/JSON/);return {...empty(),items:[draft(m)]};};
+  await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,1);assert.ok(w.s.triaged.includes(m.id));
+});
+
+test("explicit message priority is persisted, validated and consumed through the normal intake",async t=>{
+  const {w,host,p}=await fixture(t);const selected={...message("selected-owner-request"),time:Date.now()-10000};const newest=message("unrelated-newest");w.s.messages.push(selected,newest);
+  // Keep this test in control of the drain while exercising the real selection/commit paths.
+  w.controller.drain=async()=>{};
+  await assert.rejects(projectRoute(w,"controller/message-priority",false,{ids:["unknown"]}));
+  assert.equal(contextState(p).messagePriority,undefined);
+  await projectRoute(w,"controller/message-priority",false,{ids:[selected.id]});
+  assert.deepEqual(contextState(p).messagePriority,[selected.id]);
+  assert.deepEqual(JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8")).projects.find((q:any)=>q.id===p.id).controller.context.messagePriority,[selected.id]);
+  host.control=async(_a,prompt)=>{assert.equal(JSON.parse(prompt).newMessages[0].id,selected.id);return {...empty(),items:[draft(selected)]};};
+  await w.controller.run();assert.ok(w.s.triaged.includes(selected.id));assert.ok(!w.s.triaged.includes(newest.id));assert.deepEqual(contextState(p).messagePriority,[]);
+  await assert.rejects(projectRoute(w,"controller/message-priority",false,{ids:[selected.id]}));
+});
