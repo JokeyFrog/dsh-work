@@ -526,7 +526,21 @@ export class DshHost implements Host {
       }
       bounded.throwIfAborted();
       if (!finished) throw new Error("主控整理未收到完成回执");
-      return JSON.parse(answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
+      const raw=answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
+      // Some models emit literal newlines inside quoted strings. Escape only
+      // those control characters; incomplete syntax still fails normal parsing.
+      let json="", quoted=false, escaped=false;
+      for (const char of raw) {
+        if (quoted && !escaped && char.charCodeAt(0)<32) {
+          json+="\\u"+char.charCodeAt(0).toString(16).padStart(4,"0");
+          continue;
+        }
+        json+=char;
+        if (escaped) { escaped=false; continue; }
+        if (quoted && char==="\\") escaped=true;
+        else if (char==='"') quoted=!quoted;
+      }
+      return JSON.parse(json);
     } catch (e) {
       if (signal.aborted) throw new Error("主控整理已取消", { cause: e });
       if (timeout.aborted) throw new Error("主控整理请求超过 20 分钟，已取消本轮处理", { cause: e });

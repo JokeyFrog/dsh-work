@@ -3498,3 +3498,14 @@ test("explicit message priority is persisted, validated and consumed through the
   await w.controller.run();assert.ok(w.s.triaged.includes(selected.id));assert.ok(!w.s.triaged.includes(newest.id));assert.deepEqual(contextState(p).messagePriority,[]);
   await assert.rejects(projectRoute(w,"controller/message-priority",false,{ids:[selected.id]}));
 });
+
+test("DSH accepts literal control characters in JSON strings without changing their values",async t=>{
+  const {root,p}=await fixture(t);const answer='第一行\n第二行\t"quoted" C:\\wiki';const expected={...empty(),answer};const raw=JSON.stringify(expected).replace(/\\n/g,'\n').replace(/\\t/g,'\t');
+  const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:raw};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  assert.equal((await host.control(p.assistant,'{}',new AbortController().signal)).answer,answer);
+});
+
+test("DSH never invents missing JSON fields or closing syntax",async t=>{
+  const {root,p}=await fixture(t);const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:'{"answer":"incomplete'};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  await assert.rejects(host.control(p.assistant,'{}',new AbortController().signal),SyntaxError);
+});
