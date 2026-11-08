@@ -94,7 +94,19 @@ export interface ProjectBot {
   nameSynced?: boolean;
   generation?: string;
 }
+export interface ControllerConfiguration {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+  enabled: boolean;
+  autoProgress?: "off" | "investigate" | "execute";
+  intervalSeconds: number;
+  maxWorkers: number;
+  preferences: string;
+  rules: DispatchRule[];
+}
 export interface ControllerState {
+  pendingConfiguration?: ControllerConfiguration;
   autoProgress?: "off" | "investigate" | "execute";
   enabled: boolean;
   since: number;
@@ -384,8 +396,9 @@ export interface Host {
     prompt: string,
     signal: AbortSignal,
     instructions?: string,
+    onOutput?: (text: string) => void,
   ): Promise<ControllerResult>;
-  reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
+  reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(

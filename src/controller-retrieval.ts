@@ -166,7 +166,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
     let result;
     try {
-      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions)));
+      w.controller.reportOutput("");
+      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, w.controller.reportOutput)));
     } catch (error) {
       if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || input.validationFeedback.length) throw error;
       input.validationFeedback = error instanceof ZodError ? error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message) :

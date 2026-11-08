@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
+parser.add_argument('--message-experience-only', action='store_true')
 parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
@@ -49,6 +50,157 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.message_experience_only:
+        out = Path('.runtime/verification/message-experience')
+        out.mkdir(parents=True, exist_ok=True)
+        def visit(view='messages'):
+            page.goto(base + '/amr-test-work/?view=' + view)
+            page.wait_for_load_state('networkidle')
+        def snapshot():
+            return page.request.get(base + '/amr-test-work/api/state').json()
+        def in_viewport(node):
+            page.wait_for_function("node => { const r=node.getBoundingClientRect(); return r.left>=0 && r.top>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1; }", arg=node.element_handle())
+            box = node.bounding_box()
+            assert box and box['x'] >= 0 and box['y'] >= 0, box
+            assert box['x'] + box['width'] <= page.viewport_size['width'] + 1, box
+            assert box['y'] + box['height'] <= page.viewport_size['height'] + 1, box
+        visit()
+        expect(page.locator('.work-overview-status')).to_have_count(0)
+        expect(page.locator('.work-stages svg.pixel-agent')).to_have_count(5)
+        expect(page.locator('.work-overview-heading')).not_to_contain_text('最近同步')
+        pending = sum(row['state'] in ['pending', 'failed', 'tracking'] for row in snapshot()['todos'])
+        page.get_by_role('button', name='消息同步提示', exact=True).hover()
+        sync = page.get_by_role('dialog', name='消息同步详情', exact=True)
+        expect(sync).to_contain_text('最近同步')
+        expect(sync.get_by_role('button', name=f'{pending} 项待处理')).to_be_visible()
+        in_viewport(sync)
+        page.screenshot(animations="disabled", path=str(out / 'sync-details-desktop.png'))
+        sync.get_by_role('button', name=f'{pending} 项待处理').click()
+        expect(page.locator('.todo-card')).to_have_count(pending)
+        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_class('active')
+        checks.append('pending counter and destination use identical states and scope')
+        visit()
+        page.get_by_role('button', name=f'查看 {pending} 项待处理任务').click()
+        expect(page.locator('.todo-card')).to_have_count(pending)
+        checks.append('metric also navigates directly to all pending todos')
+
+        copy_rows = [
+            {'id':'copy-peer','chatId':'qa','seq':901,'senderId':'peer','senderName':'同事','text':'完整第一行\n第二行 · **原样复制** 😀','time':int(time.time()*1000),'own':False},
+            {'id':'copy-own','chatId':'qa','seq':902,'senderId':'fixture','senderName':'我','text':'本人完整消息','time':int(time.time()*1000),'own':True},
+            {'id':'copy-file','chatId':'qa','seq':903,'senderId':'peer','senderName':'同事','text':'','time':int(time.time()*1000),'own':False,
+             'attachment':{'key':'copy-image','source':'im','kind':'image','name':'示意图.png','size':100,'fileId':'image'}},
+        ]
+        def copy_history(route):
+            route.fulfill(json=copy_rows)
+        page.route('**/api/history', copy_history)
+        visit()
+        for index, expected in enumerate([copy_rows[0]['text'], copy_rows[1]['text'], '[图片] 示意图.png']):
+            row = page.locator('.message-history .message').nth(index)
+            row.get_by_role('button', name='复制消息', exact=True).click()
+            page.wait_for_function('expected => navigator.clipboard.readText().then(value=>value===expected)', arg=expected)
+            expect(row.get_by_role('button', name='已复制消息')).to_be_visible()
+        page.screenshot(animations="disabled", path=str(out / 'message-copy.png'))
+        page.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('fixture clipboard denied')); }")
+        page.locator('.message-history .message').first.get_by_role('button').click()
+        expect(page.locator('.message-copy-error')).to_contain_text('复制失败，请重试')
+        page.unroute('**/api/history', copy_history)
+        checks.append('copy preserves multiline Unicode, own messages and attachment names; denial is visible')
+
+        response = page.request.post(base + '/amr-test-work/api/fixture/controller-start', data={'enabled':True})
+        assert response.ok
+        visit()
+        page.get_by_role('button', name='助理整理提示', exact=True).hover()
+        triage = page.get_by_role('dialog', name='助理整理详情', exact=True)
+        expect(triage).to_contain_text('请核对设备重连后的回归记录', timeout=10000)
+        expect(triage).to_contain_text('已定位设备重连问题，正在核对回归记录')
+        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'pixel-bob')
+        in_viewport(triage)
+        page.screenshot(animations="disabled", path=str(out / 'live-output-desktop.png'))
+        page.emulate_media(color_scheme='dark')
+        page.screenshot(animations="disabled", path=str(out / 'live-output-dark.png'))
+        page.emulate_media(color_scheme='light', reduced_motion='reduce')
+        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'none')
+        page.emulate_media(reduced_motion='no-preference')
+        page.set_viewport_size({'width':390,'height':844})
+        page.get_by_role('button', name='助理整理提示', exact=True).focus()
+        in_viewport(triage)
+        page.screenshot(animations="disabled", path=str(out / 'live-output-mobile.png'))
+        page.keyboard.press('Escape')
+        expect(triage).to_have_count(0)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        checks.append('current conversation and streaming output appear on hover/focus in both themes and fit mobile; reduced motion honored')
+
+        page.set_viewport_size({'width':1920,'height':1080})
+        visit('controller')
+        expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
+        page.locator('.controller-settings select').first.select_option(label='固定模型 · fixture')
+        page.get_by_label('整理间隔（秒）').fill('90')
+        page.get_by_label('我的工作习惯').fill('先核对回归，再汇总')
+        page.get_by_label('定时整理所有新消息').uncheck()
+        page.get_by_role('button', name='保存配置', exact=True).click()
+        expect(page.get_by_role('status')).to_contain_text('配置已保存，将从下一次任务开始使用')
+        running = next(row for row in snapshot()['projects'] if row.get('controller'))
+        assert running['assistant']['model'] == 'fixture-model'
+        assert running['controller']['phase'] == 'running'
+        assert running['controller']['pendingConfiguration']['model'] == 'fixed'
+        page.reload(); page.wait_for_load_state('networkidle')
+        expect(page.locator('.controller-settings select').first).to_have_value('["fixture","fixed"]')
+        expect(page.get_by_label('我的工作习惯')).to_have_value('先核对回归，再汇总')
+        page.screenshot(animations="disabled", path=str(out / 'configuration-next-task.png'))
+        result = page.request.post(base + '/amr-test-work/api/fixture/controller-release', data={})
+        assert result.ok, result.text()
+        page.wait_for_function("async () => { const s=await (await fetch('/amr-test-work/api/state')).json(); return s.projects.some(p=>p.controller && !p.controller.pendingConfiguration && p.assistant.model==='fixed'); }")
+        assert page.request.post(base + '/amr-test-work/api/fixture/controller-start', data={'text':'用新配置处理第二次任务'}).ok
+        visit()
+        page.get_by_role('button', name='助理整理提示', exact=True).hover()
+        expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('当前模型 · fixed')
+        result = page.request.post(base + '/amr-test-work/api/fixture/controller-release', data={})
+        assert result.ok
+        calls = result.json()['calls']
+        assert calls[0]['model'] == 'fixture-model', calls
+        assert calls[-1] == {'model':'fixed','preferences':'先核对回归，再汇总'}, calls
+        visit()
+        page.get_by_role('button', name='助理整理提示', exact=True).focus()
+        expect(page.get_by_role('dialog', name='助理整理详情')).not_to_contain_text('已定位设备重连问题')
+        checks.append('running task keeps old model; saved settings survive reload and are used by next actual task; completed output clears')
+
+        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        frame = page.frame_locator('iframe')
+        frame.locator('.work-metric-link').click()
+        expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
+        expect(frame.locator('.todo-card')).to_have_count(sum(row['state'] in ['pending','failed','tracking'] for row in snapshot()['todos']))
+        checks.append('embedded pending link also updates native navigation and opens an unscoped list')
+
+        for platform in ['darwin', 'win32']:
+            page.goto(base + '/shell?platform=' + platform)
+            page.wait_for_load_state('networkidle')
+            page.get_by_role('button', name='打开主控对话', exact=True).click()
+            header = page.locator('[data-native-conversation-header]')
+            expect(header).to_be_visible()
+            tabs = page.get_by_role('tablist', name='工作模式')
+            for width, height in [(1920,1080),(900,900)]:
+                page.set_viewport_size({'width':width,'height':height})
+                for collapsed in [False, True]:
+                    if collapsed: page.get_by_role('button', name='收起或展开侧栏').click()
+                    title_box, switch_box = page.locator('[data-native-conversation-title]').bounding_box(), tabs.bounding_box()
+                    assert title_box['y'] >= switch_box['y'] + switch_box['height'] + 4, (platform,title_box,switch_box)
+                    expect(page.locator('[data-amr-mac-chrome]')).to_have_count(1 if platform == 'darwin' else 0)
+                    assert round(switch_box['height']) == 32
+                    page.screenshot(animations="disabled", path=str(out / f'{platform}-header-{width}-{collapsed}.png'))
+                page.get_by_role('button', name='收起或展开侧栏').click()
+            page.set_viewport_size({'width':1920,'height':1080})
+            anchor = tabs.bounding_box()
+            page.get_by_role('tab', name='DSH', exact=True).click()
+            assert tabs.bounding_box() == anchor
+            page.get_by_role('tab', name='Work', exact=True).click()
+            assert tabs.bounding_box() == anchor
+        checks.append('macOS reserves a separate switch row; Windows stays native; long titles, sidebars and mode switching do not overlap')
+        assert not errors, errors
+        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
+        browser.close()
+        print(f'PASS: {len(checks)} message experience checks')
+        sys.exit(0)
 
     if args.worker_report_only:
         page.goto(base + '/shell')
@@ -498,10 +650,11 @@ with sync_playwright() as p:
             result = scope.locator('body').evaluate('''body => {
               const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
               const inspect = (selector, size) => [...body.querySelectorAll(selector)].filter(visible).flatMap(el => {
-                const actual = getComputedStyle(el).fontSize;
-                return actual === size ? [] : [{text: el.textContent.slice(0, 60), actual, expected: size}];
+                const actual = getComputedStyle(el).fontSize, expected = typeof size === 'function' ? size(el) : size;
+                return actual === expected ? [] : [{text: el.textContent.slice(0, 60), actual, expected}];
               });
-              return {buttons: inspect('button, .button, .upload-button, .todo-more > summary', '14px'),
+              return {buttons: inspect('button:not(.work-metric-link), .button, .upload-button, .todo-more > summary', el => el.matches('.todo-row-actions button, .todo-row-actions .todo-more > summary, .todo-batch-actions > button, .todo-card .modal-actions > button') ? '13px' : '14px'),
+                      metrics: inspect('.work-metric-link', el => getComputedStyle(el.closest('dd')).fontSize),
                       labels: inspect('label:not(.upload-button), legend', '13px'),
                       fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', '14px'),
                       badges: inspect('.badge, .todo-process-mode span', '12px')};
@@ -519,7 +672,7 @@ with sync_playwright() as p:
                 shot('style-' + view)
             if view == 'documents':
                 expect(page.locator('.upload-button input')).to_have_css('opacity', '0')
-        checks.append('all ten plugin pages share 14px actions, 13px form labels and 12px status pills')
+        checks.append('all ten pages share 14px actions, documented 13px compact todo actions, inherited metric figures, 13px labels and 12px pills')
 
         def overview_error(route):
             response = route.fetch()
@@ -530,7 +683,7 @@ with sync_playwright() as p:
         goto('messages')
         error_hint = page.get_by_label('消息同步提示', exact=True)
         error_hint.hover()
-        tooltip = error_hint.get_by_role('tooltip')
+        tooltip = page.get_by_role('dialog', name='消息同步详情', exact=True)
         expect(tooltip).to_be_visible()
         expect(tooltip).to_have_css('font-size', '12px')
         expect(tooltip).to_have_css('color', page.locator('html').evaluate('e=>getComputedStyle(e).color'))
@@ -1396,8 +1549,10 @@ with sync_playwright() as p:
     page.route('**/api/state', backlog)
     goto('messages')
     expect(page.locator('.work-metrics')).to_contain_text('240,000')
-    expect(page.locator('.work-overview-status')).to_contain_text('同步异常')
-    expect(page.locator('.work-overview-status')).to_contain_text('3 项任务需处理')
+    expect(page.locator('.work-overview-status')).to_have_count(0)
+    page.get_by_role('button', name='消息同步提示', exact=True).hover()
+    expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('同步异常')
+    expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('其中 3 项执行未完成')
     fits('390 large counters and failure state'); shot('messages-backlog-390')
     page.unroute('**/api/state', backlog)
 
@@ -1422,7 +1577,8 @@ with sync_playwright() as p:
         fits(str(width) + ' controller automatic retry'); shot('controller-retry-' + str(width))
         goto('messages')
         expect(page.locator('.work-stages')).to_contain_text('等待自动重试')
-        expect(page.locator('.work-overview')).to_contain_text('60 秒间隔自动重试')
+        page.get_by_role('button', name='助理整理提示', exact=True).hover()
+        expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('60 秒间隔自动重试')
         fits(str(width) + ' overview automatic retry'); shot('messages-retry-' + str(width))
     paused = True
     goto('controller')
@@ -1434,11 +1590,12 @@ with sync_playwright() as p:
     expect(page.locator('.inline-error')).to_contain_text('自动整理已关闭')
     enabled, controller_phase = True, 'running'
     goto('controller')
-    expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
     goto('messages')
-    expect(page.locator('.work-overview')).to_contain_text('处理中不会重复触发')
+    page.get_by_role('button', name='助理整理提示', exact=True).hover()
+    expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('正在准备上下文或保存整理结果')
     fits('390 running controller'); shot('messages-processing-390')
-    checks.append('retry interval, paused/disabled distinction and running lock displayed correctly')
+    checks.append('retry interval, paused/disabled distinction and editable running configuration displayed correctly')
     page.unroute('**/api/state', controller_status)
 
     page.set_viewport_size({'width': 1920, 'height': 1080})

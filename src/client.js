@@ -281,6 +281,14 @@ window.__ModuleLoader__.load({
         }});
       });
 
+      // macOS has no separate menu/titlebar row. Give the mode switch its own
+      // 48px band before the native conversation header, including long titles.
+      decorate("conversation.header", NativeHeader => function ConversationHeader(props) {
+        const native = h(NativeHeader, props);
+        return document.documentElement?.dataset.platform === "darwin"
+          ? h("div", {"data-amr-mac-chrome":true,style:{flexShrink:0,paddingTop:48}}, native)
+          : native;
+      });
       // Keep native composer, streaming, attachments and cancellation. Only the
       // presentation spans sessions; no combined transcript enters model context.
       decorate("main.conversation", NativeConversation => function ContinuousConversation(props) {
@@ -542,9 +550,10 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
+          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos");return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };

@@ -18,30 +18,35 @@ export function ControllerPanel({
 }) {
   const p = s.projects.find((p) => p.controller),
     c = p?.controller;
+  const settings = c?.pendingConfiguration ?? c;
   const first = catalog.models[0];
-  const { fields, selection } = useModelChoice(catalog.models, p?.assistant ??
+  const { fields, selection } = useModelChoice(catalog.models, c?.pendingConfiguration ?? p?.assistant ??
     (first && { provider: first.provider, model: first.id }));
-  const [enabled, setEnabled] = useState(c?.enabled ?? true),
-    [interval, setInterval] = useState(c?.intervalSeconds ?? 60);
-  const [maxWorkers, setMaxWorkers] = useState(c?.maxWorkers ?? 3);
-  const [preferences, setPreferences] = useState(c?.preferences ?? ""),
-    [rules, setRules] = useState<DispatchRule[]>(c?.rules ?? []);
+  const [enabled, setEnabled] = useState(settings?.enabled ?? true),
+    [interval, setInterval] = useState(settings?.intervalSeconds ?? 60);
+  const [maxWorkers, setMaxWorkers] = useState(settings?.maxWorkers ?? 3);
+  const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
+    [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
+  const [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
   const [draft, setDraft] = useState<DispatchRule>();
   const memories = c?.memories.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > Date.now())) ?? [];
   const targets = s.projects.filter((x) => !x.controller);
   const save = () =>
     run(async () => {
       if (!selection) throw new Error("请选择模型");
-      await api<{chatSessionId?: string}>("controller/configure", {
-        ...selection,
-        enabled,
-        autoProgress: enabled ? "investigate" : "off",
-        intervalSeconds: interval,
-        maxWorkers,
-        preferences,
-        rules,
-      });
-
+      setSaving(true); setSaved(false);
+      try {
+        await api("controller/configure", {
+          ...selection,
+          enabled,
+          autoProgress: enabled ? "investigate" : "off",
+          intervalSeconds: interval,
+          maxWorkers,
+          preferences,
+          rules,
+        });
+        setSaved(true);
+      } finally { setSaving(false); }
     });
   return (
     <div className="controller-page">
@@ -50,9 +55,12 @@ export function ControllerPanel({
         <div className="action-group">
           {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}>通道设置</button>}
-          <button className="primary" disabled={!selection || c?.phase === "running"} onClick={save}>保存配置</button>
+          <button className="primary" disabled={!selection || saving} onClick={save}>{saving ? "正在保存…" : "保存配置"}</button>
         </div>
       </div>
+      <p className="section-description" role={saved || c?.pendingConfiguration ? "status" : undefined}>
+        {c?.pendingConfiguration ? `配置已保存，将从下一次任务开始使用 ${catalog.models.find(m => m.provider === c.pendingConfiguration!.provider && m.id === c.pendingConfiguration!.model)?.name ?? c.pendingConfiguration.model}；当前任务继续使用原配置。` : saved ? "配置已保存，后续任务使用新配置。" : "整理中也可修改并保存配置，从下一次任务开始生效。"}
+      </p>
       {c?.error && (
         <p className="inline-error">
           {c.error}。{s.paused ? "工作台已暂停，恢复后继续整理。" : c.enabled ? `将按 ${c.intervalSeconds} 秒整理间隔自动重试，无需重新保存配置。` : "自动整理已关闭，启用后继续。"}

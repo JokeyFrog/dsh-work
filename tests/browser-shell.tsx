@@ -5,6 +5,8 @@ import { flushSync } from "react-dom";
 import { MessageCircle, ListTodo, Orbit, Clock, AlarmClock, FileText, Plug, Settings } from "lucide-react";
 
 const h = React.createElement;
+const fixturePlatform = new URLSearchParams(location.search).get("platform");
+if (fixturePlatform) document.documentElement.dataset.platform = fixturePlatform;
 // Public DSH primitive contract substitutes; production resolves these from the host.
 function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -41,6 +43,7 @@ const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   sidebar: [{ component: NativeSidebar }],
   "sidebar.workspaces": [{ component: NativeWorkspaces }],
   "main.conversation": [{component: NativeConversation}],
+  "conversation.header": [{component: NativeHeader}],
   "conversation.session": [{component: NativeSession}],
   "conversation.chat.flow": [{component: WorkerFlow}],
 };
@@ -65,10 +68,20 @@ function WorkerConversation() {
   </article>;
 }
 function NativeSession() {return <div data-native-stream="">原生实时回复区 · {sessionId}</div>;}
+function NativeHeader() {
+  return <header data-native-conversation-header="" style={{height:76,boxSizing:"border-box",flexShrink:0,padding:"10px 20px"}}>
+    <div style={{height:28,display:"flex",gap:16,alignItems:"center",minWidth:0}}>
+      <button data-native-conversation-title="" style={{border:0,background:"none",fontSize:16,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}># 按历史任务批量下发与状态 · 主控长标题与模式按钮布局验证</button>
+      <span style={{whiteSpace:"nowrap"}}>标准模式</span>
+    </div>
+    <div style={{marginTop:10}}>对话　　轨迹　　···</div>
+  </header>;
+}
 function NativeConversation(props: any) {
   const blank=props.useSession((s:any)=>s.blank);
+  const Header=entries["conversation.header"]![0]!.component;
   return <div style={{height:"100%",display:"flex",flexDirection:"column"}} data-phase={blank ? "hero" : "active"}>
-    <header style={{height:76,flexShrink:0,padding:20}}>主控 Agent</header>
+    <Header />
     {props.renderFactorySlot("conversation.content",{hero:blank})}
   </div>;
 }
@@ -158,7 +171,7 @@ function Shell() {
   const Main = registered.get("main"), Overlay = registered.get("shell.overlay");
   return <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui", color: "#263246" }}>
     <SidebarOutlet collapsed={collapsed} toggleSidebar={toggleSidebar} />
-    <main style={{ flex: 1, minWidth: 0 }}>{panel === "amr-test-work" && Main ? <Main /> : sessionId.startsWith("controller-") ? <ConversationFixture key={sessionId}/> : sessionId === "worker-session" ? <><small>worker-session</small><WorkerConversation/></> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
+    <main style={{ flex: 1, minWidth: 0, paddingTop:fixturePlatform === "win32" ? 48 : 0, boxSizing:"border-box" }}>{panel === "amr-test-work" && Main ? <Main /> : sessionId.startsWith("controller-") ? <ConversationFixture key={sessionId}/> : sessionId === "worker-session" ? <><small>worker-session</small><WorkerConversation/></> : <div style={{ padding: 80 }}>DSH 原生页面 · {sessionId}</div>}</main>
     {Overlay && <Overlay />}
   </div>;
 }

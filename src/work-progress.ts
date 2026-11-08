@@ -1,5 +1,7 @@
 import { messageCutoff, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
-import type { State, Message } from "./types.js";
+import type { State, Message, Todo } from "./types.js";
+
+export const isPendingTodo = (todo: Pick<Todo, "state">) => ["pending", "failed", "tracking"].includes(todo.state);
 
 // The queue and the overview share eligibility; counts must not include messages
 // the configured assistant would never receive.
@@ -37,7 +39,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     processingMessages: active.size,
     waitingMessages: waiting.size,
     newTodos: s.todos.filter(t => !seen.has(t.id)).length,
-    pendingTodos: s.todos.filter(t => t.state === "pending" || t.state === "tracking").length,
+    pendingTodos: s.todos.filter(isPendingTodo).length,
     runningTodos: s.todos.filter(t => t.state === "running").length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,
     draftReplies: s.replies.filter(r => r.state === "draft").length,
