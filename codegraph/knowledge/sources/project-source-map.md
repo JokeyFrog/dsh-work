@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-06
+updated: 2026-11-08
 ---
 # 项目源映射
 
@@ -9,7 +9,7 @@ updated: 2026-11-06
 | 范围 | 来源 | 状态与边界 |
 |---|---|---|
 | 功能、安装、现有限制 | [README](../../../README.md)、[本机部署契约](../../../docs/environments/local-dsh.md)、[插件列表验收](../../../docs/verification/2026-11-04-plugin-list.md) | current；插件 bundle 安装与原生列表已验证，真实联调边界按其中说明 |
-| HikLink 登录与发布认证组件 | [当前能力](../current/hiklink-auth.md)、[认证程序补齐验收](../../../docs/verification/2026-11-06-hiklink-login.md) | current；发布 worktree 漏带官方二进制已修复，用户重新登录与真实只读接口通过；无密码续期未由本轮验证 |
+| HikLink 登录与发布认证组件 | [当前能力](../current/hiklink-auth.md)、[后台钥匙串回归](../../../docs/verification/2026-11-08-hiklink-keychain.md)、[认证程序补齐验收](../../../docs/verification/2026-11-06-hiklink-login.md) | current；macOS 后台禁止交互读取、主动登录保留授权，本地回归通过，当前安装副本待授权应用；此前发布 worktree 认证程序缺失已修复且真实登录通过，无密码续期未验证 |
 | 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md)、[侧栏初始化验证](../../../docs/verification/2026-11-03-sidebar-initialization.md)、[本机设置与页签验收](../../../docs/verification/2026-11-05-project-preferences-desktop.md)、[设置、思考等级与断连验证](../../../docs/verification/2026-11-05-project-preferences.md)、[菜单与主控图标验证](../../../docs/verification/2026-11-04-sidebar-icons.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；侧栏缓存修复经两次真实 DSH 重启及模式往返验证；图标更新经本机 SDK 导出核对和本地浏览器验证，未重载真实宿主 |
