@@ -586,7 +586,7 @@ with sync_playwright() as p:
         goto('todos')
         card = page.locator('.todo-card').first
         todo_id = card.get_attribute('data-todo-id')
-        card.get_by_text('更多', exact=True).click()
+        card.get_by_label('更多操作', exact=True).click()
         card.get_by_role('button', name='关闭事项', exact=True).click()
         expect(page.locator('[data-todo-id="' + todo_id + '"]')).to_have_count(0)
         page.reload(); page.wait_for_load_state('networkidle')
@@ -653,10 +653,10 @@ with sync_playwright() as p:
                 const actual = getComputedStyle(el).fontSize, expected = typeof size === 'function' ? size(el) : size;
                 return actual === expected ? [] : [{text: el.textContent.slice(0, 60), actual, expected}];
               });
-              return {buttons: inspect('button:not(.work-metric-link), .button, .upload-button, .todo-more > summary', el => el.matches('.todo-row-actions button, .todo-row-actions .todo-more > summary, .todo-batch-actions > button, .todo-card .modal-actions > button') ? '13px' : '14px'),
+              return {buttons: inspect('button:not(.work-metric-link), .button, .upload-button, .todo-more > summary', el => el.matches('.todo-filters button, .todo-row-actions button, .todo-more > summary, .todo-batch-actions button, .todo-card .modal-actions button, .todo-batch-dialog .modal-actions button') ? '13px' : '14px'),
                       metrics: inspect('.work-metric-link', el => getComputedStyle(el.closest('dd')).fontSize),
                       labels: inspect('label:not(.upload-button), legend', '13px'),
-                      fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', '14px'),
+                      fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', el => el.matches('.todo-age-filter select') ? '13px' : '14px'),
                       badges: inspect('.badge, .todo-process-mode span', '12px')};
             }''')
             assert all(not failures for failures in result.values()), result
@@ -696,7 +696,7 @@ with sync_playwright() as p:
 
         goto('todos')
         page.get_by_role('checkbox', name='全选当前可处理事项').check()
-        page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+        page.get_by_role('button', name='批量处理', exact=True).click()
         dialog = page.get_by_role('dialog')
         expect(dialog).to_be_visible()
         expect(dialog.locator('.todo-process-mode label').first).to_have_css('display', 'flex')
@@ -864,6 +864,13 @@ with sync_playwright() as p:
         expect(row.locator('.todo-summary')).to_contain_text('请确认设备型号与完成条件')
         expect(page.locator('[data-todo-id="ready"] .todo-summary')).to_contain_text('待主控推进')
         assert row.locator('.todo-details').get_attribute('open') is None
+        filters = page.get_by_role('group', name='事项状态')
+        expect(filters.get_by_role('button', name='待处理', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(page.get_by_role('button', name='批量处理', exact=True)).to_have_count(0)
+        expect(row.get_by_role('button', name='改项目', exact=True)).to_have_count(0)
+        for control in [filters.get_by_role('button').first, row.get_by_role('button', name='回答澄清'),
+                        row.get_by_label('更多操作'), page.get_by_label('按事项时间筛选')]:
+            assert control.bounding_box()['height'] == 28
         page.screenshot(path=str(out / 'todo-actions-ready-desktop.png'))
         row.get_by_role('button', name=re.compile('^(补充信息|回答澄清)$'), exact=True).click()
         expect(page.get_by_role('dialog', name='回答澄清')).to_be_visible()
@@ -874,6 +881,7 @@ with sync_playwright() as p:
         page.get_by_role('button', name='提交补充', exact=True).click()
         expect(page.get_by_role('dialog')).to_have_count(0)
         assert len(answers) == 2 and answers[-1]['id'] == todo['id']
+        row.get_by_label('更多操作', exact=True).click()
         row.get_by_role('button', name='改项目', exact=True).click()
         expect(page.get_by_label('执行项目', exact=True)).to_have_value(project['id'])
         page.get_by_role('button', name='关联并跟进').click()
@@ -893,6 +901,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('dialog')).to_have_count(0)
         assert answers[-1]['id'] == ordinary['id'] and answers[-1]['answer'] == '普通待办也能直接补充'
         assert answers[0]['requestId'] == answers[1]['requestId']
+        ordinary_row.get_by_label('更多操作', exact=True).click()
         ordinary_row.get_by_role('button', name='改项目', exact=True).click()
         page.get_by_role('button', name='关联并跟进').click()
         expect(page.get_by_role('dialog')).to_have_count(0)
@@ -904,7 +913,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('radio', name='直接执行', exact=True)).to_be_checked()
         page.get_by_role('button', name='返回', exact=True).click()
         page.get_by_label('全选当前可处理事项').check()
-        page.get_by_role('button', name='批量处理 (3)', exact=True).click()
+        page.get_by_role('button', name='批量处理', exact=True).click()
         expect(page.get_by_role('radio', name='智能跟进 推荐')).to_be_checked()
         page.get_by_role('button', name='确认跟进', exact=True).click()
         expect(page.get_by_role('dialog')).to_have_count(0)
@@ -918,7 +927,8 @@ with sync_playwright() as p:
         page.get_by_label('全选当前可处理事项').check()
         expect(page.locator('.todo-card > input:checked')).to_have_count(100)
         expect(page.locator('.todo-card > input:disabled')).to_have_count(2)
-        expect(page.get_by_role('button', name='批量处理 (100)', exact=True)).to_be_visible()
+        expect(page.locator('.todo-selection-count')).to_have_text('已选 100 / 102 项')
+        expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_visible()
         # Keep a useful screen-sized capture, not a 100-row image.
         page.screenshot(path=str(out / 'todo-actions-100-desktop.png'))
         for width, height in [(1280, 900), (900, 900), (390, 844)]:
@@ -932,6 +942,14 @@ with sync_playwright() as p:
         todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 5
         goto('todos')
         fits('long title mobile'); shot('todo-actions-long-mobile')
+        title = row.locator('.todo-caption strong')
+        summary = row.locator('.todo-summary')
+        collapsed_height = title.bounding_box()['height']
+        assert collapsed_height == 2 * title.evaluate('(el) => parseFloat(getComputedStyle(el).lineHeight)')
+        summary.press('Enter')
+        assert title.bounding_box()['height'] > collapsed_height
+        summary.press('Enter')
+        assert len({button.bounding_box()['y'] for button in filters.get_by_role('button').all()}) == 1
         page.get_by_role('button', name='全部', exact=True).click()
         row.locator('.todo-more > summary').focus()
         row.locator('.todo-more > summary').press('Enter')
@@ -953,6 +971,20 @@ with sync_playwright() as p:
         todo.update(title='汇总设备接入回归结果', state='pending')
         goto('todos')
         fits('final todo desktop'); shot('todo-actions-desktop')
+        touch = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, color_scheme='dark')
+        mobile = touch.new_page()
+        mobile.goto(page.url)
+        mobile.wait_for_load_state('networkidle')
+        assert mobile.evaluate("matchMedia('(pointer: coarse)').matches")
+        for control in [mobile.get_by_role('group', name='事项状态').get_by_role('button').first,
+                        mobile.locator('.todo-row-actions button:visible').first,
+                        mobile.get_by_label('更多操作', exact=True).first, mobile.get_by_label('按事项时间筛选')]:
+            assert control.bounding_box()['height'] >= 36
+        mobile.get_by_label('更多操作', exact=True).first.tap()
+        expect(mobile.get_by_role('button', name='直接执行', exact=True)).to_be_visible()
+        mobile.screenshot(path=str(out / 'todo-actions-touch.png'))
+        touch.close()
+        checks.append('28px desktop controls, 36px touch controls, one-row phone filters and expandable long titles')
         assert not errors, errors
         (out / 'todo-actions-results.json').write_text(json.dumps(checks, ensure_ascii=False, indent=2))
         print('PASS: ' + '; '.join(checks))
@@ -998,7 +1030,7 @@ with sync_playwright() as p:
         page.locator('.todo-batch-bar').get_by_role('button', name='暂停跟进', exact=True).click()
         expect(page.locator('.controller-turn > summary')).to_contain_text('已暂停')
         page.get_by_label('全选当前可处理事项').check()
-        page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+        page.get_by_role('button', name='批量处理', exact=True).click()
         page.get_by_role('button', name='确认跟进', exact=True).click()
         expect(page.locator('.controller-turn > summary')).to_contain_text('已交办')
         assert len(handed) == 3 and handed[0] == {'ids': [todo['id']], 'enabled': True}
@@ -1078,7 +1110,17 @@ with sync_playwright() as p:
         titles = page.locator('.todo-caption strong')
         expect(titles).to_have_text(['new', 'three', 'past-three', 'week', 'past-week', 'fortnight', 'old', 'unknown'])
         expect(page.locator('.todo-time-old')).to_have_count(3)
-        assert page.locator('.todo-time-old').first.evaluate('(el) => getComputedStyle(el).color') == 'rgb(180, 35, 24)'
+        # Resolve the active theme's danger token for both ordinary and controller rows.
+        danger = page.evaluate("""() => {
+          const swatch = document.createElement('span');
+          swatch.style.color = 'var(--danger)';
+          document.body.append(swatch);
+          const color = getComputedStyle(swatch).color;
+          swatch.remove();
+          return color;
+        }""")
+        for timestamp in page.locator('.todo-time-old').all():
+            expect(timestamp).to_have_css('color', danger)
         expect(page.locator('.todo-card').filter(has_text='past-week').locator('time')).to_contain_text('超过一周')
         fits('todo age desktop'); shot('todo-age-desktop')
         page.get_by_label('选择待办 new', exact=True).check()
@@ -1087,7 +1129,7 @@ with sync_playwright() as p:
                                 ('fortnight', ['past-week', 'fortnight']), ('older', ['old']), ('unknown', ['unknown'])]:
             selector.select_option(value)
             expect(titles).to_have_text(expected)
-            expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
+            expect(page.get_by_role('button', name='批量处理', exact=True)).to_have_count(0)
         selector.select_option('fortnight')
         page.get_by_label('全选当前可处理事项').check()
         expect(page.locator('.todo-card > input:checked')).to_have_count(2)
@@ -1095,7 +1137,13 @@ with sync_playwright() as p:
         expect(page.get_by_text('暂无符合条件的待办事项', exact=True)).to_be_visible()
         page.get_by_role('button', name='待处理', exact=True).click()
         expect(titles).to_have_text(['past-week', 'fortnight'])
-        selector.select_option('all')
+        page.get_by_role('button', name='执行中', exact=True).click()
+        expect(page.get_by_role('group', name='批量操作')).to_have_count(0)
+        page.get_by_role('button', name='查看全部事项', exact=True).press('Enter')
+        expect(page.get_by_role('button', name='全部', exact=True)).to_be_focused()
+        expect(selector).to_have_value('all')
+        expect(page.get_by_role('button', name='全部', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(titles).to_have_count(8)
         page.set_viewport_size({'width': 390, 'height': 844})
         fits('todo age mobile'); shot('todo-age-mobile')
         expect(selector).to_be_visible()
@@ -1737,10 +1785,10 @@ with sync_playwright() as p:
 
     goto('todos')
     page.get_by_role('checkbox', name='全选当前可处理事项').check()
-    expect(page.get_by_role('button', name='批量处理 (2)', exact=True)).to_be_enabled()
+    expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_enabled()
     expect(page.locator('.todo-card input[type=checkbox]:checked')).to_have_count(2)
     shot('batch-selected')
-    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('button', name='批量处理', exact=True).click()
     page.get_by_role('radio', name='直接执行', exact=True).check()
     target_select = page.get_by_role('combobox', name='执行项目 · 汇总设备接入回归结果')
     expect(target_select).to_have_value('11111111-1111-4111-8111-111111111111')
@@ -1754,20 +1802,20 @@ with sync_playwright() as p:
     assert len(state['runs']) == 1 and set(state['runs'][0]['todoIds']) == {'task-a', 'task-b'}
     assert all(t['state'] == 'running' for t in state['todos'])
     goto('todos')
-    expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='批量处理', exact=True)).to_have_count(0)
     checks.append('mixed controller and ordinary selection executes once in one project; missing target disables confirmation')
 
     reset_tasks(); goto('todos')
     page.get_by_role('checkbox', name='全选当前可处理事项').check()
-    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('button', name='批量处理', exact=True).click()
     page.get_by_role('radio', name='直接执行', exact=True).check()
     page.request.post(base + '/amr-test-work/api/dismiss', data={'ids':['task-a']})
     expect(page.get_by_role('button', name='确认并执行', exact=True)).to_be_disabled(timeout=10000)
     page.get_by_role('button', name='返回', exact=True).click()
-    expect(page.get_by_role('button', name='批量处理 (1)', exact=True)).to_be_visible()
+    expect(page.locator('.todo-selection-count')).to_have_text('已选 1 / 1 项')
     page.locator('.todo-batch-bar .todo-more > summary').click()
     page.locator('.todo-batch-bar').get_by_role('button', name='忽略事项', exact=True).click()
-    expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_disabled()
+    expect(page.get_by_role('button', name='批量处理', exact=True)).to_have_count(0)
     page.get_by_role('button', name='已忽略', exact=True).click()
     expect(page.locator('.todo-card input[type=checkbox]:disabled')).to_have_count(2)
     checks.append('polling prunes stale selections, blocks stale confirmation, and dismissed items cannot be selected')
@@ -1776,7 +1824,7 @@ with sync_playwright() as p:
     page.get_by_role('checkbox', name='全选当前可处理事项').check()
     page.set_viewport_size({'width':390,'height':844})
     fits('390 batch selection'); shot('batch-selection-mobile')
-    page.get_by_role('button', name='批量处理 (2)', exact=True).click()
+    page.get_by_role('button', name='批量处理', exact=True).click()
     page.get_by_role('radio', name='直接执行', exact=True).check()
     fits('390 batch confirmation'); shot('batch-confirm-mobile')
     page.get_by_role('button', name='返回', exact=True).click()
