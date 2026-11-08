@@ -304,7 +304,7 @@ export class Controller {
       const projects = this.w.s.projects.filter(project => project.target.kind === "local" &&
         Date.now() - (project.activity?.checkedAt ?? 0) >= 60000 &&
         this.w.s.todos.some(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
-          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || settledInvestigation(t)) && !this.w.isTodoBlocked(t)));
+          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || t.progression?.phase === "verified") && !this.w.isTodoBlocked(t)));
       await Promise.all(projects.map(async project => {
         if (project.target.kind !== "local") return;
         const path = project.target.path;

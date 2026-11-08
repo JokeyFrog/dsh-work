@@ -149,6 +149,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
@@ -162,7 +163,7 @@ export interface Todo {
   projectFindings?: { projectId: string; evidence: import("./project-evidence.js").ProjectEvidence[] };
   review?: { projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
-  autoAdvance?: boolean; // undefined: prepare only; true: delegated; false: paused
+  autoAdvance?: boolean; // undefined: follow original request; true: delegated; false: paused
   followupAction?: Action;
   confirmedProject?: { id: string; action: Action; confirmedAt?: number };
   sourceQuestions?: string[];

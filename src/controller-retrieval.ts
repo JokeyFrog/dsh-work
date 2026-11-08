@@ -1,4 +1,5 @@
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
+import { controllerAuthority } from "./controller-authority.js";
 import { ZodError } from "zod";
 import { type ProjectActivity, activityForTodo } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
@@ -17,18 +18,18 @@ import { readControllerImages } from "./controller-images.js";
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
 export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
-  const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId);
-  const minutes=event && contextState(p).todoPriority?.includes(event.todoId) ? 20 : focused ? 10 : 3;
+  const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event &&
+    (event.kind==="run_result" || event.investigationPriority || !!contextState(p).todoPriority?.includes(event.todoId));
+  const minutes=event && focused ? 20 : focused ? 10 : 3;
   const deadline = AbortSignal.timeout(minutes*60000);
-  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), signal, event); }
+  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), signal, focused ? 12 : 4, event); }
   catch (error) {
     if (deadline.aborted && !signal.aborted) throw new Error(`主控回合取证超过 ${minutes} 分钟，入口保留待处理`, { cause: error });
     throw error;
   }
 }
 
-async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, commitSignal: AbortSignal, event?: LifecycleEvent) {
-  const expansionLimit=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event && !!contextState(p).todoPriority?.includes(event.todoId) ? 12 : 4;
+async function readRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, commitSignal: AbortSignal, expansionLimit: number, event?: LifecycleEvent) {
   const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
   if (event && !todo) throw new Error("事项不存在或不可访问");
   const chatId = todo?.chatId ?? messages[0]!.chatId;
@@ -39,6 +40,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
+    authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
     projectActivities: {} as Record<string, ProjectActivity>,
@@ -47,11 +49,21 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
     existingTodos: [] as Todo[], todoCandidates: [] as object[], projects: [] as { id: string; name: string; description?: string; sources?: string[] }[],
+    projectCandidates: [] as { id: string; name: string; description: string }[],
+    omittedProjectCandidates: 0,
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
   };
+  // A service name need not resemble its repository name. Give discovery a bounded
+  // catalog; full project reads are still required before scoring or dispatch.
+  for (const project of await availableProjects(w)) {
+    input.projectCandidates.push({id:project.id,name:project.name,description:project.description.slice(0,700)});
+    if (sessions.count(input.projectCandidates) > Math.min(3000,Math.floor(limit*.15))) {
+      input.projectCandidates.pop(); input.omittedProjectCandidates++;
+    }
+  }
   const resumes = new Map<string, number | undefined>([[chatId, w.s.chatResumedAt?.[chatId]]]);
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
@@ -165,7 +177,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
-        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", ...(event ? [event.id] : [])]);
+        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.todoCandidates]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
@@ -213,6 +225,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           input.validationFeedback = [assessmentError]; continue;
         }
         if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
+        if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id =>
+          ![controllerAuthority.id,...input.history.map(m=>m.id),...input.workHistory.filter(r=>r.state==="done").map(r=>r.id),...projectIds].includes(id))))
+          throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
         if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
       } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");

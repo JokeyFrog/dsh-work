@@ -43,7 +43,7 @@ export function reviewDelay(t: Todo) {
 }
 export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) => boolean, now = Date.now()) {
   const state = lifecycleState(p);
-  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed", "tracking"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
+  const relevant = s.todos.filter(t => t.controllerId === p.id && !["dismissed", "closed"].includes(t.state) && t.autoAdvance !== false && !blocked(t));
   const ids = new Set(relevant.map(t => t.id));
   for (const id of Object.keys(state.pending)) if (!ids.has(id)) delete state.pending[id];
   for (const id of Object.keys(state.snapshots)) if (!ids.has(id)) delete state.snapshots[id];
@@ -59,9 +59,10 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
     const activity = activityForTodo(s,t);
-    const investigationPriority = awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) || (t.progression?.phase === "waiting" &&
-      !!activity?.version && t.review?.projectActivityVersion !== activity.version);
     const pending = state.pending[t.id];
+    const investigationPriority = awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) ||
+      !!old && old.runVersion !== current.runVersion || pending?.kind === "run_result" && pending.version === current.version ||
+      !!activity?.version && t.review?.projectActivityVersion !== activity.version;
     if (!changed && pending) {
       pending.investigationPriority = investigationPriority;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
