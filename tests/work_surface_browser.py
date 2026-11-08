@@ -1011,6 +1011,7 @@ with sync_playwright() as p:
         fits('source clarification and handoff'); shot('source-clarification-handoff')
 
         todo.update(state='tracking', questions=[], sourceQuestions=[], needsClarification=False,
+                    deploymentNotice={'messageId':todo['messageIds'][0], 'quote':'生产部署后通知我'},
                     pullRequest={'url': 'https://example.test/project/-/merge_requests/42', 'branch': 'codex/work-fixture', 'targetBranch': 'develop', 'commit': 'abc123'},
                     progression={'phase': 'verified', 'inputKey': 'fixture', 'summary': '本地实现与验证通过', 'nextStep': '等待 PR 审查'})
         goto('todos')
@@ -1019,8 +1020,17 @@ with sync_playwright() as p:
         expect(page.get_by_role('link', name='查看 PR / MR')).to_have_attribute('href', todo['pullRequest']['url'])
         expect(page.get_by_label('自动推进')).to_contain_text('等待用户确认合入')
         expect(page.get_by_label('代码交付')).to_contain_text('codex/work-fixture → develop')
+        notice = page.locator('details').filter(has=page.locator('summary', has_text='上线通知 · 等待部署证据')).last
+        notice.locator('summary').click()
+        expect(notice.get_by_text('生产部署后通知我')).to_be_visible()
         expect(page.get_by_role('button',name='直接执行',exact=True)).to_have_count(0)
         fits('linked pull request'); shot('linked-pull-request')
+        todo['deploymentNotice']['replyId'] = 'deployment-notice'
+        snapshot['replies'].append({'id':'deployment-notice','runId':'deployment-notice','chatId':todo['chatId'],'at':[todo['senderId']],'text':'生产已部署','state':'unknown'})
+        goto('todos')
+        page.locator('.controller-turn > summary').click()
+        expect(page.get_by_label('自动推进')).to_contain_text('上线通知 · 发送结果待核对')
+        fits('deployment notice receipt'); shot('deployment-notice-unknown')
 
         goto('controller')
         expect(page.get_by_label('高匹配度自动推进')).to_have_count(0)

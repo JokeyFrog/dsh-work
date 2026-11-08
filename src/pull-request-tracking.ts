@@ -18,13 +18,37 @@ export interface TrackedRequest {
 type Api = (endpoint: string) => Promise<any>;
 const sha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40,64}$/i.test(value);
 
+export async function recentRequests(github: boolean, api: Api): Promise<any[]> {
+  const path = github ? "/pulls?state=all&sort=updated&direction=desc" : "/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc";
+  const rows = await api(path + "&per_page=50");
+  if (!Array.isArray(rows)) throw Error("无法读取项目合并请求");
+  return rows;
+}
+
+// Candidates are read-only investigation leads. They never populate Todo.pullRequest.
+export function mergedGitLabCandidates(repo: {host:string; project:string}, rows: any[]): ProjectEvidence[] {
+  const candidates: ProjectEvidence[] = [];
+  for (const row of rows) {
+    const commit = row?.merge_commit_sha || row?.squash_commit_sha;
+    if (row?.state !== "merged" || !sha(commit) || !Number.isSafeInteger(row.iid) || row.iid < 1 ||
+        row.web_url !== "https://" + repo.host + "/" + repo.project + "/-/merge_requests/" + row.iid ||
+        !Number.isSafeInteger(row.source_project_id) || row.source_project_id !== row.target_project_id ||
+        typeof row.source_branch !== "string" || typeof row.target_branch !== "string" ||
+        !Number.isFinite(Date.parse(row.merged_at))) continue;
+    candidates.push({ id: "gitlab-merge:" + row.web_url, summary: [String(row.title ?? "").slice(0,180),
+      row.source_branch.slice(0,160) + " → " + row.target_branch.slice(0,160), "已合入 " + commit, row.merged_at].join(" · "),
+      mergeCommit: commit });
+    if (candidates.length === 8) break;
+  }
+  return candidates;
+}
+
 // Discover cross-host work only when both the originating repo/branch and full todo ID agree.
-export async function readLinkedRequests(repo: {host:string;project:string}, todos: Todo[], deployments: ProjectEvidence[], api: Api, incompleteDeployments = false) {
+export async function readLinkedRequests(repo: {host:string;project:string}, todos: Todo[], deployments: ProjectEvidence[], api: Api, incompleteDeployments = false, observed?: any[]) {
   const github = repo.host === "github.com";
   const root = "https://" + repo.host + "/" + repo.project + (github ? "/pull/" : "/-/merge_requests/");
   const endpoint = github ? "/pulls" : "/merge_requests";
-  const recent = await api(endpoint + (github ? "?state=all&sort=updated&direction=desc" : "?scope=all&state=all&order_by=updated_at&sort=desc") + "&per_page=50");
-  if (!Array.isArray(recent)) throw Error("无法读取项目合并请求");
+  const recent = observed ?? await recentRequests(github, api);
   const cites = (description: unknown, id: string) => typeof description === "string" && description.split(/[^a-zA-Z0-9_-]+/).includes(id);
   const result: Record<string,TrackedRequest> = {};
   for (const todo of todos) {

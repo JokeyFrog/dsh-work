@@ -3,19 +3,72 @@ import { promisify } from "node:util";
 import { open, readdir, realpath } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative, posix } from "node:path";
 import { homedir } from "node:os";
-import { readLinkedRequests, type TrackedRequest } from "./pull-request-tracking.js";
+import { mergedGitLabCandidates, readLinkedRequests, recentRequests, type TrackedRequest } from "./pull-request-tracking.js";
 import { repository } from "./code-delivery.js";
 import type { State, Todo, WorkProject } from "./types.js";
 import { digest } from "./controller-context.js";
+import { noticePending } from "./deployment-notice.js";
 
 const exec = promisify(execFile);
+const projectCommand = (cwd: string, signal: AbortSignal) => async (cmd:string, args:string[]) =>
+  (await exec(cmd,args,{cwd,signal,timeout:8000,maxBuffer:1024*1024,
+    env:{...process.env,PATH:[process.env.PATH,"/opt/homebrew/bin","/usr/local/bin",join(homedir(),".local/bin")].filter(Boolean).join(delimiter),
+      GIT_TERMINAL_PROMPT:"0",GH_PROMPT_DISABLED:"1"}})).stdout.trim();
+
+export interface MergeDiff {
+  id: string; projectId: string; candidateId: string; revision: string; excerpt: string;
+}
+// Derive the host and repository from the registered checkout, then match the observed MR.
+async function candidateApi(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal) {
+  const revision = candidate.mergeCommit;
+  if (project.target.kind !== "local" || !revision || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(revision)) throw Error("合入线索缺少本地项目或完整版本");
+  const run = projectCommand(project.target.path,signal);
+  const repo = repository(await run("git",["remote","get-url","origin"]));
+  const prefix = "gitlab-merge:https://" + repo.host + "/" + repo.project + "/-/merge_requests/";
+  if (!candidate.id.startsWith(prefix) || !/^[1-9]\d*$/.test(candidate.id.slice(prefix.length))) throw Error("合入线索与当前项目不同");
+  return async (path: string) => JSON.parse(await run("glab",["api","--hostname",repo.host,"projects/" + encodeURIComponent(repo.project) + path]));
+}
+
+export async function mergeIncludedInDeployment(project: WorkProject, candidate: ProjectEvidence, deployed: string, signal: AbortSignal) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(deployed)) return false;
+  if (candidate.mergeCommit === deployed) return true;
+  const api = await candidateApi(project,candidate,signal);
+  try {
+    const base = await api("/repository/merge_base?refs%5B%5D=" + candidate.mergeCommit + "&refs%5B%5D=" + deployed);
+    return base?.id === candidate.mergeCommit;
+  } catch {
+    signal.throwIfAborted();
+    throw Error("暂时无法核对部署版本与合入版本的关系");
+  }
+}
+
+export async function readMergeDiff(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<MergeDiff> {
+  const api = await candidateApi(project,candidate,signal);
+  const revision = candidate.mergeCommit!;
+  let rows;
+  try { rows = await api("/repository/commits/" + revision + "/diff?per_page=12"); }
+  catch { signal.throwIfAborted(); throw Error("GitLab 提交差异暂不可读"); }
+  if (!Array.isArray(rows)) throw Error("GitLab 提交差异格式无效");
+  const privatePath = /(?:^|\/)(?:\.[^/]+|[^/]*(?:credential|secret|password)[^/]*|[^/]+\.(?:pem|key|p12|env))(?:\/|$)/i;
+  const excerpts = rows.slice(0,12).flatMap(row => {
+    const path = row?.new_path;
+    if (typeof path !== "string" || typeof row.diff !== "string" || !row.diff.trim() || row.collapsed || row.too_large ||
+        privatePath.test(path) || typeof row.old_path === "string" && privatePath.test(row.old_path) ||
+        /(?:password|passwd|credential|api[_-]?key|access[_-]?token|authorization|bearer\s|private key|密码|口令|密钥)/i.test(row.diff)) return [];
+    return [path.slice(0,240) + "\n" + row.diff.slice(0,2000)];
+  });
+  const excerpt = excerpts.join("\n\n").slice(0,6000);
+  if (!excerpt.trim()) throw Error("合入版本没有可读取的差异片段");
+  return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
+}
 export interface ProjectEvidence {
   id: string;
   summary: string;
+  mergeCommit?: string;
   deployment?: { environment: string; revision: string; status: string; at: string; tier?: string };
-  document?: {path:string; commit:string; excerpt:true};
+  document?: {path:string; commit:string; excerpt:true; role?:"policy"|"report"};
 }
-type Source = "local" | "remote" | "deployments" | "records" | "remoteRecords" | "pullRequests";
+type Source = "local" | "remote" | "deployments" | "records" | "remoteRecords" | "pullRequests" | "mergeCandidates";
 export interface ProjectActivity {
   requests?: Record<string,TrackedRequest>;
   checkedRequestIds?: string[];
@@ -88,7 +141,7 @@ async function remoteDeploymentRecords(api:(endpoint:string)=>Promise<any>): Pro
       return !fence && !/(?:password|passwd|secret|credential|api[_-]?key|access[_-]?token|authorization|bearer|密码|口令|密钥)/i.test(line);
     }).join("\n").slice(0,6000);
     const row:ProjectEvidence={id:"gitlab-document:"+digest([path,text]),summary:path+" · 仓库部署文档片段（不代表实时环境检查）\n"+prose,
-      document:{path,commit:typeof fileCommit==="string" && /^[a-f0-9]{40,64}$/i.test(fileCommit)?fileCommit:ref,excerpt:true}};
+      document:{path,commit:typeof fileCommit==="string" && /^[a-f0-9]{40,64}$/i.test(fileCommit)?fileCommit:ref,excerpt:true,role:path===policy?"policy":"report"}};
     return {row,text};
   };
   const deployment=await document(policy);
@@ -107,7 +160,7 @@ async function remoteDeploymentRecords(api:(endpoint:string)=>Promise<any>): Pro
 
 export function activityForTodo(s: State, t: Todo) {
   if (!t.controllerId || ["closed", "dismissed"].includes(t.state)) return;
-  if (t.state === "done" && !t.pullRequest && t.progression?.phase !== "verified") return;
+  if (t.state === "done" && !noticePending(s,t) && !t.pullRequest && t.progression?.phase !== "verified") return;
   return s.projects.find(p => p.id === t.projectId && !p.controller)?.activity;
 }
 
@@ -162,9 +215,7 @@ async function deploymentRecords(path: string): Promise<ProjectEvidence[]> {
 }
 
 export async function readProjectActivity(path: string, previous: ProjectActivity | undefined, signal: AbortSignal, watched: Todo[] = []) {
-  const run = async (cmd: string, args: string[]) => (await exec(cmd, args, {
-    cwd: path, timeout: 8000, signal, maxBuffer: 1024 * 1024, env: {...process.env, PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin")].filter(Boolean).join(delimiter), GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1"},
-  })).stdout.trim();
+  const run = projectCommand(path,signal);
   const activity: ProjectActivity = {checkedAt: Date.now(), sources: {...previous?.sources}, requests: previous?.requests, unavailable: []};
   async function read(source: Source, fn: () => Promise<ProjectEvidence[]>) {
     try { activity.sources[source] = await fn(); }
@@ -188,7 +239,12 @@ export async function readProjectActivity(path: string, previous: ProjectActivit
     if (!Array.isArray(rows)) throw Error("项目记录格式无效");
     return rows;
   };
+  let observed: any[] | undefined;
   await Promise.all([
+    ...(repo && !github ? [read("mergeCandidates", async () => {
+      observed = await recentRequests(false, api);
+      return mergedGitLabCandidates(repo, observed);
+    })] : []),
     read("local", async () => {
       const log = await run("git", ["log", "-16", "--format=%x1e%H%x1f%cs%x1f%s", "--name-only", "HEAD"]);
       return log.split("\x1e").filter(Boolean).flatMap(entry => {
@@ -214,13 +270,14 @@ export async function readProjectActivity(path: string, previous: ProjectActivit
   if (watched.length) await read("pullRequests", async () => {
     if (!repo) throw Error("无法读取目标仓库");
     const records = (["deployments","records","remoteRecords"] as const).flatMap(source => activity.unavailable.includes(source) ? [] : activity.sources[source] ?? []);
-    const requests = await readLinkedRequests(repo,watched,records,api,activity.unavailable.includes("records") || activity.unavailable.includes("remoteRecords") || activity.unavailable.includes("deployments"));
+    if (!github && !observed) throw Error("合并请求列表不可用");
+    const requests = await readLinkedRequests(repo,watched,records,api,activity.unavailable.includes("records") || activity.unavailable.includes("remoteRecords") || activity.unavailable.includes("deployments"), observed);
     activity.requests = requests;
     activity.checkedRequestIds = watched.map(t => t.id);
     return Object.values(requests).map(r => ({id:r.url, summary:r.branch + " → " + r.targetBranch + " · " + r.state}));
   });
   signal.throwIfAborted();
   activity.unavailable.sort();
-  activity.version = digest([activity.sources.local,activity.sources.remote,activity.sources.deployments,activity.sources.records,activity.requests,activity.unavailable]);
+  activity.version = digest([Object.entries(activity.sources).sort(([a], [b]) => a.localeCompare(b)), activity.requests, activity.unavailable]);
   return activity;
 }

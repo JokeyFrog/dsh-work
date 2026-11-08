@@ -1,13 +1,13 @@
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { ZodError } from "zod";
-import { type ProjectActivity, activityForTodo } from "./project-evidence.js";
+import { type MergeDiff, type ProjectActivity, activityForTodo, readMergeDiff } from "./project-evidence.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
 import type { Message, Run, Todo, WorkProject } from "./types.js";
-import { controllerResultSchema, evidenceCoverageSchema, type ContextRequest } from "./controller-schema.js";
+import { contextRequestSchema, controllerResultSchema, evidenceCoverageSchema, type ContextRequest } from "./controller-schema.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
@@ -42,8 +42,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const input = {
     authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
-    projectActivity: todo ? structuredClone(activityForTodo(w.s, todo)) : undefined,
     projectActivities: {} as Record<string, ProjectActivity>,
+    mergeDiffs: [] as MergeDiff[],
+    deploymentNoticeDelivery: todo?.deploymentNotice?.replyId ? w.s.replies.find(r => r.id === todo.deploymentNotice!.replyId)?.state : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
@@ -54,7 +55,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
-    retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number }[] },
+    retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; issue?: string }[] },
   };
   // A service name need not resemble its repository name. Give discovery a bounded
   // catalog; full project reads are still required before scoring or dispatch.
@@ -75,6 +76,12 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw new Error("主控取证已取消");
     for (const [id, resumed] of resumes) if (w.s.blockedChatIds?.includes(id) || w.s.chatResumedAt?.[id] !== resumed)
       throw new Error("取证来源的屏蔽状态已变化");
+    for (const diff of input.mergeDiffs) {
+      const activity = w.s.projects.find(project => project.id === diff.projectId)?.activity;
+      if (!activity || activity.unavailable.includes("mergeCandidates") ||
+          !activity.sources.mergeCandidates?.some(row => row.id === diff.candidateId && row.mergeCommit === diff.revision))
+        throw Error("取证使用的合入线索已变化");
+    }
   };
   const checkBudget = () => {
     const estimated = sessions.count(input);
@@ -99,7 +106,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   };
   const request = async (q: ContextRequest) => {
     assertCurrent();
-    let count = 0, nextOffset: number | undefined;
+    let count = 0, nextOffset: number | undefined, issue: string | undefined;
     if (q.kind === "around") {
       const m = [...messages, ...input.history].find(m => m.id === q.messageId);
       if (!m || !allowed(m)) throw new Error("前后文必须围绕本轮已读取且可访问的消息");
@@ -122,6 +129,19 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       input.projects = [...input.projects.filter(p => p.id !== project.id), project]; count = 1;
       const activity=w.s.projects.find(p=>p.id===project.id)?.activity;
       if(activity)input.projectActivities[project.id]=structuredClone(activity);
+    } else if (q.kind === "mergeDiff") {
+      const activity = input.projectActivities[q.projectId];
+      const candidate = activity?.sources.mergeCandidates?.find(row => row.id === q.candidateId);
+      const project = w.s.projects.find(p => p.id === q.projectId && !p.controller);
+      if (!candidate || activity!.unavailable.includes("mergeCandidates") || !project ||
+          !input.projects.some(p => p.id === project.id && p.description) || todo && todo.projectId !== project.id ||
+          !(await availableProjects(w)).some(p => p.id === project.id))
+        throw Error("需先读取当前可访问项目的合入线索");
+      if (input.mergeDiffs.length >= 3) issue = "本轮差异片段已满";
+      else {
+        try { input.mergeDiffs.push(await readMergeDiff(project,candidate,signal)); count = 1; }
+        catch { signal.throwIfAborted(); issue = "合入差异不可读，可继续调查或使用其他证据"; }
+      }
     } else {
       const offset = q.offset ?? 0;
       const page = <T>(rows: T[]) => { nextOffset = rows.length > offset + 5 ? offset + 5 : undefined; const selected = rows.slice(offset, offset + 5); count = selected.length; return selected; };
@@ -144,22 +164,46 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       }
     }
     assertCurrent();
-    input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset });
+    input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset, issue });
     checkBudget();
   };
   if (todo) {
-    if(input.projectActivity && todo.projectId)input.projectActivities[todo.projectId]=input.projectActivity;
+    const activity = activityForTodo(w.s,todo);
+    if(activity && todo.projectId)input.projectActivities[todo.projectId]=structuredClone(activity);
     await request({ kind: "todo", id: todo.id });
     if(todo.projectId && (await availableProjects(w)).some(project=>project.id===todo.projectId))
       await request({kind:"project",id:todo.projectId});
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
     const latest=Math.max(0,...original.map(m=>m.seq));
     const supplements=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest).sort((a,b)=>a.seq-b.seq).slice(0,15);
-    await addMessages([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements]);
+    const noticeSource = w.s.messages.find(m => m.id === todo.deploymentNotice?.messageId && m.chatId === todo.chatId);
+    await addMessages([...new Set([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements,...(noticeSource ? [noticeSource] : [])])]);
   }
   assertCurrent(); checkBudget();
   await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
   const requested = new Set<string>();
+  // Store only read selectors. Re-resolve them through current access, token and image checks after interruption.
+  const state = contextState(p);
+  const planKey = digest([owner,p.id,chatId,w.s.chatResumedAt?.[chatId],event?.id,messages.map(m=>[m.id,m.text,m.attachment?.key])]);
+  const plans = state.retrievalPlans ??= {};
+  for (const [key,plan] of Object.entries(plans)) if (Date.now()-plan.at > 86400000) delete plans[key];
+  const clearRetrieval = () => { delete plans[planKey]; };
+  const previous = plans[planKey];
+  const selectors: ContextRequest[] = [];
+  const selectorLimit = expansionLimit * 3;
+  if (previous) {
+    try {
+      for (const value of previous.requests.slice(0,selectorLimit)) {
+        const q = contextRequestSchema.parse(value);
+        await request(q);
+        selectors.push(q);
+        requested.add(JSON.stringify(q));
+      }
+    } catch (error) {
+      clearRetrieval();
+      throw error;
+    }
+  }
   for (let round = 0; round <= expansionLimit; round++) {
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
@@ -186,6 +230,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const projectIds = Object.values(input.projectActivities).flatMap(activity=>Object.entries(activity.sources).flatMap(([kind,rows])=>
         activity.unavailable.includes(kind as ProjectActivity["unavailable"][number]) ? [] : (rows ?? []).map(row=>row.id)));
       for (const id of projectIds) ids.add(id);
+      for (const diff of input.mergeDiffs) ids.add(diff.id);
       const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {
         const unknown = check.sourceIds.filter(id => !ids.has(id));
         return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
@@ -247,7 +292,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
       const summary = result.handoff ?? result.answer;
       if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
-      return { result, input, history: input.history, versions, summary, assertCurrent: () => {
+      return { result, input, history: input.history, versions, summary, clearRetrieval, assertCurrent: () => {
         assertCurrent(commitSignal);
         if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
           throw new Error("关闭或重开期间会话已变化，重新核对");
@@ -259,8 +304,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     for (const q of result.contextRequests) {
       const key = JSON.stringify(q);
       if (requested.has(key)) throw new Error("重复取证未增加证据，消息保留待处理");
+      if (selectors.length >= selectorLimit) {
+        clearRetrieval();
+        throw new Error("取证记录已达上限，下轮重新选择证据");
+      }
       requested.add(key);
       await request(q);
+      selectors.push(q);
+      plans[planKey] = {at:Date.now(), requests:selectors.slice()};
+      const keys = Object.keys(plans);
+      if (keys.length > 16) delete plans[keys.sort((a,b)=>plans[a]!.at-plans[b]!.at)[0]!];
+      await w.store.save();
     }
   }
   throw new Error("主控取证未完成");

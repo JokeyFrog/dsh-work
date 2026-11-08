@@ -35,6 +35,7 @@ export function lifecycleVersion(s: State, t: Todo) {
   const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
   const activity = activityForTodo(s,t);
   const inputs: unknown[] = [business, runs, supplements];
+  if (t.deploymentNotice?.replyId) inputs.push(s.replies.find(r => r.id === t.deploymentNotice!.replyId)?.state);
   if (activity) inputs.push(activity.version ?? digest([activity.sources, activity.unavailable]));
   return { version: digest(inputs), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };
 }
@@ -54,7 +55,7 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     if (changed) {
       state.snapshots[t.id] = { ...current, changedAt: now, nextCheckAt: now + reviewDelay(t) };
       // Import old completed items without generating a wave of historical completion notices.
-      if (!old && t.state === "done") continue;
+      if (!old && t.state === "done" && !t.deploymentNotice) continue;
     }
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
@@ -68,7 +69,8 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;
     }
-    if (!changed && (t.state === "done" || now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
+    const queuedNotice = t.deploymentNotice?.replyId && s.replies.some(r => r.id === t.deploymentNotice!.replyId && r.state === "draft");
+    if (!changed && (t.state === "done" && !queuedNotice || now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
     const kind = changed ? old && old.runVersion !== current.runVersion ? "run_result" : "todo_changed" : "review_due";
     const id = "lifecycle:" + digest([t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt]);
     state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, investigationPriority, closurePriority: priority };

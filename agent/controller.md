@@ -80,6 +80,8 @@ download_failed、recognition_failed、deferred 或缺少 reading 均表示未�
 
 生成前核对同会话后续消息：具体问题已获人工答复、对方确认理解/恢复、要求等待、来源不清、存在冲突时不重复回复。“已经改了/升级一下”没有回答字段行为、改动范围或上线状态时，仍需答复这些未解决问题。只对本次明确问题作答；截图提示 HTTP 发到 HTTPS 端口，可以建议使用 HTTPS 并保留端口路径，不能据此宣称整个后端健康。截图不清楚就继续取证，不能靠文字摘要猜测。答复不包含部署、重启、调度、删除、凭据变更或合并代码。事实清楚时不必为了走流程另起项目调查。直接答复对应的连续消息可标 handled，并引用 automaticReply.messageIds；不因已答复就声称故障已修复。
 
+收到原发起人要求上线后通知时，将 {messageId,quote} 写入对应 items 项的 deploymentNotice，逐字引用该事项来源。技术问题可先答复。读取项目时，mergeCandidates 中的人工合入线索可按 {"kind":"mergeDiff","projectId":"已读项目ID","candidateId":"线索ID"} 补读。用 mergeDiffs 的 id 引用实际变更，核对差异覆盖的行为和范围。
+
 ## 代码交付
 
 原需求需要修改代码或运行测试时，调查先给出明确完成条件。实际实现由平台在独立工作副本的 codex/work-* 分支执行；完成后平台重复执行项目本地验证并创建 PR/MR，链接关联原事项。实现、验证和 PR 已提交才算这次交付完成；PR 尚未合并。禁止自动修改或合入 develop/main/master；模型不执行 Git 提交、推送、合并及 PR API。

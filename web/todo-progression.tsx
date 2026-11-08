@@ -1,4 +1,5 @@
 import { currentApproval } from "../src/merge-state.js";
+import { noticeStatus } from "../src/deployment-notice.js";
 import React, { useState } from "react";
 import type { Todo, WorkProject, Reply } from "../src/types.js";
 import type { RunAction } from "./ui.js";
@@ -7,9 +8,16 @@ import { api } from "./ui.js";
 export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Todo; projects: WorkProject[]; replies?: Reply[] }) {
   const activity = projects.find(p => p.id === t.projectId)?.activity;
   const approval = currentApproval(t);
+  const notice = noticeStatus(t,replies);
+  const noticeLabels = {waiting:"等待部署证据", draft:"待发送", sending:"发送中", sent:"已发送", unknown:"发送结果待核对", manual:"本人已通知", withdrawn:"发起人已撤回"};
   const match = [...(t.projectMatches ?? [])].sort((a,b) => b.score-a.score)[0];
   const labels = { investigating: "项目调查中", waiting: "需要你回答", ready: "调查完成，等待执行", executing: "执行与验证中", verified: "已验证完成", review: "需要核对结果" };
   return <section className="todo-guidance" aria-label="自动推进">
+    {notice && t.deploymentNotice && <details><summary>上线通知 · {noticeLabels[notice]}</summary>
+      <p>{t.deploymentNotice.quote}</p>
+      {t.deploymentNotice.manualReceipt && <p>{t.deploymentNotice.manualReceipt.quote}</p>}
+      {t.deploymentNotice.withdrawn && <p>{t.deploymentNotice.withdrawn.quote}</p>}
+    </details>}
     {t.confirmedProject && <p>已确认项目：{projects.find(p=>p.id===t.confirmedProject!.id)?.name ?? "项目已移除"} · {t.autoAdvance !== false ? "自动跟进当前事项" : "跟进已暂停"}</p>}
     {!t.confirmedProject && match && <p><b>匹配项目：{projects.find(p=>p.id===match.projectId)?.name ?? "项目已移除"} · {Math.round(match.score*100)}%</b><br/>{match.reason}<br/><small className="muted">模型评估；达到 90% 且领先其他候选 15 个百分点后进入项目调查。</small></p>}
     {t.catalogReview && <details><summary>新增项目匹配评估</summary>
