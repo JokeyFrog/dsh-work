@@ -3,39 +3,45 @@ import { promisify } from "node:util";
 import { open, readdir, realpath } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative, posix } from "node:path";
 import { homedir } from "node:os";
-import { mergedGitLabCandidates, readLinkedRequests, recentRequests, type TrackedRequest } from "./pull-request-tracking.js";
+import { mergedGitLabCandidates, readLinkedRequests, recentRequests, includesRevision } from "./pull-request-tracking.js";
 import { repository } from "./code-delivery.js";
-import type { State, Todo, WorkProject } from "./types.js";
+import type { Todo, WorkProject } from "./types.js";
 import { digest } from "./controller-context.js";
-import { noticePending } from "./deployment-notice.js";
+import { availableEvidence, fullRevision, type ActivitySource, type MergeDiff, type ProjectActivity, type ProjectEvidence } from "./project-activity.js";
 
 const exec = promisify(execFile);
-const projectCommand = (cwd: string, signal: AbortSignal) => async (cmd:string, args:string[]) =>
-  (await exec(cmd,args,{cwd,signal,timeout:8000,maxBuffer:1024*1024,
-    env:{...process.env,PATH:[process.env.PATH,"/opt/homebrew/bin","/usr/local/bin",join(homedir(),".local/bin")].filter(Boolean).join(delimiter),
-      GIT_TERMINAL_PROMPT:"0",GH_PROMPT_DISABLED:"1"}})).stdout.trim();
-
-export interface MergeDiff {
-  id: string; projectId: string; candidateId: string; revision: string; excerpt: string;
+function projectCommand(cwd: string, signal: AbortSignal) {
+  const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin")].filter(Boolean).join(delimiter);
+  const env = { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
+  return async (cmd: string, args: string[]) =>
+    (await exec(cmd, args, { cwd, signal, timeout: 8000, maxBuffer: 1024 * 1024, env })).stdout.trim();
 }
+
+function repositoryApi(repo: ReturnType<typeof repository> | undefined, run: ReturnType<typeof projectCommand>) {
+  return async (endpoint: string) => {
+    if (!repo) throw Error("缺少 origin");
+    const github = repo.host === "github.com";
+    const prefix = github ? "repos/" + repo.project : "projects/" + encodeURIComponent(repo.project);
+    return JSON.parse(await run(github ? "gh" : "glab", ["api", "--hostname", repo.host, prefix + endpoint]));
+  };
+}
+
 // Derive the host and repository from the registered checkout, then match the observed MR.
 async function candidateApi(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal) {
   const revision = candidate.mergeCommit;
-  if (project.target.kind !== "local" || !revision || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(revision)) throw Error("合入线索缺少本地项目或完整版本");
+  if (project.target.kind !== "local" || !fullRevision(revision)) throw Error("合入线索缺少本地项目或完整版本");
   const run = projectCommand(project.target.path,signal);
   const repo = repository(await run("git",["remote","get-url","origin"]));
   const prefix = "gitlab-merge:https://" + repo.host + "/" + repo.project + "/-/merge_requests/";
-  if (!candidate.id.startsWith(prefix) || !/^[1-9]\d*$/.test(candidate.id.slice(prefix.length))) throw Error("合入线索与当前项目不同");
-  return async (path: string) => JSON.parse(await run("glab",["api","--hostname",repo.host,"projects/" + encodeURIComponent(repo.project) + path]));
+  if (repo.host === "github.com" || !candidate.id.startsWith(prefix) || !/^[1-9]\d*$/.test(candidate.id.slice(prefix.length))) throw Error("合入线索与当前项目不同");
+  return { api: repositoryApi(repo, run), revision };
 }
 
 export async function mergeIncludedInDeployment(project: WorkProject, candidate: ProjectEvidence, deployed: string, signal: AbortSignal) {
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(deployed)) return false;
-  if (candidate.mergeCommit === deployed) return true;
-  const api = await candidateApi(project,candidate,signal);
+  if (!fullRevision(deployed)) return false;
+  const { api, revision } = await candidateApi(project, candidate, signal);
   try {
-    const base = await api("/repository/merge_base?refs%5B%5D=" + candidate.mergeCommit + "&refs%5B%5D=" + deployed);
-    return base?.id === candidate.mergeCommit;
+    return await includesRevision(api, false, revision, deployed);
   } catch {
     signal.throwIfAborted();
     throw Error("暂时无法核对部署版本与合入版本的关系");
@@ -43,8 +49,7 @@ export async function mergeIncludedInDeployment(project: WorkProject, candidate:
 }
 
 export async function readMergeDiff(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<MergeDiff> {
-  const api = await candidateApi(project,candidate,signal);
-  const revision = candidate.mergeCommit!;
+  const { api, revision } = await candidateApi(project, candidate, signal);
   let rows;
   try { rows = await api("/repository/commits/" + revision + "/diff?per_page=12"); }
   catch { signal.throwIfAborted(); throw Error("GitLab 提交差异暂不可读"); }
@@ -60,22 +65,6 @@ export async function readMergeDiff(project: WorkProject, candidate: ProjectEvid
   const excerpt = excerpts.join("\n\n").slice(0,6000);
   if (!excerpt.trim()) throw Error("合入版本没有可读取的差异片段");
   return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
-}
-export interface ProjectEvidence {
-  id: string;
-  summary: string;
-  mergeCommit?: string;
-  deployment?: { environment: string; revision: string; status: string; at: string; tier?: string };
-  document?: {path:string; commit:string; excerpt:true; role?:"policy"|"report"};
-}
-type Source = "local" | "remote" | "deployments" | "records" | "remoteRecords" | "pullRequests" | "mergeCandidates";
-export interface ProjectActivity {
-  requests?: Record<string,TrackedRequest>;
-  checkedRequestIds?: string[];
-  checkedAt: number;
-  sources: Partial<Record<Source, ProjectEvidence[]>>;
-  unavailable: Source[];
-  version?: string;
 }
 const compact = (v: unknown, max = 180) => typeof v === "string" ? v.replace(/\s+/g, " ").slice(0, max) : "";
 const revision = (v: unknown) => typeof v === "string" && /^[0-9a-f]{7,64}$/i.test(v) ? v : "";
@@ -103,7 +92,7 @@ async function remoteDeploymentRecords(api:(endpoint:string)=>Promise<any>): Pro
   let contract;
   try { contract=await file(".environment-operations.json","HEAD"); }
   catch (error) { if (/HTTP 404/.test(String((error as {stderr?:string}).stderr))) return []; throw error; }
-  if (!/^[a-f0-9]{40,64}$/i.test(contract.commit)) throw Error("远端记录缺少固定版本");
+  if (!fullRevision(contract.commit)) throw Error("远端记录缺少固定版本");
   const configuration=JSON.parse(contract.text);
   const folder=recordRoot(configuration.state_root), ref=contract.commit;
   const paths:string[]=[];
@@ -141,7 +130,7 @@ async function remoteDeploymentRecords(api:(endpoint:string)=>Promise<any>): Pro
       return !fence && !/(?:password|passwd|secret|credential|api[_-]?key|access[_-]?token|authorization|bearer|密码|口令|密钥)/i.test(line);
     }).join("\n").slice(0,6000);
     const row:ProjectEvidence={id:"gitlab-document:"+digest([path,text]),summary:path+" · 仓库部署文档片段（不代表实时环境检查）\n"+prose,
-      document:{path,commit:typeof fileCommit==="string" && /^[a-f0-9]{40,64}$/i.test(fileCommit)?fileCommit:ref,excerpt:true,role:path===policy?"policy":"report"}};
+      document:{path,commit:fullRevision(fileCommit) ? fileCommit : ref,excerpt:true,role:path===policy?"policy":"report"}};
     return {row,text};
   };
   const deployment=await document(policy);
@@ -156,25 +145,6 @@ async function remoteDeploymentRecords(api:(endpoint:string)=>Promise<any>): Pro
     catch(error){if(/HTTP 404/.test(String((error as {stderr?:string}).stderr)))return;throw error;}
   }));
   return [...records,deployment.row,...reports.filter((row):row is ProjectEvidence=>!!row)];
-}
-
-export function activityForTodo(s: State, t: Todo) {
-  if (!t.controllerId || ["closed", "dismissed"].includes(t.state)) return;
-  if (t.state === "done" && !noticePending(s,t) && !t.pullRequest && t.progression?.phase !== "verified") return;
-  return s.projects.find(p => p.id === t.projectId && !p.controller)?.activity;
-}
-
-// A tracked investigation may have a commit and a deployment before anyone creates an MR.
-export function recordInvestigationEvidence(t: Todo, activity: ProjectActivity) {
-  if (t.state !== "tracking" || t.pullRequest || !t.projectId) return;
-  const rows = (source: Source) => activity.unavailable.includes(source) ? [] : activity.sources[source] ?? [];
-  const previous = t.projectFindings?.projectId === t.projectId ? t.projectFindings.evidence : [];
-  const commits = [...rows("local"), ...rows("remote")].filter(row => row.summary.split(/[^a-zA-Z0-9_-]+/).includes(t.id));
-  const revisions = new Set([...previous,...commits].filter(row => /^(local|origin):[a-f0-9]{40,64}$/i.test(row.id))
-    .map(row => row.id.split(":")[1]));
-  const receipts = [...rows("records"), ...rows("remoteRecords"), ...rows("deployments")].filter(row => row.deployment && revisions.has(row.deployment.revision));
-  const additions = [...commits,...receipts].filter(row => !previous.some(existing => existing.id === row.id));
-  if (additions.length) t.projectFindings = {projectId:t.projectId,evidence:[...previous,...additions].slice(-32)};
 }
 
 async function readJson(root: string, file: string) {
@@ -217,23 +187,15 @@ async function deploymentRecords(path: string): Promise<ProjectEvidence[]> {
 export async function readProjectActivity(path: string, previous: ProjectActivity | undefined, signal: AbortSignal, watched: Todo[] = []) {
   const run = projectCommand(path,signal);
   const activity: ProjectActivity = {checkedAt: Date.now(), sources: {...previous?.sources}, requests: previous?.requests, unavailable: []};
-  async function read(source: Source, fn: () => Promise<ProjectEvidence[]>) {
+  async function read(source: ActivitySource, fn: () => Promise<ProjectEvidence[]>) {
     try { activity.sources[source] = await fn(); }
     catch { activity.unavailable.push(source); } // Preserve the last observation, without exposing CLI errors or credentials.
   }
-  const remote = async () => {
-    let url: string;
-    try { url = await run("git", ["remote", "get-url", "origin"]); } catch { return undefined; }
-    try { return repository(url); } catch { return undefined; }
-  };
-  const repo = await remote();
+  let repo: ReturnType<typeof repository> | undefined;
+  try { repo = repository(await run("git", ["remote", "get-url", "origin"])); }
+  catch { signal.throwIfAborted(); } // Local evidence is still available without a supported origin.
   const github = repo?.host === "github.com";
-  const api = async (endpoint: string) => {
-    if (!repo) throw Error("缺少 origin");
-    const prefix = github ? "repos/" + repo.project : "projects/" + encodeURIComponent(repo.project);
-    return JSON.parse(await run(github ? "gh" : "glab", ["api", "--hostname", repo.host, prefix + endpoint]));
-
-  };
+  const api = repositoryApi(repo, run);
   const list = async (endpoint: string): Promise<any[]> => {
     const rows = await api(endpoint);
     if (!Array.isArray(rows)) throw Error("项目记录格式无效");
@@ -269,7 +231,7 @@ export async function readProjectActivity(path: string, previous: ProjectActivit
   ]);
   if (watched.length) await read("pullRequests", async () => {
     if (!repo) throw Error("无法读取目标仓库");
-    const records = (["deployments","records","remoteRecords"] as const).flatMap(source => activity.unavailable.includes(source) ? [] : activity.sources[source] ?? []);
+    const records = (["deployments","records","remoteRecords"] as const).flatMap(source => availableEvidence(activity, source));
     if (!github && !observed) throw Error("合并请求列表不可用");
     const requests = await readLinkedRequests(repo,watched,records,api,activity.unavailable.includes("records") || activity.unavailable.includes("remoteRecords") || activity.unavailable.includes("deployments"), observed);
     activity.requests = requests;

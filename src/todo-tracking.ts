@@ -1,4 +1,4 @@
-import type { Run, Todo } from "./types.js";
+import type { Reply, Run, State, Todo } from "./types.js";
 
 export function canClarifyTodo(todo: Todo, runs: Run[]) {
   return ["pending", "failed"].includes(todo.state) && !runs.some(r => r.todoIds.includes(todo.id) &&
@@ -27,4 +27,17 @@ export function awaitsAssessmentDecision(t: Todo, runs: Run[]) {
 export function settledInvestigation(t: Todo) {
   return t.state === "done" && !!t.projectId && !!t.controllerId && t.controllerId !== t.projectId &&
     t.action === "investigate" && t.progression?.phase === "verified" && !t.pullRequest;
+}
+
+export function noticeStatus(todo: Todo, replies: Reply[]) {
+  const notice = todo.deploymentNotice;
+  if (!notice) return;
+  if (notice.withdrawn) return "withdrawn";
+  if (notice.manualReceipt) return "manual";
+  return replies.find(r => r.id === notice.replyId)?.state ?? "waiting";
+}
+
+export function noticePending(state: State, todo: Todo) {
+  const status = noticeStatus(todo,state.replies);
+  return status === "waiting" || status === "draft" || status === "sending" || status === "unknown";
 }

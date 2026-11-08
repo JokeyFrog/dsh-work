@@ -126,7 +126,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
-  activity?: import("./project-evidence.js").ProjectActivity;
+  activity?: import("./project-activity.js").ProjectActivity;
   profile?: { summary: string; sources: string[]; fingerprint: string; updatedAt: number; available: boolean; understanding?: { summary: string; responsibilities: string[]; keywords: string[] }; attemptedAt?: number; error?: string };
   controller?: ControllerState;
   id: string;
@@ -160,8 +160,18 @@ export interface Policy {
   expiresAt: number;
   enabled: boolean;
 }
+export interface MessageQuote {
+  messageId: string;
+  quote: string;
+}
+export interface DeploymentNotice extends MessageQuote {
+  replyId?: string;
+  manualReceipt?: MessageQuote;
+  withdrawn?: MessageQuote;
+}
+
 export interface Todo {
-  deploymentNotice?: { messageId: string; quote: string; replyId?: string; manualReceipt?: {messageId:string; quote:string}; withdrawn?: {messageId:string; quote:string} };
+  deploymentNotice?: DeploymentNotice;
   questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
@@ -173,7 +183,7 @@ export interface Todo {
   mergeVerification?: import("./merge-state.js").MergeVerification;
   requestTracking?: import("./pull-request-tracking.js").TrackedRequest;
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
-  projectFindings?: { projectId: string; evidence: import("./project-evidence.js").ProjectEvidence[] };
+  projectFindings?: { projectId: string; evidence: import("./project-activity.js").ProjectEvidence[] };
   review?: { projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
   autoAdvance?: boolean; // undefined: follow original request; true: delegated; false: paused

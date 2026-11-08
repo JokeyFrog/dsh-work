@@ -1,4 +1,4 @@
-import { activityForTodo } from "./project-evidence.js";
+import { availableEvidence, activityForTodo } from "./project-activity.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
 import type { Workbench } from "./workbench.js";
@@ -36,8 +36,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   const messages=decision.messageIds.map(id=>evidence.find(m=>m.id===id));
   if(messages.some(m=>!m || m.chatId!==t.chatId || ![t.senderId,w.s.account?.username].includes(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
   const activity = activityForTodo(w.s,t);
-  const available = activity ? Object.entries(activity.sources).flatMap(([source, rows]) =>
-    activity.unavailable.some(s => s === source) ? [] : rows) : [];
+  const available = availableEvidence(activity);
   const cited = (decision.projectEvidenceIds ?? []).map(id => available.find(row => row.id === id));
   if (cited.some(row => !row)) throw new Error("项目记录已变化或来源当前不可用");
   const previous = t.projectFindings?.projectId === t.projectId ? t.projectFindings?.evidence ?? [] : [];

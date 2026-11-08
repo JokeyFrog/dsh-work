@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordInvestigationEvidence, readProjectActivity } from "../src/project-evidence.js";
+import { recordInvestigationEvidence } from "../src/project-activity.js";
+import { readProjectActivity } from "../src/project-evidence.js";
 
 test("poll local Git, another host's origin commit, deployment status and scoped environment receipts without changing the checkout", async t => {
   const root = await mkdtemp(join(tmpdir(),"project-evidence-"));
@@ -192,6 +193,8 @@ test("an arbitrary human branch supplies an immutable diff and deployment ancest
   assert.notEqual(next.version,first.version,"remote record alone wakes the controller");
   assert.equal(await mergeIncludedInDeployment(project,candidate,f.revision,new AbortController().signal),false);
   await assert.rejects(readMergeDiff(project,{...candidate,id:candidate.id.replace("/team/algo/","/team/other/")},new AbortController().signal),/不同/);
+  const unrelated = {...candidate, id:candidate.id.replace("/team/algo/","/team/other/")};
+  await assert.rejects(mergeIncludedInDeployment(project,unrelated,sha,new AbortController().signal),/不同/);
   f.rows[list]={error:"HTTP 503"};
   const offline=await f.poll(next,[todo]);
   assert.ok(offline.unavailable.includes("mergeCandidates"));assert.ok(offline.unavailable.includes("pullRequests"));

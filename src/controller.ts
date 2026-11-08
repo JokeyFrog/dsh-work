@@ -1,8 +1,9 @@
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { prepareAutomaticReply, currentAutomaticReply, recordAutomaticReply } from "./automatic-reply.js";
-import { noticePending, reviewedNotice } from "./deployment-notice.js";
-import { activityForTodo, readProjectActivity, recordInvestigationEvidence } from "./project-evidence.js";
+import { reviewedNotice } from "./deployment-notice.js";
+import { activityForTodo, observesProjectActivity, recordInvestigationEvidence } from "./project-activity.js";
+import { readProjectActivity } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
@@ -345,7 +346,7 @@ export class Controller {
       const projects = this.w.s.projects.filter(project => project.target.kind === "local" &&
         Date.now() - (project.activity?.checkedAt ?? 0) >= 60000 &&
         this.w.s.todos.some(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
-          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || t.progression?.phase === "verified" || noticePending(this.w.s,t)) && !this.w.isTodoBlocked(t)));
+          observesProjectActivity(this.w.s, t) && !this.w.isTodoBlocked(t)));
       await Promise.all(projects.map(async project => {
         if (project.target.kind !== "local") return;
         const path = project.target.path;
@@ -482,7 +483,7 @@ export class Controller {
       const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       const review = round.result.lifecycleReview!;
-      const notice = reviewedNotice(todo!.deploymentNotice,review.deploymentNotice,review.deploymentAlreadyNotified,round.history,todo!.chatId,todo!.senderId,owner!,review.deploymentNoticeWithdrawn);
+      const notice = reviewedNotice(todo!, review, round.history, owner!);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
       const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
       if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
@@ -762,7 +763,7 @@ export class Controller {
             return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id));
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           if (d.deploymentNotice && !d.messageIds.includes(d.deploymentNotice.messageId)) throw Error("上线通知请求必须属于本事项来源");
-          const notice = reviewedNotice(old?.deploymentNotice,d.deploymentNotice,undefined,sources as Message[],old?.chatId ?? first.chatId,old?.senderId ?? first.senderId,owner);
+          const notice = reviewedNotice(old ?? first, d, sources as Message[], owner);
           return { d, first, old, notice };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");

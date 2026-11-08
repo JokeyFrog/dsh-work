@@ -1,6 +1,6 @@
 import type { Todo, WorkProject, State } from "./types.js";
 import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
-import { activityForTodo } from "./project-evidence.js";
+import { activityForTodo } from "./project-activity.js";
 import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
 

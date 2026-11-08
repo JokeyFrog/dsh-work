@@ -3785,7 +3785,7 @@ for (const delivery of ["sent","unknown"] as const) test("requested deployment n
   const commit={id:"origin:"+sha,summary:"修复字段权重"};
   const record={id:"deployment:success",summary:"production 已部署",deployment:{environment:"production",revision:sha,status:"success",at:"2026-11-08T08:01:00Z"}};
   local.activity={checkedAt:1,version:"ready",unavailable:[],sources:{remote:[commit],remoteRecords:[record]}};
-  const {noticePending}=await import("../src/deployment-notice.js");
+  const {noticePending}=await import("../src/todo-tracking.js");
   let sends=0,verifications=0;
   cli.call=async()=>{sends++;if(delivery==="unknown")throw Error("lost acknowledgement");return {errcode:0};};
   host.verifyReply=async()=>{verifications++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"对应修复已上线"};};
@@ -3830,8 +3830,8 @@ test("an unfulfilled deployment notice prevents automatic closure and requires a
   original.text="上线后通知我";todo.deploymentNotice={messageId:original.id,quote:original.text};
   await assert.rejects(review(),/上线通知仍待履行/);assert.equal(todo.state,"pending");
   const {reviewedNotice,noticeDeployment}=await import("../src/deployment-notice.js");
-  assert.throws(()=>reviewedNotice(undefined,{messageId:original.id,quote:"别的请求"},undefined,[original],"group","alice","owner"),/请求原文/);
-  assert.throws(()=>reviewedNotice(todo.deploymentNotice,undefined,{messageId:original.id,quote:original.text},[original],"group","alice","owner"),/本人/);
+  assert.throws(()=>reviewedNotice(todo,{deploymentNotice:{messageId:original.id,quote:"别的请求"}},[original],"owner"),/请求原文/);
+  assert.throws(()=>reviewedNotice(todo,{deploymentAlreadyNotified:{messageId:original.id,quote:original.text}},[original],"owner"),/本人/);
   resolution.text="该版本已经部署到生产";todo.detail+=" 请核对人工回执";
   host.control=async(_a,json)=>{const result=lifecycleResult(JSON.parse(json));result.lifecycleReview!.deploymentAlreadyNotified={messageId:resolution.id,quote:resolution.text};return result;};
   await review();assert.equal(todo.deploymentNotice?.manualReceipt?.messageId,resolution.id);
@@ -3924,9 +3924,72 @@ test("deployment follow-up records an explicit withdrawal and rejects a policy d
   host.control=async(_a,prompt)=>{const result=lifecycleResult(JSON.parse(prompt));
     result.lifecycleReview!.deploymentNoticeWithdrawn={messageId:withdrawal.id,quote:withdrawal.text};return result;};
   await w.controller.run(undefined,undefined,undefined,reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!);
-  const {noticePending,noticeDeployment}=await import("../src/deployment-notice.js");
+  const {noticePending}=await import("../src/todo-tracking.js");
+  const {noticeDeployment}=await import("../src/deployment-notice.js");
   assert.equal(noticePending(w.s,todo),false);assert.equal(todo.deploymentNotice.withdrawn?.messageId,withdrawal.id);
   const policy={id:"doc-policy",summary:"部署流程",document:{role:"policy" as const,excerpt:true as const,path:"release.md",commit:"c".repeat(40)}};
   local.activity={checkedAt:1,unavailable:[],sources:{remoteRecords:[policy]}};
   assert.equal(noticeDeployment(local.activity,todo,policy.id),undefined);
+});
+
+test("closing the project removes its cached activity from both closure and lifecycle model input", async t => {
+  const { host, todo, local, review } = await closureFixture(t);
+  todo.projectId = local.id;
+  local.activity = { checkedAt: 1, version: "cache", unavailable: [], sources: { remote: [{id:"origin:closed",summary:"closed-project-evidence"}] } };
+  host.projects = async () => [];
+  const modes: string[] = [];
+  host.reviewClosure = async (_assistant, prompt) => {
+    modes.push(JSON.parse(prompt).mode);
+    assert.doesNotMatch(prompt, /closed-project-evidence/);
+    return {decision:"continue",reason:"继续复核事项"};
+  };
+  host.control = async (_assistant, prompt) => {
+    const input = JSON.parse(prompt);
+    modes.push(input.mode);
+    assert.deepEqual(input.projectActivities, {});
+    return lifecycleResult(input);
+  };
+  await review();
+  assert.deepEqual(modes, ["closure-review","lifecycle-event"]);
+  assert.equal(todo.state, "pending");
+});
+
+test("a previously persisted progress reply suppresses the same evidence after upgrade", async t => {
+  const {w, p, local, host, cli, root} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,"existing-progress");
+  const sourceId = todo.messageIds[0]!;
+  todo.projectId = local.id;
+  todo.target = local.target;
+  local.profile = {available:true,summary:"设备接入",sources:[],fingerprint:"device",updatedAt:1};
+  const record = {id:"origin:"+"a".repeat(40),summary:"已修复超时"};
+  local.activity = {checkedAt:1,version:"old",sources:{remote:[record]},unavailable:[]};
+  const {createHash} = await import("node:crypto");
+  const previousKey = ["owner",todo.id,todo.chatId,[sourceId],[[record.id,{projectId:local.id,...record}]]];
+  const id = "answer:update:" + createHash("sha256").update(JSON.stringify(previousKey)).digest("hex");
+  w.s.replies.push({id,runId:id,chatId:todo.chatId,at:[todo.senderId],text:"已修复超时",state:"unknown"});
+  await w.store.save();
+  const reopened = new Store(root);
+  await reopened.load();
+  w.s.replies = reopened.state.replies;
+  host.control = async (_assistant,prompt) => ({
+    ...lifecycleResult(JSON.parse(prompt)),
+    automaticReply:{messageIds:[sourceId],text:"超时已经修复",confidence:1,claims:[{text:"修复记录",sourceIds:[record.id]}]},
+  });
+  host.verifyReply = async () => { throw Error("不应再次复核相同进展"); };
+  cli.call = async () => { throw Error("不应再次发送"); };
+  await w.controller.run(undefined,undefined,undefined,reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!);
+  assert.deepEqual(w.s.replies.map(r=>[r.id,r.state]),[[id,"unknown"]]);
+});
+
+test("closure can use the original conversation when the project catalog is offline", async t => {
+  const {host, local, todo, review, resolution} = await closureFixture(t);
+  todo.projectId = local.id;
+  local.activity = {checkedAt:1,unavailable:[],sources:{remote:[{id:"cached",summary:"上次采样"}]}};
+  host.projects = async () => { throw Error("catalog offline"); };
+  host.reviewClosure = async (_assistant, prompt) => {
+    assert.equal(JSON.parse(prompt).projectActivity, undefined);
+    return {decision:"close",reason:"本人已明确答复，已核对后续会话",resolutionSeq:resolution.seq};
+  };
+  await review();
+  assert.equal(todo.state, "closed");
 });
