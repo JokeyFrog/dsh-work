@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordInvestigationEvidence, readProjectActivity } from "../src/project-evidence.js";
@@ -22,6 +22,7 @@ test("poll local Git, another host's origin commit, deployment status and scoped
   const cli=join(bin,"glab");
   await writeFile(cli,`#!/bin/sh
 case "$4" in
+  *repository/files*) printf '%s' 'HTTP 404' >&2; exit 1;;
   *repository/commits*) printf '%s' '[{"id":"${remote}","title":"fix Excel draft on another host"}]';;
   *deployments*) printf '%s' '[{"id":12,"environment":{"name":"test"},"sha":"${remote}","status":"failed"}]';;
   *) exit 1;;
@@ -43,7 +44,7 @@ esac\n`,{mode:0o700});
   assert.equal(again.version,first.version);
   await writeFile(cli,"#!/bin/sh\nexit 1\n");
   const offline=await readProjectActivity(repo,again,signal);
-  assert.deepEqual(offline.unavailable,["deployments","remote"]);
+  assert.deepEqual(offline.unavailable,["deployments","remote","remoteRecords"]);
   assert.deepEqual(offline.sources.remote,first.sources.remote);
   assert.equal(git("rev-parse","HEAD"),head);
   assert.equal(git("status","--porcelain"),before);
@@ -57,4 +58,106 @@ test("a tracked investigation retains explicitly linked cross-host commits and e
   const activity={checkedAt:1,unavailable:[],sources:{remote:[linked,{id:"origin:other",summary:"fix abc1234"}],deployments:[receipt]}};
   recordInvestigationEvidence(todo,activity);recordInvestigationEvidence(todo,activity);
   assert.deepEqual(todo.projectFindings?.evidence,[linked,receipt]);assert.equal(todo.state,"tracking");
+});
+
+async function remoteFixture(t:any) {
+  const root=await mkdtemp(join(tmpdir(),"remote-record-")), bin=join(root,"bin"),repo=join(root,"repo");
+  await Promise.all([mkdir(bin),mkdir(repo)]);
+  const path=process.env.PATH;t.after(async()=>{process.env.PATH=path;await rm(root,{recursive:true,force:true});});process.env.PATH=bin+":"+path;
+  const git=(...args:string[])=>execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
+  git("init","-q");git("remote","add","origin","git@example.test:team/algo.git");
+  await writeFile(join(repo,"README.md"),"old local checkout");git("add","README.md");
+  git("-c","user.name=Test","-c","user.email=test@example.test","commit","-qm","local");
+  const calls=join(root,"calls.jsonl"),responses=join(root,"responses.json");
+  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+const fs=require('node:fs');const endpoint=process.argv[5].slice('projects/team%2Falgo'.length);
+fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(endpoint)+'\\n');
+const rows=JSON.parse(fs.readFileSync(${JSON.stringify(responses)},'utf8'));const row=rows[endpoint];
+if(!row || row.error){process.stderr.write(row?.error || 'HTTP 404');process.exit(1);}
+process.stdout.write(JSON.stringify(row));
+`,{mode:0o700});
+  const snapshot="d".repeat(40),revision="a".repeat(40),file="ops/deployments/production/20261106/deployment-record.json";
+  const blob=(value:unknown)=>{const text=JSON.stringify(value);return {encoding:"base64",size:Buffer.byteLength(text),content:Buffer.from(text).toString("base64"),commit_id:snapshot};};
+  const contract="/repository/files/.environment-operations.json?ref=HEAD";
+  const tree="/repository/tree?recursive=true&per_page=100&page=1&path=ops%2Fdeployments&ref="+snapshot;
+  const record="/repository/files/"+encodeURIComponent(file)+"?ref="+snapshot;
+  const rows:Record<string,any>={
+    "/repository/commits?per_page=24":[],"/deployments?per_page=8&order_by=updated_at&sort=desc":[],
+    [contract]:blob({state_root:"ops"}),[tree]:[{type:"blob",mode:"100644",path:file}],
+    [record]:blob({schema_version:"environment-evidence.v1",status:"passed",source_revision:revision,deployed_at:"2026-11-06T09:00:00Z",credential:"private-raw-secret"}),
+  };
+  const poll=async(previous?:Parameters<typeof readProjectActivity>[1],watched:import("../src/types.js").Todo[]=[])=>{await writeFile(responses,JSON.stringify(rows));return readProjectActivity(repo,previous,new AbortController().signal,watched);};
+  return {repo,git,rows,blob,contract,tree,record,snapshot,revision,poll,calls};
+}
+
+test("read another host's committed GitLab deployment record at one immutable revision without changing the local checkout",async t=>{
+  const f=await remoteFixture(t);const before=f.git("status","--porcelain"),head=f.git("rev-parse","HEAD");
+  const first=await f.poll();assert.deepEqual(first.unavailable,[]);
+  assert.equal(first.sources.remoteRecords?.[0]?.deployment?.revision,f.revision);
+  assert.equal(first.sources.remoteRecords?.[0]?.deployment?.environment,"production");
+  assert.equal(first.sources.remoteRecords?.[0]?.deployment?.status,"passed");
+  assert.doesNotMatch(JSON.stringify(first),/private-raw-secret/);
+  const endpoints=(await readFile(f.calls,"utf8")).trim().split("\n").map(line=>JSON.parse(line) as string);
+  assert.ok(endpoints.includes(f.tree));assert.ok(endpoints.includes(f.record));
+  assert.ok(endpoints.filter(s=>s.includes("repository/") && !s.includes("commits") && s!==f.contract).every(s=>s.endsWith(f.snapshot)));
+  assert.equal(f.git("status","--porcelain"),before);assert.equal(f.git("rev-parse","HEAD"),head);
+  const again=await f.poll(first);assert.equal(again.version,first.version);
+  f.rows[f.record]={error:"HTTP 503 unavailable"};
+  const offline=await f.poll(again);assert.ok(offline.unavailable.includes("remoteRecords"));
+  assert.deepEqual(offline.sources.remoteRecords,first.sources.remoteRecords);
+  delete f.rows[f.contract];
+  const missing=await f.poll(offline);assert.deepEqual(missing.sources.remoteRecords,[]);assert.ok(!missing.unavailable.includes("remoteRecords"));
+});
+
+test("remote record boundaries reject traversal, oversized blobs and incomplete listings and ignore symlinks or unrelated paths",async t=>{
+  const f=await remoteFixture(t);f.rows[f.contract]=f.blob({state_root:"../outside"});
+  assert.ok((await f.poll()).unavailable.includes("remoteRecords"));
+  f.rows[f.contract]=f.blob({state_root:"ops"});f.rows[f.record].size=1024*1024;
+  assert.ok((await f.poll()).unavailable.includes("remoteRecords"));
+  f.rows[f.record]=f.blob({schema_version:"environment-evidence.v1",status:"failed",source_revision:f.revision,deployed_at:"2026-11-06"});
+  const failed=await f.poll();assert.equal(failed.sources.remoteRecords?.[0]?.deployment?.status,"failed");
+  f.rows[f.tree]=[{type:"blob",mode:"120000",path:"ops/deployments/production/20261106/deployment-record.json"},
+    {type:"blob",mode:"100644",path:"outside/deployment-record.json"},
+    {type:"blob",mode:"100644",path:"ops/deployments/../20261106/deployment-record.json"}];
+  assert.deepEqual((await f.poll()).sources.remoteRecords,[]);
+  f.rows[f.tree]=Array.from({length:100},()=>({type:"tree",mode:"040000",path:"ops/deployments/production"}));
+  f.rows[f.tree.replace("page=1","page=2")]=f.rows[f.tree];f.rows[f.tree.replace("page=1","page=3")]=f.rows[f.tree];
+  assert.ok((await f.poll()).unavailable.includes("remoteRecords"));
+});
+
+test("committed remote records flow into merged MR deployment tracking while inaccessible records cannot certify production",async t=>{
+  const f=await remoteFixture(t),id="0123456789abcdef01234567";
+  f.rows["/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc&per_page=50"]=[{
+    iid:9,web_url:"https://example.test/team/algo/-/merge_requests/9",source_branch:"codex/work-"+id.slice(0,12)+"-fix",target_branch:"develop",
+    source_project_id:1,target_project_id:1,sha:"b".repeat(40),description:"修复事项 "+id,state:"merged",merge_commit_sha:f.revision,merged_at:"2026-11-06T08:00:00Z",
+  }];
+  const watched=[{id,state:"tracking"} as import("../src/types.js").Todo];
+  const first=await f.poll(undefined,watched);
+  assert.deepEqual(first.unavailable,[]);assert.equal(first.requests?.[id]?.state,"merged");
+  assert.equal(first.requests?.[id]?.productionReceipt,first.sources.remoteRecords?.[0]?.id);
+  f.rows[f.record]={error:"HTTP 403 forbidden"};
+  const stale=await f.poll(first,watched);
+  assert.equal(stale.requests?.[id]?.productionReceipt,undefined);assert.equal(stale.requests?.[id]?.incompleteDeployments,true);
+  assert.deepEqual(stale.sources.remoteRecords,first.sources.remoteRecords);
+});
+
+test("read a committed deployment policy and its linked Markdown acceptance when runtime JSON is untracked",async t=>{
+  const f=await remoteFixture(t),policy="docs/environments/release-policy.md",report="deploy/postgres/verification-20261106-fix.md";
+  const blob=(text:string)=>({encoding:"base64",size:Buffer.byteLength(text),content:Buffer.from(text).toString("base64"),commit_id:f.snapshot,last_commit_id:f.revision});
+  f.rows[f.contract]=f.blob({state_root:"ops",documents:{deployment:policy}});
+  f.rows[f.tree]={error:"HTTP 404"};
+  f.rows["/repository/files/"+encodeURIComponent(policy)+"?ref="+f.snapshot]=blob("# 部署策略\n[本次部署](../../"+report+")\n[越界](../../../../verification-secret.md)\n[外部](https://evil.test/verification.md)\n[隐藏](../../.ssh/verification-secret.md)\npassword: private-password\n```sh\nprivate-code-block\n```\n");
+  const key="/repository/files/"+encodeURIComponent(report)+"?ref="+f.snapshot;
+  f.rows[key]=blob("# 部署验收\n日期：2026-11-06\n环境：staging\n源码："+f.revision+"\n已部署该修复，检查通过；对方业务复测未执行。\n");
+  const first=await f.poll();assert.deepEqual(first.unavailable,[]);
+  const rows=first.sources.remoteRecords!;assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(r=>r.document?.path),[policy,report]);
+  assert.equal(rows[1]!.document?.commit,f.revision);assert.match(rows[1]!.summary,/环境：staging/);
+  assert.match(rows[1]!.summary,/业务复测未执行/);assert.ok(rows.every(r=>!r.deployment));
+  assert.doesNotMatch(JSON.stringify(rows),/private-password|private-code-block/);
+  const calls=(await readFile(f.calls,"utf8")).trim().split("\n").map(line=>JSON.parse(line) as string);
+  assert.ok(!calls.some(path=>path.includes("verification-secret") || path.includes("evil.test")));
+  assert.ok(calls.filter(path=>path.includes("repository/files/") && path!==f.contract).every(path=>path.endsWith(f.snapshot)));
+  f.rows[key]={error:"HTTP 503"};
+  const offline=await f.poll(first);assert.ok(offline.unavailable.includes("remoteRecords"));assert.deepEqual(offline.sources.remoteRecords,rows);
 });

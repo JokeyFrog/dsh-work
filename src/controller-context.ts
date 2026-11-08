@@ -1,3 +1,4 @@
+import { controllerAuthority } from "./controller-authority.js";
 import { createHash } from "node:crypto";
 import type { Message, State, WorkProject } from "./types.js";
 import { controllerMessagePolicy } from "./message-context.js";
@@ -101,6 +102,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available }));
   const input = {
+    authority: controllerAuthority,
     owner: s.account!.username, now: Date.now(), preferences: c.preferences,
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],

@@ -19,7 +19,7 @@ function evidenceVersion(w: Workbench, binding: Pick<ReplyEvidenceBinding,"kind"
   if (binding.kind === "todo") {
     const t=w.s.todos.find(t=>t.id===binding.id);
     if (!t || t.autoAdvance===false || ["closed","dismissed"].includes(t.state) || w.isTodoBlocked(t)) return;
-    return digest([t.projectId,t.controllerId,t.state,t.autoAdvance,t.action,t.messageIds,t.detail,t.acceptance,t.answers,t.progression]);
+    return digest([t.projectId,t.controllerId,t.state,t.autoAdvance,t.action,t.messageIds,t.detail,t.acceptance,t.answers,t.progression,t.questions,t.needsClarification,t.questionResolutions]);
   }
   if (binding.kind === "run") {
     const run=w.s.runs.find(r=>r.id===binding.id);

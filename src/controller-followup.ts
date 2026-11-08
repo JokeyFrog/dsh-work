@@ -1,4 +1,5 @@
 import { activityForTodo } from "./project-evidence.js";
+import { controllerAuthority } from "./controller-authority.js";
 import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
 import type { Workbench } from "./workbench.js";
 import type { Todo, Message } from "./types.js";
@@ -42,11 +43,35 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   const previous = t.projectFindings?.projectId === t.projectId ? t.projectFindings?.evidence ?? [] : [];
   const newRows = cited.flatMap(row => row && !previous.some(old => old.id === row.id) ? [row] : []);
   const run = w.s.runs.find(r => r.id === t.runId);
+  const resolutions=decision.resolvedQuestions ?? [];
+  const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && [t.senderId,w.s.account?.username].includes(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
+    ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
+  if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>
+    !t.questions?.includes(q.text) || q.sourceIds.some(id=>!known.has(id)))) throw Error("问题消解缺少当前问题及有效事实或平台授权");
+  const newResolutions=resolutions.filter(q=>!t.questionResolutions?.some(old=>old.text===q.text &&
+    digest([...old.sourceIds].sort())===digest([...q.sourceIds].sort())));
+  // Retain the evidence instead of asking the owner to repeat a fact. Identical
+  // resolutions cannot restart the same investigation after a worker repeats it.
+  if (resolutions.length && t.state!=="running" && !run?.delivery &&
+    !w.s.runs.some(r=>r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))) {
+    const resolved=new Set(resolutions.map(q=>q.text));
+    if (decision.questions?.some(q=>resolved.has(q))) throw Error("已消解的问题不能同时保留为阻塞");
+    if (decision.questions && t.questions?.some(q=>!decision.questions!.includes(q) && !resolved.has(q)))
+      throw Error("剩余问题缺少逐项消解依据");
+    t.questionResolutions=[...(t.questionResolutions ?? []),...newResolutions.map(q=>({...q,at:Date.now()}))].slice(-32);
+    t.questions=(decision.questions ?? t.questions ?? []).filter(q=>!resolved.has(q));
+    t.needsClarification=!!t.questions.length;
+    t.sourceQuestions=t.sourceQuestions?.filter(q=>!resolved.has(q));
+    t.questionItems=t.questionItems?.filter(q=>!resolved.has(q.text));
+    if (decision.detail) t.detail=decision.detail;
+  }
+  const resolvedUpdate=newResolutions.length>0 && !t.needsClarification && !run?.delivery && t.state!=="running" &&
+    !w.s.runs.some(r=>r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state));
   const projectUpdate = newRows.length > 0 && t.state !== "running" && !run?.delivery &&
     (!run || (run.progression?.phase === "investigate" || canResumeInvestigation(t,w.s.runs)) && ["done", "failed"].includes(run.state));
   if (projectUpdate && t.projectId) t.projectFindings = { projectId: t.projectId, evidence: [...previous,...newRows].slice(-32) };
   const fresh=messages.some(m=>!t.messageIds.includes(m!.id));
-  if(fresh || projectUpdate && decision.kind === "investigate") {
+  if(fresh || projectUpdate && decision.kind === "investigate" || resolvedUpdate) {
     for(const m of messages)if(!w.s.messages.some(old=>old.id===m!.id))w.s.messages.push(m!);
     t.messageIds=[...new Set([...t.messageIds,...decision.messageIds])];
     if(decision.detail)t.detail=decision.detail;
@@ -59,7 +84,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     if(t.progression && t.state!=="failed")t.progression.phase="waiting";
     return;
   }
-  if(decision.kind==="investigate" && (fresh || projectUpdate) && (t.state === "failed" ? canResumeInvestigation(t,w.s.runs) : !run?.delivery && (!t.progression?.errorKind || t.progression.errorKind==="report"))) {
+  if(decision.kind==="investigate" && (fresh || projectUpdate || resolvedUpdate) && (t.state === "failed" ? canResumeInvestigation(t,w.s.runs) : !run?.delivery && (!t.progression?.errorKind || t.progression.errorKind==="report"))) {
     t.state="pending";
     if(t.progression){t.progression.phase="review";t.progression.errorKind=undefined;delete t.progression.waitKey;t.progression.inputKey="";t.progression.nextStep="已吸收补充，继续核对剩余问题";}
   }

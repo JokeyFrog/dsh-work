@@ -1,6 +1,7 @@
 import type { Workbench } from "./workbench.js";
 import type { Todo, WorkProject, WorkerImage } from "./types.js";
 import { communicationStyle } from "./controller-context.js";
+import { controllerAuthority } from "./controller-authority.js";
 
 // Keep business evidence separate from routing, reviews and mutable controller state.
 export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProject) {
@@ -18,7 +19,7 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
     if (w.s.account?.username !== owner || w.s.paused || w.isTodoBlocked(todo) || todo.autoAdvance === false)
       throw new Error("账号或事项状态已变化，调查输入准备已取消");
   };
-  const sections = [`# ${todo.title}`, `## 问题与目标\n${todo.detail}`];
+  const sections = [`# ${todo.title}`, `## 平台授权（${controllerAuthority.id}）\n` + Object.entries(controllerAuthority).filter(([key])=>key!=="id").map(([,value])=>value).join("\n"), `## 问题与目标\n${todo.detail}`];
   if (todo.questions?.length) sections.push("## 待确认事项\n" + todo.questions.map(q => {const id=todo.questionItems?.find(item=>item.text===q)?.id;return `- ${id ? "[问题 " + id + "] " : ""}${q}`;}).join("\n"));
   sections.push("## 完成条件\n" + (todo.acceptance?.length ? todo.acceptance.map(a => `- ${a}`).join("\n") : "尚未明确；调查中列出需要确认的完成条件，不自行假定。"));
   if (todo.steps?.length) sections.push("## 建议核查步骤\n" + todo.steps.map(s => `- ${s}`).join("\n"));
@@ -27,12 +28,14 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
   if (todo.answers?.length) sections.push("## 用户在本事项补充的回答\n" + todo.answers.map(a =>
     [a.questions.length ? "当时的问题：" + a.questions.join(" / ") : "", "用户回答：" + a.text].filter(Boolean).join("\n")).join("\n\n") +
     "\n先核对以上回答，已回答的问题直接用于调查和验收，仍有具体缺口时才继续提问。");
+  if (todo.questionResolutions?.length) sections.push("## 主控已查证的问题\n" + todo.questionResolutions.map(q=>
+    `${q.text}\n结论：${q.reason}\n来源：${q.sourceIds.join("、")}`).join("\n\n"));
   if (todo.projectFindings?.projectId === project.id)
     sections.push("## 主控关联的项目记录（核对与本事项的关系及验收结果）\n" +
       todo.projectFindings.evidence.map(row => row.id + " · " + row.summary).join("\n"));
   if (project.activity) {
     const {sources,unavailable} = project.activity;
-    const recent = (["remote","deployments","records"] as const).flatMap(source =>
+    const recent = (["remote","deployments","records","remoteRecords"] as const).flatMap(source =>
       unavailable.includes(source) ? [] : (sources[source] ?? []).slice(0,source === "remote" ? 6 : 2));
     if (recent.length) sections.push("## 近期项目记录（逐项判断是否相关）\n" + recent.map(row => row.id + " · " + row.summary).join("\n") +
       "\n提交、版本标签、实际部署及业务验收分别核对。");

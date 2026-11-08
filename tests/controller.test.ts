@@ -3421,6 +3421,113 @@ test("lifecycle replies explain an owner's local fix with project and investigat
   await w.controller.run(undefined,undefined,undefined,event);await w.monitor();assert.equal(sends,1);
 });
 
+test("intake discovers a component's differently named repository and hands platform authority to its worker",async t=>{
+  const {w,host,local,starts,root}=await fixture(t);
+  local.name="TencentDB-Agent-Memory";
+  if(local.target.kind!=="local")throw Error("local fixture required");
+  local.target.path=root;host.projects=async()=>[{id:"local",name:local.name,path:root}];
+  await writeFile(join(root,"README.md"),"team-wiki MCP 的 kind 分类、全文检索与字段权重");
+  local.profile={available:true,summary:"team-wiki MCP 的 kind 分类、全文检索与字段权重",sources:["README.md"],fingerprint:"wiki",updatedAt:Date.now()};
+  const m={...message("discover-wiki"),text:"请完善 team-wiki 的字段权重"};w.s.messages.push(m);
+  let calls=0;
+  host.control=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);calls++;
+    assert.equal(input.authority.id,"controller-authority:v1");
+    assert.match(input.projectCandidates.find((p:any)=>p.id===local.id).description,/team-wiki/);
+    if(calls===1)return {...empty(),contextRequests:[{kind:"project",id:local.id}]};
+    return {...empty(),items:[{...draft(m),action:"change",acceptance:["description 权重为 B"],projectMatches:[{projectId:local.id,score:1,reason:"项目职责包含 team-wiki",messageIds:[m.id]}]}]};
+  };
+  await w.controller.run();await w.controller.advance();
+  assert.equal(w.s.todos.length,1);assert.equal(starts.length,1);
+  assert.match(starts[0]!.prompt,/平台授权.*controller-authority:v1/);
+  assert.match(starts[0]!.prompt,/无需向用户再索取代发授权/);
+  assert.equal(w.s.todos[0]!.autoAdvance,undefined);
+});
+
+test("the controller resolves an unnecessary permission question from policy and resumes once without an owner answer",async t=>{
+  const {w,p,local,host,starts}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"policy-resolution");
+  w.s.messages.find(m=>todo.messageIds.includes(m.id))!.time=Date.now();
+  todo.projectId=local.id;todo.target=local.target;todo.action="answer";todo.requestAction="answer";
+  todo.projectMatches=[{projectId:local.id,score:1,reason:"已读职责",messageIds:todo.messageIds}];
+  todo.questions=["是否允许向原发起人代发技术口径？"];todo.needsClarification=true;todo.acceptance=["核对字段权重并交回主控答复"];
+  todo.progression={phase:"waiting",inputKey:"old",autoProjectId:local.id};todo.runId="policy-read";
+  w.s.runs.push({id:todo.runId,requestId:todo.runId,projectId:local.id,target:local.target,todoIds:[todo.id],state:"done",createdAt:1,progression:{phase:"investigate",inputKey:"old",score:1,reason:"调查"}});
+  const resolution={text:todo.questions[0]!,reason:"平台已授予原事项经独立复核后的事实答复权限，worker 只需交回事实",sourceIds:["controller-authority:v1"]};
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:"不需要重复代发授权",nextStep:"接续核对事实",needsAttention:false,
+    projectMatches:[{projectId:local.id,score:1,reason:"当前项目职责",messageIds:todo.messageIds}],
+    followup:{kind:"investigate",messageIds:[],questions:[],resolvedQuestions:[resolution]}}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await w.controller.run(undefined,undefined,undefined,event);await w.controller.advance();
+  assert.equal(starts.length,1);assert.deepEqual(todo.questions,[]);assert.equal(todo.needsClarification,false);
+  assert.equal(todo.answers,undefined);assert.equal(todo.action,"answer");assert.equal(todo.requestAction,"answer");
+  assert.match(starts[0]!.prompt,/主控已查证的问题/);
+  assert.equal(todo.questionResolutions?.[0]?.sourceIds[0],"controller-authority:v1");
+  const saved=new Store(w.store.root);await saved.load();assert.equal(saved.state.todos[0]?.questionResolutions?.length,1);
+  // A worker repeating the same permission question cannot cause an endless loop.
+  w.s.runs[0]!.state="done";todo.state="pending";todo.questions=[resolution.text];todo.needsClarification=true;todo.progression!.phase="waiting";
+  const {applyFollowup}=await import("../src/controller-followup.js");
+  applyFollowup(w,todo,{kind:"investigate",messageIds:[],questions:[],resolvedQuestions:[resolution]},[]);
+  await w.controller.advance();assert.equal(starts.length,1);assert.equal(todo.questionResolutions?.length,1);
+});
+
+test("question resolution rejects unread evidence and preserves business choices and uncertain executions",async t=>{
+  const {w,p,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"resolution-boundary");
+  todo.projectId=local.id;todo.questions=["删除归档还是保留？","是否需要代发授权？"];todo.needsClarification=true;
+  todo.progression={phase:"waiting",inputKey:"old"};
+  const {applyFollowup}=await import("../src/controller-followup.js");
+  assert.throws(()=>applyFollowup(w,todo,{kind:"investigate",messageIds:[],resolvedQuestions:[{text:todo.questions![0]!,reason:"猜测",sourceIds:["unread"]}]},[]),/有效事实/);
+  assert.throws(()=>applyFollowup(w,todo,{kind:"investigate",messageIds:[],questions:[],resolvedQuestions:[{text:todo.questions![1]!,reason:"由平台发送",sourceIds:["controller-authority:v1"]}]},[]),/逐项消解/);
+  applyFollowup(w,todo,{kind:"investigate",messageIds:[],resolvedQuestions:[{text:todo.questions![1]!,reason:"由平台发送",sourceIds:["controller-authority:v1"]}]},[]);
+  assert.deepEqual(todo.questions,["删除归档还是保留？"]);assert.equal(todo.needsClarification,true);assert.equal(todo.progression.phase,"waiting");
+  const unknown={id:"unknown-resolution",requestId:"unknown",todoIds:[todo.id],projectId:local.id,target:local.target,state:"unknown" as const,createdAt:1};w.s.runs.push(unknown);
+  todo.questions=["是否需要代发授权？"];const before=todo.questionResolutions?.length;
+  applyFollowup(w,todo,{kind:"investigate",messageIds:[],resolvedQuestions:[{text:todo.questions[0]!,reason:"由平台发送",sourceIds:["controller-authority:v1"]}]},[]);
+  assert.equal(todo.questionResolutions?.length,before);assert.equal(todo.needsClarification,true);assert.equal(todo.progression.phase,"waiting");
+});
+
+for(const state of ["tracking","done","answered"] as const)test(`a ${state} item observes new deployment evidence and notifies the requester without another worker`,async t=>{
+  const {w,p,host,cli,local,starts}=await fixture(t);const todo=addLifecycleTodo(w,p,"deployment-notice-"+state);
+  todo.projectId=local.id;todo.target=local.target;todo.state=state==="answered"?"done":state;todo.action=state==="answered"?"answer":"change";
+  if(state!=="answered")todo.pullRequest={url:"https://example.test/repo/-/merge_requests/1",branch:"feature",targetBranch:"develop",commit:"a".repeat(40)};
+  todo.progression={phase:"verified",inputKey:"code-done"};
+  local.profile={available:true,summary:"team-wiki",sources:[],fingerprint:"wiki",updatedAt:1};
+  local.activity={checkedAt:1,version:"before-deploy",sources:{remoteRecords:[]},unavailable:[]};
+  const initial=reconcileLifecycle(w.s,p,()=>false).pending[todo.id];
+  const {finishLifecycle}=await import("../src/controller-lifecycle.js");
+  if(initial)finishLifecycle(w.s,p,todo,initial,Date.now()+3600000);
+  const row={id:"gitlab-record:release",summary:"production · passed · "+"b".repeat(40),deployment:{environment:"production",revision:"b".repeat(40),status:"passed",at:"2026-11-06T09:00:00Z"}};
+  local.activity={checkedAt:2,version:"after-deploy",sources:{remoteRecords:[row]},unavailable:[]};
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,prompt)=>{assert.match(prompt,/gitlab-record:release/);return {...empty(),lifecycleReview:{todoId:todo.id,summary:"新增生产部署回执",nextStep:"等待对方复测",needsAttention:false},
+    automaticReply:{messageIds:todo.messageIds,text:"刚取得该修复版本的生产部署成功回执，请复测。",confidence:1,claims:[{text:"已部署版本",sourceIds:[row.id]}]}};};
+  host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"部署记录已核实"});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;assert.ok(event);
+  assert.equal(event.investigationPriority,true);
+  const control=host.control!;host.control=async(...args)=>{assert.equal(JSON.parse(args[1]).retrieval.remainingRounds,12);return control(...args);};
+  await w.controller.run(undefined,undefined,undefined,event);await w.controller.advance();
+  assert.equal(sends,1);assert.equal(starts.length,0);assert.equal(todo.state,state==="answered"?"done":state);
+  assert.equal(w.s.replies[0]!.state,"sent");
+  local.activity.checkedAt++;
+  assert.equal(reconcileLifecycle(w.s,p,()=>false).pending[todo.id],undefined);
+});
+
+test("a completed worker automatically retains review priority across supervision ticks without manual focus",async t=>{
+  const {w,p,host,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"automatic-result-priority");
+  todo.projectId=local.id;todo.state="running";todo.runId="completed-worker";
+  const run={id:todo.runId,requestId:todo.runId,target:local.target,projectId:local.id,todoIds:[todo.id],state:"running" as "running"|"done",createdAt:1};w.s.runs.push(run);
+  reconcileLifecycle(w.s,p,()=>false);
+  run.state="done";todo.state="pending";
+  const first=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  assert.equal(first.kind,"run_result");assert.equal(first.investigationPriority,true);
+  const again=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  assert.equal(again.id,first.id);assert.equal(again.investigationPriority,true);
+  assert.equal(contextState(p).todoPriority,undefined);
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);assert.equal(input.retrieval.remainingRounds,12);return lifecycleResult(input);};
+  await w.controller.run(undefined,undefined,undefined,again);
+  assert.ok(todo.review);
+});
+
 test("message-turn project reads expose current activity for independently verified fix replies",async t=>{
   const {w,host,cli,local}=await fixture(t);const m=message("wiki-followup");w.s.messages.push(m);
   local.activity={checkedAt:Date.now(),version:"wiki-v2",unavailable:[],sources:{local:[{id:"local:"+"b".repeat(40),summary:"title A、description B 已实现；未部署"}]}};
