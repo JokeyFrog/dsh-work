@@ -50,4 +50,4 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 
 人工分支的 GitLab 合入可作为只读调查线索，主控能补读固定版本差异。原会话上线通知按请求单独跟踪，实际发送回执、本人通知或发起人撤回都有来源；取证重试按保存的查询条件读取当前证据。见[生命周期契约](../../../docs/controller-lifecycle.md#人工合入调查与上线通知)及[验收](../../../docs/verification/2026-11-08-controller-continuity.md)。
 
-项目活动与部署回执的判定由[项目活动模块](../../../src/project-activity.ts)集中维护，来源采集见[项目证据读取](../../../src/project-evidence.ts)。关闭项目的活动缓存退出模型预读，人工 MR 的相同版本与祖先版本都核对仓库归属，旧答复发送标识继续有效。[回归证据](../../../docs/verification/2026-11-08-controller-refactor.md)
+项目活动与部署回执的判定由[项目活动模块](../../../src/project-activity.ts)集中维护，来源采集见[项目证据读取](../../../src/project-evidence.ts)。关闭项目的活动缓存退出模型预读，人工 MR 的相同版本与祖先版本都核对仓库归属，旧答复发送标识继续有效。[回归证据](../../../docs/verification/2026-11-08-controller-refactor.md)、[develop 集成验收](../../../docs/verification/2026-11-08-controller-refactor-develop.md)
