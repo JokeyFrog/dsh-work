@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-06
+updated: 2026-11-08
 ---
 # 主控高匹配度持续推进
+
+2026-11-08 按用户明确授权整合自主推进提交 b9fad99 至 develop，合并提交 5961c8a 的文件树与原验证实现一致；沿用 403 项本地回归、构建与三项 SDK 契约。本次未加载 DSH，运行生效仍未验收；范围及 Git 证据见[合入验证](../../../docs/verification/2026-11-08-controller-autonomy-merge.md)。
 
 [当前推进契约](../../../docs/controller-progression.md)仍使用已添加且打开的本地项目匹配（至少 0.90、领先第二候选 0.15）。默认跟进原 requestAction，明确交办绑定 followupAction，false 暂停；无需逐项授权或白名单。历史导入边界、账号、群屏蔽、暂停、同项目占用和宿主权限仍生效。
 
