@@ -31,3 +31,17 @@ updated: 2026-11-09
 实现涉及 [待办页](../../web/main.tsx)、[行操作](../../web/todo-row.tsx)、[摘要](../../web/todo-summary.tsx)、[布局](../../web/style.css)与[控件样式](../../web/theme.css)。回归入口为 [浏览器场景](../../tests/work_surface_browser.py)及[事项操作测试](../../tests/todo-actions.test.ts)。
 
 截图和命令日志位于本地忽略目录 .runtime/todo-usability-20261109。本次通过本地浏览器与宿主样式对照验收，未重载正在使用的 DSH 或操作真实待办。
+
+## develop 集成验收
+
+以远端 develop 的 `742d944` 为基线，选取界面提交 `c44ff91`，得到 `0d408ff`。全部 web 文件和本轮两个测试文件均与源提交一致。唯一冲突是生成的文档图，已从 develop 合并后的原文重新导出。源分支另有独立的登录修复和测试，因此这里记录目标分支实际运行的测试数。
+
+| 在集成工作副本执行的检查 | 结果 |
+| --- | --- |
+| `pnpm run build`、`pnpm test` | 构建成功，419 项测试通过，0 失败、0 跳过。 |
+| Chromium 普通回归、`--styles-only` | 普通流程 79 项、样式 31 项通过，均为 0 页面错误。本机 DSH 原生样式对照已启用。 |
+| `--todo-actions-only`、`--todo-age-only`、`--todo-time-only` | 行操作、100 项批量选择、空结果恢复、键盘与触摸操作、来源时间及超期提示通过。实测桌面按钮高 28px，触屏至少 36px，390px 宽度的六个筛选在同一行。 |
+| `--review-blockers-only`、`--closure-only`、`--auto-progress-only`、`--merge-confirmation-only` | 澄清、关闭与重开、自动跟进、合入确认及回执通过。 |
+| 已安装 DSH 的 Electron 分别执行 tests/dsh-controller-contract.mjs、tests/dsh-channel-contract.mjs 和 tests/dsh-plugin-contract.mjs | 隔离主控、通道和插件三项检查通过。 |
+
+浏览器按上述本地方式运行独立模拟服务，端口 4451 至 4459。日志位于集成工作副本的 .runtime/integration，截图位于 .runtime/verification。已目视核对桌面列表和深色触屏菜单。本轮没有重载真实桌面插件或变更真实待办。
