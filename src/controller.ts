@@ -17,7 +17,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
-import type { Message, Todo } from "./types.js";
+import type { ControllerConfiguration, Message, Todo, WorkProject } from "./types.js";
+import { chatDisplayName } from "./chat-display.js";
 import { pendingMessages } from "./work-progress.js";
 import { imageRetryReady, readControllerImages } from "./controller-images.js";
 import {
@@ -27,12 +28,45 @@ import {
 
 import { assessCatalogBatch } from "./controller-project-catalog.js";
 
+export interface ControllerActivity {
+  startedAt: number;
+  title: string;
+  model: string;
+  messages: { id: string; chatName: string; senderName: string; text: string }[];
+  output: string;
+}
 export class Controller {
+  private liveActivity?: { owner: string; projectId: string; signal: AbortSignal; value: ControllerActivity };
+  get activity() {
+    const active = this.liveActivity;
+    return active && !active.signal.aborted && this.w.s.account?.username === active.owner && this.project?.id === active.projectId ? active.value : undefined;
+  }
+  private beginActivity(p: WorkProject, signal: AbortSignal, messages: Message[], title: string) {
+    const value: ControllerActivity = {
+      startedAt: Date.now(), title, model: p.assistant.model, output: "",
+      messages: messages.slice(0, 8).map(m => {
+        const chat = this.w.s.chats.find(c => c.id === m.chatId);
+        return { id: m.id, senderName: m.senderName,
+          chatName: chat ? chatDisplayName(chat, this.w.s.inbox, this.w.s.messages) : "主控对话",
+          text: (m.text || (m.attachment ? `[${m.attachment.kind === "image" ? "图片" : "文件"}] ${m.attachment.name}` : "空消息")).slice(0, 280) };
+      }),
+    };
+    this.liveActivity = { owner: this.w.s.account!.username, projectId: p.id, signal, value };
+  }
+  get reportOutput() {
+    const active = this.liveActivity;
+    return (text: string) => {
+      if (active && this.activity === active.value) active.value.output = text.slice(-1000);
+    };
+  }
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private enqueue<T>(action: () => Promise<T>) {
     this.queued++;
-    const next = this.tail.catch(() => {}).then(action).finally(() => { this.queued--; });
+    const next = this.tail.catch(() => {}).then(async () => {
+      await this.applyPendingConfiguration();
+      return action();
+    }).finally(() => { this.queued--; });
     this.tail = next;
     return next;
   }
@@ -62,24 +96,35 @@ export class Controller {
     void this.maintenance.catch(() => {});
     return this.maintenance;
   }
-  async configure(input: {
-    provider: string;
-    model: string;
-    reasoningEffort?: string;
-    enabled: boolean;
-    autoProgress?: "off" | "investigate" | "execute";
-    intervalSeconds: number;
-    maxWorkers: number;
-    preferences: string;
-    rules: DispatchRule[];
-  }) {
+  private applyConfiguration(p: WorkProject, input: ControllerConfiguration) {
+    p.assistant = { ...p.assistant, provider: input.provider, model: input.model, reasoningEffort: input.reasoningEffort };
+    Object.assign(p.controller!, {
+      enabled: input.enabled,
+      autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
+      intervalSeconds: input.intervalSeconds, maxWorkers: input.maxWorkers,
+      preferences: input.preferences, rules: input.rules, phase: "idle", error: undefined,
+    });
+    delete p.controller!.pendingConfiguration;
+  }
+  private async applyPendingConfiguration() {
+    const project = this.project, owner = this.w.s.account?.username, signal = this.w.controllerSignal;
+    if (!project?.controller?.pendingConfiguration) return;
+    // Finish work already using the old settings before replacing them.
+    await Promise.all([this.maintenance, this.advancing, this.catalogWork]);
+    await this.w.serial(async () => {
+      if (signal.aborted || this.project !== project || this.w.s.account?.username !== owner) return;
+      const p = this.project, input = p?.controller?.pendingConfiguration;
+      if (!p || !input) return;
+      this.applyConfiguration(p, input);
+      await this.w.store.save();
+    });
+  }
+  async configure(input: ControllerConfiguration) {
     return this.w.serial(async () => {
       const w = this.w;
       w.requireLogin();
       await w.validateModel(input.provider, input.model, input.reasoningEffort);
       let p = this.project;
-      if (p?.controller?.phase === "running")
-        throw new Error("主控正在整理，请稍后保存设置");
       if (new Set(input.rules.map((r) => r.id)).size !== input.rules.length)
         throw new Error("派发规则编号重复");
       for (const rule of input.rules) {
@@ -93,6 +138,12 @@ export class Controller {
             rule.actions.some((a) => !["answer", "summarize"].includes(a)))
         )
           throw new Error("云端或非文本任务需要明确允许目标执行能力");
+      }
+      if (p && (p.controller?.phase === "running" || this.queued || this.batch || this.maintenance || this.advancing || this.catalogWork)) {
+        p.controller!.pendingConfiguration = structuredClone({ ...input,
+          autoProgress: input.autoProgress ?? p.controller!.pendingConfiguration?.autoProgress ?? p.controller!.autoProgress ?? "investigate" });
+        await w.store.save();
+        return p;
       }
       if (!p) {
         const id = randomUUID(),
@@ -135,19 +186,7 @@ export class Controller {
         };
         w.s.projects.unshift(p);
       }
-      p.assistant.provider = input.provider;
-      p.assistant.model = input.model;
-      p.assistant.reasoningEffort = input.reasoningEffort;
-      Object.assign(p.controller!, {
-        enabled: input.enabled,
-        autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
-        intervalSeconds: input.intervalSeconds,
-        maxWorkers: input.maxWorkers,
-        preferences: input.preferences,
-        rules: input.rules,
-        phase: "idle",
-        error: undefined,
-      });
+      this.applyConfiguration(p, input);
       if (!p.controller!.historyImportedAt) {
         p.controller!.since = messageCutoff();
         p.controller!.historyImportedAt = Date.now();
@@ -167,12 +206,13 @@ export class Controller {
   }
   async initialize() {
     const p = this.project, owner = this.w.s.account?.username;
-    if (!owner || !p?.controller || !this.w.host.ensureControllerSession) return;
+    if (!owner || !p?.controller) return;
     const signal = this.w.controllerSignal;
     return this.enqueue(async () => {
       signal.throwIfAborted();
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner) return;
+        if (!this.w.host.ensureControllerSession) return;
         if (!p.controller!.historyImportedAt) {
           p.controller!.since = messageCutoff();
           p.controller!.historyImportedAt = Date.now();
@@ -426,8 +466,9 @@ export class Controller {
     };
     current();
     c.phase = "running"; c.lastStartedAt = Date.now(); c.error = undefined;
-    await w.store.save();
+    this.beginActivity(p, signal, w.s.messages.filter(m => todo!.messageIds.includes(m.id)), `复核事项：${todo!.title}`);
     try {
+      await w.store.save();
       await repairProgressionReport(w, todo!, signal);
       // Continue this slot with the new version after a report repair, without waiting behind the inbox again.
       if (lifecycleVersion(w.s,todo!).version !== event.version) {
@@ -488,7 +529,7 @@ export class Controller {
       c.phase = "error"; c.error = e instanceof Error ? e.message : "事项复核失败";
       if(lifecycleState(p).pending[event.todoId]?.id===event.id)event.error=c.error;
       throw e;
-    } finally { c.lastFinishedAt = Date.now(); await w.store.save(); }
+    } finally { this.liveActivity = undefined; c.lastFinishedAt = Date.now(); await w.store.save(); }
   }
   private async turn(
     signal: AbortSignal,
@@ -508,6 +549,7 @@ export class Controller {
       (p.id === channel.projectId && p.bot?.appId === channel.appId);
     if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
     if (w.s.paused) throw new Error("工作台已暂停");
+    if (!text && !c.enabled) return;
     const owner = w.s.account!.username;
     if (anchor && incoming!.some(source => !pendingMessages(w.s, { controllerId: p.id, since: c.since }).some(m => m.id === source.id))) return;
     if (
@@ -541,6 +583,7 @@ export class Controller {
     }
     if (!w.host.control) throw new Error("当前宿主不支持主控会话");
     c.phase = "running";
+    this.beginActivity(p, signal, newMessages, newMessages.length ? "正在整理对话" : "正在整理表达习惯");
     c.lastStartedAt = Date.now();
     c.error = undefined;
     c.noticeError = undefined;
@@ -622,6 +665,8 @@ export class Controller {
             p.assistant,
             JSON.stringify({...input,mode:"interaction"}),
             signal,
+            undefined,
+            this.reportOutput,
           )),
         );
         // Native/chat turns already have a visible answer. Extraction should only
@@ -853,6 +898,7 @@ export class Controller {
       c.error = e instanceof Error ? e.message : "主控整理失败";
       throw e;
     } finally {
+      this.liveActivity = undefined;
       // Both success and failure start a new interval; no catch-up burst after a slow request.
       c.lastFinishedAt = Date.now();
       await w.store.save();

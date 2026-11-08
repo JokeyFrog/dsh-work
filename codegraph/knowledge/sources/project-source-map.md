@@ -30,3 +30,6 @@ updated: 2026-11-08
 当前项目没有 Agent Guardian、SDK Session、Direct Cutover 或 Qualification 实现契约；根指引中这些条件路由不能用其他项目历史替代当前授权。
 
 主控表达习惯的新增契约见[上下文学习](../../../docs/controller-context.md#表达习惯持续学习)及[验证记录](../../../docs/verification/2026-11-04-communication-style.md)：源码已支持历史样本增量学习与澄清措辞应用，本地合成验证；真实 DSH 部署和语义验收未执行。
+
+
+2026-11-08 消息与主控界面更新以[消息体验验收](../../../docs/verification/2026-11-08-message-experience.md)、[Work 当前能力](../current/work-surface.md#消息复制运行配置与像素状态2026-11-08)、[运行配置契约](../../../docs/controller.md#运行时修改配置与进展展示2026-11-08)和[界面规范](../../../docs/ui-style.md#像素状态与-mac-顶部布局2026-11-08)为 current 来源：消息复制、下次任务配置生效、像素悬停进展、统一待处理统计和导航、Mac 标题分行已通过本地验证；真实宿主未重载。

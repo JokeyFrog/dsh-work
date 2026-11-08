@@ -11,6 +11,8 @@ import {
   X,
   ChevronRight,
   FolderOpen,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { Chat, Message, InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
@@ -26,6 +28,23 @@ const time = (n: number) =>
   }).format(n);
 const flip = (ids: string[], id: string) =>
   ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+function CopyMessage({ message }: { message: Message }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
+  useEffect(() => {
+    if (status === "idle") return;
+    const timer = setTimeout(() => setStatus("idle"), 2500);
+    return () => clearTimeout(timer);
+  }, [status]);
+  const text = [message.text, message.attachment && `[${message.attachment.kind === "image" ? "图片" : "文件"}] ${message.attachment.name}`].filter(Boolean).join("\n");
+  return <>
+    <button className="icon message-copy" aria-label={status === "copied" ? "已复制消息" : "复制消息"} title={status === "copied" ? "已复制" : "复制消息"}
+      disabled={!text} onClick={async () => {
+        try { await navigator.clipboard.writeText(text); setStatus("copied"); }
+        catch { setStatus("error"); }
+      }}>{status === "copied" ? <Check size={14} /> : <Copy size={14} />}</button>
+    {status !== "idle" && <span className={status === "error" ? "message-copy-error" : "sr-only"} role="status">{status === "copied" ? "消息已复制" : "复制失败，请重试"}</span>}
+  </>;
+}
 export function Messages({
   s,
   onBind,
@@ -286,6 +305,7 @@ export function Messages({
                         ) : m.mentions?.includes(s.account!.username) && (
                           <span className="mention-label">@ 我</span>
                         )}
+                        <CopyMessage message={m} />
                       </div>
                       {m.attachment ? (
                         <AttachmentCard a={m.attachment} s={s} run={run} />

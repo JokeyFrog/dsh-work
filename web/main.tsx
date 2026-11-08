@@ -52,6 +52,7 @@ import { api, WorkbenchConnectionError, type Snapshot, type Catalog } from "./ui
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
+import { isPendingTodo } from "../src/work-progress.js";
 import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
@@ -453,7 +454,10 @@ function App() {
               )}
               {view === "messages" && (
                 <>
-                  <WorkOverview s={s} />
+                  <WorkOverview s={s} onPendingTodos={() => {
+                    setProjectId(undefined); setView("todos");
+                    if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/open-pending-todos"}, location.origin);
+                  }} />
                   <Messages
                     s={s}
                     onBind={setBinding}
@@ -617,7 +621,7 @@ function Todos({
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const items = s.todos
     .filter(t => !projectId || t.projectId === projectId)
-    .filter((t) => filter === "all" || t.state === filter || filter === "pending" && ["failed","tracking"].includes(t.state))
+    .filter(t => filter === "all" || (filter === "pending" ? isPendingTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));

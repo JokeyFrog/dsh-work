@@ -36,8 +36,12 @@ const catalog = {
 };
 await mkdir(resolve(".runtime"), { recursive: true });
 const controllerRoot = await mkdtemp(resolve(".runtime/browser-controller-"));
+let releaseController: (() => void) | undefined, controllerTask: Promise<unknown> | undefined;
+const controllerCalls: {model: string; preferences: string}[] = [];
 const fixtureHost: Host = {
   available: true,
+  countTokens: value => Math.ceil((typeof value === "string" ? value : JSON.stringify(value)).length / 4) + 8,
+  controllerBudget: async () => 100000,
   projects: async () => catalog.projects,
   models: async () => catalog.models,
   openWorkspace: async () => "fixture-controller-workspace",
@@ -48,9 +52,14 @@ const fixtureHost: Host = {
     {id:id+":2",role:"assistant",text:"已记录。轮换后仍然可以看到这条答复。\n"+"完整原文不截断。\n".repeat(100),time:Date.now(),attachments:false},
   ],
   triage: async () => [],
-  control: async (_a, prompt) => {
+  control: async (_a, prompt, _signal, _instructions, onOutput) => {
     const data = JSON.parse(prompt),
       source = data.newMessages[0];
+    if (process.env.FIXTURE_MESSAGE_EXPERIENCE === "1") {
+      controllerCalls.push({model:_a.model,preferences:data.preferences});
+      onOutput?.("已定位设备重连问题，正在核对回归记录。");
+      await new Promise<void>(resolve => { releaseController = resolve; });
+    }
     return {
       answer:
         "已整理为一项待办，建议先核对报告，再汇总失败用例；等待选择执行项目。",
@@ -360,7 +369,8 @@ const server = createServer(async (req, res) => {
     if (route === "state")
       output = {
         ...state,
-        workProgress: workProgress(state),
+        workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
+        controllerActivity: controllerWorkbench.controller.activity,
         botAuthenticated: !!state.account,
         downloads,
         hostAvailable: true,
@@ -370,6 +380,20 @@ const server = createServer(async (req, res) => {
         arch: "arm64",
       };
     else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
+    else if (route === "fixture/controller-start" && process.env.FIXTURE_MESSAGE_EXPERIENCE === "1") {
+      controllerWorkbench.store.state=state;
+      if (controllerTask) throw Error("fixture controller is already running");
+      const p=controllerWorkbench.controller.project!;
+      if (input.enabled !== undefined) p.controller!.enabled=!!input.enabled;
+      controllerTask=controllerWorkbench.controller.run(input.text ?? "请核对设备重连后的回归记录").finally(()=>{controllerTask=undefined;});
+      void controllerTask.catch(()=>{});
+      output={ok:true};
+    }
+    else if (route === "fixture/controller-release" && process.env.FIXTURE_MESSAGE_EXPERIENCE === "1") {
+      releaseController?.(); releaseController=undefined;
+      await controllerTask;
+      output={ok:true,calls:controllerCalls};
+    }
     else if (route === "fixture/merge-observation" && process.env.FIXTURE_MERGE === "1") {
       const todo=state.todos[1]!, mr=todo.requestTracking!;
       if(input.state==="merged") {

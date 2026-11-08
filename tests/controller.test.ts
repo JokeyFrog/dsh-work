@@ -180,6 +180,68 @@ async function fixture(t: any) {
   return { w, root, host, cli, p, local, starts, rule };
 }
 
+test("running settings save immediately, survive reload and apply only to the next queued task", async t => {
+  const { w, p, host, root } = await fixture(t);
+  host.models = async () => [{provider:"test",id:"test-model",name:"Old"}, {provider:"test",id:"next-model",name:"Next"}];
+  const entered = deferred(), release = deferred();
+  const seen: { model: string; preferences: string }[] = [];
+  host.control = async (assistant, prompt, _signal, _instructions, onOutput) => {
+    seen.push({model:assistant.model, preferences:JSON.parse(prompt).preferences});
+    if (seen.length === 1) { onOutput?.("正在核对当前对话"); entered.resolve(); await release.promise; }
+    return empty();
+  };
+  const first = w.controller.run("先处理当前任务");
+  await entered.promise;
+  const started = p.controller!.lastStartedAt;
+  await w.controller.configure({...config,model:"next-model",preferences:"新的处理习惯",intervalSeconds:90,maxWorkers:2});
+  assert.equal(p.controller!.phase,"running"); assert.equal(p.controller!.lastStartedAt,started);
+  assert.equal(p.assistant.model,"test-model"); assert.equal(p.controller!.preferences,"");
+  assert.equal(p.controller!.pendingConfiguration?.model,"next-model");
+  const saved = new Store(root); await saved.load();
+  assert.equal(saved.state.projects.find(row=>row.id===p.id)!.controller!.pendingConfiguration?.model,"next-model");
+  await assert.rejects(w.controller.configure({...config,model:"missing-model"}),/模型/);
+  assert.equal(p.controller!.pendingConfiguration?.model,"next-model");
+  const second = w.controller.run("接着处理下一次任务");
+  assert.equal(seen.length,1);
+  release.resolve(); await first; await second;
+  assert.deepEqual(seen,[{model:"test-model",preferences:""},{model:"next-model",preferences:"新的处理习惯"}]);
+  assert.equal(p.controller!.pendingConfiguration,undefined);
+  assert.equal(p.controller!.maxWorkers,2);
+});
+
+test("activity exposes only the current conversation, bounds output and clears on success, failure and logout", async t => {
+  const { w, host, p } = await fixture(t);
+  const entered = deferred(), release = deferred();
+  w.s.messages.push({...message("active-message"),text:"请核对这条对话"});
+  host.control = async (_a,_p,_s,_i,onOutput) => { onOutput?.("输出片段".repeat(500)); entered.resolve(); await release.promise; return empty(); };
+  const pending = w.controller.run(); await entered.promise;
+  const activity = w.controller.activity!;
+  assert.equal(activity.messages[0]!.chatName,"测试群"); assert.equal(activity.messages[0]!.text,"请核对这条对话");
+  assert.equal(activity.output.length,1000);
+  const account = w.s.account; w.s.account=undefined;
+  assert.equal(w.controller.activity,undefined);
+  w.s.account=account;
+  release.resolve(); await pending;
+  assert.equal(w.controller.activity,undefined);
+  p.controller!.lastFinishedAt=0;
+  host.control=async()=>{ assert.ok(w.controller.activity); throw Error("fixture stream error"); };
+  await assert.rejects(w.controller.run("失败任务"),/fixture stream error/);
+  assert.equal(w.controller.activity,undefined);
+});
+
+test("DSH progress streams text, honors completed blocks and excludes reasoning",async t=>{
+  const {root,p}=await fixture(t); const text=JSON.stringify(empty()), updates:string[]=[];
+  const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){
+    yield {type:"reasoning-delta",text:"private reasoning"};
+    yield {type:"text-delta",index:0,text:"provisional"};
+    yield {type:"block-end",index:0,block:{type:"text",text}};
+    yield {type:"finish",reason:{kind:"stop"}};
+  }}},root,resolve("."));
+  await host.control(p.assistant,"{}",new AbortController().signal,undefined,value=>updates.push(value));
+  assert.equal(updates[0],"provisional"); assert.equal(updates.at(-1),text.slice(-1000));
+  assert.ok(updates.every(value=>!value.includes("private reasoning")));
+});
+
 test("controller is singleton; concurrent UI and HikBot turns reuse one persisted session", async (t) => {
   const { w, host, p, root } = await fixture(t);
   let active = 0,
@@ -692,6 +754,7 @@ test("configuration creates one native session, greets once, imports history wit
   p.controller!.phase = "error";
   p.controller!.error = "模型连接失败";
   await w.controller.configure({...config,rules:[rule()]});
+  await w.controller.initialize();
   assert.equal(p.controller!.phase,"idle");
   assert.equal(p.controller!.error,undefined);
   assert.equal(w.s.cursors.group,undefined);
