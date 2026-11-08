@@ -41,7 +41,7 @@ test('failed execution exposes clarification, saves the answer and resumes only 
     progression:{phase:'execute',inputKey:'rejected',score:1,reason:'matched'},error:'宿主未接收请求'});
   applyFollowup(w,todo,{kind:'clarify',messageIds:[],questions:['是否继续修复重导冲突？']},[]);
   assert.deepEqual(todo.questions,['是否继续修复重导冲突？']);
-  const html=renderToStaticMarkup(createElement(TodoRow,{todo,s:{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]},
+  const html=renderToStaticMarkup(createElement(TodoRow,{todo,sourceTime:undefined,s:{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]},
     run:async()=>{},busy:false,selected:false,disabled:false,onSelect:()=>{},onExecute:()=>{}}));
   assert.match(html,/>回答澄清<\/button>/);
   await projectRoute(w,'controller/clarify',false,{id:todo.id,questions:todo.questions,answer:'同意在任务分支修复',requestId:randomUUID()});

@@ -1,6 +1,7 @@
 import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, type MergeTarget } from "../src/merge-state.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import type { Todo } from "../src/types.js";
 import { TodoSummary } from "./todo-summary.js";
@@ -8,22 +9,39 @@ import { TodoProgression } from "./todo-progression.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 
-export function TodoMore({ children }: { children: ReactNode }) {
+export function TodoMore({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
+    if (!open) return;
     const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) ref.current?.removeAttribute("open"); };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
-  }, []);
-  return <details ref={ref} className="todo-more" onKeyDown={e => {
-    if (e.key === "Escape") { ref.current?.removeAttribute("open"); ref.current?.querySelector("summary")?.focus(); e.stopPropagation(); }
-  }}><summary aria-label="更多操作">更多</summary><div className="todo-more-menu" onClick={e => {
-    if ((e.target as HTMLElement).closest("button:not(:disabled)")) ref.current?.removeAttribute("open");
-  }}>{children}</div></details>;
+  }, [open]);
+  return <details ref={ref} className="todo-more"
+    onToggle={e => setOpen(e.currentTarget.open)}
+    onBlur={e => {
+      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+    }}
+    onKeyDown={e => {
+      if (e.key === "Escape") {
+        e.currentTarget.open = false;
+        e.currentTarget.querySelector("summary")?.focus();
+        e.stopPropagation();
+      }
+    }}>
+    <summary aria-label={label} title={label}><Ellipsis size={16} aria-hidden="true"/></summary>
+    <div className="todo-more-menu" onClick={e => {
+      if ((e.target as HTMLElement).closest("button:not(:disabled)")) {
+        ref.current?.querySelector("summary")?.focus();
+        ref.current?.removeAttribute("open");
+      }
+    }}>{children}</div>
+  </details>;
 }
 
-export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, onExecute }: {
-  todo: Todo; s: Snapshot; run: RunAction; busy: boolean; selected: boolean; disabled: boolean;
+export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled, onSelect, onExecute }: {
+  todo: Todo; sourceTime: number | undefined; s: Snapshot; run: RunAction; busy: boolean; selected: boolean; disabled: boolean;
   onSelect: () => void; onExecute: (ids: string[]) => void;
 }) {
   const [editor, setEditor] = useState<"project" | "answer">();
@@ -39,6 +57,8 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
   const answerFirst = canAnswer && (needsInput || t.state === "failed" && !resumable && t.autoAdvance !== false);
   const projectFirst = pending && !needsInput && !status.project;
+  const canClose = pending || t.state === "failed";
+  const canPause = t.autoAdvance !== false && (active || (t.state === "failed" && !!t.controllerId));
   const controller = s.projects.find(p => p.controller);
   const mr = t.requestTracking, approving = currentApproval(t);
   const canFollow = !s.paused && controller?.controller?.enabled && controller.controller.autoProgress !== "off" &&
@@ -51,14 +71,9 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
   const follow = () => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: true }); });
   return <article className="todo-card" data-todo-id={t.id}>
     <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={disabled} checked={selected} onChange={onSelect}/>
-    <details className={"todo-main todo-details" + (t.controllerId ? " controller-turn" : "")}>
-      <TodoSummary todo={t} messages={s.messages}>
-        <span className="todo-project">{status.ownership}</span>
-        {(active || t.state === "failed" && t.controllerId) && <span>{status.delegation}</span>}
-        <span className={"todo-readiness " + status.tone} title={status.reason}>{status.label}</span>
-        <span className="todo-source">{s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · {t.senderName}</span>
-        {(status.question || status.tone === "amber") && <span className="todo-blocker">{status.reason}</span>}
-      </TodoSummary>
+    <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
+      <TodoSummary title={t.title} status={status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
+        source={`${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>
         {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
@@ -87,15 +102,14 @@ export function TodoRow({ todo: t, s, run, busy, selected, disabled, onSelect, o
       {t.state === "closed" && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "reopen" }); })}>重开事项</button>}
       {t.state === "failed" && t.controllerId && !resumable && t.autoAdvance === false && <button className={answerFirst ? "" : "primary"} disabled={busy || !controller} onClick={follow}>恢复复核</button>}
       {resumable && <button className={answerFirst ? "" : "primary"} disabled={busy || !controller || s.paused} onClick={follow}>继续调查</button>}
-      {t.state === "failed" && t.controllerId && t.autoAdvance !== false && <button className="quiet-button" disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
-      {t.state === "failed" && <button className="quiet-button" disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
-      {pending && <button className={projectFirst ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={openProject}>{status.project ? "改项目" : "关联项目"}</button>}
+      {pending && !status.project && <button className={projectFirst ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={openProject}>关联项目</button>}
       {canAnswer && <button className={answerFirst ? "primary" : "quiet-button"} disabled={busy || !controller} onClick={() => { setSubmitError(""); setEditor("answer"); }}>{status.question ? "回答澄清" : "补充信息"}</button>}
-      {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={answerFirst || projectFirst ? "" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
-      {active && <TodoMore>
-        {pending && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
+      {active && (!t.autoAdvance || t.followupAction !== t.action) && <button className={answerFirst || projectFirst ? "quiet-button" : "primary"} disabled={busy || !controller} title={"交办当前事项：主控会调查、向来源澄清并推进本地工作。" + status.reason} onClick={follow}>{t.autoAdvance ? "确认跟进" : "智能跟进"}</button>}
+      {(canClose || canPause) && <TodoMore label="更多操作">
+        {pending && status.project && <button disabled={busy || !controller} onClick={openProject}>改项目</button>}
         {pending && <button disabled={busy || s.paused} onClick={() => onExecute([t.id])}>直接执行</button>}
-        {t.autoAdvance !== false && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
+        {canPause && <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: [t.id], enabled: false }); })}>暂停跟进</button>}
+        {canClose && <button disabled={busy} onClick={() => run(async () => { await api("todos/transition", { id: t.id, kind: "close" }); })}>关闭事项</button>}
         {pending && <button disabled={busy} onClick={() => run(async () => { await api("dismiss", { ids: [t.id] }); })}>忽略事项</button>}
       </TodoMore>}
     </div>

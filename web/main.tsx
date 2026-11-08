@@ -579,7 +579,7 @@ function BatchExecution({ ids, initialMode, s, busy, error, onClose, onConfirm }
   const invalid = mode === "follow"
     ? !s.projects.some(p => p.controller) || todos.some(t => !t || !["pending", "running"].includes(t.state))
     : s.paused || todos.some(t => !t || t.state !== "pending" || !projects.some(p => p.id === (t.controllerId ? targets[t.id] : t.projectId)));
-  return <div className="modal-body">
+  return <div className="modal-body todo-batch-dialog">
     {error && <p role="alert" className="inline-error">{error}</p>}
     <fieldset className="todo-process-mode"><legend>处理方式 · {ids.length} 项</legend>
       <label><input type="radio" name="process-mode" checked={mode === "follow"} onChange={() => setMode("follow")}/>智能跟进<span>推荐</span></label>
@@ -617,10 +617,11 @@ function Todos({
   const [selection, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("pending");
   const [ageFilter, setAgeFilter] = useState<TodoAge>("all");
+  const allFilterButton = useRef<HTMLButtonElement>(null);
   const now = Date.now();
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
-  const items = s.todos
-    .filter(t => !projectId || t.projectId === projectId)
+  const scoped = projectId ? s.todos.filter(t => t.projectId === projectId) : s.todos;
+  const items = scoped
     .filter(t => filter === "all" || (filter === "pending" ? isPendingTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
@@ -629,7 +630,7 @@ function Todos({
   return (
     <div className="todo-page">
       <div className="todo-filters">
-        <div className="segmented">
+        <div className="segmented" role="group" aria-label="事项状态">
           {[
             ["pending", "待处理"],
             ["running", "执行中"],
@@ -640,7 +641,8 @@ function Todos({
           ].map(([key, title]) => (
             <button
               key={key}
-              className={filter === key ? "active" : ""}
+              ref={key === "all" ? allFilterButton : undefined}
+              aria-pressed={filter === key}
               onClick={() => {
                 setFilter(key!);
                 setSelected([]);
@@ -659,30 +661,36 @@ function Todos({
           </select>
         </label>
       </div>
-      <div className="todo-batch-bar" aria-label="批量操作">
-        <label className="todo-select-all">
-          <input type="checkbox" aria-label="全选当前可处理事项" disabled={!selectable.length}
-            checked={!!selectable.length && selected.length === Math.min(100, selectable.length)}
+      {items.length > 0 && <div className="todo-batch-bar" role="group" aria-label="批量操作">
+        {selectable.length > 0 && <label className="todo-select-all">
+          <input type="checkbox" aria-label="全选当前可处理事项"
+            checked={selected.length === Math.min(100, selectable.length)}
             ref={node => { if (node) node.indeterminate = selected.length > 0 && selected.length < Math.min(100, selectable.length); }}
             onChange={e => setSelected(e.target.checked ? selectable.slice(0, 100).map(t => t.id) : [])} />全选
-        </label>
-        <span className="todo-selection-count" role="status">{selected.length ? `已选 ${selected.length} 项` : `${items.length} 项`}{selectable.length > 100 && " · 每批最多 100 项"}</span>
-        <div className="todo-batch-actions">
-          <button className="primary" disabled={busy || !selected.length} onClick={() => onExecute(selected)}>批量处理{selected.length ? ` (${selected.length})` : ""}</button>
-          {selected.length > 0 && <TodoMore>
+        </label>}
+        <span className="todo-selection-count" role="status">{selected.length ? `已选 ${selected.length} / ${items.length} 项` : `${items.length} 项`}</span>
+        {selectable.length > 100 && <small className="todo-batch-limit">每批最多 100 项</small>}
+        {selected.length > 0 && <div className="todo-batch-actions">
+          <button className="primary" disabled={busy} onClick={() => onExecute(selected)}>批量处理</button>
+          <TodoMore label="更多批量操作">
             <button disabled={busy} onClick={() => run(async () => { await api("todos/auto-progress", { ids: selected, enabled: false }); setSelected([]); })}>暂停跟进</button>
             <button disabled={busy || selected.some(id => s.todos.find(t => t.id === id)?.state !== "pending")} onClick={() => run(async () => { await api("dismiss", { ids: selected }); setSelected([]); })}>忽略事项</button>
             <button onClick={() => setSelected([])}>取消选择</button>
-          </TodoMore>}
-        </div>
-      </div>
+          </TodoMore>
+        </div>}
+      </div>}
       <div className="todo-list">
         {!items.length ? (
-          <Empty title="暂无符合条件的待办事项">
-            可切换事项状态或时间范围，查看其他待办。
+          <Empty title={scoped.length ? "暂无符合条件的待办事项" : "暂无待办事项"}>
+            {scoped.length > 0 && <button className="text-button" onClick={() => {
+              setFilter("all");
+              setAgeFilter("all");
+              setSelected([]);
+              allFilterButton.current?.focus();
+            }}>查看全部事项</button>}
           </Empty>
         ) : (
-          items.map(t => <TodoRow key={t.id} todo={t} s={s} run={run} busy={busy}
+          items.map(t => <TodoRow key={t.id} todo={t} sourceTime={times.get(t.id)} s={s} run={run} busy={busy}
             selected={selected.includes(t.id)}
             disabled={!["pending", "running"].includes(t.state) || (selected.length >= 100 && !selected.includes(t.id))}
             onSelect={() => setSelected(toggle(selected, t.id))} onExecute={ids => onExecute(ids, "execute")}/>)

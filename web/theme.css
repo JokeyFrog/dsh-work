@@ -196,6 +196,7 @@ small, .small-text { font-size: var(--work-font-caption); }
   background: transparent;
 }
 .segmented button.active, .segmented button.active:hover,
+.segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover,
 .project-tabs button[aria-current="page"], .project-tabs button[aria-current="page"]:hover {
   color: var(--ink);
   background: var(--surface-raised);
@@ -205,26 +206,23 @@ small, .small-text { font-size: var(--work-font-caption); }
 }
 .project-tabs button { font-weight: 400; }
 .project-tabs button[aria-current="page"] { font-weight: 600; }
-/* Compact actions keep a clear next step without dominating the todo content. */
-.todo-row-actions button, .todo-row-actions .todo-more > summary,
-.todo-batch-actions > button, .todo-card .modal-actions > button {
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
+/* Todo controls share a compact scale, including the detached batch dialog. */
+.todo-page, .todo-batch-dialog { --todo-control-height: 28px; }
+.todo-page :is(.todo-filters, .todo-row-actions, .todo-batch-actions, .modal-actions) button,
+.todo-more > summary, .todo-batch-dialog .modal-actions button, .todo-age-filter select {
+  min-height: var(--todo-control-height);
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
   font-size: var(--work-font-label);
   line-height: 20px;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
-.todo-row-actions > button:not(.primary) { color: var(--text-secondary); }
-.todo-row-actions > button:not(.primary):not(:disabled):hover { color: var(--ink); }
-.todo-row-actions > .primary {
-  font-weight: 500;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent);
-}
-.todo-row-actions .todo-more-menu > button { padding: 6px 10px; }
+.todo-age-filter select { padding-inline-end: 4px; }
+.todo-filters .segmented { padding: 2px; border-radius: var(--work-control-radius); }
+.todo-row-actions > button:not(.primary), .todo-more > summary { color: var(--text-secondary); }
+.todo-more > summary { display: grid; place-items: center; width: var(--todo-control-height); padding: 0; border-color: transparent; }
+.todo-row-actions > .primary { font-weight: 500; }
 @media (pointer: coarse) {
-  .todo-row-actions button, .todo-row-actions .todo-more > summary,
-  .todo-batch-actions > button, .todo-card .modal-actions > button { min-height: 36px; }
+  .todo-page, .todo-batch-dialog { --todo-control-height: 36px; }
 }
 .inbox-filters {
   padding: 2px;
