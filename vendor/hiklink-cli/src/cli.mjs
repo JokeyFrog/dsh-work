@@ -903,8 +903,8 @@ async function login(flags, config) {
     if (flags.verbose === "true") console.error(`正在通过内置安全引擎认证登录: ${username}...`);
     await vendorLogin(username, password);
 
-    // 登录成功后，从系统凭据管理器中读取新换取的有效 Token
-    const token = await readSystemCredentialToken(username);
+    // 只有用户主动登录允许弹出系统凭据授权；后台恢复使用默认的非交互读取。
+    const token = await readSystemCredentialToken(username, { interactive: true });
     if (token) {
       // 登录成功后同时持久化密码到本地系统凭据安全存储，以便后续 Token 到期时自动静默刷新
       await saveSystemCredentialPassword(username, password).catch(() => {});

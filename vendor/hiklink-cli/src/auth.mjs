@@ -107,10 +107,15 @@ export async function vendorLogin(username, password) {
 }
 
 /**
- * Read token from Windows Credential Manager or system storage
+ * Read a system token without prompting unless the user explicitly starts login.
+ * macOS security(1) can display Keychain UI even with stdin ignored, so automatic
+ * recovery must leave the stored token alone and wait for an explicit login.
  */
-export async function readSystemCredentialToken(username) {
-  if (process.platform === "darwin") return readMacCredentialToken(username);
+export async function readSystemCredentialToken(username, { interactive = false } = {}) {
+  if (process.platform === "darwin") {
+    if (!interactive) return null;
+    return readMacCredentialToken(username);
+  }
   if (process.platform === "win32") {
     return readWindowsCredentialToken(username);
   }
