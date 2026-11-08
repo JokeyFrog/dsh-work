@@ -1,6 +1,7 @@
 import type { Message, Todo, State } from "./types.js";
 import type { Workbench } from "./workbench.js";
 import type { ControllerResult } from "./controller-schema.js";
+import { noticePending } from "./deployment-notice.js";
 
 export const CLOSURE_QUIET_MS = 7 * 86400000;
 type Transition = NonNullable<ControllerResult["todoTransitions"]>[number];
@@ -19,7 +20,7 @@ export function assertTodoTransition(s: State, t: Todo, kind: Transition["kind"]
 // Wording only ranks the queue. A model still has to link the exchange to the
 // actual task and check for contrary evidence before a transition is accepted.
 export function closurePriority(s: State, t: Todo, now: number) {
-  if (!["pending", "failed"].includes(t.state) || hasUnfinishedRun(s, t)) return 0;
+  if (!["pending", "failed"].includes(t.state) || hasUnfinishedRun(s, t) || noticePending(s,t)) return 0;
   const ids = new Set(t.messageIds);
   const originals = s.messages.filter(m => ids.has(m.id));
   if (!ids.size || originals.length !== ids.size || originals.some(m => m.chatId !== t.chatId)) return 0;
@@ -65,6 +66,7 @@ export function validateTodoTransitions(w: Workbench, result: ControllerResult, 
       throw new Error("关闭或重开缺少已读取的消息证据");
     const messages = sources as Message[];
     if (d.kind === "close") {
+      if (noticePending(w.s,t)) throw Error("上线通知仍待履行或核对发送回执");
       const resolution = messages.find(m => m.id === d.resolutionMessageId);
       assertClosureSources(w.s, t, resolution, messages.find(m => m.id === d.confirmationMessageId), d.confirmationMessageId !== undefined);
       const latest = Math.max(resolution.time, ...messages.map(m => m.time), ...w.s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time));

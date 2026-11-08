@@ -3338,7 +3338,7 @@ test("repository evidence wakes a failed investigation before its due date and r
   assert.equal(lifecycleVersion(w.s,todo).version,updated.version);
   host.control = async (_a,prompt) => {
     const input=JSON.parse(prompt);
-    assert.deepEqual(input.projectActivity.sources.remote,[commit]);
+    assert.deepEqual(input.projectActivities[local.id].sources.remote,[commit]);
     return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:"已提交修复，尚缺验收",nextStep:"只读核对重导流程",needsAttention:false,
       followup:{kind:"investigate",messageIds:[],projectEvidenceIds:[commit.id]}}};
   };
@@ -3767,4 +3767,166 @@ test("the DSH verifier never raises the model's reported confidence",async t=>{
  const {root,p}=await fixture(t);const result={confidence:0.94,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"仍有具体不确定"};
  const host=new DshHost({tokenMeter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){yield {type:'text-delta',text:JSON.stringify(result)};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
  assert.deepEqual(await host.verifyReply(p.assistant,'{}',[],new AbortController().signal),result);
+});
+
+for (const delivery of ["sent","unknown"] as const) test("requested deployment notice keeps a stable receipt across project changes: "+delivery,async t=>{
+  const {w,p,host,cli,local,starts,root}=await fixture(t);
+  const original={...message("notice-source"),text:"字段权重请核对，上线后通知我"};
+  w.s.messages.push(original);
+  const notice={messageId:original.id,quote:"上线后通知我"};
+  host.control=async()=>({...empty(),items:[{...draft(original),deploymentNotice:notice}]});
+  await w.controller.run();
+  const todo=w.s.todos[0]!;
+  assert.deepEqual(todo.deploymentNotice,notice);
+  todo.state="done";todo.projectId=local.id;todo.target=local.target;
+  delete todo.progression;
+  local.profile={available:true,summary:"字段搜索",sources:[],fingerprint:"test",updatedAt:1};
+  const sha="b".repeat(40);
+  const commit={id:"origin:"+sha,summary:"修复字段权重"};
+  const record={id:"deployment:success",summary:"production 已部署",deployment:{environment:"production",revision:sha,status:"success",at:"2026-11-08T08:01:00Z"}};
+  local.activity={checkedAt:1,version:"ready",unavailable:[],sources:{remote:[commit],remoteRecords:[record]}};
+  const {noticePending}=await import("../src/deployment-notice.js");
+  let sends=0,verifications=0;
+  cli.call=async()=>{sends++;if(delivery==="unknown")throw Error("lost acknowledgement");return {errcode:0};};
+  host.verifyReply=async()=>{verifications++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"对应修复已上线"};};
+  host.control=async(_a,prompt)=>({...lifecycleResult(JSON.parse(prompt)),automaticReply:{messageIds:[original.id],text:"字段权重修复已部署到生产，请复测。",
+    confidence:1,deploymentEvidenceId:record.id,claims:[{text:"该修复已部署",sourceIds:[commit.id,record.id]}]}});
+  const runEvent=()=>w.controller.run(undefined,undefined,undefined,reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!);
+  await runEvent();
+  assert.equal(sends,1);assert.equal(w.s.replies[0]?.state,delivery);
+  assert.equal(noticePending(w.s,todo),delivery==="unknown");
+  assert.equal(todo.deploymentNotice?.replyId,w.s.replies[0]?.id);
+  assert.equal(todo.state,"done");assert.equal(starts.length,0);
+  const reload=new Store(root);await reload.load();assert.equal(noticePending(reload.state,reload.state.todos[0]!),delivery==="unknown");
+  // Another record of the same deployment must not create a second send, even if the first receipt is unknown.
+  record.id="deployment:another-receipt";local.activity.version="new";
+  todo.detail+="；新证据待核对";
+  await runEvent();
+  assert.equal(verifications,1);assert.equal(sends,1);assert.equal(w.s.replies.length,1);
+});
+
+test("an interrupted retrieval re-reads saved selectors from disk and commits using fresh evidence",async t=>{
+  const {w,host,p,local,root}=await fixture(t);
+  const m=message("resume-project");w.s.messages.push(m);
+  local.activity={checkedAt:1,version:"old",unavailable:[],sources:{remote:[{id:"before",summary:"旧提交"}]}};
+  let calls=0;
+  host.control=async()=>{if(++calls===1)return {...empty(),contextRequests:[{kind:"project",id:local.id}]};throw Error("model offline");};
+  await assert.rejects(w.controller.run(),/model offline/);
+  const disk=new Store(root);await disk.load();
+  const plans=contextState(disk.state.projects.find(project=>project.id===p.id)!).retrievalPlans!;
+  assert.equal(Object.keys(plans).length,1);assert.doesNotMatch(JSON.stringify(plans),/旧提交|before/);
+  contextState(p).retrievalPlans=structuredClone(plans);
+  contextState(p).messageRetries![m.id]!.nextAttemptAt=0;
+  local.activity={checkedAt:2,version:"new",unavailable:[],sources:{remote:[{id:"after",summary:"新提交"}]}};
+  host.control=async(_a,prompt)=>{calls++;const input=JSON.parse(prompt);
+    assert.equal(input.retrieval.responses[0].request.id,local.id);
+    assert.match(prompt,/新提交/);assert.doesNotMatch(prompt,/旧提交/);return {...empty(),items:[draft(m)]};};
+  await w.controller.run();assert.equal(calls,3);assert.equal(w.s.todos.length,1);assert.deepEqual(contextState(p).retrievalPlans,{});
+});
+
+test("an unfulfilled deployment notice prevents automatic closure and requires a sourced manual receipt",async t=>{
+  const {w,p,todo,resolution,review,host}=await closureFixture(t);
+  const original=w.s.messages.find(m=>m.id===todo.messageIds[0])!;
+  original.text="上线后通知我";todo.deploymentNotice={messageId:original.id,quote:original.text};
+  await assert.rejects(review(),/上线通知仍待履行/);assert.equal(todo.state,"pending");
+  const {reviewedNotice,noticeDeployment}=await import("../src/deployment-notice.js");
+  assert.throws(()=>reviewedNotice(undefined,{messageId:original.id,quote:"别的请求"},undefined,[original],"group","alice","owner"),/请求原文/);
+  assert.throws(()=>reviewedNotice(todo.deploymentNotice,undefined,{messageId:original.id,quote:original.text},[original],"group","alice","owner"),/本人/);
+  resolution.text="该版本已经部署到生产";todo.detail+=" 请核对人工回执";
+  host.control=async(_a,json)=>{const result=lifecycleResult(JSON.parse(json));result.lifecycleReview!.deploymentAlreadyNotified={messageId:resolution.id,quote:resolution.text};return result;};
+  await review();assert.equal(todo.deploymentNotice?.manualReceipt?.messageId,resolution.id);
+  const row={id:"r",summary:"部署",deployment:{environment:"prod",revision:"d".repeat(40),status:"passed",at:"2026-11-06"}};
+  const rollback={...row,id:"rollback",deployment:{...row.deployment,revision:"e".repeat(40),at:"2026-11-07"}};
+  assert.equal(noticeDeployment({checkedAt:1,unavailable:[],sources:{deployments:[row,rollback]}},todo,row.id),undefined);
+  assert.equal(noticeDeployment({checkedAt:1,unavailable:["deployments"],sources:{deployments:[row]}},todo,row.id),undefined);
+  assert.equal(lifecycleState(p).pending[todo.id],undefined);
+});
+
+test("a human MR diff answers the original question, then an inclusive deployment notifies the same requester", async t=>{
+  const {w,p,host,cli,local,root,starts}=await fixture(t);
+  const {mkdir,chmod}=await import("node:fs/promises");
+  const {execFileSync}=await import("node:child_process");
+  const repo=join(root,"checkout"),bin=join(root,"bin");
+  await Promise.all([mkdir(repo),mkdir(bin)]);
+  execFileSync("git",["init","-q",repo]);
+  execFileSync("git",["-C",repo,"remote","add","origin","git@git.example.test:team/wiki.git"]);
+  const merge="a".repeat(40),release="b".repeat(40);
+  const baseFile=join(root,"base.json");
+  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = process.argv[5];
+if (path.endsWith("/commits/${merge}/diff?per_page=12")) console.log(JSON.stringify([{new_path:"search.ts",diff:"-titleWeight = 1\\n+titleWeight = 3"}]));
+else if (path.includes("/repository/merge_base?")) console.log(fs.readFileSync(${JSON.stringify(baseFile)},"utf8"));
+else process.exit(1);
+`);
+  await chmod(join(bin,"glab"),0o700);
+  const oldPath=process.env.PATH;process.env.PATH=bin+":"+oldPath;t.after(()=>{process.env.PATH=oldPath;});
+  assert.ok(local.target.kind==="local");local.target.path=repo;
+  host.projects=async()=>[{id:"local",name:local.name,path:repo}];
+  local.profile={available:true,summary:"知识库搜索",sources:[],fingerprint:"wiki",updatedAt:1};
+  const todo=addLifecycleTodo(w,p,"human-wiki");
+  const m=w.s.messages.find(m=>m.id===todo.messageIds[0])!;
+  m.text="标题现在权重多少？生产上线后告诉我";
+  todo.state="tracking";todo.projectId=local.id;todo.target=local.target;
+  const candidate={id:"gitlab-merge:https://git.example.test/team/wiki/-/merge_requests/8",mergeCommit:merge,summary:"alice/wiki → develop，人工合入"};
+  local.activity={version:"merge",checkedAt:1,unavailable:[],sources:{mergeCandidates:[candidate]}};
+  const sent:string[]=[];
+  cli.call=async args=>{sent.push(args[args.indexOf("--content")+1]!);return {errcode:0};};
+  const record={id:"receipt:prod",summary:"production "+release,deployment:{environment:"production",revision:release,status:"passed",at:"2026-11-08T08:00:00Z"}};
+  let deployed=false;
+  host.control=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);
+    if (!input.mergeDiffs.length) return {...empty(),contextRequests:[{kind:"mergeDiff",projectId:local.id,candidateId:candidate.id}]};
+    const diff=input.mergeDiffs[0];assert.match(diff.excerpt,/titleWeight = 3/);
+    const result=lifecycleResult(input);
+    result.lifecycleReview!.deploymentNotice={messageId:m.id,quote:"生产上线后告诉我"};
+    const text=deployed?"该修复已部署到生产。":"标题权重改为 3。";
+    result.automaticReply={text,confidence:1,messageIds:[m.id],deploymentEvidenceId:deployed?record.id:undefined,
+      claims:[{text,sourceIds:deployed?[diff.id,record.id]:[diff.id]}]};
+    return result;
+  };
+  host.verifyReply=async(_a,prompt)=>{
+    const input=JSON.parse(prompt);assert.match(prompt,/titleWeight = 3/);
+    assert.deepEqual(input.verifiedMerges,deployed?[merge]:[]);
+    return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"对应原问题和项目证据"};
+  };
+  const review=()=>w.controller.run(undefined,undefined,undefined,reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!);
+  await review();assert.equal(sent.length,1);assert.equal(todo.deploymentNotice?.replyId,undefined);
+  deployed=true;local.activity.sources.remoteRecords=[record];local.activity.version="deploy";
+  await writeFile(baseFile,JSON.stringify({id:"f".repeat(40)}));
+  await assert.rejects(review(),/部署版本未包含/);assert.equal(sent.length,1);
+  await writeFile(baseFile,JSON.stringify({id:merge}));
+  await review();assert.equal(sent.length,2);assert.match(sent[1]!,/生产/);
+  assert.equal(w.s.replies.find(r=>r.id===todo.deploymentNotice?.replyId)?.state,"sent");
+  assert.equal(todo.state,"tracking");assert.equal(todo.pullRequest,undefined);assert.equal(starts.length,0);
+});
+
+test("a retry loses access to a closed project and discards its selectors before a fresh investigation",async t=>{
+  const {w,p,host,local}=await fixture(t);
+  const m=message("project-closed-during-retry");w.s.messages.push(m);
+  host.control=async(_a,prompt)=>{if(!JSON.parse(prompt).projects.length)return {...empty(),contextRequests:[{kind:"project",id:local.id}]};throw Error("interrupted");};
+  await assert.rejects(w.controller.run(),/interrupted/);
+  host.projects=async()=>[];contextState(p).messageRetries![m.id]!.nextAttemptAt=0;
+  host.control=async()=>{throw Error("stale context must not reach the model");};
+  await assert.rejects(w.controller.run(),/项目不存在或已关闭/);
+  assert.deepEqual(contextState(p).retrievalPlans,{});assert.equal(w.s.todos.length,0);
+  contextState(p).messageRetries![m.id]!.nextAttemptAt=0;
+  host.control=async(_a,prompt)=>{assert.deepEqual(JSON.parse(prompt).projectActivities,{});return empty();};
+  await w.controller.run();assert.ok(w.s.triaged.includes(m.id));
+});
+
+test("deployment follow-up records an explicit withdrawal and rejects a policy document as delivery proof",async t=>{
+  const {w,p,host,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"withdraw-notice");
+  const original=w.s.messages.find(m=>m.id===todo.messageIds[0])!;original.text="上线后通知我";
+  todo.deploymentNotice={messageId:original.id,quote:original.text};
+  const withdrawal={...original,id:"withdrawn",seq:original.seq+1,text:"不需要再通知我上线了"};
+  w.s.messages.push(withdrawal);w.s.triaged.push(withdrawal.id);
+  host.control=async(_a,prompt)=>{const result=lifecycleResult(JSON.parse(prompt));
+    result.lifecycleReview!.deploymentNoticeWithdrawn={messageId:withdrawal.id,quote:withdrawal.text};return result;};
+  await w.controller.run(undefined,undefined,undefined,reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!);
+  const {noticePending,noticeDeployment}=await import("../src/deployment-notice.js");
+  assert.equal(noticePending(w.s,todo),false);assert.equal(todo.deploymentNotice.withdrawn?.messageId,withdrawal.id);
+  const policy={id:"doc-policy",summary:"部署流程",document:{role:"policy" as const,excerpt:true as const,path:"release.md",commit:"c".repeat(40)}};
+  local.activity={checkedAt:1,unavailable:[],sources:{remoteRecords:[policy]}};
+  assert.equal(noticeDeployment(local.activity,todo,policy.id),undefined);
 });

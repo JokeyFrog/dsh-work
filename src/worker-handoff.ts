@@ -35,10 +35,10 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
       todo.projectFindings.evidence.map(row => row.id + " · " + row.summary).join("\n"));
   if (project.activity) {
     const {sources,unavailable} = project.activity;
-    const recent = (["remote","deployments","records","remoteRecords"] as const).flatMap(source =>
-      unavailable.includes(source) ? [] : (sources[source] ?? []).slice(0,source === "remote" ? 6 : 2));
+    const recent = (["remote","mergeCandidates","deployments","records","remoteRecords"] as const).flatMap(source =>
+      unavailable.includes(source) ? [] : (sources[source] ?? []).slice(0,source === "remote" || source === "mergeCandidates" ? 6 : 2));
     if (recent.length) sections.push("## 近期项目记录（逐项判断是否相关）\n" + recent.map(row => row.id + " · " + row.summary).join("\n") +
-      "\n提交、版本标签、实际部署及业务验收分别核对。");
+      "\n人工合入线索按版本核对实际差异、需求和测试。已有修复先验证并交回结果；提交、实际部署及业务验收分别核对。");
   }
   const evidence: string[] = [];
   for (const m of messages) {

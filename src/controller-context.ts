@@ -33,6 +33,7 @@ export interface ContextCheckpoint {
   createdAt: number;
 }
 export interface ControllerContextState {
+  retrievalPlans?: Record<string, {at:number; requests:import("./controller-schema.js").ContextRequest[]}>;
   lifecycle?: import("./controller-lifecycle.js").LifecycleState;
   messageRetries?: Record<string, { attempts: number; nextAttemptAt: number; error: string }>;
   selectionCount?: number;

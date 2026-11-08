@@ -161,6 +161,7 @@ export interface Policy {
   enabled: boolean;
 }
 export interface Todo {
+  deploymentNotice?: { messageId: string; quote: string; replyId?: string; manualReceipt?: {messageId:string; quote:string}; withdrawn?: {messageId:string; quote:string} };
   questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };

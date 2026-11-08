@@ -1,6 +1,7 @@
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { prepareAutomaticReply, currentAutomaticReply, recordAutomaticReply } from "./automatic-reply.js";
+import { noticePending, reviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, readProjectActivity, recordInvestigationEvidence } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
@@ -344,7 +345,7 @@ export class Controller {
       const projects = this.w.s.projects.filter(project => project.target.kind === "local" &&
         Date.now() - (project.activity?.checkedAt ?? 0) >= 60000 &&
         this.w.s.todos.some(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
-          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || t.progression?.phase === "verified") && !this.w.isTodoBlocked(t)));
+          !["dismissed", "closed"].includes(t.state) && (t.state !== "done" || !!t.pullRequest || t.progression?.phase === "verified" || noticePending(this.w.s,t)) && !this.w.isTodoBlocked(t)));
       await Promise.all(projects.map(async project => {
         if (project.target.kind !== "local") return;
         const path = project.target.path;
@@ -480,14 +481,17 @@ export class Controller {
       }
       const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
-      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id} : undefined) : undefined;
+      const review = round.result.lifecycleReview!;
+      const notice = reviewedNotice(todo!.deploymentNotice,review.deploymentNotice,review.deploymentAlreadyNotified,round.history,todo!.chatId,todo!.senderId,owner!,review.deploymentNoticeWithdrawn);
+      if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
+      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
       if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
       await w.serial(async () => {
         current(); round.assertCurrent();
         if(automatic?.reply && !currentAutomaticReply(w,automatic.reply))throw new Error("进展答复证据已变化");
         for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
           throw new Error("取证后待办状态已变化，重新读取后再处理");
-        const review = round.result.lifecycleReview!, matches = review.projectMatches;
+        const matches = review.projectMatches;
         const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()));
         if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
           m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
@@ -506,6 +510,13 @@ export class Controller {
           todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
         }
         applyFollowup(w,todo!,review.followup,round.history);
+        if (notice) {
+          todo!.deploymentNotice = { ...notice };
+          if (automatic?.reply && round.result.automaticReply?.deploymentEvidenceId) todo!.deploymentNotice.replyId = automatic.reply.id;
+          for (const id of [review.deploymentNotice?.messageId,review.deploymentAlreadyNotified?.messageId,review.deploymentNoticeWithdrawn?.messageId]) {
+            if (id && !w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
+          }
+        }
         for (const { todo, decision } of transitions) {
           for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
           applyTodoTransition(todo, decision, "controller");
@@ -513,6 +524,7 @@ export class Controller {
         if(automatic?.reply)recordAutomaticReply(w,automatic.reply);
         todo!.routingCheckedAt = Date.now();
         finishLifecycle(w.s, p, todo!, event, nextCheckAt);
+        if ("clearRetrieval" in round) round.clearRetrieval();
         if(contextState(p).todoPriority)contextState(p).todoPriority=contextState(p).todoPriority!.filter(id=>id!==todo!.id);
         if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
           sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
@@ -749,7 +761,9 @@ export class Controller {
             const policy = controllerMessagePolicy(w.s, m!, p.id);
             return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id));
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
-          return { d, first, old };
+          if (d.deploymentNotice && !d.messageIds.includes(d.deploymentNotice.messageId)) throw Error("上线通知请求必须属于本事项来源");
+          const notice = reviewedNotice(old?.deploymentNotice,d.deploymentNotice,undefined,sources as Message[],old?.chatId ?? first.chatId,old?.senderId ?? first.senderId,owner);
+          return { d, first, old, notice };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateCommunicationStyle(
@@ -764,8 +778,12 @@ export class Controller {
           applyTodoTransition(todo, decision, "controller");
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
         }
-        for (const { d, first, old } of validated) {
+        for (const { d, first, old, notice } of validated) {
           if (old) {
+            if (notice && !old.deploymentNotice && old.controllerId === p.id && !["dismissed","closed"].includes(old.state)) {
+              old.deploymentNotice = notice;
+              changes.push(`- 已跟踪上线通知：${old.title}`);
+            }
             if (["pending","running"].includes(old.state) || canResumeInvestigation(old,w.s.runs)) {
               const before = JSON.stringify(old);
               const latestKnown = Math.max(0, ...w.s.messages.filter(m => old.messageIds.includes(m.id)).map(m => m.time));
@@ -852,6 +870,7 @@ export class Controller {
             record: `**消息处理**\n\n${result.answer}\n\n交接：${round.summary}`, archive: saved.path,
           };
           if (contextState(p).messageRetries) for (const m of newMessages) delete contextState(p).messageRetries![m.id];
+          round.clearRetrieval();
         }
         c.memories = memories;
         contextState(p).styleProcessed = [...new Set([...(contextState(p).styleProcessed ?? []), ...samples.map(styleSampleKey)])];

@@ -37,6 +37,7 @@ export const contextRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("search"), scope: z.enum(["messages", "todos", "projects", "rounds", "memories"]), query: z.string().trim().min(2).max(200), chatId: z.string().optional(), offset: z.number().int().min(0).max(100).optional() }).strict(),
   z.object({ kind: z.literal("todo"), id: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("project"), id: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("mergeDiff"), projectId:z.string().min(1), candidateId:z.string().min(1).max(1000) }).strict(),
 ]);
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 export const evidenceAspects = ["conversation", "history", "todos", "projects", "execution", "preferences", "attachments", "conflicts"] as const;
@@ -46,7 +47,9 @@ const evidenceCheckSchema = z.object({
   sourceIds: z.array(z.string().min(1)).max(20).default([]),
 }).strict();
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
+const messageQuote = z.object({messageId: z.string().min(1), quote: z.string().trim().min(1).max(500)}).strict();
 export const automaticReplySchema = z.object({
+  deploymentEvidenceId: z.string().min(1).optional(),
   messageIds: z.array(z.string().min(1)).min(1).max(8), text: z.string().trim().min(1).max(2000),
   confidence: z.number().min(0).max(1),
   claims: z.array(z.object({text:z.string().min(1).max(500),sourceIds:z.array(z.string()).min(1).max(8)}).strict()).min(1).max(8),
@@ -86,6 +89,9 @@ export const controllerResultSchema = z
       todoId: z.string().min(1), summary: z.string().trim().min(1).max(1200),
       nextStep: z.string().trim().min(1).max(1000), needsAttention: z.boolean(),
       followup: followupSchema.optional(),
+      deploymentNotice: messageQuote.optional(),
+      deploymentAlreadyNotified: messageQuote.optional(),
+      deploymentNoticeWithdrawn: messageQuote.optional(),
       projectMatches: z.array(projectMatchSchema).max(10).optional(),
     }).strict().optional(),
     contextRequests: z.array(contextRequestSchema).max(3).optional(),
@@ -98,6 +104,7 @@ export const controllerResultSchema = z
       .array(
         draftSchema.shape.items.element.extend({
           todoId: z.string().optional(),
+          deploymentNotice: messageQuote.optional(),
           recommendedProjectId: z.uuid().optional(),
           projectMatches: z.array(projectMatchSchema).max(10).optional(),
           contextComplexity: z.enum(["simple", "standard", "deep"]).optional(),

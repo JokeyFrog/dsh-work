@@ -23,6 +23,7 @@ test("poll local Git, another host's origin commit, deployment status and scoped
   await writeFile(cli,`#!/bin/sh
 case "$4" in
   *repository/files*) printf '%s' 'HTTP 404' >&2; exit 1;;
+  *merge_requests*) printf '%s' '[]';;
   *repository/commits*) printf '%s' '[{"id":"${remote}","title":"fix Excel draft on another host"}]';;
   *deployments*) printf '%s' '[{"id":12,"environment":{"name":"test"},"sha":"${remote}","status":"failed"}]';;
   *) exit 1;;
@@ -44,7 +45,7 @@ esac\n`,{mode:0o700});
   assert.equal(again.version,first.version);
   await writeFile(cli,"#!/bin/sh\nexit 1\n");
   const offline=await readProjectActivity(repo,again,signal);
-  assert.deepEqual(offline.unavailable,["deployments","remote","remoteRecords"]);
+  assert.deepEqual(offline.unavailable,["deployments","mergeCandidates","remote","remoteRecords"]);
   assert.deepEqual(offline.sources.remote,first.sources.remote);
   assert.equal(git("rev-parse","HEAD"),head);
   assert.equal(git("status","--porcelain"),before);
@@ -82,6 +83,7 @@ process.stdout.write(JSON.stringify(row));
   const tree="/repository/tree?recursive=true&per_page=100&page=1&path=ops%2Fdeployments&ref="+snapshot;
   const record="/repository/files/"+encodeURIComponent(file)+"?ref="+snapshot;
   const rows:Record<string,any>={
+    "/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc&per_page=50":[],
     "/repository/commits?per_page=24":[],"/deployments?per_page=8&order_by=updated_at&sort=desc":[],
     [contract]:blob({state_root:"ops"}),[tree]:[{type:"blob",mode:"100644",path:file}],
     [record]:blob({schema_version:"environment-evidence.v1",status:"passed",source_revision:revision,deployed_at:"2026-11-06T09:00:00Z",credential:"private-raw-secret"}),
@@ -160,4 +162,38 @@ test("read a committed deployment policy and its linked Markdown acceptance when
   assert.ok(calls.filter(path=>path.includes("repository/files/") && path!==f.contract).every(path=>path.endsWith(f.snapshot)));
   f.rows[key]={error:"HTTP 503"};
   const offline=await f.poll(first);assert.ok(offline.unavailable.includes("remoteRecords"));assert.deepEqual(offline.sources.remoteRecords,rows);
+});
+
+test("an arbitrary human branch supplies an immutable diff and deployment ancestry without taking over the todo",async t=>{
+  const f=await remoteFixture(t);
+  const {readMergeDiff,mergeIncludedInDeployment}=await import("../src/project-evidence.js");
+  const sha="4".repeat(40), list="/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc&per_page=50";
+  const row={iid:17,web_url:"https://example.test/team/algo/-/merge_requests/17",source_branch:"alice/wiki-weight",target_branch:"develop",
+    source_project_id:2,target_project_id:2,title:"wiki 字段权重",state:"merged",merge_commit_sha:sha,merged_at:"2026-11-05T08:00:00Z"};
+  f.rows[list]=[row,{...row,iid:18,web_url:row.web_url+"8",source_project_id:3},{...row,state:"opened"}];
+  const diff="/repository/commits/"+sha+"/diff?per_page=12";
+  f.rows[diff]=[{new_path:"src/search.ts",diff:"-weight=1\n+weight=3"},
+    {new_path:".env",diff:"+PRIVATE_VALUE"},{new_path:"settings",diff:"+password=PRIVATE_VALUE"},{new_path:"src/missing",collapsed:true,diff:"hidden"}];
+  const base="/repository/merge_base?refs%5B%5D="+sha+"&refs%5B%5D="+f.revision;
+  f.rows[base]={id:sha};
+  const todo={id:"other",state:"done"} as import("../src/types.js").Todo;
+  const first=await f.poll(undefined,[todo]);
+  assert.equal(first.sources.mergeCandidates?.length,1);
+  assert.deepEqual(first.requests,{});assert.equal(todo.pullRequest,undefined);
+  const project={id:"test",target:{kind:"local",path:f.repo}} as import("../src/types.js").WorkProject;
+  const candidate=first.sources.mergeCandidates![0]!;
+  const excerpt=await readMergeDiff(project,candidate,new AbortController().signal);
+  assert.equal(excerpt.revision,sha);assert.match(excerpt.excerpt,/weight=3/);
+  assert.doesNotMatch(excerpt.excerpt,/PRIVATE_VALUE|hidden/);
+  assert.equal(await mergeIncludedInDeployment(project,candidate,f.revision,new AbortController().signal),true);
+  f.rows[base]={id:"f".repeat(40)};
+  f.rows[f.record]=f.blob({schema_version:"environment-evidence.v1",status:"failed",source_revision:f.revision,deployed_at:"2026-11-06T10:00:00Z"});
+  const next=await f.poll(first,[todo]);
+  assert.notEqual(next.version,first.version,"remote record alone wakes the controller");
+  assert.equal(await mergeIncludedInDeployment(project,candidate,f.revision,new AbortController().signal),false);
+  await assert.rejects(readMergeDiff(project,{...candidate,id:candidate.id.replace("/team/algo/","/team/other/")},new AbortController().signal),/不同/);
+  f.rows[list]={error:"HTTP 503"};
+  const offline=await f.poll(next,[todo]);
+  assert.ok(offline.unavailable.includes("mergeCandidates"));assert.ok(offline.unavailable.includes("pullRequests"));
+  assert.deepEqual(offline.sources.mergeCandidates,next.sources.mergeCandidates);
 });
