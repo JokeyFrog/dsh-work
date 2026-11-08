@@ -1,7 +1,8 @@
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { ZodError } from "zod";
-import { type MergeDiff, type ProjectActivity, activityForTodo, readMergeDiff } from "./project-evidence.js";
+import { readMergeDiff } from "./project-evidence.js";
+import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -59,7 +60,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   };
   // A service name need not resemble its repository name. Give discovery a bounded
   // catalog; full project reads are still required before scoring or dispatch.
-  for (const project of await availableProjects(w)) {
+  const catalog = await availableProjects(w);
+  for (const project of catalog) {
     input.projectCandidates.push({id:project.id,name:project.name,description:project.description.slice(0,700)});
     if (sessions.count(input.projectCandidates) > Math.min(3000,Math.floor(limit*.15))) {
       input.projectCandidates.pop(); input.omittedProjectCandidates++;
@@ -78,8 +80,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw new Error("取证来源的屏蔽状态已变化");
     for (const diff of input.mergeDiffs) {
       const activity = w.s.projects.find(project => project.id === diff.projectId)?.activity;
-      if (!activity || activity.unavailable.includes("mergeCandidates") ||
-          !activity.sources.mergeCandidates?.some(row => row.id === diff.candidateId && row.mergeCommit === diff.revision))
+      if (!currentMergeDiff(activity, diff))
         throw Error("取证使用的合入线索已变化");
     }
   };
@@ -131,9 +132,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if(activity)input.projectActivities[project.id]=structuredClone(activity);
     } else if (q.kind === "mergeDiff") {
       const activity = input.projectActivities[q.projectId];
-      const candidate = activity?.sources.mergeCandidates?.find(row => row.id === q.candidateId);
+      const candidate = availableEvidence(activity, "mergeCandidates").find(row => row.id === q.candidateId);
       const project = w.s.projects.find(p => p.id === q.projectId && !p.controller);
-      if (!candidate || activity!.unavailable.includes("mergeCandidates") || !project ||
+      if (!candidate || !project ||
           !input.projects.some(p => p.id === project.id && p.description) || todo && todo.projectId !== project.id ||
           !(await availableProjects(w)).some(p => p.id === project.id))
         throw Error("需先读取当前可访问项目的合入线索");
@@ -168,10 +169,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     checkBudget();
   };
   if (todo) {
-    const activity = activityForTodo(w.s,todo);
-    if(activity && todo.projectId)input.projectActivities[todo.projectId]=structuredClone(activity);
     await request({ kind: "todo", id: todo.id });
-    if(todo.projectId && (await availableProjects(w)).some(project=>project.id===todo.projectId))
+    if(todo.projectId && catalog.some(project=>project.id===todo.projectId))
       await request({kind:"project",id:todo.projectId});
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
     const latest=Math.max(0,...original.map(m=>m.seq));
@@ -227,8 +226,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }
-      const projectIds = Object.values(input.projectActivities).flatMap(activity=>Object.entries(activity.sources).flatMap(([kind,rows])=>
-        activity.unavailable.includes(kind as ProjectActivity["unavailable"][number]) ? [] : (rows ?? []).map(row=>row.id)));
+      const projectIds = Object.values(input.projectActivities).flatMap(activity => availableEvidence(activity).map(row => row.id));
       for (const id of projectIds) ids.add(id);
       for (const diff of input.mergeDiffs) ids.add(diff.id);
       const invalid = Object.entries(coverage).flatMap(([aspect, check]) => {

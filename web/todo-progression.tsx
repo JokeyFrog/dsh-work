@@ -1,5 +1,5 @@
 import { currentApproval } from "../src/merge-state.js";
-import { noticeStatus } from "../src/deployment-notice.js";
+import { noticeStatus } from "../src/todo-tracking.js";
 import React, { useState } from "react";
 import type { Todo, WorkProject, Reply } from "../src/types.js";
 import type { RunAction } from "./ui.js";

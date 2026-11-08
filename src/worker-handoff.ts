@@ -1,3 +1,4 @@
+import { availableEvidence } from "./project-activity.js";
 import type { Workbench } from "./workbench.js";
 import type { Todo, WorkProject, WorkerImage } from "./types.js";
 import { communicationStyle } from "./controller-context.js";
@@ -34,9 +35,8 @@ export async function workerHandoff(w: Workbench, todo: Todo, project: WorkProje
     sections.push("## 主控关联的项目记录（核对与本事项的关系及验收结果）\n" +
       todo.projectFindings.evidence.map(row => row.id + " · " + row.summary).join("\n"));
   if (project.activity) {
-    const {sources,unavailable} = project.activity;
     const recent = (["remote","mergeCandidates","deployments","records","remoteRecords"] as const).flatMap(source =>
-      unavailable.includes(source) ? [] : (sources[source] ?? []).slice(0,source === "remote" || source === "mergeCandidates" ? 6 : 2));
+      availableEvidence(project.activity, source).slice(0, source === "remote" || source === "mergeCandidates" ? 6 : 2));
     if (recent.length) sections.push("## 近期项目记录（逐项判断是否相关）\n" + recent.map(row => row.id + " · " + row.summary).join("\n") +
       "\n人工合入线索按版本核对实际差异、需求和测试。已有修复先验证并交回结果；提交、实际部署及业务验收分别核对。");
   }

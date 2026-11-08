@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readLinkedRequests } from "../src/pull-request-tracking.js";
 import type { Todo } from "../src/types.js";
-import type { ProjectEvidence } from "../src/project-evidence.js";
+import type { ProjectEvidence } from "../src/project-activity.js";
 
 test("discover the exact todo MR and follow only deployments containing its merged revision",async()=>{
   const id="0123456789abcdef01234567", todo={id} as Todo;
@@ -50,4 +50,24 @@ test("linked MR retargeting refreshes the review and missing merge SHA waits for
     state:"merged",sha:"b".repeat(40),merge_commit_sha:null,squash_commit_sha:null};
   const got=await readLinkedRequests({host:"git.example.test",project:"org/app"},[todo],[],async path=>path.endsWith("/8") ? row : [row]);
   assert.equal(got.todo?.state,"merged");assert.equal(got.todo?.targetBranch,"develop");assert.equal(got.todo?.mergeCommit,undefined);
+});
+
+test("tracking and notices agree on tied deployment receipts and ignore unrelated environments", async () => {
+  const { noticeDeployment } = await import("../src/deployment-notice.js");
+  const commit = "a".repeat(40), url = "https://git.example.test/org/app/-/merge_requests/4";
+  const todo = { id:"fix", pullRequest:{url, branch:"feature", targetBranch:"main", commit} } as Todo;
+  const row = { iid:4, web_url:url, source_branch:"feature", target_branch:"main", sha:commit, merge_commit_sha:commit,
+    state:"merged", source_project_id:1, target_project_id:1, merged_at:"2026-11-01" };
+  const deployed = (id:string, environment:string, status:string): ProjectEvidence => ({
+    id, summary:status, deployment:{revision:commit, environment, status, at:"2026-11-08"},
+  });
+  const prod = deployed("success","prod","success"), failed = deployed("failure","prod","failed");
+  const staging = deployed("staging","staging","failed");
+  for (const rows of [[prod, staging, failed], [failed, prod], [staging, prod]]) {
+    const requests = await readLinkedRequests({host:"git.example.test",project:"org/app"},[todo],rows,async () => [row]);
+    const activity = { checkedAt:1, sources:{records:rows}, unavailable:[], requests };
+    const expected = rows.includes(failed) ? undefined : prod.id;
+    assert.equal(requests.fix!.productionReceipt, expected);
+    assert.equal(noticeDeployment(activity,todo,prod.id)?.id, expected);
+  }
 });

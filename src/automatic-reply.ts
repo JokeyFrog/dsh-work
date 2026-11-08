@@ -1,10 +1,10 @@
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply, Run, Todo, WorkerImage } from "./types.js";
-import { mergeIncludedInDeployment, type MergeDiff, type ProjectActivity } from "./project-evidence.js";
+import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import { automaticReplySchema, replyVerificationSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
 import { isBotMessage } from "./message-context.js";
-import { noticeDeployment } from "./deployment-notice.js";
+import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -56,113 +56,133 @@ export function recordAutomaticReply(w:Workbench, reply:Reply) {
   else if (old.state==="draft") Object.assign(old,reply);
 }
 
-export async function prepareAutomaticReply(w:Workbench, candidate:unknown, messages:Message[], evidence:Message[], signal:AbortSignal, context?:AutomaticReplySources) {
-  const proposal=automaticReplySchema.parse(candidate), p=w.controller.project!;
-  const sources=proposal.messageIds.map(id=>messages.find(m=>m.id===id));
-  if (sources.some(m=>!m || m.own || isBotMessage(w.s,m)) || new Set(sources.map(m=>m!.chatId)).size!==1 || new Set(sources.map(m=>m!.senderId)).size!==1)
-    throw new Error("自动答复来源无效");
-  const source=sources[0]!, owner=w.s.account!.username;
-  const chat=w.s.chats.find(c=>c.id===source.chatId);
-  if (!chat || !["direct","group"].includes(chat.kind)) throw new Error("自动答复会话无效");
-  const todo=context?.followupTodoId ? context.existingTodos.find(t=>t.id===context.followupTodoId) : undefined;
-  if (context?.followupTodoId && (!todo || todo.controllerId!==p.id || todo.chatId!==source.chatId || todo.senderId!==source.senderId ||
-      !todo.messageIds.some(id=>evidence.some(m=>m.id===id && m.senderId===source.senderId)))) throw new Error("进展答复必须关联原事项和原发起人");
-  const known=new Map<string,unknown>(evidence.filter(m=>m.chatId===source.chatId).map(m=>[m.id,m]));
-  const bindings:ReplyEvidenceBinding[]=[];
-  const bind=(kind:ReplyEvidenceBinding["kind"],id:string)=>{
-    if (bindings.some(b=>b.kind===kind && b.id===id)) return;
-    const version=evidenceVersion(w,{kind,id});
-    if (!version) throw new Error("答复的项目、事项或执行证据已失效");
-    bindings.push({kind,id,version});
-  };
-  const claimIds=[...new Set(proposal.claims.flatMap(c=>c.sourceIds))];
-  for (const t of context?.existingTodos ?? []) {
-    if(t.chatId!==source.chatId || t.senderId!==source.senderId || todo && t.id!==todo.id)continue;
-    for (const run of context!.workHistory.filter(r=>r.state==="done" && r.todoIds.includes(t.id) && r.projectId===t.projectId && claimIds.includes(r.id))) {
-      if(digest(w.s.runs.find(r=>r.id===run.id))!==digest(run))throw new Error("答复的执行证据已变化");
-      known.set(run.id,run);bind("run",run.id);bind("todo",t.id);
+function collectReplyEvidence(w: Workbench, source: Message, history: Message[], claimIds: string[],
+  todo: Todo | undefined, context?: AutomaticReplySources) {
+  const known = new Map<string, unknown>(history.filter(m => m.chatId === source.chatId).map(m => [m.id, m]));
+  const bindings: ReplyEvidenceBinding[] = [];
+  function bind(kind: ReplyEvidenceBinding["kind"], id: string) {
+    if (bindings.some(binding => binding.kind === kind && binding.id === id)) return;
+    const version = evidenceVersion(w, { kind, id });
+    if (!version) throw Error("答复的项目、事项或执行证据已失效");
+    bindings.push({ kind, id, version });
+  }
+
+  for (const related of context?.existingTodos ?? []) {
+    if (related.chatId !== source.chatId || related.senderId !== source.senderId || todo && related.id !== todo.id) continue;
+    for (const run of context?.workHistory ?? []) {
+      if (run.state !== "done" || !run.todoIds.includes(related.id) || run.projectId !== related.projectId || !claimIds.includes(run.id)) continue;
+      if (digest(w.s.runs.find(r => r.id === run.id)) !== digest(run)) throw Error("答复的执行证据已变化");
+      known.set(run.id, run);
+      bind("run", run.id);
+      bind("todo", related.id);
     }
   }
-  for (const [projectId,activity] of Object.entries(context?.projectActivities ?? {})) {
+  for (const [projectId, activity] of Object.entries(context?.projectActivities ?? {})) {
     if (todo && todo.projectId !== projectId) continue;
-    for (const diff of context?.mergeDiffs ?? []) {
-      if (diff.projectId !== projectId || !claimIds.includes(diff.id)) continue;
-      const current = w.s.projects.find(p => p.id === projectId)?.activity;
-      if (!current || current.unavailable.includes("mergeCandidates") ||
-          !current.sources.mergeCandidates?.some(row => row.id === diff.candidateId && row.mergeCommit === diff.revision))
-        throw Error("合入差异来源已变化");
-      known.set(diff.id,diff); bind("project",projectId);
-    }
-    for (const [kind,rows] of Object.entries(activity.sources)) {
-      if(activity.unavailable.includes(kind as ProjectActivity["unavailable"][number]))continue;
-      for(const row of rows ?? [])if(claimIds.includes(row.id)) {
-        const current=w.s.projects.find(p=>p.id===projectId)?.activity;
-        if(digest(current && [current.version,current.sources,current.unavailable])!==digest([activity.version,activity.sources,activity.unavailable]))throw new Error("答复的项目证据已变化");
-        known.set(row.id,{projectId,...row});bind("project",projectId);
-      }
-    }
+    const current = w.s.projects.find(project => project.id === projectId)?.activity;
+    const rows = availableEvidence(activity).filter(row => claimIds.includes(row.id));
+    const diffs = context?.mergeDiffs?.filter(diff => diff.projectId === projectId && claimIds.includes(diff.id)) ?? [];
+    if (!rows.length && !diffs.length) continue;
+
+    if (diffs.some(diff => !currentMergeDiff(current, diff))) throw Error("合入差异来源已变化");
+    if (rows.length && (!current || digest([current.version, current.sources, current.unavailable]) !==
+        digest([activity.version, activity.sources, activity.unavailable]))) throw Error("答复的项目证据已变化");
+    for (const diff of diffs) known.set(diff.id, diff);
+    for (const row of rows) known.set(row.id, { projectId, ...row });
+    bind("project", projectId);
   }
   if (todo) {
-    if (!claimIds.some(id=>known.has(id) && !evidence.some(m=>m.id===id))) throw new Error("进展答复缺少已读取的项目或执行证据");
-    bind("todo",todo.id);
+    if (!claimIds.some(id => known.has(id) && !history.some(m => m.id === id))) throw Error("进展答复缺少已读取的项目或执行证据");
+    bind("todo", todo.id);
   }
-  const ids=[...new Set([...proposal.messageIds,...claimIds])];
-  if (ids.some(id=>!known.has(id))) throw new Error("自动答复引用了未读取的证据");
-  let id=todo ? "answer:update:"+digest([owner,todo.id,source.chatId,[...proposal.messageIds].sort(),claimIds.sort().map(id=>[id,known.get(id)])]) :
-    "answer:"+digest([owner,source.chatId,[...proposal.messageIds].sort()]);
+  return { known, bindings };
+}
+
+export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources) {
+  const proposal = automaticReplySchema.parse(candidate);
+  const p = w.controller.project!, owner = w.s.account!.username;
+  const sources = proposal.messageIds.map(id => {
+    const message = messages.find(m => m.id === id);
+    if (!message || message.own || isBotMessage(w.s, message)) throw Error("自动答复来源无效");
+    return message;
+  });
+  const source = sources[0]!;
+  if (sources.some(m => m.chatId !== source.chatId || m.senderId !== source.senderId)) throw Error("自动答复来源无效");
+  const chat = w.s.chats.find(c => c.id === source.chatId);
+  if (!chat || !["direct", "group"].includes(chat.kind)) throw Error("自动答复会话无效");
+  const todo = context?.existingTodos.find(t => t.id === context.followupTodoId);
+  if (context?.followupTodoId && (!todo || todo.controllerId !== p.id || todo.chatId !== source.chatId || todo.senderId !== source.senderId ||
+      !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
+    throw Error("进展答复必须关联原事项和原发起人");
+  const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
+  const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context);
+  const ids = [...new Set([...proposal.messageIds, ...claimIds])];
+  if (ids.some(id => !known.has(id))) throw Error("自动答复引用了未读取的证据");
   const notice = context?.deploymentNotice ?? todo?.deploymentNotice;
-  const verifiedMerges: string[] = [];
-  if (notice && todo?.projectId && proposal.messageIds.every(id=>id===notice.messageId) && !proposal.deploymentEvidenceId &&
-      claimIds.some(id => noticeDeployment(context?.projectActivities[todo.projectId!],todo,id)))
-    throw Error("请将上线通知单独关联 deploymentEvidenceId，技术答复引用对应的技术证据");
-  if (proposal.deploymentEvidenceId) {
-    if (!todo?.projectId || !notice || !proposal.messageIds.includes(notice.messageId) ||
-        !claimIds.includes(proposal.deploymentEvidenceId))
+  const evidenceId = proposal.deploymentEvidenceId;
+  const activity = todo?.projectId ? context?.projectActivities[todo.projectId] : undefined;
+  const messageIds = [...proposal.messageIds].sort();
+  let id: string;
+  if (evidenceId) {
+    if (!todo?.projectId || !notice || !messageIds.includes(notice.messageId) || !claimIds.includes(evidenceId))
       throw Error("上线通知缺少原请求和本事项项目的有效部署证据");
-    if (notice.manualReceipt || notice.withdrawn) return {suppressed:true,reason:"该上线通知已履行或已撤回"};
-    id = "answer:deployment:" + digest([owner,todo.id,source.chatId,notice.messageId]);
-    if (w.s.replies.some(r=>r.id===id && r.state!=="draft")) return {suppressed:true,reason:"该上线通知已有发送记录"};
-    const activity = context!.projectActivities[todo.projectId];
-    const record = noticeDeployment(activity, todo, proposal.deploymentEvidenceId);
-    if (!record) throw Error("上线通知缺少当前有效的部署证据");
-    if (record.deployment && !todo.pullRequest) {
-      const project = w.s.projects.find(p=>p.id===todo.projectId)!;
-      const revision = record.deployment.revision;
-      const candidates = activity?.sources.mergeCandidates?.filter(row => claimIds.includes(row.id) ||
-        context?.mergeDiffs?.some(diff=>diff.projectId===project.id && diff.candidateId===row.id && claimIds.includes(diff.id))) ?? [];
-      for (const candidate of candidates) {
-        if (!await mergeIncludedInDeployment(project,candidate,revision,signal))
-          throw Error("部署版本未包含引用的合入版本");
-        verifiedMerges.push(candidate.mergeCommit!);
-      }
-      if (!verifiedMerges.length && !bindings.some(b=>b.kind==="run") &&
-          !claimIds.some(id=>id === "origin:"+revision || id === "local:"+revision))
-        throw Error("需引用关联修复的提交、合入差异或已完成的调查");
-    }
+    if (notice.manualReceipt || notice.withdrawn) return { suppressed: true, reason: "该上线通知已履行或已撤回" };
+    id = "answer:deployment:" + digest([owner, todo.id, source.chatId, notice.messageId]);
+  } else if (todo) {
+    if (notice && messageIds.every(id => id === notice.messageId) && claimIds.some(id => noticeDeployment(activity, todo, id)))
+      throw Error("请将上线通知单独关联 deploymentEvidenceId，技术答复引用对应的技术证据");
+    const claims = [...claimIds].sort().map(id => [id, known.get(id)]);
+    id = "answer:update:" + digest([owner, todo.id, source.chatId, messageIds, claims]);
+  } else {
+    id = "answer:" + digest([owner, source.chatId, messageIds]);
   }
-  if (w.s.replies.some(r=>r.id===id && r.state!=="draft")) return {suppressed:true, reason:"该问题或同一进展已尝试答复"};
-  if (proposal.confidence<AUTO_REPLY_THRESHOLD || !w.host.verifyReply) return {suppressed:false,reason:"答复置信度不足或缺少独立证据复核"};
-  if(!todo && sources.some(m=>Date.now()-m!.time>24*3600000))return {suppressed:true,reason:"历史问题不补发自动答复"};
-  const snapshot=replySnapshot(w,source.chatId);
-  const latest=w.s.messages.filter(m=>m.chatId===source.chatId).sort((a,b)=>a.seq-b.seq).slice(-40);
-  const images:WorkerImage[]=[];
-  let bytes=20*1024*1024;
-  for(const id of ids) {
-    const m=evidence.find(m=>m.id===id), a=m?.attachment;
-    if(a?.kind!=="image")continue;
-    if(a.reading?.state!=="read" || images.length===8) return {suppressed:false,reason:"原图证据不完整"};
-    const image=await w.files.preview(owner,a.key,Math.min(bytes,10*1024*1024));
-    bytes-=image.bytes.length;images.push({...image,name:a.name,sourceId:id});
+  if (w.s.replies.some(reply => reply.id === id && reply.state !== "draft"))
+    return { suppressed: true, reason: evidenceId ? "该上线通知已有发送记录" : "该问题或同一进展已尝试答复" };
+  let verifiedMerges: string[] = [];
+  if (evidenceId && todo) {
+    const project = w.s.projects.find(project => project.id === todo.projectId);
+    if (!project) throw Error("上线通知的项目已移除");
+    verifiedMerges = await verifyNoticeDeployment(todo, project, {
+      id: evidenceId, activity, claimIds, mergeDiffs: context?.mergeDiffs, citesCompletedRun: bindings.some(b => b.kind === "run"),
+    }, signal);
   }
-  const check=replyVerificationSchema.parse(await w.host.verifyReply(p.assistant,JSON.stringify({proposal,preferences:p.controller?.preferences,context:latest,
-    todo,deploymentNotice:notice,verifiedMerges,previousReplies:w.s.replies.filter(r=>r.chatId===source.chatId && r.state!=="draft").slice(-10),evidence:ids.map(id=>known.get(id))}),images,AbortSignal.any([signal,AbortSignal.timeout(180000)])));
+  if (proposal.confidence < AUTO_REPLY_THRESHOLD || !w.host.verifyReply)
+    return { suppressed: false, reason: "答复置信度不足或缺少独立证据复核" };
+  if (!todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
+    return { suppressed: true, reason: "历史问题不补发自动答复" };
+
+  const snapshot = replySnapshot(w, source.chatId);
+  const latest = w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
+  const images: WorkerImage[] = [];
+  let remaining = 20 * 1024 * 1024;
+  for (const id of ids) {
+    const attachment = evidence.find(m => m.id === id)?.attachment;
+    if (attachment?.kind !== "image") continue;
+    if (attachment.reading?.state !== "read" || images.length === 8) return { suppressed: false, reason: "原图证据不完整" };
+    const image = await w.files.preview(owner, attachment.key, Math.min(remaining, 10 * 1024 * 1024));
+    remaining -= image.bytes.length;
+    images.push({ ...image, name: attachment.name, sourceId: id });
+  }
+  const verification = {
+    proposal, preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
+    previousReplies: w.s.replies.filter(r => r.chatId === source.chatId && r.state !== "draft").slice(-10),
+    evidence: ids.map(id => known.get(id)),
+  };
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
+  const check = replyVerificationSchema.parse(await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline));
   signal.throwIfAborted();
-  if(check.alreadyAnswered || check.waitRequested) return {suppressed:true,reason:check.reason};
-  if(!check.supported || !check.lowRisk || !check.recipientClear || check.confidence<AUTO_REPLY_THRESHOLD)
-    return {suppressed:false,reason:`独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}`};
-  const text=ASSISTANT_LABEL+"\n"+proposal.text.replace(/^【工作台助理】\s*/,"");
-  const reply:Reply={id,runId:id,chatId:source.chatId,at:[source.senderId],text,state:"draft",automatic:{
-    owner,controllerId:p.id,sourceIds:proposal.messageIds,snapshot,text,confidence:Math.min(check.confidence,proposal.confidence),verifiedAt:Date.now(),evidence:bindings}};
-  if(!currentAutomaticReply(w,reply)) throw new Error("答复复核期间会话、账号或项目证据发生变化，请重新判断");
-  return {suppressed:false,reason:check.reason,reply};
+  if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
+  if (!check.supported || !check.lowRisk || !check.recipientClear || check.confidence < AUTO_REPLY_THRESHOLD)
+    return { suppressed: false, reason: `独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}` };
+
+  const text = ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
+  const reply: Reply = {
+    id, runId: id, chatId: source.chatId, at: [source.senderId], text, state: "draft",
+    automatic: {
+      owner, controllerId: p.id, sourceIds: proposal.messageIds, snapshot, text,
+      confidence: Math.min(check.confidence, proposal.confidence), verifiedAt: Date.now(), evidence: bindings,
+    },
+  };
+  if (!currentAutomaticReply(w, reply)) throw Error("答复复核期间会话、账号或项目证据发生变化，请重新判断");
+  return { suppressed: false, reason: check.reason, reply };
 }

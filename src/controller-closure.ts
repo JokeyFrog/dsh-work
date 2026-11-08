@@ -1,7 +1,7 @@
 import type { Message, Todo, State } from "./types.js";
 import type { Workbench } from "./workbench.js";
 import type { ControllerResult } from "./controller-schema.js";
-import { noticePending } from "./deployment-notice.js";
+import { noticePending } from "./todo-tracking.js";
 
 export const CLOSURE_QUIET_MS = 7 * 86400000;
 type Transition = NonNullable<ControllerResult["todoTransitions"]>[number];

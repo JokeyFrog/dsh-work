@@ -1,6 +1,6 @@
 import { currentApproval, verifiedMerge } from "./merge-state.js";
 import type { Todo } from "./types.js";
-import type { ProjectEvidence } from "./project-evidence.js";
+import { fullRevision, latestDeployments, type ProjectEvidence } from "./project-activity.js";
 
 export interface TrackedRequest {
   url: string;
@@ -16,7 +16,15 @@ export interface TrackedRequest {
   deployments: ProjectEvidence[];
 }
 type Api = (endpoint: string) => Promise<any>;
-const sha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40,64}$/i.test(value);
+export async function includesRevision(api: Api, github: boolean, merged: string, deployed: string) {
+  if (merged === deployed) return true;
+  if (github) {
+    const comparison = await api("/compare/" + merged + "..." + deployed);
+    return comparison.status === "ahead" || comparison.status === "identical";
+  }
+  const base = await api("/repository/merge_base?refs%5B%5D=" + merged + "&refs%5B%5D=" + deployed);
+  return base.id === merged;
+}
 
 export async function recentRequests(github: boolean, api: Api): Promise<any[]> {
   const path = github ? "/pulls?state=all&sort=updated&direction=desc" : "/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc";
@@ -30,7 +38,7 @@ export function mergedGitLabCandidates(repo: {host:string; project:string}, rows
   const candidates: ProjectEvidence[] = [];
   for (const row of rows) {
     const commit = row?.merge_commit_sha || row?.squash_commit_sha;
-    if (row?.state !== "merged" || !sha(commit) || !Number.isSafeInteger(row.iid) || row.iid < 1 ||
+    if (row?.state !== "merged" || !fullRevision(commit) || !Number.isSafeInteger(row.iid) || row.iid < 1 ||
         row.web_url !== "https://" + repo.host + "/" + repo.project + "/-/merge_requests/" + row.iid ||
         !Number.isSafeInteger(row.source_project_id) || row.source_project_id !== row.target_project_id ||
         typeof row.source_branch !== "string" || typeof row.target_branch !== "string" ||
@@ -51,6 +59,7 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
   const recent = observed ?? await recentRequests(github, api);
   const cites = (description: unknown, id: string) => typeof description === "string" && description.split(/[^a-zA-Z0-9_-]+/).includes(id);
   const result: Record<string,TrackedRequest> = {};
+  const latest = latestDeployments(deployments);
   for (const todo of todos) {
     const prior = todo.pullRequest;
     const rows = recent.filter(row => {
@@ -79,7 +88,7 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
     const base = github ? row.base?.ref : row.target_branch, commit = github ? row.head?.sha : row.sha;
     const sameRepo = github ? row.head?.repo?.full_name === repo.project && row.base?.repo?.full_name === repo.project :
       row.source_project_id != null && row.source_project_id === row.target_project_id;
-    if (!sameRepo || url !== root + id || !sha(commit) || !branch || !base || branch === base ||
+    if (!sameRepo || url !== root + id || !fullRevision(commit) || !branch || !base || branch === base ||
         prior && branch !== prior.branch ||
         !prior && (!branch.startsWith("codex/work-" + todo.id.slice(0,12) + "-") || !cites(github ? row.body : row.description,todo.id))) continue;
     const merged = github ? !!row.merged_at : row.state === "merged";
@@ -91,35 +100,20 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
     if (merged) {
       request.mergedAt = row.merged_at;
       const merge = row.merge_commit_sha || row.squash_commit_sha;
-      if (sha(merge)) {
+      if (fullRevision(merge)) {
         request.mergeCommit = merge;
-        // Compare the newest observation per environment. An older success cannot certify a rolled-back release.
-        const latest = new Map<string, number>();
-        for (const {deployment:d} of deployments) {
-          if (d?.environment && Number.isFinite(Date.parse(d.at))) latest.set(d.environment,Math.max(latest.get(d.environment) ?? 0,Date.parse(d.at)));
-        }
-        for (const evidence of deployments) {
+        for (const { evidence, succeeded } of latest) {
           const d = evidence.deployment;
-          if (!d || !sha(d.revision) || !request.mergedAt || !(Date.parse(d.at) >= Date.parse(request.mergedAt)) ||
-              Date.parse(d.at) !== latest.get(d.environment)) continue;
-          let includes = d.revision === merge;
-          if (!includes) {
-            // The receipt may reference a revision not published to this repository.
-            // An unavailable comparison cannot establish that a deployment includes the fix.
-            try {
-              const ancestry = github ? await api("/compare/" + merge + "..." + d.revision) :
-              await api("/repository/merge_base?refs%5B%5D=" + merge + "&refs%5B%5D=" + d.revision);
-              includes = github ? ["ahead","identical"].includes(ancestry.status) : ancestry.id === merge;
-            } catch { continue; }
+          if (!fullRevision(d.revision) || !request.mergedAt || !(Date.parse(d.at) >= Date.parse(request.mergedAt))) continue;
+          try {
+            if (!await includesRevision(api, github, merge, d.revision)) continue;
+          } catch {
+            // Deployments may reference unpublished revisions. Skip unverified relationships.
+            continue;
           }
-          if (includes) {
-            request.deployments.push(evidence);
-            const production = d.tier === "production" || ["prod","production"].includes(d.environment.toLowerCase());
-            const conflicting = deployments.some(other => other.deployment?.environment === d.environment &&
-              Date.parse(other.deployment.at) === Date.parse(d.at) && (other.deployment.revision !== d.revision || !["success","passed"].includes(other.deployment.status)));
-            if (production && !incompleteDeployments && !conflicting && ["success","passed"].includes(d.status))
-              request.productionReceipt = evidence.id;
-          }
+          request.deployments.push(evidence);
+          const production = d.tier === "production" || ["prod","production"].includes(d.environment.toLowerCase());
+          if (production && !incompleteDeployments && succeeded) request.productionReceipt = evidence.id;
         }
       }
     }
