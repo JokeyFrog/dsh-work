@@ -4,7 +4,7 @@ updated: 2026-11-08
 ---
 # HikLink 登录过期后的 macOS 钥匙串弹窗
 
-结论：代码与本地验证 PASS；整体 PARTIAL PASS，当前桌面安装副本待用户明确授权后应用。适用于 amr-test-work 0.2.0、内置 hiklink-cli 1.2.0。没有打开的关联 GitLab Issue，按用户直接修复请求执行。
+结论：PASS。代码修复、本地回归及经用户明确授权的当前桌面安装已完成。适用于 amr-test-work 0.2.0、内置 hiklink-cli 1.2.0，修复提交 `c4bf488f385faa32118bc1cb51ff372d8af8da91`。没有打开的关联 GitLab Issue，按用户直接修复请求执行。
 
 ## 复现与原因
 
@@ -39,4 +39,26 @@ updated: 2026-11-08
 
 只读核对 desktop 安装链接仍指向 `.runtime/releases/491dbb6`，其中两个脚本与当前分支修复前版本逐字一致。隔离复制该安装源码作为 baseline 和 candidate：前者 6 项失败复现，后者 10 项通过。证据和带摘要的两文件计划在 `.runtime/environment-operations/hiklink-keychain-20261108/`。
 
-待授权动作仅为先备份再替换该安装目录的 `vendor/hiklink-cli/src/cli.mjs` 和 `auth.mjs`；不切换安装链接、不重启 DSH、不改变宿主、客户端、指令、官方认证二进制、profile、凭据或业务数据。应用前需重新核对安装链接及两文件原摘要；回退只恢复这两个脚本。尚未执行安装写入，不能声称当前桌面已经停止弹窗。
+准备的动作仅为先备份再替换该安装目录的 `vendor/hiklink-cli/src/cli.mjs` 和 `auth.mjs`；不切换安装链接、不重启 DSH。回退只恢复这两个脚本，不恢复或覆盖业务数据。
+
+## 当前桌面应用与验收
+
+用户在本对话明确选择“应用到当前桌面（推荐）”。应用前再次核对安装链接、两文件旧摘要、备份和候选摘要全部符合计划；真实工作台 account.status=expired、paused=true、有认证恢复计划、无运行中的 worker。按 cli.mjs 再 auth.mjs 的顺序原子替换，安装链接与 DSH 进程保持不变。
+
+两文件安装后 SHA256：
+
+| 文件 | SHA256 |
+|---|---|
+| `vendor/hiklink-cli/src/cli.mjs` | `17b7161d3ee61d678e203b61629cad7400b33299fcb32c89fba624863889bfbb` |
+| `vendor/hiklink-cli/src/auth.mjs` | `1de983a96804fc48428c9d0ef92215d2e60c874b1e3b1e1af08258815755ac58` |
+
+宿主 lib、客户端 dist、agent、src、assets、官方认证二进制、包与 bundle 配置、desktop profile、HikLink/MOA/平台凭据以及应用 Info.plist 的前后摘要全部一致。未重建或替换其他组件，未重启、改写账号状态、凭据或业务数据。
+
+执行 `node .runtime/environment-operations/hiklink-keychain-20261108/verify-installed.mjs`，于北京时间 2026-11-08 19:49:15 完成：
+
+- 从**实际安装目录**导入认证模块，Node 与 DSH 自带 Electron 分别运行完整 10 项认证回归，均 10 PASS / 0 FAIL。
+- 以 DSH 自带 Electron 启动 3 个新的实际 CLI 入口进程，使用隔离过期配置和本地 HTTP 服务；3 次均正常返回认证失效，凭据进程启动数为 0。
+- 对当前账号仅调用只读会话列表，HTTP 业务结果 errcode 40030、退出 1，凭据进程启动数为 0。验证入口在进程边界阻止意外认证程序启动，避免验收自身产生弹窗；未将原始响应写入证据。
+- 随后对真实后台约 55 秒进行 12 次只读采样，观察到 authRecovery 的下一次检查时间推进一轮，所有采样均未出现 `/usr/bin/security`；DSH 主进程及后端 PID 与应用前一致。
+
+证据为上述忽略目录下的 `plan.json`、`acceptance.json`、`background-observation.json`、`installed-node-test.log`、`installed-electron-test.log` 和 `retained-before.json` / `retained-after.json`。备份仍保留，无需回退。修复阻止后台钥匙串弹窗，不续期旧令牌；用户需在工作台主动正常登录以恢复消息同步，真实重新登录后的恢复未在本轮执行。
