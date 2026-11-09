@@ -67,3 +67,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 本机 DSH 已加载 develop 的 `e3259087b671`。18:24:37 同时观察到一条消息模型处理和三个不同来源会话的事项复核；主控配置提供分别可调的并行上限。[本机独立并发验收](../../../docs/verification/2026-11-09-independent-message-review.md#合入-develop-与本机生效)
 
 取证回合的超时统一为三十分钟，DSH 单次模型和原生请求同时采用三十分钟上限。原取消、来源校验和失败退避继续生效。[计时回归与部署验收](../../../docs/verification/2026-11-09-evidence-timeout.md)
+
+本机已加载插件 develop 的 `eba176346b8e`，原生主控配置显示三十分钟请求上限，HikBot 在线。[三十分钟本机验收](../../../docs/verification/2026-11-09-evidence-timeout.md#合入-develop-与本机加载)
