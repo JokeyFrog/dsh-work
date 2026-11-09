@@ -100,3 +100,5 @@ updated: 2026-11-09
 - [宿主适配](../../../src/client.js)按 html 的 data-platform=darwin 给 conversation.header 前留 48px 专用行，模式切换仍为 32px、距顶 8px；Mac 长标题与按钮分行，Windows 不追加留白。
 
 依据[本地验收](../../../docs/verification/2026-11-08-message-experience.md)：本地单元、浏览器及安装 SDK 隔离验证通过；真实宿主未重载，Windows 原生应用和真实模型输出未联调。
+
+2026-11-09，待办优化已从 develop 的 `3baa901` 在本机 DSH 0.2.1-rc.5 重启生效。真实列表、选择后批量入口、菜单、澄清窗口及原生插件启用已核对，全部原待办对象和会话文件保留。此前的钥匙串修复独立保留；登录仍已过期，工作台暂停。见[本机部署验收](../../../docs/verification/2026-11-09-todo-dsh-deployment.md)。
