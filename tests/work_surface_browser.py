@@ -19,6 +19,7 @@ parser.add_argument('--connection-only', action='store_true')
 parser.add_argument('--closure-only', action='store_true')
 parser.add_argument('--mentions-only', action='store_true')
 parser.add_argument('--composer-only', action='store_true')
+parser.add_argument('--reply-suggestions-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
 parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
@@ -493,6 +494,14 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.reply_suggestions_only:
+        from reply_suggestions_browser import verify_reply_suggestions
+        verify_reply_suggestions(page, goto, shot, checks, base)
+        assert not errors, errors
+        result = {'result':'PASS', 'checks':checks, 'pageErrors':errors}
+        (out / 'reply-suggestions-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
     if args.merge_confirmation_only:
         goto('todos')

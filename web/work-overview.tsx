@@ -61,7 +61,7 @@ function StageHint({ title, kind, children }: { title: string; kind: string; chi
   </div>;
 }
 
-export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodos: () => void }) {
+export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onPendingReplies: () => void }) {
   const p = s.workProgress, activity = s.controllerActivity;
   const controller = s.projects.find(project => project.controller)?.controller;
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
@@ -100,7 +100,7 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
     { title: "项目执行", kind: "execute", detail: `${number.format(p.runningTodos)} 项执行中`, active: p.runningTodos > 0,
       content: <><p>{number.format(p.runningTodos)} 项任务正在执行</p><p className="pixel-popover-muted">已交给项目的任务会持续回报处理结果。</p></> },
     { title: "反馈会话", kind: "feedback", detail: `${number.format(p.draftReplies)} 条待发送`, active: false,
-      content: <><p>{number.format(p.draftReplies)} 条反馈等待发送</p><p className="pixel-popover-muted">已整理的反馈会保留在对应事项中。</p></> },
+      content: <><button className="text-button" onClick={onPendingReplies}>查看待回复对话 · {number.format(p.draftReplies)} 条草稿 ↗</button><p className="pixel-popover-muted">进入对话查看浅色草稿，按 Tab 采用后可编辑并发送。</p></> },
   ];
   return <section className="work-overview" aria-label="当前工作概览">
     <div className="work-overview-heading"><h2>工作概览</h2></div>

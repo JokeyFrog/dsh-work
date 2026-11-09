@@ -235,6 +235,7 @@ function App() {
   const [binding, setBinding] = useState<string[] | undefined>(() => new URLSearchParams(location.search).has("addProject") ? [] : undefined);
   const [batch, setBatch] = useState<{ ids: string[]; mode: "follow" | "execute" }>();
   const [stateError, setStateError] = useState("");
+  const [replyFilterRequest, setReplyFilterRequest] = useState(0);
   const [catalogError, setCatalogError] = useState("");
   const stateRequest = useRef(0);
   const refresh = useCallback(async () => {
@@ -454,11 +455,12 @@ function App() {
               )}
               {view === "messages" && (
                 <>
-                  <WorkOverview s={s} onPendingTodos={() => {
+                  <WorkOverview s={s} onPendingReplies={()=>setReplyFilterRequest(v=>v+1)} onPendingTodos={() => {
                     setProjectId(undefined); setView("todos");
                     if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/open-pending-todos"}, location.origin);
                   }} />
                   <Messages
+                    key={s.account?.username} replyFilterRequest={replyFilterRequest} onRefresh={()=>void refresh()}
                     s={s}
                     onBind={setBinding}
                     run={(fn) => void run(fn)}
@@ -510,7 +512,7 @@ function App() {
                 <small>个任务执行中</small>
               </b>
               <p>
-                {s.replies.filter((r) => r.state === "draft").length}{" "}
+                {s.workProgress.draftReplies}{" "}
                 条反馈待发送
               </p>
             </div>

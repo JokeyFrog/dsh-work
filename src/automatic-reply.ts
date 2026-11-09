@@ -8,7 +8,10 @@ import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
-export const replySnapshot = (w: Workbench, chatId: string) => digest(w.s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]));
+export const replySnapshot = (w: Workbench, chatId: string) => digest([
+  w.s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
+  w.s.replies.filter(r => r.chatId === chatId && r.state !== "draft").map(r => [r.id,r.state,r.text,r.sentAt]),
+]);
 export interface AutomaticReplySources {
   existingTodos: Todo[];
   workHistory: Run[];

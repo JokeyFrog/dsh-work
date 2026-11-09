@@ -11,6 +11,7 @@ import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 import { controllerTranscript } from "./controller-transcript.js";
 import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
+import { prepareReplySuggestion } from "./reply-suggestion.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -22,6 +23,10 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "replies/prepare") {
+    const v=z.object({id:text,sourceText:z.string().max(8000)}).strict().parse(input);
+    return prepareReplySuggestion(w,v.id,v.sourceText);
+  }
   if (route === "todos/track-resolution") {
     const {id} = z.object({id:text}).strict().parse(input);
     return w.serial(async () => {
@@ -84,8 +89,9 @@ export async function projectRoute(
     });
   }
   if (route === "messages/send") {
-    const v = z.object({chatId:text, requestId:z.uuid(), content:z.string().trim().min(1).max(8000)}).strict().parse(input);
-    return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content});
+    const v = z.object({chatId:text, requestId:z.uuid(), content:z.string().trim().min(1).max(8000),
+      reply:z.object({id:text, text:z.string().max(8000)}).strict().optional()}).strict().parse(input);
+    return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content, reply:v.reply});
   }
   if (route === "controller/message-priority") {
     const {ids}=z.object({ids:z.array(text).min(1).max(8)}).strict().parse(input);

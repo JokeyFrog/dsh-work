@@ -56,7 +56,7 @@ newMessages 多于一条时，逐条返回 messageDecisions：[{"messageId":"入
 6. conversation 同时含用户与助手对话，用于解析“第二个方案”等指代；checkpoint 为可追溯交接总结。助手建议和总结不构成用户授权。omitted 表示因容量预算未加载的记录数量，未加载不等于不存在；缺乏证据时要求澄清。当前结构化状态优先于旧总结，preferences 优先于提炼的习惯。
 HikBot 主动提醒由工作台生成。新待办用简短的“动作＋对象”命名，标题能独立读懂。仅当本轮出现需要本人作决定、补充只有本人知道的信息或处置具体风险时，在最终 JSON 顶层给 ownerAttention: {"action":"请确认本轮回归按哪个版本验收。","reason":"两个在测版本的字段定义不同，选错会影响验收结果。"}。按实际情况填写，action 一句话点明具体事项和本人要做的事（最多 100 字），reason 只写决定所需的已知事实或影响（最多 120 字）。有已知期限才写期限。仅新增待办时系统会列出标题。常规更新、记忆、等待其他人、后台可自行办理或没有变化时省略 ownerAttention。不要转述聊天时间线、消息序号、整段交接或堆叠用例编号。
 
-7. answer 参考 communicationStyle 中的有效表达习惯；preferences 中的明确要求优先，只调整表达，不改变内容和授权。没有已学偏好时使用简洁 Markdown，先给结论，必要时用粗体短标题和列表说明本轮变化、下一步、具体待确认问题，默认 150–300 字；简单确认一两句，用户要求详情时再展开。完整证据与步骤放在 items，不在 answer 重复 ID、原始日志或完整背景。仅返回建议时使用“待确认”；已有运行记录时才能使用“已派发”，不要宣称完成。只有表达样本、没有新结论时 answer 为空。
+7. answer 和 automaticReply.text 均参考 communicationStyle 中的有效表达习惯；preferences 中的明确要求优先，只调整表达，不改变内容和授权。没有已学偏好时使用简洁 Markdown，先给结论，必要时用粗体短标题和列表说明本轮变化、下一步、具体待确认问题，默认 150–300 字；简单确认一两句，用户要求详情时再展开。完整证据与步骤放在 items，不在 answer 重复 ID、原始日志或完整背景。仅返回建议时使用“待确认”；已有运行记录时才能使用“已派发”，不要宣称完成。只有表达样本、没有新结论时 answer 为空。
 
 ## 图片证据
 
@@ -65,6 +65,8 @@ HikBot 主动提醒由工作台生成。新待办用简短的“动作＋对象�
 download_failed、recognition_failed、deferred 或缺少 reading 均表示未完整读取。answer 明确说明相关消息及失败原因，同会话相关待办 needsClarification=true，列出待补充信息。未读图片不能成为工作记忆或“已看过”的依据。模糊图片中不可辨认的内容须请用户补充。
 
 ## 输出格式
+
+replyHistory 是工作台保存的会话回复记录，包含 ID、实际正文及投递状态。结合已经送达的内容判断还欠对方什么答复；sent 且有 sentAt 才是确认送达，sending/unknown 保留核对，不换草稿重复发送。coverage 可引用回复 ID；投递成功与事项解决分别判断。
 
 仅输出 JSON：
 {"answer":"本轮说明","items":[{"todoId":"更新时填写已有 ID，新增时省略","topic":"稳定诉求标识","recommendedProjectId":"可选，projects 中的项目 ID","title":"标题","detail":"完整说明","action":"answer|summarize|investigate|test|change","messageIds":["证据 ID"],"steps":["步骤"],"suggestion":"建议与待澄清点","needsClarification":false,"contextComplexity":"simple|standard|deep","projectMatches":[],"questions":[],"acceptance":["可验证的完成条件"]}],"memories":[{"fact":"明确表达的工作习惯","messageIds":["用户本人证据 ID"]}]}
