@@ -4064,7 +4064,19 @@ test("legacy SSH import requires an active owner's native memory and masks histo
   await credentials.importConfirmed();assert.equal(values.size,0);
   p.controller!.memories.at(-1)!.status = "active";
   source.senderId = "other";await credentials.importConfirmed();assert.equal(values.size,0);
+  const duplicate = {...message("other-evidence"), text:"采集报告 alice/" + secret + "，已核查。"};
+  const unrelated = {...message("other-text"), text:"普通业务片段 " + secret.slice(0,3)};
+  w.s.messages.push(duplicate,unrelated);
+  w.event("triage","现场总结", "口令：" + secret);
   source.senderId = "owner";await credentials.importConfirmed();
+  assert.match(duplicate.text,/alice\/〔已隐藏〕/);
+  assert.equal(unrelated.text,"普通业务片段 " + secret.slice(0,3));
+  assert.equal(w.s.events.find(e=>e.title==="现场总结")!.detail,"口令：〔已隐藏〕");
+  // A profile upgraded by the first release already has a masked source and an OS entry.
+  p.controller!.maskedLegacySshInputs = [];
+  duplicate.text = "旧识别记录 alice " + secret;
+  await credentials.importConfirmed();
+  assert.equal(duplicate.text,"旧识别记录 alice 〔已隐藏〕");
   assert.equal(await credentials.passwordFor(local),secret);
   assert.ok(!source.text.includes(secret));
   const model = JSON.parse(mask.document(JSON.stringify({history:[{text:secret}],memories:[{fact:"默认采集日志"}]})));

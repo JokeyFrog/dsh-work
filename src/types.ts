@@ -107,6 +107,7 @@ export interface ControllerConfiguration {
 }
 export interface ControllerState {
   savedSshInputs?: string[];
+  maskedLegacySshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
   autoProgress?: "off" | "investigate" | "execute";
   enabled: boolean;

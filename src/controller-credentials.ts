@@ -174,6 +174,42 @@ export class ControllerCredentials {
       await (await this.entry(owner, ref)).deleteCredential();
   }
 
+  private async maskStoredEvidence(owner: string, sourceId: string) {
+    const ref = hash([this.w.store.root, owner, sourceId]);
+    const state = this.w.s, controller = this.w.controller.project?.controller;
+    if (!controller?.savedSshInputs?.includes(ref) || controller.maskedLegacySshInputs?.includes(ref)) return;
+    await this.w.serial(async () => {
+      if (this.w.s !== state || state.account?.username !== owner || state.paused || controller.maskedLegacySshInputs?.includes(ref)) return;
+      const project = state.projects.find(p => p.sshLogin?.ref === ref);
+      if (!project?.sshLogin) return;
+      let password: string;
+      try { password = await this.passwordFor(project); }
+      catch {
+        this.w.event("triage", "历史 SSH 凭据脱敏待重试", "凭据库可读后将在下次启动或登录时继续。", project.id);
+        await this.w.store.save();
+        return;
+      }
+      const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // OCR and old summaries sometimes recorded "username/password" or "username password".
+      // Require a credential label or the actual login name, and only edit text, never IDs.
+      const prefix = "(?:(?<![A-Za-z0-9_.@-])" + escape(project.sshLogin.username) + "[ /:：,，\\t]+|(?:密码|口令|password)[ \\t:：=]*)";
+      const pair = new RegExp("(" + prefix + ")" + escape(password) + "(?![A-Za-z0-9_])", "gu");
+      const mask = (text: string) => text.replace(pair, (_,label: string) => label + hidden);
+      for (const msg of state.messages) {
+        msg.text = mask(msg.text);
+        if (msg.attachment?.reading) msg.attachment.reading.detail = mask(msg.attachment.reading.detail);
+      }
+      for (const todo of state.todos) {
+        todo.detail = mask(todo.detail);
+        if (todo.review) todo.review.summary = mask(todo.review.summary);
+      }
+      for (const event of state.events) if (event.detail) event.detail = mask(event.detail);
+      for (const notice of state.channelNotices ?? []) notice.text = mask(notice.text);
+      controller.maskedLegacySshInputs = [...(controller.maskedLegacySshInputs ?? []), ref];
+      await this.w.store.save();
+    });
+  }
+
   async importConfirmed() {
     const controller = this.w.controller.project, owner = this.w.s.account?.username;
     if (!owner || !controller || this.w.s.paused) return;
@@ -186,6 +222,7 @@ export class ControllerCredentials {
         if (msg.text.includes(hidden)) {
           // Load the original host evidence for redaction even after the workbench copy was masked.
           await this.w.host.controllerHistory?.(id.slice("native:".length, id.lastIndexOf(":")));
+          await this.maskStoredEvidence(owner, id);
           continue;
         }
         this.w.host.protectLegacyLogin?.(msg.text);
@@ -199,6 +236,7 @@ export class ControllerCredentials {
         if (receipt.includes("\n工作台回执：") && this.w.s.account?.username === owner) {
           msg.text = redactLogin(msg.text);
           await this.w.store.save();
+          await this.maskStoredEvidence(owner, id);
         }
       }
     }
