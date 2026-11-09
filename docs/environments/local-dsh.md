@@ -18,6 +18,8 @@ updated: 2026-11-09
 
 本机随后加载 develop 合并提交 `08c713400d59`。目标待办从原调查回执恢复，项目归属、真实弹窗及数据保留见[项目发现部署验收](../verification/2026-11-09-project-discovery.md#合入-develop-并加载至本机-dsh)。
 
+本机随后加载 `develop` 的 `ec9078973869`。原调查已恢复，复测事项继续接收来源反馈。[本机验收](../verification/2026-11-09-retest-followup.md#本机-dsh-验收)
+
 ## 组件与数据
 
 | 组件 | 处理 | 生效核对 |
