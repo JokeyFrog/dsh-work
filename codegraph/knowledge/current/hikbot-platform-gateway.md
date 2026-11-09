@@ -14,3 +14,5 @@ updated: 2026-11-09
 
 
 2026-11-09 起，消息整理和生命周期的工作记录保留在工作台。主控通道按实际新增待办或本人介入点主动提醒；澄清与处置先写请求，再写必要事实，例行进展静默。验证范围为本地处理、发送队列与窄屏 Markdown 样例。见[当前契约](../../../docs/hikbot-platform-gateway.md#主控回复与进展)、[验收](../../../docs/verification/2026-11-09-hikbot-attention.md)。
+
+本机 DSH 2026-11-09 已部署 develop 提交 `fa3f42b0fa47`，HikBot 通道在线，工作台与原记录保留。真实业务消息的提醒语义和 HikLink 客户端显示尚未单独验收。见[部署验收](../../../docs/verification/2026-11-09-hikbot-attention-deployment.md)。
