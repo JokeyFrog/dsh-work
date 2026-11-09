@@ -55,3 +55,5 @@ updated: 2026-11-09
 整合结果在独立工作树通过 `pnpm build`、`pnpm test`（474/474）、`tests/work_surface_browser.py --message-activity-only`（3 组）和 `tests/work_surface_browser.py --todo-default-only`（默认入口、本人动作、回退、重新进入、显式待处理入口、项目范围、空状态及桌面/窄屏），零页面错误；代码图 bootstrap、文档审计与导出通过，阻断引用和本地引用缺口均为零。两类浏览器场景使用现有 with_server 入口与端口 4391/4392，截图和日志保存在该合入工作树的 .runtime 下。
 
 本节与合并提交一起记录；本次授权仅合入 develop，没有部署或重启 DSH。
+
+首次推送时，远端 develop 已新增消息样式合并 `32ed33e`，普通推送被 non-fast-forward 拒绝。继续合并该提交，保留新版消息布局、96×104 像素角色和只在真实活动时播放的动画；文档和三类浏览器入口同时保留，新引入的样式测试快照改用 controllerActivities 数组。重新构建、474 项测试、消息活动浏览器场景（3 组）和消息样式浏览器场景（3 组）均通过；待办默认入口也在最终整合版本复核通过。最终以包含该远端更新的合并结果推送，不覆盖其他提交。

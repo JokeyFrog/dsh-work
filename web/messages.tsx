@@ -1,5 +1,5 @@
 import { MessageComposer, type MessageDraft } from "./composer.js";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   Inbox,
   AtSign,
@@ -19,6 +19,7 @@ import { api, type Snapshot, type RunAction } from "./ui.js";
 import { chatDisplayName } from "../src/chat-display.js";
 import { AttachmentCard } from "./attachments.js";
 import { pendingReplies } from "../src/reply-feedback.js";
+const day = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" });
 const time = (n: number) =>
   new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
@@ -189,7 +190,7 @@ export function Messages({
             <div className="segmented inbox-filters" role="group" aria-label="相关消息筛选">
               {[
                 ["all", "全部"],
-                ["mention", "@ 我 / 所有人"],
+                ["mention", "@我/所有人"],
                 ["direct", "私聊"],
                 ["reply", "待回复"],
               ].map(([k, n]) => (
@@ -211,7 +212,7 @@ export function Messages({
               return c ? (
                 <button
                   key={i.chatId}
-                  className={"inbox-item " + (active === c.id ? "active " : "") + (replyCount(c.id) ? "has-reply" : "")}
+                  className={"inbox-item" + (active === c.id ? " active" : "")}
                   title={`${displayName(c)} · ${i.kind === "mention" ? "提及我或所有人" : "发给我"}${s.bindings.some((b) => b.chatId === c.id) ? " · 已关联项目" : ""}\n${i.kind === "mention" ? i.senderName + "：" : ""}${i.preview || "新消息"}`}
                   onClick={() => open(c.id, i.seq)}
                 >
@@ -229,8 +230,10 @@ export function Messages({
                       {i.preview || "新消息"}
                     </span>
                   </span>
-                  {!!replyCount(c.id) && <small className="reply-pending-badge" aria-label={`${replyCount(c.id)} 条待回复`}>待回复 {replyCount(c.id)}</small>}
-                  <time>{time(i.time)}</time>
+                  <span className="inbox-meta">
+                    <time>{time(i.time)}</time>
+                    {!!replyCount(c.id) && <small className="reply-pending-badge" aria-label={`${replyCount(c.id)} 条待回复`}>待回复 {replyCount(c.id)}</small>}
+                  </span>
                 </button>
               ) : null;
             })}
@@ -296,7 +299,7 @@ export function Messages({
                 </div>
               </div>
               {blocked && <p className="blocked-notice" role="status">此群已屏蔽：不再自动接收和处理消息，仅显示已保存内容。解除后从新消息恢复。</p>}
-              <div className="message-history" ref={historyNode}>
+              <div className="message-history" ref={historyNode} role="log" aria-label={`${displayName(chat)}的消息记录`} aria-live="off">
                 {loading && <p className="muted">正在读取…</p>}
                 {error && (
                   <p role="alert" className="inline-error">
@@ -306,9 +309,10 @@ export function Messages({
                 {!loading && !history.length && !error && (
                   <div className="empty">暂无可读取的消息</div>
                 )}
-                {history.map((m) => (
+                {history.map((m, index) => (
+                  <Fragment key={m.id}>
+                  {(!index || new Date(m.time).toDateString() !== new Date(history[index - 1]!.time).toDateString()) && m.time > 0 && <div className="message-day"><time dateTime={new Date(m.time).toISOString()}>{day.format(m.time)}</time></div>}
                   <article
-                    key={m.id}
                     data-focused={m.seq === focus}
                     className={
                       "message " +
@@ -319,7 +323,7 @@ export function Messages({
                     <span className="message-avatar">
                       {m.senderName.slice(0, 1) || "?"}
                     </span>
-                    <div>
+                    <div className="message-content">
                       <div className="message-meta">
                         <b>{m.senderName}</b>
                         <time>{m.time ? time(m.time) : ""}</time>
@@ -333,10 +337,11 @@ export function Messages({
                       {m.attachment ? (
                         <AttachmentCard a={m.attachment} s={s} run={run} />
                       ) : (
-                        <p>{m.text || "此消息类型暂不展示正文"}</p>
+                        <p className="message-text">{m.text || "此消息类型暂不展示正文"}</p>
                       )}
                     </div>
                   </article>
+                  </Fragment>
                 ))}
               </div>
               {["direct","group"].includes(chat.kind) && <MessageComposer
