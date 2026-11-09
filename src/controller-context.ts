@@ -1,3 +1,4 @@
+import { sshEndpoint } from "./controller-credentials.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { createHash } from "node:crypto";
 import type { Message, State, WorkProject } from "./types.js";
@@ -101,7 +102,7 @@ export function relevance(text: string, query: string) {
 export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[], styleSamples: Message[] = []) {
   const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
-  const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, description: x.profile?.summary, available: x.profile?.available }));
+  const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, sshLogin: sshEndpoint(x.sshLogin), description: x.profile?.summary, available: x.profile?.available }));
   const input = {
     authority: controllerAuthority,
     owner: s.account!.username, now: Date.now(), preferences: c.preferences,

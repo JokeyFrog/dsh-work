@@ -1,3 +1,4 @@
+import { redactLogin } from "./controller-credentials.js";
 import { isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
@@ -50,7 +51,7 @@ export class ControllerSessions {
   private async sessionHistory(id: string, persist = true) {
     const stored = await this.archive.get<NativeEntry[]>("sessions", id) ?? [];
     const current = this.w.host.controllerHistory ? await this.w.host.controllerHistory(id) : [];
-    const merged = [...new Map([...stored, ...current].map(e => [e.id, e])).values()];
+    const merged = [...new Map([...stored, ...current].map(e => [e.id, {...e, text: redactLogin(e.text)}])).values()];
     if (persist && current.length) await this.archive.put("sessions", id, merged);
     return merged;
   }

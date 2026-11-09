@@ -106,6 +106,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  savedSshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
   autoProgress?: "off" | "investigate" | "execute";
   enabled: boolean;
@@ -126,6 +127,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
+  sshLogin?: import("./controller-credentials.js").ProjectLogin;
   activity?: import("./project-activity.js").ProjectActivity;
   profile?: { summary: string; sources: string[]; fingerprint: string; updatedAt: number; available: boolean; understanding?: { summary: string; responsibilities: string[]; keywords: string[] }; attemptedAt?: number; error?: string };
   controller?: ControllerState;
@@ -396,6 +398,10 @@ export interface Host {
   countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
   controllerTranscript?(sessionId: string): Promise<import("./controller-transcript.js").TranscriptEntry[]>;
+  needsLoginRotation?(sessionId: string): boolean;
+  clearLoginRedactions?(): void;
+  protectLegacyLogin?(text: string): void;
+  onControllerInput?(prepare: (sessionId: string, text: string, sourceId: string) => Promise<string>): void;
   bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number }) => Promise<{ text: string; limit: number }>): void;
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;

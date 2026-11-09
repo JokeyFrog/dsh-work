@@ -1,3 +1,4 @@
+import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
@@ -100,6 +101,7 @@ export class Workbench {
   cloudCatalog?: CloudCatalog;
   inbox: InboxScanner;
   controller = new Controller(this);
+  credentials = new ControllerCredentials(this);
   get controllerSignal() {
     return this.abort.signal;
   }
@@ -120,6 +122,11 @@ export class Workbench {
     );
     this.bots = new BotClient(store.root, packageRoot, cloud);
     this.wondercast = new WonderCastDriver(store.root);
+    host.onControllerInput?.(async (sessionId, text, sourceId) => {
+      if (!this.s.account || this.s.paused || sessionId !== this.controller.project?.chatSessionId)
+        return redactLogin(text);
+      return this.credentials.prepare(text, sourceId);
+    });
     host.onControllerRecord?.(id => {
       if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
       void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
@@ -142,6 +149,7 @@ export class Workbench {
     await this.cloud.load();
     await this.files.load();
     await this.bots.load();
+    await this.credentials.importConfirmed();
     await this.syncAssistantNames();
   }
   private async syncAssistantNames() {
@@ -386,7 +394,7 @@ export class Workbench {
       this.s.authRecovery = undefined;
       this.abort = new AbortController();
       await this.store.save();
-    });
+    }).then(() => this.credentials.importConfirmed());
   }
   async logout() {
     return this.serial(async () => {
@@ -400,6 +408,7 @@ export class Workbench {
       await this.cli.logout();
       await this.bots.logout();
       this.s.account = undefined;
+      this.host.clearLoginRedactions?.();
       this.s.authRecovery = undefined;
       this.s.paused = true;
       await this.store.save();
@@ -580,6 +589,7 @@ export class Workbench {
       if (p.bot) throw new Error("请先解除项目 Bot 绑定");
       if (this.s.runs.some(r => r.projectId === id && ["queued", "running", "unknown"].includes(r.state)))
         throw new Error("项目仍有执行中或结果不确定的任务，请先处理执行记录");
+      await this.credentials.remove(p);
       const memoryPath = relative(join(this.store.root, "projects"), p.assistant.path);
       if (memoryPath && !memoryPath.startsWith("..") && !isAbsolute(memoryPath))
         await rm(join(p.assistant.path, "MEMORY.md"), { force: true });

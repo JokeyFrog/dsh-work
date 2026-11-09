@@ -3993,3 +3993,109 @@ test("closure can use the original conversation when the project catalog is offl
   await review();
   assert.equal(todo.state, "closed");
 });
+
+test("native SSH credential admission masks the password and retrieves the exact secret after reload", async t => {
+  const {w, local, root} = await fixture(t);
+  const handlers = new Map<string, any>();
+  const dsh = new DshHost({
+    on: (key: string, fn: any) => handlers.set(key,fn),
+    tokenMeter: {measure: () => ({totalTokens: 0}), estimateMessage: () => 1},
+    llm: {resolveModelInfo: async () => ({context:{contextWindow:131072}})},
+    sessionController: {agents: {selectionFor: () => ({current:{provider:"test", model:"test"}})}},
+    agentPresets: {serviceFor: () => undefined}
+  },root,resolve("."));
+  const {ControllerCredentials} = await import("../src/controller-credentials.js");
+  const secrets = new Map<string,string>();
+  const credentials = new ControllerCredentials(w, async (owner,ref) => {
+    const key = owner + ref;
+    return {setPassword: async value => { secrets.set(key,value); }, getPassword: async () => secrets.get(key) ?? null,
+      deleteCredential: async () => secrets.delete(key)};
+  });
+  const second = {...local,id:randomUUID(),name:"Beta"};
+  w.s.projects.push(second);
+  dsh.onControllerInput((_session,text,id) => credentials.prepare(text,id));
+  const step = async (session: string, text: string, rpcId?: string) => {
+    dsh.bindControllerContext(session,async () => ({text:"{}",limit:5000}));
+    const input = {kind:"enter",messages:[{id:randomUUID(),role:"user",source:{kind:"user",rpcId},content:[{type:"text",text}]}]};
+    const agent = {id: session,session:{},ctx:{tools:{restrict(){},guard(){}}}};
+    return (await handlers.get("agent/pre-step")({agent,signal:new AbortController().signal},async () => input)).messages[0].content[0].text;
+  };
+  const secret = "a test@$&'42";
+  const line = `请记住，生产排查 ${local.name} Beta 默认用 192.0.2.10:2201 用户名 ops 密码"${secret}" 查询日志`;
+  const masked = await step("one",line);
+  assert.ok(!masked.includes(secret)); assert.match(masked,/工作台回执/);
+  assert.equal(await credentials.passwordFor(local),secret);
+  assert.equal(await credentials.passwordFor(second),secret);
+  assert.ok(!(await readFile(join(root,"state.json"),"utf8")).includes(secret));
+  const {availableProjects} = await import("../src/controller-progression.js");
+  const candidate = (await availableProjects(w)).find(p => p.id === local.id);
+  assert.deepEqual(candidate?.sshLogin,{host:"192.0.2.10",port:2201,username:"ops"});
+  assert.ok(!JSON.stringify(candidate).includes(secret));
+  const old = second.sshLogin!.ref;
+  await w.store.load();
+  const after = w.project(local.id);
+  assert.match(await step("two","/ssh-credential " + after.name),/已从系统凭据库读取/);
+  assert.equal(await credentials.passwordFor(after),secret);
+  await step("two",`更新 ${after.name} 192.0.2.11 用户名 ops 密码 new@'42`);
+  assert.equal(await credentials.passwordFor(after),"new@'42");
+  assert.equal(await credentials.passwordFor(w.project(second.id)),secret);
+  assert.equal(w.project(second.id).sshLogin!.ref,old);
+  const internal = await step("two",line,"amr-notice:1");
+  assert.ok(!internal.includes(secret)); assert.equal(await credentials.passwordFor(after),"new@'42");
+  w.s.account!.username = "other";
+  await assert.rejects(credentials.passwordFor(after),/不可用/);
+  assert.doesNotMatch(await step("two","/ssh-credential " + after.name),/已从系统凭据库读取/);
+});
+
+test("legacy SSH import requires an active owner's native memory and masks historic model evidence", async t => {
+  const {w, p, local} = await fixture(t);
+  const {ControllerCredentials, LoginRedactions} = await import("../src/controller-credentials.js");
+  const mask = new LoginRedactions();
+  w.host.protectLegacyLogin = text => mask.observe(text);
+  const values = new Map<string,string>();
+  const credentials = new ControllerCredentials(w,async (_owner,id) => ({
+    setPassword:async value => {values.set(id,value);}, getPassword:async () => values.get(id) ?? null,deleteCredential:async () => values.delete(id)
+  }));
+  const secret = "旧-TEST$123!";
+  const source = {...message("native:session-1:16","bot:" + p.id),senderId:"owner",
+    text:`请记住，以后排查${local.name} 生产问题默认用 192.0.2.40:5222 用户名alice 密码${secret} 采集日志`};
+  w.s.messages.push(source);
+  p.controller!.memories.push({fact:"生产排查",status:"forgotten",messageIds:[source.id]});
+  await credentials.importConfirmed();assert.equal(values.size,0);
+  p.controller!.memories.at(-1)!.status = "active";
+  source.senderId = "other";await credentials.importConfirmed();assert.equal(values.size,0);
+  source.senderId = "owner";await credentials.importConfirmed();
+  assert.equal(await credentials.passwordFor(local),secret);
+  assert.ok(!source.text.includes(secret));
+  const model = JSON.parse(mask.document(JSON.stringify({history:[{text:secret}],memories:[{fact:"默认采集日志"}]})));
+  assert.equal(model.history[0].text,"〔已隐藏〕");assert.equal(model.memories[0].fact,"默认采集日志");
+  assert.ok(mask.inSession([{content:[{text:"口令为 " + secret}]}]));
+});
+
+test("system SSH credentials select the packaged native store for the desktop process", async () => {
+  const {credentialBinding} = await import("../src/system-credential-store.js");
+  const lock = JSON.parse(await readFile("package-lock.json","utf8"));
+  for (const [platform,architectures] of [["darwin",["x64","arm64"]],["win32",["x64","ia32","arm64"]]] as const) {
+    for (const arch of architectures) {
+      const target = lock.packages["node_modules/" + credentialBinding(platform,arch)];
+      assert.deepEqual(target.os,[platform]);
+      assert.deepEqual(target.cpu,[arch]);
+      assert.equal(target.version,lock.packages["node_modules/@napi-rs/keyring"].version);
+    }
+  }
+  assert.throws(() => credentialBinding("linux","x64"),/不支持/);
+});
+
+test("SSH admission fails closed for an ambiguous target, incomplete password or locked vault", async t => {
+  const { w, local } = await fixture(t);
+  const { ControllerCredentials, redactLogin } = await import("../src/controller-credentials.js");
+  const credentials = new ControllerCredentials(w, async () => { throw Error("locked"); });
+  const base = `保存 ${local.name} 192.0.2.8 用户名 tester 密码`;
+  for (const input of [base + ':"partial secret', base + ":\nnextLineSecret",base + "one 192.0.2.9"]) {
+    assert.doesNotMatch(redactLogin(input),/partial|secret|nextLine/i);
+    assert.match(await credentials.prepare(input,"bad"),/未保存/);
+    assert.equal(local.sshLogin,undefined);
+  }
+  await assert.rejects(credentials.prepare(base + "valid","locked"),/未确认保存/);
+  assert.equal(local.sshLogin,undefined);
+});

@@ -1,3 +1,4 @@
+import { sshEndpoint } from "./controller-credentials.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, realpath, writeFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ export async function availableProjects(w: Workbench) {
   return w.s.projects.filter(p => !p.controller && p.target.kind === "local" &&
     opened.some(x => p.target.kind === "local" && x.id === p.target.workspaceId && x.path === p.target.path))
     .map(p => ({ id: p.id, name: p.name, description: p.profile?.understanding ? JSON.stringify(p.profile.understanding) : p.profile?.summary ?? p.name,
-      sources: p.profile?.sources ?? [], chatIds: w.s.bindings.filter(b => b.projectId === p.id).map(b => b.chatId) }));
+      sshLogin: sshEndpoint(p.sshLogin), sources: p.profile?.sources ?? [], chatIds: w.s.bindings.filter(b => b.projectId === p.id).map(b => b.chatId) }));
 }
 
 export function highMatch(t: Todo) {
