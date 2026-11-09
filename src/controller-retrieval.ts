@@ -50,23 +50,28 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
-    existingTodos: [] as Todo[], todoCandidates: [] as object[], projects: [] as { id: string; name: string; description?: string; sources?: string[] }[],
-    projectCandidates: [] as { id: string; name: string; description: string }[],
+    existingTodos: [] as Todo[], todoCandidates: [] as object[],
+    projects: [] as { id: string; name: string; preview?: string; description?: string; sources?: string[]; linkedToChat?: boolean }[],
     omittedProjectCandidates: 0,
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
     validationFeedback: [] as string[],
-    retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; issue?: string }[] },
+    retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
   // A service name need not resemble its repository name. Give discovery a bounded
   // catalog; full project reads are still required before scoring or dispatch.
   const catalog = await availableProjects(w);
+  catalog.sort((a, b) => Number(b.chatIds.includes(chatId)) - Number(a.chatIds.includes(chatId)));
   for (const project of catalog) {
-    input.projectCandidates.push({id:project.id,name:project.name,description:project.description.slice(0,700)});
-    if (sessions.count(input.projectCandidates) > Math.min(3000,Math.floor(limit*.15))) {
-      input.projectCandidates.pop(); input.omittedProjectCandidates++;
+    input.projects.push({id:project.id, name:project.name, preview:project.description.slice(0,700),
+      linkedToChat:project.chatIds.includes(chatId) || undefined});
+    if (sessions.count(input.projects) > Math.min(3000,Math.floor(limit*.15))) {
+      input.projects.pop(); input.omittedProjectCandidates++;
     }
   }
+  const includeProfile = (project: typeof catalog[number]) => {
+    input.projects = [...input.projects.filter(row => row.id !== project.id), project];
+  };
   const resumes = new Map<string, number | undefined>([[chatId, w.s.chatResumedAt?.[chatId]]]);
   const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
@@ -107,7 +112,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   };
   const request = async (q: ContextRequest) => {
     assertCurrent();
-    let count = 0, nextOffset: number | undefined, issue: string | undefined;
+    let count = 0, nextOffset: number | undefined, issue: string | undefined, projectIds: string[] | undefined;
     if (q.kind === "around") {
       const m = [...messages, ...input.history].find(m => m.id === q.messageId);
       if (!m || !allowed(m)) throw new Error("前后文必须围绕本轮已读取且可访问的消息");
@@ -123,11 +128,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       versions.set(todo.id, digest(todo));
       input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), structuredClone(todo)];
       input.workHistory = w.s.runs.filter(r => input.existingTodos.some(t => r.todoIds.includes(t.id))).slice(0, 5);
+      // The event's own project is read with its activity below. A message that
+      // reopens a todo needs its linked profile even without a separate request.
+      if (todo.id !== event?.todoId && todo.projectId && todo.projectId !== p.id) {
+        const linked = (await availableProjects(w)).find(project => project.id === todo.projectId);
+        if (linked) includeProfile(linked);
+      }
       count = 1;
     } else if (q.kind === "project") {
       const project = (await availableProjects(w)).find(p => p.id === q.id);
       if (!project) throw new Error("项目不存在或已关闭");
-      input.projects = [...input.projects.filter(p => p.id !== project.id), project]; count = 1;
+      includeProfile(project); count = 1;
       const activity=w.s.projects.find(p=>p.id===project.id)?.activity;
       if(activity)input.projectActivities[project.id]=structuredClone(activity);
     } else if (q.kind === "mergeDiff") {
@@ -155,8 +166,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const rows = rank(w.s.todos.filter(t => !w.isTodoBlocked(t) && (!q.chatId || t.chatId === q.chatId)).map(t => ({ id: t.id, title: t.title, topic: t.topic, state: t.state, chatId: t.chatId })));
         input.todoCandidates.push(...page(rows));
       } else if (q.scope === "projects") {
-        const rows = rank(await availableProjects(w));
-        for (const row of page(rows)) if (!input.projects.some(p => p.id === row.id)) input.projects.push({ id: row.id, name: row.name });
+        const rows = page(rank(await availableProjects(w)));
+        projectIds = rows.map(row => row.id);
+        for (const row of rows) if (!input.projects.some(p => p.id === row.id)) input.projects.push({ id: row.id, name: row.name });
       } else if (q.scope === "rounds") {
         const rows = (await archive.searchRounds(q.query)).filter(r => (w.s.triaged.includes(r.sourceId) || contextState(p).lifecycle?.completed.includes(r.sourceId)) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
         for (const row of page(rows)) { resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]); input.roundSummaries.push(row); }
@@ -165,7 +177,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       }
     }
     assertCurrent();
-    input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset, issue });
+    input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset, projectIds, issue });
     checkBudget();
   };
   if (todo) {
@@ -234,6 +246,12 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
           : check.status === "checked" && !check.sourceIds.length ? [`coverage.${aspect} 标为 checked 但没有来源；请引用本轮实际证据，不适用时说明理由并使用 not_needed`] : [];
       });
+      if (catalog.length && coverage.projects.status !== "not_needed" &&
+          (coverage.projects.status === "needs_clarification" || result.items.some(item => item.needsClarification) || result.lifecycleReview?.needsAttention) &&
+          !input.projects.some(project => project.description) &&
+          !input.retrieval.responses.some(r => r.request.kind === "search" && !r.request.offset && r.projectIds?.length === 0)) {
+        invalid.push("请先读取相关项目的职责和来源；目录中没有合理候选时先搜索项目，再说明归属缺口。");
+      }
       if (invalid.length) {
         // One correction stays inside the existing call, token and time budgets.
         // Never accept a fabricated citation or repeat the same opaque failure forever.
@@ -269,8 +287,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           input.validationFeedback = [assessmentError]; continue;
         }
         if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
-        if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id =>
-          ![controllerAuthority.id,...input.history.map(m=>m.id),...input.workHistory.filter(r=>r.state==="done").map(r=>r.id),...projectIds].includes(id))))
+        const resolutionSources = new Set([controllerAuthority.id, ...input.history.map(m => m.id),
+          ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
+        if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
+        if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
           throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
         if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
         if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");

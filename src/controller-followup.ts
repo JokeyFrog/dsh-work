@@ -45,6 +45,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   const resolutions=decision.resolvedQuestions ?? [];
   const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && [t.senderId,w.s.account?.username].includes(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
+  if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
   if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>
     !t.questions?.includes(q.text) || q.sourceIds.some(id=>!known.has(id)))) throw Error("问题消解缺少当前问题及有效事实或平台授权");
   const newResolutions=resolutions.filter(q=>!t.questionResolutions?.some(old=>old.text===q.text &&

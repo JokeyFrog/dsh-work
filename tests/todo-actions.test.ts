@@ -71,6 +71,31 @@ test('report format variants recover real questions even after the model repair 
   assert.equal(w.s.runs.length,1);
 });
 
+test('recovering a confirmed project investigation replaces stale ownership questions without contacting the source', async t => {
+  const {w, todo, project, controller} = await fixture(t);
+  todo.controllerId = controller.id;
+  todo.confirmedProject = {id:project.id, action:todo.action};
+  todo.state = 'failed';
+  todo.runId = 'preview-investigation';
+  todo.questions = ['用例库属于哪个项目？'];
+  todo.progression = {phase:'review', inputKey:'preview', errorKind:'report'};
+  const question = '预览区要保留双栏对比吗？';
+  const result = 'AMR_RESULT\n' + JSON.stringify({status:'ready', summary:'已在项目找到预览实现', questions:[question],
+    questionItems:[{id:'layout', text:question, sourceText:'请确认预览布局。'}],
+    nextStep:'确认展示方式', evidence:['preview.ts'], checks:[]});
+  w.s.runs.push({id:todo.runId, projectId:project.id, todoIds:[todo.id], target:todo.target, state:'done', createdAt:1,
+    requestId:'preview', result, progression:{phase:'investigate', inputKey:'preview', score:1, reason:'已确认归属'}});
+  const {repairProgressionReport} = await import('../src/controller-followup.js');
+  await repairProgressionReport(w, todo, w.controllerSignal);
+  assert.equal(todo.progression.phase, 'waiting');
+  assert.deepEqual(todo.questions, [question]);
+  assert.deepEqual(todo.sourceQuestions, []);
+  assert.deepEqual(todo.questionItems, [{id:'layout', text:question}]);
+  assert.equal(todo.confirmedProject.id, project.id);
+  assert.equal(w.s.runs.length, 1);
+  assert.deepEqual(w.s.replies, []);
+});
+
 test('clarification cannot bypass uncertain runs, delivery publication or changed questions',async t=>{
   const {w,todo,project}=await fixture(t);
   todo.state='failed';todo.runId='barrier';todo.questions=['当前问题？'];
