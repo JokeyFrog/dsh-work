@@ -1,5 +1,6 @@
 import { type Dispatch, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { canClarifyTodo } from "../src/todo-tracking.js";
+import { ownerAction } from "./todo-status.js";
 import { PixelAgent } from "./pixel-agent.js";
 import type { Snapshot } from "./ui.js";
 
@@ -62,10 +63,12 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
   const runningRuns = runs.filter(r => r.state === "running").length;
   const p = s.workProgress, activity = s.controllerActivity;
   const controller = s.projects.find(project => project.controller)?.controller;
-  const pendingReviews = Object.values(controller?.context?.lifecycle?.pending ?? {}).filter(e => e.todoId !== activity?.todoId);
+  const activeReviews = new Set(s.backgroundActivity?.reviewIds ?? (activity?.todoId ? [activity.todoId] : []));
+  const pendingReviews = Object.values(controller?.context?.lifecycle?.pending ?? {}).filter(e => !activeReviews.has(e.todoId));
   const retryingReviews = pendingReviews.filter(e => e.nextAttemptAt > Date.now()).length;
   const background = s.backgroundActivity;
   const checks = [background?.supervising && "巡检", background?.advancing && "事项推进", background?.catalog && "项目匹配"].filter(Boolean);
+  const ownerTodos = s.todos.filter(ownerAction);
   const pendingInput = s.todos.filter(t => (t.needsClarification || t.questions?.length) && canClarifyTodo(t, s.runs));
   const pendingProject = s.todos.filter(t => t.state === "pending" && !t.projectId);
   const unknownReplies = s.replies.filter(r => r.state === "unknown").length + (s.outgoingMessages ?? []).filter(r => r.state === "unknown").length;
@@ -93,7 +96,7 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
       content: <><p>{activity?.title ?? triageState}{running && controller?.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}</p>
         <dl className="pixel-status-list">
           <StatusRow title="消息队列" active={activity?.kind === "messages" || !activity && p.processingMessages > 0}>{p.waitingMessages} 条待整理</StatusRow>
-          <StatusRow title="待办复核" active={activity?.kind === "review"}>{pendingReviews.length - retryingReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}</StatusRow>
+          <StatusRow title="待办复核" active={activeReviews.size > 0}>{activeReviews.size > 0 && `${activeReviews.size} 项复核中 · `}{pendingReviews.length - retryingReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}</StatusRow>
           {background?.maintenance && <StatusRow title="会话维护" active>处理中</StatusRow>}
         </dl>
         {activity && <>
@@ -105,14 +108,17 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
         {running && !activity && <p className="pixel-popover-muted">正在准备上下文或保存整理结果，尚无输出片段。</p>}
         {controller?.error && !running && <p className="pixel-popover-warning">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}
 
-        <p className="pixel-popover-muted">消息整理与待办复核由主控轮流处理。</p>
+        {s.todos.filter(t => activeReviews.has(t.id) && t.id !== activity?.todoId).map(t =>
+          <p key={t.id} className="pixel-current-message">复核事项：{t.title}</p>)}
       </> },
-    { title: "用户确认", kind: "confirm", detail: `${number.format(p.pendingTodos)} 项待处理`, active: false,
+    { title: "用户确认", kind: "confirm", detail: `${number.format(ownerTodos.length)} 项需我处理`, active: false,
       content: <><dl className="pixel-status-list">
         <StatusRow title="需要补充">{pendingInput.length} 项</StatusRow>
         <StatusRow title="待关联项目">{pendingProject.length} 项</StatusRow>
         <StatusRow title="执行未完成">{p.failedTodos} 项待核对</StatusRow>
-      </dl>{pendingLink}</> },
+      </dl>
+      {ownerTodos.slice(0, 3).map(t => <p key={t.id} className="pixel-current-message"><strong>{t.title}</strong><br/>{ownerAction(t)}</p>)}
+      {pendingLink}</> },
     { title: "项目执行", kind: "execute", detail: `${number.format(runningRuns)} 项运行`, active: runningRuns > 0 || checks.length > 0,
       content: <><dl className="pixel-status-list">
         <StatusRow title="执行任务" active={runningRuns > 0}>{runningRuns} 项运行 · {runs.length - runningRuns} 项排队</StatusRow>

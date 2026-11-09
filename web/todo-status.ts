@@ -1,6 +1,13 @@
-import { currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
+import { awaitsMergeReview, currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
 import type { Todo } from "../src/types.js";
 import type { Snapshot } from "./ui.js";
+
+export function ownerAction(t: Todo) {
+  if (awaitsMergeReview(t)) return "请审查合并请求，决定是否合入。";
+  if (!["failed", "pending"].includes(t.state) || t.autoAdvance === false || t.feedbackOnly || !t.review?.ownerAttention) return;
+  if (t.answers?.some(answer => answer.at >= t.review!.checkedAt)) return;
+  return t.review.ownerAttention.action;
+}
 
 // Snapshot guidance, not execution permission: the server rechecks before starting work.
 export function todoStatus(t: Todo, s: Snapshot) {

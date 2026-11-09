@@ -52,6 +52,11 @@ export function currentApproval(t: Todo) {
   return approval && matchesMergeTarget(t, approval) ? approval : undefined;
 }
 
+export function awaitsMergeReview(t: Todo) {
+  return t.state === "tracking" && t.requestTracking?.state === "open" && !!t.pullRequest &&
+    !t.feedbackOnly && t.autoAdvance !== false && !currentApproval(t);
+}
+
 export function canConfirmAgain(t: Todo, project?: WorkProject) {
   const a = currentApproval(t);
   if (!a || a.state === "rejected") return true;

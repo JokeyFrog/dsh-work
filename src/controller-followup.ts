@@ -121,7 +121,7 @@ export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSig
     let report;try{report=readProgressionReport(run.reportRepair?.result ?? run.result ?? "");}catch{}
     if(report?.status==="needs_info" && report.questions.length){
       finishProgression(w,run);await w.store.save();
-      if(t.progression.phase!=="review")return;
+      if(t.progression.phase!=="review")return true;
     }
   }
   if(!run || run.state!=="done" || !run.progression || run.reportRepair || t.progression?.phase!=="review" || t.progression.evidencePending ||
@@ -145,4 +145,5 @@ export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSig
       await w.store.save();
     });
   } catch(e){run.reportRepair={state:"failed",error:e instanceof Error?e.message:"报告修复失败"};await w.store.save();}
+  return true; // The repair attempt itself updates the run evidence.
 }

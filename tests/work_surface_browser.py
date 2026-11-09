@@ -111,7 +111,10 @@ with sync_playwright() as p:
         def concurrent_work(route):
             data = route.fetch().json()
             data['controllerActivity'] = dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')
-            data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False)
+            data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False, reviewIds=['pixel-review',data['todos'][0]['id']])
+            data['todos'][0]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True,
+                ownerAttention=dict(action='请确认目标验收环境。',reason='两个环境版本不同。'))
+            data['todos'][1]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True)
             data['syncStatus'] = 'syncing'
             data['runs'].append(dict(id='pixel-run', state='running', todoIds=[data['todos'][0]['id']]))
             route.fulfill(json=data)
@@ -128,6 +131,9 @@ with sync_playwright() as p:
             for other, excluded in scopes.items():
                 if title != other:
                     expect(panel).not_to_contain_text(excluded)
+            if title == '助理整理':
+                expect(panel).to_contain_text('2 项复核中')
+                page.screenshot(animations="disabled", path=str(out / 'parallel-reviews.png'))
             if title == '项目执行':
                 expect(panel).to_contain_text('1 项运行')
             expect(page.get_by_role('dialog')).to_have_count(1)
@@ -136,6 +142,14 @@ with sync_playwright() as p:
                 page.screenshot(animations="disabled", path=str(out / 'parallel-work.png'))
             page.keyboard.press('Escape')
             expect(panel).to_have_count(0)
+        visit('todos')
+        page.get_by_role('button', name='需我处理（1）', exact=True).click()
+        expect(page.locator('.todo-card')).to_have_count(1)
+        expect(page.locator('.todo-card')).to_contain_text('请确认目标验收环境。')
+        page.set_viewport_size({'width':390,'height':844})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(animations="disabled", path=str(out / 'owner-actions-mobile.png'))
+        page.set_viewport_size({'width':1920,'height':1080})
         page.unroute('**/api/state', concurrent_work)
         checks.append('five different sprites show only role-specific status during concurrent work and close by keyboard')
 

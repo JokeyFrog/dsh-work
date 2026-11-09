@@ -1,3 +1,4 @@
+import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
 import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
@@ -280,7 +281,15 @@ export class Workbench {
     if (this.controller.project?.chatSessionId && this.host.controllerRecord && this.host.controllerRecords)
       this.queueControllerNotice(id, text, true);
   }
-  queueControllerNotice(id: string, text: string, native = false) {
+  queueMergeReview(todo: Todo, project: WorkProject) {
+    if (!awaitsMergeReview(todo) || !this.controller.project?.controller?.enabled || this.controller.project.controller.autoProgress === "off") return;
+    const target = { ...todo.pullRequest!, projectId: project.id, todoId: todo.id };
+    this.queueControllerNotice("merge-review:" + digest(target), attentionNotice({
+      action: `请审查「${todo.title}」的合并请求，决定是否合入。`,
+      reason: `${project.name} 的任务分支已提交合并请求，目标为 ${target.targetBranch}。${target.url}`,
+    }), false, target);
+  }
+  queueControllerNotice(id: string, text: string, native = false, mergeReview?: import("./types.js").ChannelNotice["mergeReview"]) {
     const p = this.controller.project, b = p?.bot;
     if (!p || b?.mode !== "local" || !b.generation) return;
     const notices = this.s.channelNotices ??= [];
@@ -289,7 +298,7 @@ export class Workbench {
       const key = `${b.generation}:${id}:${offset}`;
       if (notices.some(n => n.id === key)) continue;
       notices.push({ id: key, projectId: p.id, appId: b.appId, generation: b.generation,
-        native, text: part, state: "pending", createdAt: Date.now() });
+        native, mergeReview, text: part, state: "pending", createdAt: Date.now() });
     }
   }
   async flushControllerNotices() {
@@ -303,6 +312,14 @@ export class Workbench {
         if (b?.appId !== notice.appId || b.generation !== notice.generation || Date.now()-notice.createdAt > 7*86400000) {
           notice.state = "cancelled";
           continue;
+        }
+        if (notice.mergeReview) {
+          const target = notice.mergeReview, todo = state.todos.find(t => t.id === target.todoId);
+          if (!p?.controller?.enabled || p.controller.autoProgress === "off" || !todo || this.isTodoBlocked(todo) ||
+              !awaitsMergeReview(todo) || !matchesMergeTarget(todo, target)) {
+            notice.state = "cancelled";
+            continue;
+          }
         }
         const gateway = this.gateways.get(notice.projectId);
         try {

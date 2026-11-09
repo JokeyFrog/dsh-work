@@ -70,8 +70,9 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
   let feedback = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const prompt = feedback ? {...input, validationFeedback: feedback} : input;
-    w.controller.reportOutput("");
-    const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(prompt), deadline, w.controller.reportOutput);
+    const reportOutput = w.controller.reportOutputFor(event.todoId);
+    reportOutput("");
+    const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(prompt), deadline, reportOutput);
     assertCurrent();
     if (decision.decision === "continue") {
       await recordContinuation(decision.reason);

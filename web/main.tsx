@@ -54,7 +54,7 @@ import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
 import { isPendingTodo } from "../src/work-progress.js";
 import { TodoRow, TodoMore } from "./todo-row.js";
-import { todoStatus } from "./todo-status.js";
+import { ownerAction, todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { Messages } from "./messages.js";
@@ -622,7 +622,7 @@ function Todos({
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const scoped = projectId ? s.todos.filter(t => t.projectId === projectId) : s.todos;
   const items = scoped
-    .filter(t => filter === "all" || (filter === "pending" ? isPendingTodo(t) : t.state === filter))
+    .filter(t => filter === "all" || (filter === "owner" ? !!ownerAction(t) : filter === "pending" ? isPendingTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));
@@ -633,6 +633,7 @@ function Todos({
         <div className="segmented" role="group" aria-label="事项状态">
           {[
             ["pending", "待处理"],
+            ["owner", `需我处理（${scoped.filter(ownerAction).length}）`],
             ["running", "执行中"],
             ["done", "本轮结束"],
             ["dismissed", "已忽略"],

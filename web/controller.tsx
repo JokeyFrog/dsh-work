@@ -84,7 +84,7 @@ export function ControllerPanel({
               />
             </label>
             <label>
-              同时执行上限
+              复核与执行各自的并发上限
               <input
                 type="number"
                 min={1}

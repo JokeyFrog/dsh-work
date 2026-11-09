@@ -77,16 +77,16 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
   }
   return state;
 }
-export function nextLifecycleEvent(p: WorkProject, now = Date.now()) {
+export function nextLifecycleEvent(p: WorkProject, now = Date.now(), eligible?: (event: LifecycleEvent) => boolean, priorityTurns = lifecycleState(p).priorityTurns ?? 0) {
   const state = lifecycleState(p);
-  const due = Object.values(state.pending).filter(e => e.nextAttemptAt <= now)
+  const due = Object.values(state.pending).filter(e => e.nextAttemptAt <= now && (!eligible || eligible(e)))
     .sort((a, b) => a.nextAttemptAt - b.nextAttemptAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  if ((state.priorityTurns ?? 0) >= 3) {
+  if (priorityTurns >= 3) {
     const ordinary = due.find(e => !e.closurePriority && !e.investigationPriority);
     if (ordinary) return ordinary;
   }
   const investigation = due.find(e => e.investigationPriority);
-  if (investigation && (state.priorityTurns ?? 0) % 3 === 0) return investigation;
+  if (investigation && priorityTurns % 3 === 0) return investigation;
   const candidates = due.filter(e => e.closurePriority);
   // Within the priority lane, give untried work a turn before another retry.
   return candidates.sort((a,b) => Number(!!a.closureAttempts) - Number(!!b.closureAttempts) ||

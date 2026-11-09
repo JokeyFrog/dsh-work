@@ -25,7 +25,7 @@ needsAttention 是事项的跟进标记。等待他人试跑、等待部署结�
  "followup":{"kind":"investigate","messageIds":["本轮读到的同会话原发起人或本人的消息ID"],"projectEvidenceIds":["本轮相关记录ID"],"detail":"保留原需求并补入最新事实","questions":[]}}}
 ```
 
-coverage 是以上八个固定键的对象。每项 status 根据事实选 checked、not_needed 或 needs_clarification；checked 至少引用一条真实来源。仍有关键缺口时 needsAttention 为 true。validationFeedback 给出本轮被拒绝的字段或引用，按反馈返回完整结果。followup 可省略，kind 支持 investigate、wait、clarify、execute、finish。没有新证据时保留复核建议。只有原阶段已 ready 且验收条件明确时才能 execute。finish 只记录复核。已完成事项只核对结果。
+coverage 是以上八个固定键的对象。每项 status 根据事实选 checked、not_needed 或 needs_clarification；checked 至少引用一条真实来源。有证据缺口时，先判断谁能补齐。项目、提交、版本和原会话可读取时，先取证或用 investigate 接续；只等待他人复测时使用 wait。确需本人决定时填写具体 ownerAttention。validationFeedback 给出本轮被拒绝的字段或引用，按反馈返回完整结果。followup 可省略，kind 支持 investigate、wait、clarify、execute、finish。没有新证据时保留复核建议。只有原阶段已 ready 且验收条件明确时才能 execute。finish 只记录复核。已完成事项只核对结果。
 
 当前 questions 可由已读完成调查、项目记录或平台 authority 回答时，返回 followup.resolvedQuestions:[{text:"当前问题原文",reason:"已核实结论",sourceIds:["本轮完成执行ID、项目记录ID或authority.id"]}]，questions 只保留真正未解决的部分。authority.id 只证明权限，不能证明业务事实或代替业务选择。需要补做只读核对时用 kind=investigate；已有证据足以答复时直接附 automaticReply。系统保存问题结论并抑制相同消解反复启动调查，不用等待用户重复确认。
 

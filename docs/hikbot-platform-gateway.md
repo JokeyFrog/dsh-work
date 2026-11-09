@@ -41,3 +41,5 @@ updated: 2026-11-09
 原生工作记录使用宿主 `sessions.flush` 持久化，插件必须显式注入 sessions 服务；服务未就绪时由 Cordis 管理加载生命周期。写入后持久化失败的通知保持 pending，重试沿用同一 rpcId，已追加的内容不会重复追加。真实插件依赖检查和重载回归见[通知注入修复验证](verification/2026-11-04-notice-injection.md)。
 
 实现入口：[网关客户端](../src/gateway.ts)、[主控](../src/controller.ts)、[DSH 会话适配](../src/dsh.ts)、[工作台同步](../src/workbench.ts)。
+
+项目巡检读到需要本人审查的开放 MR 时，可直接生成「需要你处理」提醒。待发记录绑定事项与准确合入目标；同版本轮询复用原记录，目标变化或本人已确认时取消过期待发项。见[并行复核和本人待办](controller-lifecycle.md#并行复核和本人待办)。

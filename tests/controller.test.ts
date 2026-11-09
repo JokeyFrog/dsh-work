@@ -4289,3 +4289,138 @@ test("todo review and independent supervision report overlapping activity and cl
   assert.equal(w.controller.activity, undefined);
   assert.equal(w.controller.backgroundActivity?.supervising, false);
 });
+
+test("independent reviews publish and refill slots while a slow review and an owner conversation overlap", {timeout:10000}, async t => {
+  const {w, p, host, starts} = await fixture(t);
+  p.controller!.maxWorkers = 2;
+  const todos = ["slow", "fast", "next", "same-chat"].map((id, i) => {
+    const todo = addLifecycleTodo(w, p, id);
+    todo.chatId = i === 3 ? "slow" : id;
+    w.s.messages.find(m => m.id === todo.messageIds[0])!.chatId = todo.chatId;
+    if (i < 3) w.s.chats.push({...w.s.chats[0]!, id, name:id});
+    return todo;
+  });
+  const state = reconcileLifecycle(w.s,p,()=>false);
+  for (const [i,todo] of todos.entries()) state.pending[todo.id]!.nextAttemptAt = i;
+  const slow = deferred(), release = deferred(), third = deferred();
+  const calls: string[] = [], concurrent = new Set<string>();
+  const records: string[] = [];
+  const history = new Map<string, any[]>();
+  p.chatSessionId = "native-parallel";
+  contextState(p).sessions = [{id:p.chatSessionId, startedAt:Date.now()}];
+  host.controllerHistory = async id => history.get(id) ?? [];
+  host.controllerRecord = async (id,text,key) => {
+    records.push(key!);
+    history.set(id,[...(history.get(id) ?? []),{id:id+":1",role:"assistant",text,time:Date.now()}]);
+  };
+  host.createControllerSession = async (_a,id) => id!;
+  host.summarizeController = async () => "已归档";
+  host.control = async (_assistant,prompt,_signal,_instructions,output) => {
+    const input = JSON.parse(prompt);
+    if (!input.event) return empty();
+    const id = input.event.todoId, chat = input.existingTodos[0].chatId;
+    assert.ok(!concurrent.has(chat));
+    concurrent.add(chat);
+    assert.ok(concurrent.size <= 2);
+    calls.push(id);
+    try {
+      if (id === "slow") {
+        output?.("slow-only");
+        slow.resolve();
+        await release.promise;
+      } else if (id === "next") {
+        assert.ok(todos[1]!.review, "fast result was published before slow finished");
+        third.resolve();
+      }
+      return lifecycleResult(input);
+    } finally { concurrent.delete(chat); }
+  };
+  const processing = w.controller.drain();
+  try {
+    await Promise.all([slow.promise, third.promise]);
+    assert.equal(w.controller.activity?.output, "slow-only");
+    await w.controller.run("请记录这条说明");
+    assert.equal(todos[0]!.review, undefined);
+    assert.equal(todos[3]!.review, undefined);
+    // A paused item cannot apply its late model answer.
+    todos[0]!.autoAdvance = false;
+  } finally { release.resolve(); await processing; }
+  await (w.controller as any).maintenance;
+  assert.equal(todos[0]!.review, undefined);
+  assert.equal(new Set(calls).size, 4);
+  assert.equal(calls.length, 4);
+  assert.equal(state.completed.length, 3);
+  assert.deepEqual(records.filter(key => key.startsWith("round:")).sort(), state.completed.map(id => "round:" + id).sort());
+  assert.equal(starts.length, 0);
+  assert.deepEqual(w.controller.backgroundActivity?.reviewIds, []);
+});
+
+test("pending merge decisions notify once per head and obsolete queued reminders are cancelled", async t => {
+  const {w,p,local} = await fixture(t);
+  p.bot = {channelId:"channel",appId:"bot",mode:"local",state:"offline",generation:"g"};
+  const todo = addLifecycleTodo(w,p,"merge-notice");
+  todo.projectId = local.id;
+  const {applyLinkedRequest} = await import("../src/pull-request-tracking.js");
+  const request = {url:"https://example.test/repo/merge_requests/1",branch:"work",targetBranch:"develop",
+    commit:"a".repeat(40),state:"open" as const,deployments:[]};
+  applyLinkedRequest(todo,request);
+  w.queueMergeReview(todo,local);
+  w.queueMergeReview(todo,local);
+  assert.equal(w.s.channelNotices!.length,1);
+  applyLinkedRequest(todo,{...request,commit:"b".repeat(40)});
+  w.queueMergeReview(todo,local);
+  await w.flushControllerNotices();
+  assert.deepEqual(w.s.channelNotices!.map(n=>n.state),["cancelled","pending"]);
+  todo.mergeApprovals = [{...todo.pullRequest!,projectId:local.id,id:"approval",owner:"owner",approvedAt:Date.now(),state:"queued"}];
+  w.queueMergeReview(todo,local);
+  await w.flushControllerNotices();
+  assert.deepEqual(w.s.channelNotices!.map(n=>n.state),["cancelled","cancelled"]);
+});
+
+test("a 117-item backlog fills three review slots and respects the eight-entry drain budget", {timeout:10000}, async t => {
+  const {w,p,host} = await fixture(t);
+  p.controller!.maxWorkers = 3;
+  for (let i = 0; i < 117; i++) {
+    const todo = addLifecycleTodo(w,p,"backlog-" + i);
+    todo.chatId = "chat-" + (i % 12);
+    if (i < 12) w.s.chats.push({...w.s.chats[0]!, id:todo.chatId});
+    w.s.messages.at(-1)!.chatId = todo.chatId;
+  }
+  const started = deferred(), release = deferred();
+  let active = 0, peak = 0;
+  host.control = async (_assistant, prompt) => {
+    active++;
+    peak = Math.max(active, peak);
+    if (active === 3) started.resolve();
+    try {
+      await release.promise;
+      return lifecycleResult(JSON.parse(prompt));
+    } finally { active--; }
+  };
+  const first = w.controller.drain(), duplicate = w.controller.drain();
+  try {
+    await started.promise;
+    assert.equal(w.controller.backgroundActivity?.reviewIds.length, 3);
+    assert.equal(first, duplicate);
+  } finally { release.resolve(); await first; }
+  assert.equal(peak, 3);
+  assert.equal(lifecycleState(p).completed.length, 8);
+  assert.equal(Object.keys(lifecycleState(p).pending).length, 109);
+});
+
+test("persistent review failures yield capacity until new business evidence arrives", async t => {
+  const {w,p,host} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,"repeated-failure");
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  event.attempts = 33;
+  host.control = async () => { throw Error("model unavailable"); };
+  const started = Date.now();
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,event), /model unavailable/);
+  assert.equal(event.attempts, 34);
+  assert.ok(event.nextAttemptAt >= started + 3600000 && event.nextAttemptAt <= Date.now() + 3600000);
+  assert.equal(nextLifecycleEvent(p), undefined);
+  todo.detail = "已提供新的复现条件";
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(nextLifecycleEvent(p)?.attempts, 0);
+  assert.notEqual(nextLifecycleEvent(p)?.id, event.id);
+});
