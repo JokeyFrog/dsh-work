@@ -4,7 +4,7 @@ updated: 2026-11-09
 ---
 # 项目源映射
 
-2026-11-09 对话内回复草稿、待回复筛选、实际发送状态及画像衔接以[回复契约](../../../docs/controller.md)、[Work 当前能力](../current/work-surface.md)和[本地验收与真实画像只读核对](../../../docs/verification/2026-11-09-reply-suggestions.md)为 current 来源。本地 448 项测试与浏览器通过；真实桌面未重载，真实模型润色及新样本学习效果未联调。
+2026-11-09 对话内回复草稿、待回复筛选、实际发送状态及画像衔接以[回复契约](../../../docs/controller.md)、[Work 当前能力](../current/work-surface.md)和[本地验收与真实画像只读核对](../../../docs/verification/2026-11-09-reply-suggestions.md)为 current 来源。原实现本地 448 项测试通过；合入 bba0a4d 后 470 项测试、安装 SDK、浏览器及真实 DSH 重载通过。真实筛选入口生效，原数据保留；实际业务发送、真实模型润色及新样本学习效果未联调。
 
 本映射适用于 amr-test-work 0.2.0。源码和测试是当前实现证据，文档描述与源码不一致时明确报告差异。
 
