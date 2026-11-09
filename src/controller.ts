@@ -60,7 +60,7 @@ export class Controller {
           text: (m.text || (m.attachment ? `[${m.attachment.kind === "image" ? "图片" : "文件"}] ${m.attachment.name}` : "空消息")).slice(0, 280) };
       }),
     };
-    this.activities.set(todoId ?? "foreground", { owner: this.w.s.account!.username, projectId: p.id, signal, value });
+    this.activities.set(todoId ?? (kind === "messages" ? "messages" : "foreground"), { owner: this.w.s.account!.username, projectId: p.id, signal, value });
   }
   reportOutputFor(todoId = "foreground") {
     const active = this.activities.get(todoId);
@@ -86,7 +86,9 @@ export class Controller {
   get sessions() { const p = this.project; if (!p) throw new Error("请先配置主控"); return new ControllerSessions(this.w, p); }
   private maintenance?: Promise<void>;
   private reviewGroupActive = false;
-  private batch?: Promise<string | undefined>;
+  private messageBatch?: Promise<string | undefined>;
+  private reviewBatch?: Promise<string | undefined>;
+  private publication: Promise<unknown> = Promise.resolve();
   private maintain(signal: AbortSignal, mode: false | "batch" = false) {
     if (this.maintenance) return this.maintenance;
     const p = this.project;
@@ -118,7 +120,7 @@ export class Controller {
   }
   private async applyPendingConfiguration() {
     const project = this.project, owner = this.w.s.account?.username, signal = this.w.controllerSignal;
-    if (!project?.controller?.pendingConfiguration || this.reviewGroupActive) return;
+    if (!project?.controller?.pendingConfiguration || this.messageBatch || this.reviewGroupActive) return;
     // Finish work already using the old settings before replacing them.
     await Promise.all([this.maintenance, this.advancing, this.catalogWork]);
     await this.w.serial(async () => {
@@ -149,7 +151,7 @@ export class Controller {
         )
           throw new Error("云端或非文本任务需要明确允许目标执行能力");
       }
-      if (p && (p.controller?.phase === "running" || this.queued || this.batch || this.maintenance || this.advancing || this.catalogWork)) {
+      if (p && (p.controller?.phase === "running" || this.queued || this.messageBatch || this.reviewBatch || this.maintenance || this.advancing || this.catalogWork)) {
         p.controller!.pendingConfiguration = structuredClone({ ...input,
           autoProgress: input.autoProgress ?? p.controller!.pendingConfiguration?.autoProgress ?? p.controller!.autoProgress ?? "investigate" });
         await w.store.save();
@@ -353,6 +355,8 @@ export class Controller {
     };
   }
   private draining?: Promise<void>;
+  private messageDrain?: Promise<void>;
+  private reviewDrain?: Promise<void>;
   supervise() {
     if (this.supervising) return this.supervising;
     const p = this.project, owner = this.w.s.account?.username;
@@ -401,61 +405,71 @@ export class Controller {
     return this.supervising;
   }
   drain() {
-    if (this.draining) return this.draining;
-    this.draining = this.drainTurns().finally(() => { this.draining = undefined; });
-    return this.draining;
+    if (this.draining && this.messageDrain && this.reviewDrain) return this.draining;
+    const messages = this.messageDrain ??= this.drainTurns(false).finally(() => { this.messageDrain = undefined; });
+    const reviews = this.reviewDrain ??= this.drainTurns(true).finally(() => { this.reviewDrain = undefined; });
+    const draining = Promise.all([messages, reviews]).then(() => undefined);
+    this.draining = draining;
+    void draining.finally(() => { if (this.draining === draining) this.draining = undefined; }).catch(() => {});
+    return draining;
   }
-  private async drainTurns() {
+  private async drainTurns(review: boolean) {
     for (let n = 0; n < 8; n++) {
-      if (this.queued || this.batch || this.w.s.paused || !this.project?.controller?.enabled) return;
-      const messages = this.nextMessages();
-      reconcileLifecycle(this.w.s, this.project!, t => this.w.isTodoBlocked(t));
-      const focusedTodo=this.nextFocusedEvent();
-      const candidate = focusedTodo ?? nextLifecycleEvent(this.project!);
-      const queue = lifecycleState(this.project!);
-      const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 : 1;
-      const focused=messages.some(m=>contextState(this.project!).messagePriority?.includes(m.id));
-      const event = focusedTodo ?? (!focused && candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined);
-      const reviews = event ? [event] : [];
-      if (event) {
+      const p = this.project;
+      if (this.w.s.paused || !p?.controller?.enabled) return;
+      if (review ? this.reviewBatch : this.messageBatch) return;
+      if (p.controller.pendingConfiguration) {
+        if (this.messageBatch || this.reviewBatch) return;
+        await this.enqueue(async () => {});
+      }
+      if (contextState(p).maintenanceError && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
+      let reviews: LifecycleEvent[] = [];
+      if (review) {
+        reconcileLifecycle(this.w.s, p, t => this.w.isTodoBlocked(t));
         const todos = new Map(this.w.s.todos.map(todo => [todo.id, todo]));
-        const chats = new Set([todos.get(event.todoId)?.chatId]);
-        const limit = messages.length ? Math.min(this.project!.controller!.maxWorkers, 8 - n) : 8 - n;
-        let previous = event, priorityTurns = queue.priorityTurns ?? 0;
-        while (reviews.length < limit) {
-          priorityTurns = previous.closurePriority || previous.investigationPriority ? priorityTurns + 1 : 0;
+        const chats = new Set<string | undefined>();
+        let priorityTurns = lifecycleState(p).priorityTurns ?? 0;
+        while (reviews.length < 8 - n) {
           const eligible = (item: LifecycleEvent) => !chats.has(todos.get(item.todoId)?.chatId);
-          const next = this.nextFocusedEvent(eligible) ?? nextLifecycleEvent(this.project!, Date.now(), eligible, priorityTurns);
-          if (!next) break;
-          previous = next;
-          reviews.push(next);
-          chats.add(todos.get(next.todoId)?.chatId);
+          const event = this.nextFocusedEvent(eligible) ?? nextLifecycleEvent(p, Date.now(), eligible, priorityTurns);
+          if (!event) break;
+          reviews.push(event);
+          chats.add(todos.get(event.todoId)?.chatId);
+          priorityTurns = event.closurePriority || event.investigationPriority ? priorityTurns + 1 : 0;
         }
+        if (!reviews.length) return;
         n += reviews.length - 1;
-      }
-      try { await (reviews.length ? this.runReviews(reviews) : this.run()); }
-      catch (e) {
-        if (this.w.controllerSignal.aborted || (this.project && contextState(this.project).maintenanceError)) throw e;
-      }
-      if (this.project && contextState(this.project).maintenanceError) return;
-      if ((!messages.length && !event) || (!this.nextMessages().length && !nextLifecycleEvent(this.project!))) return;
+      } else if (!this.nextMessages().length) return;
+      try { await (review ? this.runReviews(reviews) : this.run()); }
+      catch (e) { if (this.w.controllerSignal.aborted) throw e; }
       await new Promise<void>(resolve => setImmediate(resolve));
     }
   }
-  private backgroundTurn(handoff: boolean, action: () => Promise<string | undefined>) {
-    if (this.queued || this.batch) return Promise.resolve(undefined);
-    const p = this.project, signal = this.w.controllerSignal, owner = this.w.s.account?.username;
-    this.batch = (async () => {
-      if (p && handoff && !this.w.s.paused) {
-        if ((contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
-        while (this.maintenance) await this.maintenance;
-        signal.throwIfAborted();
-        if (this.project !== p || this.w.s.account?.username !== owner) throw new Error("主控交接已取消");
-        await this.maintain(signal, "batch");
-      }
-      return action();
-    })().finally(() => { this.batch = undefined; });
-    return this.batch;
+  private backgroundTurn(review: boolean, action: () => Promise<string | undefined>) {
+    if (review ? this.reviewBatch : this.messageBatch) return Promise.resolve(undefined);
+    const p = this.project;
+    if (p && contextState(p).maintenanceError && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return Promise.resolve(undefined);
+    const task = Promise.resolve().then(action).finally(() => {
+      if (review) this.reviewBatch = undefined;
+      else this.messageBatch = undefined;
+    });
+    if (review) this.reviewBatch = task;
+    else this.messageBatch = task;
+    return task;
+  }
+  private publish(signal: AbortSignal, commit: () => Promise<void>) {
+    // Only publication shares the native segment. Model retrieval runs independently.
+    const p = this.project, owner = this.w.s.account?.username;
+    const next = this.publication.catch(() => {}).then(async () => {
+      signal.throwIfAborted();
+      if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) throw Error("主控提交已取消");
+      if (this.maintenance) await this.maintenance;
+      if (p && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) throw Error("主控会话交接等待重试");
+      await this.maintain(signal, "batch");
+      await this.enqueue(commit);
+    });
+    this.publication = next;
+    return next;
   }
   private runReviews(events: LifecycleEvent[]) {
     const p = this.project!, signal = this.w.controllerSignal;
@@ -464,21 +478,15 @@ export class Controller {
       signal.throwIfAborted();
       if (!p.controller?.enabled || this.w.s.paused || this.project !== p) return;
       const state = lifecycleState(p);
-      state.messageTurns = 0;
-      const publish = (commit: () => Promise<void>) => this.enqueue(async () => {
-        // Publish to the current segment after the preceding result has finished its handoff.
-        if (this.maintenance) await this.maintenance;
-        if ((contextState(p).maintenanceRetryAt ?? 0) > Date.now()) throw Error("主控会话交接等待重试");
-        if (contextState(p).completedRound || contextState(p).rotation) await this.maintain(signal, "batch");
-        await commit();
-      });
+      const publish = (commit: () => Promise<void>) => this.publish(signal, commit);
       const remaining = events.values();
       let firstAnswer: string | undefined;
       let failure: unknown;
       const reviewNext = async () => {
         for (const event of remaining) {
           signal.throwIfAborted();
-          if (p.controller!.pendingConfiguration || this.w.s.paused || contextState(p).maintenanceError) return;
+          if (p.controller!.pendingConfiguration || this.w.s.paused ||
+              contextState(p).maintenanceError && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
           state.priorityTurns = event.closurePriority || event.investigationPriority ? (state.priorityTurns ?? 0) + 1 : 0;
           try {
             const answer = await this.eventTurn(event, signal, publish);
@@ -499,21 +507,24 @@ export class Controller {
   }
   run(text?: string, channel?: ControllerChannel, sourceId?: string, event?: LifecycleEvent): Promise<string | undefined> {
     if (event) return this.runReviews([event]);
-    if (!text && (this.queued || this.batch)) return Promise.resolve(undefined);
+    if (!text && (this.queued || this.messageBatch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
     const p = this.project, incoming = text ? undefined : this.nextMessages(), anchor = incoming?.[0];
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
-      if (p && anchor) lifecycleState(p).messageTurns++;
       return this.turn(signal, text, channel, sourceId, incoming);
     });
     if (text) {
-      if (this.reviewGroupActive && p?.controller?.pendingConfiguration)
-        return this.batch!.catch(() => {}).then(run);
+      if ((this.reviewBatch || this.messageBatch) && p?.controller?.pendingConfiguration)
+        return Promise.allSettled([this.reviewBatch, this.messageBatch]).then(run);
       return run();
     }
-    return this.backgroundTurn(!!anchor, run).catch(async e => {
+    return this.backgroundTurn(false, async () => {
+      signal.throwIfAborted();
+      if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
+      return this.turn(signal, undefined, undefined, sourceId, incoming, commit => this.publish(signal, commit));
+    }).catch(async e => {
       if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
         const state = contextState(p), retries = state.messageRetries ??= {};
         for (const message of incoming!) {
@@ -645,6 +656,7 @@ export class Controller {
     channel?: ControllerChannel,
     sourceId?: string,
     incoming?: Message[],
+    publish: (commit: () => Promise<void>) => Promise<void> = commit => commit(),
   ) {
     const w = this.w,
       p = this.project,
@@ -804,7 +816,7 @@ export class Controller {
       const incompleteChats = new Set(unread.map(m => m.chatId));
       let recordUpdate = false;
       signal.throwIfAborted();
-      await w.serial(async () => {
+      await publish(() => w.serial(async () => {
         if (
           w.s.account?.username !== owner ||
           w.s.paused ||
@@ -853,6 +865,8 @@ export class Controller {
             d.suggestion = ("同会话仍有未读取的图片，请补充清晰图片或确认其内容。\n" + d.suggestion).slice(0, 2000);
           }
           const old = existingItem(d,first);
+          if (old && !round && nativeVersions.get(old.id) !== digest(old))
+            throw new Error("取证后待办状态已变化，重新读取后再处理");
           if (old?.feedbackOnly && sources.some(m => m!.chatId !== old.chatId || ![old.senderId,owner].includes(m!.senderId)))
             throw new Error("反馈必须来自原事项会话和参与者");
           if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
@@ -1008,7 +1022,8 @@ export class Controller {
         }
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
-      });
+        if (anchor) this.maintain(signal, "batch");
+      }));
       if (recordUpdate && result.answer && p.chatSessionId && w.host.controllerRecord) {
         try {
           await w.host.controllerRecord(p.chatSessionId, result.answer, "update:" + digest([...newMessages, ...samples].map(m => m.id)));
@@ -1022,7 +1037,7 @@ export class Controller {
       await w.serial(()=>w.flushAutomaticReplies());
       await w.syncControllerConversation();
       await w.flushControllerNotices();
-      this.maintain(signal, anchor ? "batch" : false);
+      if (!anchor) this.maintain(signal);
       c.phase = "idle";
       return result.answer;
     } catch (e) {
@@ -1030,7 +1045,7 @@ export class Controller {
       c.error = e instanceof Error ? e.message : "主控整理失败";
       throw e;
     } finally {
-      this.activities.delete("foreground");
+      this.activities.delete(anchor ? "messages" : "foreground");
       if (this.activity) c.phase = "running";
       // Both success and failure start a new interval; no catch-up burst after a slow request.
       c.lastFinishedAt = Date.now();

@@ -119,7 +119,7 @@ async function fixture(t: any) {
   t.after(async () => {
     w.stop();
     while (w.s.triageActive) await new Promise(r => setImmediate(r));
-    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).batch, (w.controller as any).supervising, (w.controller as any).draining, (w.controller as any).advancing, ...(w as any).observations.values()].filter(Boolean));
+    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).messageBatch, (w.controller as any).supervising, (w.controller as any).draining, (w.controller as any).messageDrain, (w.controller as any).reviewDrain, (w.controller as any).reviewBatch, (w.controller as any).publication, (w.controller as any).advancing, ...(w as any).observations.values()].filter(Boolean));
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
@@ -1004,7 +1004,8 @@ test("record failure preserves successful extraction and retries the journal bef
   host.controllerRecord=async(id,text,key)=>{if(fail)throw Error('record unavailable');const list=rows.get(id)!;if(!list.some(e=>e.key===key))list.push({id:id+':1',key,text,role:'user',time:1});};
   host.control=async()=>{calls++;return empty();};
   w.s.messages=[message('notice-first')];await w.controller.run();
-  await assert.rejects((w.controller as any).maintenance,/record unavailable/);
+  await Promise.allSettled([(w.controller as any).maintenance].filter(Boolean));
+  assert.match(contextState(p).maintenanceError!,/record unavailable/);
   assert.deepEqual(w.s.triaged,['notice-first']);assert.equal(calls,1);
   fail=false;contextState(p).maintenanceRetryAt=0;w.s.messages.push(message('notice-next'));
   await w.controller.run();await (w.controller as any).maintenance;
@@ -2595,17 +2596,17 @@ test('failed batch handoff leaves messages pending and resumes its target after 
   host.control = async () => { controls++; return empty(); };
   w.s.messages = Array.from({ length: 40 }, (_, i) => message('retry-batch-' + i));
   await assert.rejects(w.controller.run(), /summary unavailable/);
-  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0); assert.equal(p.chatSessionId, 'previous');
+  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 0); assert.equal(p.chatSessionId, 'previous');
   assert.match(contextState(p).maintenanceError!, /summary unavailable/);
   await w.controller.run(); // Failure must observe the normal scan interval.
-  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
+  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 0);
   failSummary = false; p.controller!.lastFinishedAt = 0; contextState(p).messageRetries = {}; contextState(p).maintenanceRetryAt=0;
   await assert.rejects(w.controller.run(), /create unavailable/);
-  assert.equal(controls, 0); assert.equal(w.s.triaged.length, 0);
+  assert.equal(controls, 2); assert.equal(w.s.triaged.length, 0);
   await w.store.load(); failCreate = false;
   w.controller.project!.controller!.lastFinishedAt = 0; contextState(w.controller.project!).messageRetries = {}; contextState(w.controller.project!).maintenanceRetryAt=0;
   await w.controller.run();
-  assert.equal(controls, 1); assert.equal(w.s.triaged.length, 1); assert.equal(targets.size, 1);
+  assert.equal(controls, 3); assert.equal(w.s.triaged.length, 1); assert.equal(targets.size, 1);
   await (w.controller as any).maintenance;
 });
 
@@ -2646,7 +2647,7 @@ test('batch handoff refuses unsupported hosts and cancellation without consuming
   const { w, p, host } = await fixture(t);
   p.chatSessionId = 'previous'; w.controller.sessions.bind('previous');
   w.s.messages = [message('unconsumed')];
-  host.control = async () => { assert.fail('batch must wait for handoff'); };
+  host.control = async () => empty();
   await assert.rejects(w.controller.run(), /不支持主控批次交接/);
   p.controller!.lastFinishedAt = 0; contextState(p).messageRetries = {}; contextState(p).maintenanceRetryAt=0;
   host.controllerHistory = async id => id === 'previous' ? [{ id: 'previous:1', role: 'user', text: '旧对话', time: 1 }] : [];
@@ -2883,13 +2884,13 @@ test("native controller input reopens the loaded original todo and validates mul
   await w.controller.run("重开复制事项，继续核对");assert.equal(todo.state,"pending");assert.equal(todo.transitions?.length,2);assert.equal(w.s.todos.length,2);
 });
 
-test('lifecycle events get a reserved turn during sustained new message backlog and survive failures', async t => {
+test('lifecycle events independently run during sustained new message backlog and survive failures', async t => {
   const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,'fair-event');
   w.s.messages.push(...Array.from({length:20},(_,i)=>({...message('new-event-'+i),seq:i+10,time:Date.now()+i})));
   const seen:string[]=[];
   host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.mode);if(input.mode==='message-turn')throw Error('message model unavailable');return lifecycleResult(input);};
   await w.controller.drain();
-  assert.deepEqual(seen.slice(0,2),['message-turn','lifecycle-event']);
+  assert.deepEqual(new Set(seen.slice(0,2)),new Set(['message-turn','lifecycle-event']));
   assert.ok(todo.review);assert.equal(todo.state,'pending');assert.equal(todo.autoAdvance,undefined);
   assert.equal(lifecycleState(p).completed.length,1);assert.equal(w.s.triaged.length,1);
   const record=await w.controller.sessions.archive.get<any>('rounds',todo.review!.eventId);
@@ -4469,4 +4470,149 @@ test('HikBot follow-up refers to the submitted notices in both native and extrac
   assert.equal(starts.length,0);
   assert.equal(w.s.todos.length,2);
   assert.equal(JSON.parse((await provider!('本机新对话',{limit:100000})).text).hikbotHistory,undefined);
+});
+
+test('background messages and reviews independently retrieve and publish across a slow opposite lane', {timeout:10000}, async t => {
+  for (const slowLane of ['messages','review'] as const) await t.test(slowLane, async t => {
+    const {w,p,host} = await fixture(t);
+    const todo = addLifecycleTodo(w,p,'independent');
+    const source = message('incoming-independent');
+    w.s.messages.push(source);
+    const messageEntered = deferred(), reviewEntered = deferred(), release = deferred(), fastCommitted = deferred();
+    host.control = async (_a,prompt) => {
+      const input = JSON.parse(prompt);
+      const review = !!input.event;
+      (review ? reviewEntered : messageEntered).resolve();
+      if ((review ? 'review' : 'messages') === slowLane) await release.promise;
+      return review ? lifecycleResult(input) : empty();
+    };
+    const task = w.controller.drain();
+    try {
+      await Promise.all([messageEntered.promise,reviewEntered.promise]);
+      for (let n=0;n<100;n++) {
+        if (slowLane === 'messages' ? todo.review : w.s.triaged.includes(source.id)) {fastCommitted.resolve(); break;}
+        await new Promise(resolve=>setTimeout(resolve,5));
+      }
+      await Promise.race([fastCommitted.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('fast lane waited for the slow lane')),1000))]);
+      assert.ok(slowLane === 'messages' ? !w.s.triaged.includes(source.id) : !todo.review);
+    } finally { release.resolve(); await task; }
+    assert.ok(todo.review);
+    assert.ok(w.s.triaged.includes(source.id));
+  });
+});
+
+test('overlapping message and review results cannot overwrite a changed todo', {timeout:10000}, async t => {
+  for (const slowLane of ['messages','review'] as const) await t.test(slowLane, async t => {
+    const {w,p,host} = await fixture(t);
+    const todo = addLifecycleTodo(w,p,'shared-state');
+    const source = {...message('owner-update'),text:'补充设备信息，请据此更新原事项'};
+    w.s.messages.push(source);
+    const entered = deferred(), release = deferred();
+    host.control = async (_a,prompt) => {
+      const input = JSON.parse(prompt);
+      const lane = input.event ? 'review' : 'messages';
+      if (lane === 'messages' && !input.existingTodos.length)
+        return {...empty(),contextRequests:[{kind:'todo',id:todo.id}]};
+      if (lane === slowLane) {entered.resolve(); await release.promise;}
+      return lane === 'review' ? lifecycleResult(input)
+        : {...empty(),items:[{...draft(source),todoId:todo.id,detail:'本人确认的新设备信息'}]};
+    };
+    const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+    const review = () => w.controller.run(undefined,undefined,undefined,event);
+    const messages = () => w.controller.run();
+    const slow = (slowLane === 'review' ? review() : messages()).then(()=>undefined,e=>e as Error);
+    await entered.promise;
+    try { await (slowLane === 'review' ? messages() : review()); }
+    finally {release.resolve();}
+    const error = await slow;
+    assert.ok(error instanceof Error);
+    assert.match(error.message,/变化|过期/);
+    if (slowLane === 'review') {
+      assert.equal(todo.detail,'本人确认的新设备信息');
+      assert.equal(todo.review,undefined);
+      assert.ok(w.s.triaged.includes(source.id));
+      assert.ok(!lifecycleState(p).completed.includes(event.id));
+    } else {
+      assert.ok(todo.review);
+      assert.notEqual(todo.detail,'本人确认的新设备信息');
+      assert.ok(!w.s.triaged.includes(source.id));
+      assert.ok(contextState(p).messageRetries?.[source.id]);
+    }
+  });
+});
+
+test('a completed message lane can admit another input while reviews remain in flight', {timeout:10000}, async t => {
+  const {w,p,host} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,'still-reviewing');
+  const reviewEntered = deferred(), releaseReview = deferred();
+  host.control = async (_a,prompt) => {
+    const input = JSON.parse(prompt);
+    if (input.event) {reviewEntered.resolve();await releaseReview.promise;return lifecycleResult(input);}
+    return empty();
+  };
+  w.s.messages.push(message('first-independent-input'));
+  const first = w.controller.drain();
+  await reviewEntered.promise;
+  for(let i=0; i<100 && !w.s.triaged.includes('first-independent-input'); i++) await new Promise(r=>setTimeout(r,5));
+  w.s.messages.push(message('second-independent-input'));
+  const second = w.controller.drain();
+  try {
+    for(let i=0; i<100 && !w.s.triaged.includes('second-independent-input'); i++) await new Promise(r=>setTimeout(r,5));
+    assert.ok(w.s.triaged.includes('second-independent-input'));
+    assert.equal(todo.review,undefined);
+  } finally {releaseReview.resolve();await Promise.all([first,second]);}
+});
+
+test('message and owner conversation activity remain distinct during overlapping model calls', {timeout:10000}, async t => {
+  const {w,host} = await fixture(t);
+  const entered = deferred(), release = deferred(), ownerEntered = deferred(), ownerRelease = deferred();
+  host.control = async (_a,prompt,_signal,_instructions,output) => {
+    const input = JSON.parse(prompt);
+    if (input.mode === 'message-turn') {output?.('message-output');entered.resolve();await release.promise;}
+    else {output?.('owner-output');ownerEntered.resolve();await ownerRelease.promise;}
+    return empty();
+  };
+  w.s.messages.push(message('activity-message'));
+  const background = w.controller.run();
+  await entered.promise;
+  const owner = w.controller.run('查看当前工作');
+  await ownerEntered.promise;
+  try {
+    assert.equal(w.controller.activity?.kind,'conversation');
+    assert.equal(w.controller.activity?.output,'owner-output');
+    release.resolve();
+    // The result waits for the active owner turn to publish, retaining its own activity.
+    await new Promise(r=>setImmediate(r));
+    assert.equal(w.controller.activity?.output,'owner-output');
+  } finally {release.resolve();ownerRelease.resolve();await Promise.all([background,owner]);}
+  assert.equal(w.controller.activity,undefined);
+});
+
+test('new settings wait for both message and review models using the previous settings', {timeout:10000}, async t => {
+  const {w,p,host} = await fixture(t);
+  host.models = async () => [{provider:'test',id:'test-model',name:'Old'}, {provider:'test',id:'next-model',name:'Next'}];
+  addLifecycleTodo(w,p,'settings-review');
+  w.s.messages.push(message('settings-message'));
+  const messageEntered = deferred(), reviewEntered = deferred(), messageRelease = deferred(), reviewRelease = deferred();
+  const seen: string[] = [];
+  host.control = async (assistant,prompt) => {
+    const input = JSON.parse(prompt);
+    seen.push(assistant.model);
+    if (input.mode === 'message-turn') {messageEntered.resolve();await messageRelease.promise;}
+    if (input.event) {reviewEntered.resolve();await reviewRelease.promise;}
+    return input.event ? lifecycleResult(input) : empty();
+  };
+  const tasks = w.controller.drain();
+  await Promise.all([messageEntered.promise,reviewEntered.promise]);
+  try {
+    await w.controller.configure({...config,model:'next-model',maxWorkers:1});
+    messageRelease.resolve();
+    for(let n=0;n<100 && !w.s.triaged.includes('settings-message');n++) await new Promise(r=>setTimeout(r,5));
+    assert.equal(p.assistant.model,'test-model');
+    assert.equal(p.controller!.pendingConfiguration?.model,'next-model');
+  } finally {messageRelease.resolve();reviewRelease.resolve();await tasks;}
+  await w.controller.run('使用新设置继续');
+  assert.deepEqual(seen,['test-model','test-model','next-model']);
+  assert.equal(p.controller!.maxWorkers,1);
+  assert.equal(p.controller!.pendingConfiguration,undefined);
 });

@@ -226,7 +226,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
     let result;
     try {
-      const reportOutput = w.controller.reportOutputFor(event?.todoId);
+      const reportOutput = w.controller.reportOutputFor(event?.todoId ?? "messages");
       reportOutput("");
       result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, reportOutput)));
     } catch (error) {

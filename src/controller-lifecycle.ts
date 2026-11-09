@@ -22,11 +22,10 @@ export interface LifecycleState {
   snapshots: Record<string, { version: string; runVersion: string; changedAt: number; nextCheckAt: number; closureReviewed?: boolean }>;
   pending: Record<string, LifecycleEvent>;
   completed: string[];
-  messageTurns: number;
   priorityTurns?: number;
 }
 export function lifecycleState(p: WorkProject): LifecycleState {
-  return contextState(p).lifecycle ??= { snapshots: {}, pending: {}, completed: [], messageTurns: 0 };
+  return contextState(p).lifecycle ??= { snapshots: {}, pending: {}, completed: [] };
 }
 // Reviews and routing timestamps are outputs, not new business evidence.
 export function lifecycleVersion(s: State, t: Todo) {
