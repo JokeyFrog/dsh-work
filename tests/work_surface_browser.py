@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--message-polish-only', action='store_true')
 parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
@@ -137,6 +138,17 @@ with sync_playwright() as p:
         browser.close()
         sys.exit(0)
 
+    if args.message_polish_only:
+        from message_polish_browser import verify_message_polish
+        out = Path('.runtime/verification/message-polish')
+        out.mkdir(parents=True, exist_ok=True)
+        verify_message_polish(page, base, out, checks)
+        assert not errors, errors
+        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
+        browser.close()
+        print(f'PASS: {len(checks)} message polish checks')
+        sys.exit(0)
+
     if args.message_experience_only:
         out = Path('.runtime/verification/message-experience')
         out.mkdir(parents=True, exist_ok=True)
@@ -164,7 +176,7 @@ with sync_playwright() as p:
         page.screenshot(animations="disabled", path=str(out / 'sync-details-desktop.png'))
         sync.get_by_role('button', name=f'{pending} 项待处理').click()
         expect(page.locator('.todo-card')).to_have_count(pending)
-        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_class('active')
+        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_attribute('aria-pressed', 'true')
         checks.append('pending counter and destination use identical states and scope')
         visit()
         page.get_by_role('button', name=f'查看 {pending} 项待处理任务').click()
@@ -253,6 +265,7 @@ with sync_playwright() as p:
 
         page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
         frame = page.frame_locator('iframe')
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
         frame.locator('.work-metric-link').click()
         expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
         expect(frame.locator('.todo-card')).to_have_count(sum(row['state'] in ['pending','failed','tracking'] for row in snapshot()['todos']))
@@ -885,6 +898,7 @@ with sync_playwright() as p:
         checks.append('iframe follows host light/dark theme, font changes, token overrides and removal without reload')
         page.get_by_role('tab', name='DSH', exact=True).click()
         page.get_by_role('tab', name='Work', exact=True).click()
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
         expect(frame.locator('.work-overview')).to_be_visible()
         expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
         assert page.get_by_role('tab', name='Work', exact=True).evaluate('e=>getComputedStyle(e).fontSize') == '14px'
@@ -1318,7 +1332,7 @@ with sync_playwright() as p:
 
     if args.mentions_only:
         goto('messages')
-        page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
+        page.get_by_role('button', name='@我/所有人', exact=True).click()
         expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
         expect(page.locator('.inbox-item')).to_have_count(2)
         page.locator('.inbox-item').filter(has_text='问题排查讨论组').click()
@@ -1696,7 +1710,7 @@ with sync_playwright() as p:
     composer = page.locator('.message-composer').bounding_box()
     assert composer['y'] + composer['height'] <= 1080, composer
     checks.append('composer remains in desktop viewport')
-    page.get_by_role('button', name='@ 我 / 所有人', exact=True).click()
+    page.get_by_role('button', name='@我/所有人', exact=True).click()
     expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
     expect(page.locator('.inbox-item')).to_have_count(2)
     shot('broadcast-mention-desktop')
@@ -1808,7 +1822,7 @@ with sync_playwright() as p:
     assert tabs.bounding_box() == before
     shot('host-shell-messages')
     checks.append('host contract: one persistent switch, 3 round trips stable, collapse/expand preserves Work icons, native DSH glyphs restored')
-    # New items accumulate outside the list, survive reload, and clear only on entry.
+    # New items accumulate outside the list; reload and Work reentry open todos.
     badge = page.locator('.amr-todo-badge')
     expect(badge).to_have_count(0)
     def add_todo():
@@ -1822,7 +1836,7 @@ with sync_playwright() as p:
     assert badge.bounding_box()['x'] > row.bounding_box()['x'] + row.bounding_box()['width'] / 2
     shot('new-todo-badge')
     page.reload(); page.wait_for_load_state('networkidle')
-    expect(badge).to_have_text('2', timeout=10000)
+    expect(badge).to_have_count(0, timeout=10000)
     row.click()
     expect(badge).to_have_count(0, timeout=10000)
     add_todo()
@@ -1834,8 +1848,8 @@ with sync_playwright() as p:
     page.get_by_role('tab', name='DSH', exact=True).click()
     add_todo()
     page.get_by_role('tab', name='Work', exact=True).click()
-    expect(badge).to_have_text('2', timeout=10000)
-    checks.append('new todo badge accumulates, persists reload, clears on entry, stays clear in list, resumes after leaving or switching mode')
+    expect(badge).to_have_count(0, timeout=10000)
+    checks.append('new todo badge accumulates outside list, clears on reload or Work reentry into default todos, stays clear in list, resumes after leaving')
 
     # The actual host adapter opens the existing project selection dialog.
     page.get_by_role('button', name='添加项目', exact=True).click()
@@ -1870,7 +1884,7 @@ with sync_playwright() as p:
     checks.append('native add project opens DSH open-project selector and platform project/Agent selector, with no directory picker')
     page.goto(base + '/amr-test-work/'); page.wait_for_load_state('networkidle')
     standalone_nav = page.locator('aside.nav > nav')
-    expect(standalone_nav.locator('em')).to_have_text('2')
+    expect(standalone_nav.locator('em')).to_have_count(0)
     standalone_nav.get_by_role('button', name='待办事项').click()
     expect(standalone_nav.locator('em')).to_have_count(0)
     expect(page.locator('.project-nav small')).to_have_count(0)

@@ -100,6 +100,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       {prepared?.error && <><span role="status">{prepared.error}</span><button type="button" className="text-button" onClick={()=>setRetry(v=>v+1)}>重新准备</button></>}
       {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
     </div>}
+    <div className="composer-surface">
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
       data-suggesting={ghost || undefined} placeholder={ghost ? prepared?.text ?? (prepared?.error ? "可重新准备草稿，或直接输入回复。" : "正在按你的表达习惯准备草稿…") : `发送消息给 ${chatName}…`} rows={ghost ? 5 : 3} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
@@ -114,9 +115,10 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       onRemove={()=>update({...draft,attachments:draft.attachments!.filter(item=>item.id!==attachment.id)})}/>)}</div>}
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
-      <button type="button" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={15}/>文件副本</button>
-      <span className="composer-hint">截图 / 文件逐个发送成功后再发文本 · ⌘ / Ctrl + Enter 发送</span>
+      <button type="button" title="截图或文件按顺序发送，完成后发送文字" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={15}/>文件副本</button>
+      <span className="composer-hint">⌘ / Ctrl + Enter 发送</span>
       <button className="primary" disabled={busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
+    </div>
     </div>
     {(draft.status || disabled) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status}
       {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button>{(!draft.reply || !stale) && <button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:crypto.randomUUID()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button>}</>}

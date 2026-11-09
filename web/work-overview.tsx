@@ -5,23 +5,32 @@ const number = new Intl.NumberFormat("zh-CN");
 const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
 function PixelAgent({ kind }: { kind: string }) {
-  return <svg className="pixel-agent" viewBox="0 0 36 40" shapeRendering="crispEdges" aria-hidden="true">
-    <ellipse className="pixel-shadow" cx="18" cy="37" rx="12" ry="2" />
+  return <svg className="pixel-agent" viewBox="0 0 96 104" shapeRendering="crispEdges" aria-hidden="true">
+    <path className="pixel-shadow" d="M20 98h58v2h6v2H14v-2h6z" />
     <g className="pixel-body">
-      <path className="pixel-antenna" d="M16 3h4v4h-4zM17 7h2v3h-2z" />
-      <path className="pixel-shell" d="M8 10h20v3h3v16h-3v3H8v-3H5V13h3z" />
-      <path className="pixel-shine" d="M9 12h17v2H9zM7 14h2v9H7z" />
-      <path className="pixel-visor" d="M10 16h16v10H10z" />
-      <g className="pixel-eyes"><path d="M12 18h3v4h-3zM21 18h3v4h-3z" /></g>
-      <path className="pixel-smile" d="M16 23h4v1h-4z" />
-      <path className="pixel-feet" d="M10 32h5v3h-5zM21 32h5v3h-5z" />
-      <path className="pixel-arm left" d="M2 20h3v8H2z" />
-      <path className="pixel-arm right" d="M31 20h3v8h-3z" />
-      {kind === "sync" && <path className="pixel-tool" d="M24 28h2v3h-2zM27 25h2v6h-2zM30 22h2v9h-2z" />}
-      {kind === "triage" && <g className="pixel-tool"><path d="M23 26h10v9H23z" /><path className="pixel-tool-ink" d="M25 28h6v1h-6zM25 31h4v1h-4z" /></g>}
-      {kind === "confirm" && <path className="pixel-tool" d="M25 26h2v3h3v-5h2v7h-7z" />}
-      {kind === "execute" && <g className="pixel-tool"><path d="M22 26h12v9H22z" /><path className="pixel-tool-ink" d="m24 28 2 2-2 2h2l2-2-2-2zM29 32h3v1h-3z" /></g>}
-      {kind === "feedback" && <g className="pixel-tool"><path d="M22 27h12v8H22z" /><path className="pixel-tool-ink" d="m23 28 5 3 5-3v2l-5 3-5-3z" /></g>}
+      <path className="pixel-antenna" d="M42 4h10v2h2v8h-2v2H42v-2h-2V6h2zM46 16h4v6h-4z" />
+      <path className="pixel-shine" d="M44 6h6v2h-6z" />
+      <path className="pixel-feet" d="M28 86h12v6h2v4H24v-6h4zM54 86h12v6h4v4H52v-4h2z" />
+      <path className="pixel-shell" d="M28 64h38v4h4v16h-4v4H28v-4h-4V68h4z" />
+      <path className="pixel-panel" d="M30 68h34v14H30z" />
+      <path className="pixel-joints" d="M32 86h6v4h-6zM56 86h6v4h-6zM34 94h8v2h-8zM62 94h8v2h-8z" />
+      <path className="pixel-chest" d="M36 72h6v6h-6zM46 72h12v2H46zM46 76h8v2h-8z" />
+      <g className="pixel-arm left"><path d="M16 64h8v4h4v12h-4v6h-8v-4h-4V68h4z" /><path className="pixel-panel" d="M16 70h6v10h-6z" /></g>
+      <g className="pixel-arm right"><path d="M70 64h8v4h4v14h-4v4h-8v-6h-4V68h4z" /><path className="pixel-panel" d="M72 70h6v10h-6z" /></g>
+      <path className="pixel-shell" d="M22 20h50v4h6v6h4v28h-4v6h-6v4H22v-4h-6v-6h-4V30h4v-6h6z" />
+      <path className="pixel-panel" d="M24 24h46v4h6v30h-6v6H24v-6h-6V30h6z" />
+      <path className="pixel-shine" d="M26 24h42v2H26zM20 30h2v24h-2zM24 28h6v2h-6z" />
+      <path className="pixel-visor" d="M28 32h36v2h6v22h-6v4H28v-4h-4V36h4z" />
+      <path className="pixel-visor-glint" d="M30 34h30v2H30zM26 38h2v12h-2z" />
+      <g className="pixel-eyes"><path d="M32 40h8v10h-8zM54 40h8v10h-8z" /><path className="pixel-eye-glint" d="M34 40h2v2h-2zM56 40h2v2h-2z" /></g>
+      <path className="pixel-smile" d="M42 52h10v2H42z" />
+      <path className="pixel-cheek" d="M28 52h6v2h-6zM60 52h6v2h-6z" />
+      <path className="pixel-joints" d="M14 36h4v14h-4zM76 36h4v14h-4z" />
+      {kind === "sync" && <g className="pixel-tool"><path d="M68 78h26v18H68z" /><path className="pixel-tool-ink" d="M72 88h4v4h-4zM78 84h4v8h-4zM84 80h4v12h-4z" /><path className="pixel-tool-detail" d="M70 94h22v2H70zM84 68h4v2h-4zM90 72h4v4h-4z" /></g>}
+      {kind === "triage" && <g className="pixel-tool"><path d="M68 70h24v28H68z" /><path className="pixel-tool-ink" d="M72 74h16v20H72z" /><path className="pixel-tool-detail" d="M76 68h8v8h-8zM74 80h12v2H74zM74 84h12v2H74zM74 88h8v2h-8z" /></g>}
+      {kind === "confirm" && <g className="pixel-tool"><path d="M68 72h24v20h-4v4h-8v4h-4v-4h-8z" /><path className="pixel-tool-ink" d="M72 76h16v12H72z" /><path className="pixel-tool-detail" d="M74 80h4v4h4v-8h4v10H74z" /></g>}
+      {kind === "execute" && <g className="pixel-tool"><path d="M64 72h30v24H64zM62 96h34v4H62z" /><path className="pixel-tool-ink" d="M68 76h22v16H68z" /><path className="pixel-tool-detail" d="m70 78 6 6-6 6h4l6-6-6-6zM82 88h6v2h-6zM72 96h14v2H72z" /></g>}
+      {kind === "feedback" && <g className="pixel-tool"><path d="M64 76h30v22H64z" /><path className="pixel-tool-ink" d="M68 80h22v14H68z" /><path className="pixel-tool-detail" d="m66 78 13 10 13-10v4L79 92 66 82zM68 94h22v2H68z" /></g>}
     </g>
   </svg>;
 }
