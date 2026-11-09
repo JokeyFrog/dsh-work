@@ -1,37 +1,27 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { canClarifyTodo } from "../src/todo-tracking.js";
+import { PixelAgent } from "./pixel-agent.js";
 import type { Snapshot } from "./ui.js";
 
 const number = new Intl.NumberFormat("zh-CN");
 const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
-function PixelAgent({ kind }: { kind: string }) {
-  return <svg className="pixel-agent" viewBox="0 0 36 40" shapeRendering="crispEdges" aria-hidden="true">
-    <ellipse className="pixel-shadow" cx="18" cy="37" rx="12" ry="2" />
-    <g className="pixel-body">
-      <path className="pixel-antenna" d="M16 3h4v4h-4zM17 7h2v3h-2z" />
-      <path className="pixel-shell" d="M8 10h20v3h3v16h-3v3H8v-3H5V13h3z" />
-      <path className="pixel-shine" d="M9 12h17v2H9zM7 14h2v9H7z" />
-      <path className="pixel-visor" d="M10 16h16v10H10z" />
-      <g className="pixel-eyes"><path d="M12 18h3v4h-3zM21 18h3v4h-3z" /></g>
-      <path className="pixel-smile" d="M16 23h4v1h-4z" />
-      <path className="pixel-feet" d="M10 32h5v3h-5zM21 32h5v3h-5z" />
-      <path className="pixel-arm left" d="M2 20h3v8H2z" />
-      <path className="pixel-arm right" d="M31 20h3v8h-3z" />
-      {kind === "sync" && <path className="pixel-tool" d="M24 28h2v3h-2zM27 25h2v6h-2zM30 22h2v9h-2z" />}
-      {kind === "triage" && <g className="pixel-tool"><path d="M23 26h10v9H23z" /><path className="pixel-tool-ink" d="M25 28h6v1h-6zM25 31h4v1h-4z" /></g>}
-      {kind === "confirm" && <path className="pixel-tool" d="M25 26h2v3h3v-5h2v7h-7z" />}
-      {kind === "execute" && <g className="pixel-tool"><path d="M22 26h12v9H22z" /><path className="pixel-tool-ink" d="m24 28 2 2-2 2h2l2-2-2-2zM29 32h3v1h-3z" /></g>}
-      {kind === "feedback" && <g className="pixel-tool"><path d="M22 27h12v8H22z" /><path className="pixel-tool-ink" d="m23 28 5 3 5-3v2l-5 3-5-3z" /></g>}
-    </g>
-  </svg>;
-}
-
-function StageHint({ title, kind, children }: { title: string; kind: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function StageHint({ title, kind, open, setActive, children }: {
+  title: string; kind: string; open: boolean; setActive: Dispatch<SetStateAction<string | undefined>>; children: ReactNode;
+}) {
   const [position, setPosition] = useState({ left: 12, top: 12 });
   const id = useId(), wrapper = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), card = useRef<HTMLDivElement>(null);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const show = () => { clearTimeout(closing.current); setOpen(true); };
+  const show = () => { clearTimeout(closing.current); setActive(kind); };
+  const close = () => setActive(current => current === kind ? undefined : current);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!wrapper.current?.contains(e.target as Node)) setActive(current => current === kind ? undefined : current);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open, kind, setActive]);
   useEffect(() => () => clearTimeout(closing.current), []);
   useLayoutEffect(() => {
     if (!open) return;
@@ -49,9 +39,9 @@ function StageHint({ title, kind, children }: { title: string; kind: string; chi
     return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
   }, [open, children, kind]);
   return <div className="pixel-agent-wrapper" ref={wrapper} onMouseEnter={show}
-    onMouseLeave={() => { closing.current = setTimeout(() => { if (!wrapper.current?.contains(document.activeElement)) setOpen(false); }, 150); }}
-    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
-    onKeyDown={e => { if (e.key === "Escape") { trigger.current?.focus(); setOpen(false); e.stopPropagation(); } }}>
+    onMouseLeave={() => { closing.current = setTimeout(() => { if (!wrapper.current?.contains(document.activeElement)) close(); }, 150); }}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}
+    onKeyDown={e => { if (e.key === "Escape") { trigger.current?.focus(); close(); e.stopPropagation(); } }}>
     <button className="pixel-agent-trigger" ref={trigger} aria-label={`${title}提示`} aria-expanded={open} aria-controls={open ? id : undefined}
       onFocus={show} onClick={show}><PixelAgent kind={kind} /></button>
     {open && <div id={id} ref={card} className="pixel-agent-popover" role="dialog" aria-label={`${title}详情`} style={position}>
@@ -61,13 +51,29 @@ function StageHint({ title, kind, children }: { title: string; kind: string; chi
   </div>;
 }
 
+function StatusRow({ title, children, active = false }: { title: string; children: ReactNode; active?: boolean }) {
+  return <div className={active ? "is-live" : undefined}><dt>{title}</dt><dd>{children}</dd></div>;
+}
+
 export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodos: () => void }) {
+  const [activeStage, setActiveStage] = useState<string>();
+  const runs = s.runs.filter(r => r.state === "running" || r.state === "queued");
+  const sending = s.replies.filter(r => r.state === "sending").length + (s.outgoingMessages ?? []).filter(m => m.state === "sending").length;
+  const runningRuns = runs.filter(r => r.state === "running").length;
   const p = s.workProgress, activity = s.controllerActivity;
   const controller = s.projects.find(project => project.controller)?.controller;
+  const pendingReviews = Object.values(controller?.context?.lifecycle?.pending ?? {}).filter(e => e.todoId !== activity?.todoId);
+  const retryingReviews = pendingReviews.filter(e => e.nextAttemptAt > Date.now()).length;
+  const background = s.backgroundActivity;
+  const checks = [background?.supervising && "巡检", background?.advancing && "事项推进", background?.catalog && "项目匹配"].filter(Boolean);
+  const pendingInput = s.todos.filter(t => (t.needsClarification || t.questions?.length) && canClarifyTodo(t, s.runs));
+  const pendingProject = s.todos.filter(t => t.state === "pending" && !t.projectId);
+  const unknownReplies = s.replies.filter(r => r.state === "unknown").length + (s.outgoingMessages ?? []).filter(r => r.state === "unknown").length;
+  const pendingNotices = (s.channelNotices ?? []).filter(n => n.state === "pending").length;
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
   const retrying = controller?.enabled && !s.paused;
   const running = controller?.phase === "running" || !!activity;
-  const triageState = p.processingMessages || activity ? "正在整理" : running ? "整理收尾" : s.paused ? "整理已暂停" : controller?.phase === "error" ? retrying ? "等待自动重试" : "整理未完成" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
+  const triageState = activity?.kind === "review" ? "正在复核待办" : activity?.kind === "style" ? "正在整理表达习惯" : activity?.kind === "conversation" ? "正在处理主控对话" : p.processingMessages || activity ? "正在整理" : running ? "整理收尾" : s.paused ? "整理已暂停" : controller?.phase === "error" ? retrying ? "等待自动重试" : "整理未完成" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
   const metrics = [
     ["已同步消息", p.totalMessages, "当前本地保留的消息总数，包含历史补扫；并非账号全部历史。"],
     ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
@@ -79,28 +85,47 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
   const pendingLink = <button className="text-button work-pending-link" onClick={onPendingTodos}>{number.format(p.pendingTodos)} 项待处理<span aria-hidden="true"> ↗</span></button>;
   const stages = [
     { title: "消息同步", kind: "sync", detail: syncState, active: !s.paused && s.syncStatus === "syncing", error: s.syncStatus === "error",
-      content: <><p>{syncState}</p><p className="pixel-popover-muted">{s.lastSync ? `最近同步 ${time.format(s.lastSync)}` : "尚未完成同步"}</p>{pendingLink}
-        {p.failedTodos > 0 && <p className="pixel-popover-muted">其中 {number.format(p.failedTodos)} 项执行未完成</p>}
+      content: <><p>{syncState}</p><p className="pixel-popover-muted">{s.lastSync ? `最近同步 ${time.format(s.lastSync)}` : "尚未完成同步"}</p>
+        <dl className="pixel-status-list"><StatusRow title="本轮新增">{p.syncAdded === undefined ? "尚无记录" : `${p.syncAdded} 条消息`}</StatusRow>
+          <StatusRow title="收件箱">{s.inboxError ? "扫描待重试" : s.inboxPending ? `${s.inboxPending} 个会话待扫描` : "暂无待扫描会话"}</StatusRow></dl>
         {s.syncStatus === "error" && <p className="pixel-popover-warning">{s.lastError || "同步异常，请检查网络或登录状态。"}</p>}</> },
     { title: "助理整理", kind: "triage", detail: triageState, active: running || p.processingMessages > 0, error: controller?.phase === "error",
       content: <><p>{activity?.title ?? triageState}{running && controller?.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}</p>
+        <dl className="pixel-status-list">
+          <StatusRow title="消息队列" active={activity?.kind === "messages" || !activity && p.processingMessages > 0}>{p.waitingMessages} 条待整理</StatusRow>
+          <StatusRow title="待办复核" active={activity?.kind === "review"}>{pendingReviews.length - retryingReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}</StatusRow>
+          {background?.maintenance && <StatusRow title="会话维护" active>处理中</StatusRow>}
+        </dl>
         {activity && <>
           <p className="pixel-popover-muted">当前模型 · {activity.model}</p>
-          <span className="pixel-popover-label">正在处理的对话</span>
-          {activity.messages.length ? activity.messages.map(m => <div className="pixel-current-message" key={m.id}><strong>{m.chatName} · {m.senderName}</strong><p>{m.text}</p></div>) : <p className="pixel-popover-muted">正在核对主控历史与工作习惯</p>}
+          <span className="pixel-popover-label">{activity.kind === "review" ? "待办来源" : "正在处理的对话"}</span>
+          {activity.messages.length ? activity.messages.map(m => <div className="pixel-current-message" key={m.id}><strong>{m.chatName} · {m.senderName}</strong><p>{m.text}</p></div>) : <p className="pixel-popover-muted">{activity.kind === "review" ? "正在核对事项与执行回执" : "正在核对主控历史与工作习惯"}</p>}
           <span className="pixel-popover-label">当前输出片段</span><pre className="pixel-output">{activity.output || "正在读取上下文，等待模型输出…"}</pre>
         </>}
         {running && !activity && <p className="pixel-popover-muted">正在准备上下文或保存整理结果，尚无输出片段。</p>}
         {controller?.error && !running && <p className="pixel-popover-warning">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}
-        {controller?.noticeError && <p className="pixel-popover-warning">整理结果已保存，进展通知未送达；可在待办事项中查看。</p>}
-        {!running && !controller?.error && <p className="pixel-popover-muted">{number.format(p.waitingMessages)} 条消息等待整理；每轮按当前配置处理。</p>}
+
+        <p className="pixel-popover-muted">消息整理与待办复核由主控轮流处理。</p>
       </> },
     { title: "用户确认", kind: "confirm", detail: `${number.format(p.pendingTodos)} 项待处理`, active: false,
-      content: <>{pendingLink}<p className="pixel-popover-muted">核对项目归属、补充信息、处理失败结果或确认合入。</p></> },
-    { title: "项目执行", kind: "execute", detail: `${number.format(p.runningTodos)} 项执行中`, active: p.runningTodos > 0,
-      content: <><p>{number.format(p.runningTodos)} 项任务正在执行</p><p className="pixel-popover-muted">已交给项目的任务会持续回报处理结果。</p></> },
-    { title: "反馈会话", kind: "feedback", detail: `${number.format(p.draftReplies)} 条待发送`, active: false,
-      content: <><p>{number.format(p.draftReplies)} 条反馈等待发送</p><p className="pixel-popover-muted">已整理的反馈会保留在对应事项中。</p></> },
+      content: <><dl className="pixel-status-list">
+        <StatusRow title="需要补充">{pendingInput.length} 项</StatusRow>
+        <StatusRow title="待关联项目">{pendingProject.length} 项</StatusRow>
+        <StatusRow title="执行未完成">{p.failedTodos} 项待核对</StatusRow>
+      </dl>{pendingLink}</> },
+    { title: "项目执行", kind: "execute", detail: `${number.format(runningRuns)} 项运行`, active: runningRuns > 0 || checks.length > 0,
+      content: <><dl className="pixel-status-list">
+        <StatusRow title="执行任务" active={runningRuns > 0}>{runningRuns} 项运行 · {runs.length - runningRuns} 项排队</StatusRow>
+        <StatusRow title="后台检查" active={checks.length > 0}>{checks.length ? checks.join(" · ") : s.paused ? "已暂停" : controller?.enabled ? "等待巡检" : "未启用"}</StatusRow></dl>
+        {runs.map(run =>
+          <p className="pixel-current-message" key={run.id}>{run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}</> },
+    { title: "反馈会话", kind: "feedback", detail: sending ? `${sending} 条发送中` : `${number.format(p.draftReplies)} 条待发送`, active: sending > 0,
+      content: <><dl className="pixel-status-list">
+        <StatusRow title="反馈草稿">{p.draftReplies} 条待发送</StatusRow>
+        <StatusRow title="投递中" active={sending > 0}>{sending} 条发送中</StatusRow>
+        <StatusRow title="进展通知">{pendingNotices} 条待投递</StatusRow>
+        {unknownReplies > 0 && <StatusRow title="结果未确认">{unknownReplies} 条需核对</StatusRow>}
+      </dl>{controller?.noticeError && <p className="pixel-popover-warning">进展通知未送达，请核对反馈记录。</p>}</> },
   ];
   return <section className="work-overview" aria-label="当前工作概览">
     <div className="work-overview-heading"><h2>工作概览</h2></div>
@@ -111,7 +136,9 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
     </dl>
     <ol className="work-stages" aria-label="消息处理流程">
       {stages.map(stage => <li key={stage.title} className={`work-stage pixel-${stage.kind}${stage.active ? " active" : ""}${stage.error ? " has-error" : ""}`}>
-        <StageHint title={stage.title} kind={stage.kind}>{stage.content}</StageHint>
+        <StageHint title={stage.title} kind={stage.kind} open={activeStage === stage.kind} setActive={setActiveStage}>
+          {stage.content}
+        </StageHint>
         <span><b>{stage.title}</b><small>{stage.detail}</small></span>
       </li>)}
     </ol>

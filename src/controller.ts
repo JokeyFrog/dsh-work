@@ -34,6 +34,8 @@ import {
 import { assessCatalogBatch } from "./controller-project-catalog.js";
 
 export interface ControllerActivity {
+  kind: "messages" | "review" | "conversation" | "style";
+  todoId?: string;
   startedAt: number;
   title: string;
   model: string;
@@ -46,9 +48,9 @@ export class Controller {
     const active = this.liveActivity;
     return active && !active.signal.aborted && this.w.s.account?.username === active.owner && this.project?.id === active.projectId ? active.value : undefined;
   }
-  private beginActivity(p: WorkProject, signal: AbortSignal, messages: Message[], title: string) {
+  private beginActivity(p: WorkProject, signal: AbortSignal, messages: Message[], title: string, kind: ControllerActivity["kind"], todoId?: string) {
     const value: ControllerActivity = {
-      startedAt: Date.now(), title, model: p.assistant.model, output: "",
+      startedAt: Date.now(), kind, todoId, title, model: p.assistant.model, output: "",
       messages: messages.slice(0, 8).map(m => {
         const chat = this.w.s.chats.find(c => c.id === m.chatId);
         return { id: m.id, senderName: m.senderName,
@@ -336,6 +338,15 @@ export class Controller {
   }
   private supervising?: Promise<void>;
   private advancing?: Promise<void>;
+  get backgroundActivity() {
+    if (!this.w.s.account || this.w.controllerSignal.aborted) return;
+    return {
+      supervising: !!this.supervising,
+      catalog: !!this.catalogWork,
+      advancing: !!this.advancing,
+      maintenance: !!this.maintenance,
+    };
+  }
   private draining?: Promise<void>;
   supervise() {
     if (this.supervising) return this.supervising;
@@ -472,7 +483,7 @@ export class Controller {
     };
     current();
     c.phase = "running"; c.lastStartedAt = Date.now(); c.error = undefined;
-    this.beginActivity(p, signal, w.s.messages.filter(m => todo!.messageIds.includes(m.id)), `复核事项：${todo!.title}`);
+    this.beginActivity(p, signal, w.s.messages.filter(m => todo!.messageIds.includes(m.id)), `复核事项：${todo!.title}`, "review", todo!.id);
     try {
       await w.store.save();
       await repairProgressionReport(w, todo!, signal);
@@ -610,7 +621,7 @@ export class Controller {
     }
     if (!w.host.control) throw new Error("当前宿主不支持主控会话");
     c.phase = "running";
-    this.beginActivity(p, signal, newMessages, newMessages.length ? "正在整理对话" : "正在整理表达习惯");
+    this.beginActivity(p, signal, newMessages, newMessages.length ? (anchor ? "正在整理对话" : "正在处理主控对话") : "正在整理表达习惯", anchor ? "messages" : text ? "conversation" : "style");
     c.lastStartedAt = Date.now();
     c.error = undefined;
     c.noticeError = undefined;

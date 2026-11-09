@@ -216,6 +216,7 @@ test("activity exposes only the current conversation, bounds output and clears o
   host.control = async (_a,_p,_s,_i,onOutput) => { onOutput?.("输出片段".repeat(500)); entered.resolve(); await release.promise; return empty(); };
   const pending = w.controller.run(); await entered.promise;
   const activity = w.controller.activity!;
+  assert.equal(activity.kind, "messages");
   assert.equal(activity.messages[0]!.chatName,"测试群"); assert.equal(activity.messages[0]!.text,"请核对这条对话");
   assert.equal(activity.output.length,1000);
   const account = w.s.account; w.s.account=undefined;
@@ -4259,4 +4260,32 @@ test("a new retest update links to the passive item without issuing the proposed
   assert.equal(starts.length,0);
   assert.equal(w.s.replies.length,0);
   assert.ok(!w.s.channelNotices?.length);
+});
+
+test("todo review and independent supervision report overlapping activity and clear on completion", async t => {
+  const {w, p, host} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, "live-review");
+  const reviewEntered = deferred(), finishReview = deferred(), finishObservation = deferred();
+  host.control = async (_assistant, prompt) => {
+    reviewEntered.resolve();
+    await finishReview.promise;
+    return lifecycleResult(JSON.parse(prompt));
+  };
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  const review = w.controller.run(undefined, undefined, undefined, event);
+  await reviewEntered.promise;
+  w.observeRuns = async () => finishObservation.promise;
+  const supervision = w.controller.supervise();
+  try {
+    assert.equal(w.controller.activity?.kind, "review");
+    assert.equal(w.controller.activity?.todoId, todo.id);
+    assert.equal(w.controller.backgroundActivity?.supervising, true);
+  } finally {
+    finishReview.resolve();
+    await review;
+    finishObservation.resolve();
+    await supervision;
+  }
+  assert.equal(w.controller.activity, undefined);
+  assert.equal(w.controller.backgroundActivity?.supervising, false);
 });

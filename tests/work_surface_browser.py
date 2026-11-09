@@ -73,12 +73,13 @@ with sync_playwright() as p:
         page.get_by_role('button', name='消息同步提示', exact=True).hover()
         sync = page.get_by_role('dialog', name='消息同步详情', exact=True)
         expect(sync).to_contain_text('最近同步')
-        expect(sync.get_by_role('button', name=f'{pending} 项待处理')).to_be_visible()
+        expect(sync).to_contain_text('收件箱')
         in_viewport(sync)
         page.screenshot(animations="disabled", path=str(out / 'sync-details-desktop.png'))
-        sync.get_by_role('button', name=f'{pending} 项待处理').click()
+        page.get_by_role('button', name='用户确认提示', exact=True).click()
+        page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name=f'{pending} 项待处理').click()
         expect(page.locator('.todo-card')).to_have_count(pending)
-        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_class('active')
+        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_attribute('aria-pressed', 'true')
         checks.append('pending counter and destination use identical states and scope')
         visit()
         page.get_by_role('button', name=f'查看 {pending} 项待处理任务').click()
@@ -106,6 +107,37 @@ with sync_playwright() as p:
         expect(page.locator('.message-copy-error')).to_contain_text('复制失败，请重试')
         page.unroute('**/api/history', copy_history)
         checks.append('copy preserves multiline Unicode, own messages and attachment names; denial is visible')
+
+        def concurrent_work(route):
+            data = route.fetch().json()
+            data['controllerActivity'] = dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')
+            data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False)
+            data['syncStatus'] = 'syncing'
+            data['runs'].append(dict(id='pixel-run', state='running', todoIds=[data['todos'][0]['id']]))
+            route.fulfill(json=data)
+        page.route('**/api/state', concurrent_work)
+        visit()
+        expect(page.locator('.pixel-triage small')).to_have_text('正在复核待办')
+        silhouettes = page.locator('.pixel-agent .pixel-body').evaluate_all("nodes => nodes.map(n => n.querySelector('path').getAttribute('d'))")
+        assert len(set(silhouettes)) == 5
+        scopes = {'消息同步':'收件箱', '助理整理':'复核事项：设备回归', '用户确认':'需要补充', '项目执行':'巡检 · 项目匹配', '反馈会话':'反馈草稿'}
+        for title, expected in scopes.items():
+            page.get_by_role('button', name=title+'提示', exact=True).click()
+            panel = page.get_by_role('dialog', name=title+'详情', exact=True)
+            expect(panel).to_contain_text(expected)
+            for other, excluded in scopes.items():
+                if title != other:
+                    expect(panel).not_to_contain_text(excluded)
+            if title == '项目执行':
+                expect(panel).to_contain_text('1 项运行')
+            expect(page.get_by_role('dialog')).to_have_count(1)
+            in_viewport(panel)
+            if title == '项目执行':
+                page.screenshot(animations="disabled", path=str(out / 'parallel-work.png'))
+            page.keyboard.press('Escape')
+            expect(panel).to_have_count(0)
+        page.unroute('**/api/state', concurrent_work)
+        checks.append('five different sprites show only role-specific status during concurrent work and close by keyboard')
 
         response = page.request.post(base + '/amr-test-work/api/fixture/controller-start', data={'enabled':True})
         assert response.ok
@@ -1628,7 +1660,9 @@ with sync_playwright() as p:
     expect(page.locator('.work-overview-status')).to_have_count(0)
     page.get_by_role('button', name='消息同步提示', exact=True).hover()
     expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('同步异常')
-    expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('其中 3 项执行未完成')
+    expect(page.get_by_role('dialog', name='消息同步详情')).not_to_contain_text('执行未完成')
+    page.get_by_role('button', name='用户确认提示', exact=True).click()
+    expect(page.get_by_role('dialog', name='用户确认详情')).to_contain_text('3 项待核对')
     fits('390 large counters and failure state'); shot('messages-backlog-390')
     page.unroute('**/api/state', backlog)
 
