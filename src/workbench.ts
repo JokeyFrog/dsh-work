@@ -5,7 +5,7 @@ import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
 import { prepareDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
-import { channelChunks, progressNotice } from "./controller-output.js";
+import { attentionNotice, channelChunks, progressNotice } from "./controller-output.js";
 import { currentSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
@@ -263,8 +263,8 @@ export class Workbench {
         if (p.bot !== b || this.s.account?.username !== owner || (this.s.paused && !initial)) return;
         // Every new association starts here; only reconnects replay unseen events.
         for (const record of initial ? [] : result.records) {
-          const label = record.role === "assistant" ? "主控" : "进展";
-          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `**${label}**\n\n${record.text.trim()}`, false);
+          if (record.role !== "assistant") continue;
+          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `**主控**\n\n${record.text.trim()}`);
         }
         cursors[id] = result.afterSeq;
       }
@@ -276,7 +276,11 @@ export class Workbench {
     this.conversationSync = next;
     return next;
   }
-  queueControllerNotice(id: string, text: string, native = true) {
+  recordControllerProgress(id: string, text: string) {
+    if (this.controller.project?.chatSessionId && this.host.controllerRecord && this.host.controllerRecords)
+      this.queueControllerNotice(id, text, true);
+  }
+  queueControllerNotice(id: string, text: string, native = false) {
     const p = this.controller.project, b = p?.bot;
     if (!p || b?.mode !== "local" || !b.generation) return;
     const notices = this.s.channelNotices ??= [];
@@ -302,9 +306,12 @@ export class Workbench {
         }
         const gateway = this.gateways.get(notice.projectId);
         try {
-          if (notice.native && p?.chatSessionId && this.host.controllerRecord && this.host.controllerRecords) {
+          if (notice.native) {
+            if (!p?.chatSessionId || !this.host.controllerRecord) {
+              notice.state = "cancelled";
+              continue;
+            }
             await this.host.controllerRecord(p.chatSessionId, notice.text, notice.id);
-            await this.syncControllerConversation();
           } else {
             if (!gateway) continue;
             await gateway.send(notice.text, "notice:" + createHash("sha256").update(notice.id).digest("hex"));
@@ -1568,8 +1575,11 @@ export class Workbench {
         run.error = e instanceof Error ? e.message : "启动失败";
         for (const t of group) t.state = "failed";
       }
-      if (group.some(t => t.controllerId === this.controller.project?.id))
-        this.queueControllerNotice(`run:${run.id}:start`, progressNotice(group.map(t => t.title).join("；"), run.state === "running" ? "已派发执行" : "启动未完成", project?.name ?? run.target.name, run.error));
+      if (group.some(t => t.controllerId === this.controller.project?.id)) {
+        if (run.state !== "running") this.queueControllerNotice(`attention:${run.id}:start`,
+          attentionNotice({action: "请在工作台核对任务是否启动，再决定是否重试。", reason: `“${group[0]!.title}”没有成功启动的回执。` }));
+        this.recordControllerProgress(`run:${run.id}:start`, progressNotice(group.map(t => t.title).join("；"), run.state === "running" ? "已派发执行" : "启动未完成", project?.name ?? run.target.name, run.error));
+      }
       await this.store.save();
     }
     await this.flushControllerNotices();
@@ -1627,11 +1637,15 @@ export class Workbench {
         { mode: 0o600 },
       );
     }
-    for (const todo of this.s.todos.filter((t) => t.runId === run.id))
+    const runTodos = this.s.todos.filter(t => t.runId === run.id);
+    for (const todo of runTodos)
       todo.state = result.state === "done" ? "done" : "failed";
-    if (this.s.todos.some(t => t.runId === run.id && t.controllerId === this.controller.project?.id)) {
-      const titles = this.s.todos.filter(t => t.runId === run.id).map(t => t.title).join("；");
-      this.queueControllerNotice(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
+    const controllerTodo = runTodos.find(t => t.controllerId && t.controllerId === this.controller.project?.id);
+    if (controllerTodo) {
+      const titles = runTodos.map(t => t.title).join("；");
+      if (result.state !== "done") this.queueControllerNotice(`attention:${run.id}:${result.state}`,
+        attentionNotice({action: "请在工作台查看执行回执，确认是否需要重试。", reason: `“${controllerTodo.title}”${result.state === "unknown" ? "的执行结果待核对" : "执行失败"}。` }));
+      this.recordControllerProgress(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
       await this.store.save();
     }
     if (result.state === "unknown") return;
@@ -1738,7 +1752,7 @@ export class Workbench {
         try {
           current();const pr=await this.delivery.publish(run.delivery!,todo,async()=>{current();await this.store.save();});
           await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="tracking";todo.progression!.nextStep="实现与验证完成，等待 PR 审查："+pr.url;await this.store.save();});
-          this.queueControllerNotice("pr:"+run.id,`**PR 已提交**\n\n${todo.title}\n\n${pr.url}\n\n等待审查，未自动合并。`);
+          this.recordControllerProgress("pr:"+run.id,`**PR 已提交**\n\n${todo.title}\n\n${pr.url}\n\n等待审查，未自动合并。`);
         } catch(e){
           run.delivery!.state="failed";run.delivery!.error=e instanceof Error?e.message:"交付失败";
           await this.serial(async()=>{

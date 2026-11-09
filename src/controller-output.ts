@@ -1,3 +1,19 @@
+import type { ControllerResult } from "./controller-schema.js";
+
+function noticeLine(text: string) {
+  return text.trim().replace(/\s+/gu, " ");
+}
+
+export function attentionNotice({ action, reason }: NonNullable<ControllerResult["ownerAttention"]>) {
+  return `**需要你处理**\n\n${noticeLine(action)}\n\n**原因**\n\n${noticeLine(reason)}`;
+}
+
+export function newTodoNotice(titles: string[]) {
+  const list = titles.slice(0, 3).map(title => "- " + noticeLine(title)).join("\n");
+  const more = titles.length > 3 ? `\n\n其余 ${titles.length - 3} 项见工作台「待办事项」。` : "";
+  return `**新增待办（${titles.length} 项）**\n\n${list}${more}`;
+}
+
 /** Small Markdown blocks shared by automatic progress notifications. */
 export function progressNotice(title: string, status: string, summary?: string, nextStep?: string, questions: string[] = []) {
   const heading = title.replace(/\s+/g, " ").replace(/[\\`*_{}\[\]<>]/g, "\\$&");

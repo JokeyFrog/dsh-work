@@ -1402,7 +1402,7 @@ test('incomplete image evidence does not become memory or stop valid text proces
   assert.equal(p.controller!.memories.length,0); assert.ok(w.s.triaged.includes(text.id));
 });
 
-test('controller proactively queues todo, dispatch and completion records with durable deduplication', async t => {
+test('HikBot delivers the new todo once after reconnect and skips routine dispatch and completion', async t => {
   const { w, host, p, local } = await fixture(t);
   p.bot = { channelId:'channel', appId:'bot', mode:'local', state:'online', generation:randomUUID() };
   const sent: {text:string; key:string}[] = [];
@@ -1417,13 +1417,47 @@ test('controller proactively queues todo, dispatch and completion records with d
   offline=false;
   await w.flushControllerNotices(); await w.flushControllerNotices();
   assert.equal(sent.length,1);
-  assert.match(sent[0]!.text,/新增待办.*reconnect/);
+  assert.match(sent[0]!.text,/^\*\*新增待办（1 项）\*\*\n\n- .*reconnect/);
   await w.dispatchController(w.s.todos[0]!.id,local.id);
-  assert.ok(sent.some(s=>s.text.includes('已派发执行')));
+  assert.equal(sent.length,1);
   host.observe=async()=>({state:'done',result:'finished'});
   await w.monitor(); await w.monitor();
-  assert.equal(sent.filter(s=>s.text.includes('执行完成')).length,1);
+  assert.equal(sent.length,1);
   assert.equal(new Set(sent.map(s=>s.key)).size,sent.length);
+});
+
+test('background processing keeps the handoff local and sends an owner action without a new todo', async t => {
+  const {w,host,p}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'offline',generation:'g'};
+  const history='历史消息编号和完整交接'.repeat(30);
+  host.control=async()=>({...empty(),answer:history,handoff:history});
+  w.s.messages=[message('quiet')];
+  await w.controller.run();
+  assert.ok(w.s.triaged.includes('quiet'));
+  assert.equal(w.s.channelNotices?.length ?? 0,0);
+  host.control=async()=>({...empty(),answer:history,handoff:history,ownerAttention:{action:'请确认验收版本。',reason:'两个版本的字段定义不同。'}});
+  w.s.messages.push(message('decision'));
+  await w.controller.run();
+  assert.equal(w.s.todos.length,0);
+  assert.deepEqual(w.s.channelNotices?.map(n=>n.text),['**需要你处理**\n\n请确认验收版本。\n\n**原因**\n\n两个版本的字段定义不同。']);
+});
+
+test('periodic reviews notify only for a concrete owner action and do not repeat it on unchanged evidence',async t=>{
+  const {w,host,p}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'offline',generation:'g'};
+  const todo=addLifecycleTodo(w,p,'review');
+  let attention: ControllerResult['ownerAttention'];
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:attention});
+  const review=async()=>{
+    const state=reconcileLifecycle(w.s,p,()=>false,Date.now()+7*86400000);
+    await w.controller.run(undefined,undefined,undefined,state.pending[todo.id]!);
+  };
+  await review();
+  assert.equal(w.s.channelNotices?.length??0,0);
+  attention={action:'请确认使用哪个验收环境。',reason:'两个环境的版本不同。'};
+  await review(); await review();
+  assert.equal(w.s.channelNotices?.length,1);
+  assert.ok(w.s.channelNotices![0]!.text.includes(attention.action));
 });
 
 test('controller channel input includes todo records in its reply; old notices cannot cross a rebind', async t => {
@@ -1448,6 +1482,7 @@ test('controller replies retain Markdown and complete content across restart and
   host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)?.seq ?? afterSeq,records:records.filter(r=>r.seq>afterSeq)});
   await w.syncControllerConversation();
   records.push(
+    {seq:2,role:'record',text:'**事项复核**\n\n等待原发起人试跑。'},
     {seq:3,role:'assistant',text:'**完整回答**\n\n'+'long reply '.repeat(4000)},
   );
   const sent:{text:string;key:string}[]=[];
@@ -1462,7 +1497,7 @@ test('controller replies retain Markdown and complete content across restart and
   online=true;
   await w.syncControllerConversation();await w.flushControllerNotices();await w.flushControllerNotices();
   assert.ok(sent.length>1 && sent.every(s=>s.text.length<=3000));
-  assert.equal(sent.map(s=>s.text).join(''), '**主控**\n\n'+records[0]!.text.trim());
+  assert.equal(sent.map(s=>s.text).join(''), '**主控**\n\n'+records[1]!.text.trim());
   assert.equal(new Set(sent.map(s=>s.key)).size,sent.length);
   records.push({seq:4,role:'assistant',text:'重启之后的新回复'});
   await w.syncControllerConversation();await w.flushControllerNotices();
@@ -1514,9 +1549,10 @@ test('HikLink controller replies use the same native transcript without a second
   assert.deepEqual(sent,['**主控**\n\n实际回答：早上好']);
 });
 
-test('native extraction stays silent after an answer unless it changes tasks or memories', async t => {
+test('native extraction keeps changes locally, only new work reaches HikBot', async t => {
   const {w,host,p}=await fixture(t);p.chatSessionId='native';
-  const notices:string[]=[];host.controllerNotice=async(_a,_id,text)=>{notices.push(text);};
+  const notices:string[]=[];host.controllerRecord=async(_id,text)=>{notices.push(text);};
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'offline',generation:'g'};
   await w.controller.run('纯展示验收',undefined,'native:s:1');
   assert.deepEqual(notices,[]);assert.ok(w.s.triaged.includes('native:s:1'));
   host.control=async(_a,json)=>({...empty(),items:[draft(JSON.parse(json).newMessages[0])]});
@@ -1525,6 +1561,7 @@ test('native extraction stays silent after an answer unless it changes tasks or 
   host.control=async(_a,json)=>({...empty(),memories:[{fact:'偏好简短进展',messageIds:[JSON.parse(json).newMessages[0].id]}]});
   await w.controller.run('请记住我的汇报习惯',undefined,'native:s:3');
   assert.equal(notices.length,2);assert.equal(p.controller!.memories.length,1);
+  assert.equal(w.s.channelNotices?.length,1);
 });
 
 test('shared context carries assistant proposals and stable native inputs across retries', async t => {
@@ -1952,14 +1989,16 @@ test('unmentioned untracked groups never enter processing or image reading', asy
 
 test('tracked group followup receives original todo despite 121 unrelated tasks and updates it', async t => {
   const {w,host,p}=await fixture(t);
-  const question={...message('timeout-question'),mentions:['owner']};
+  const receivedAt = Date.now() - 5000;
+  const question={...message('timeout-question'),mentions:['owner'],time:receivedAt};
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'offline',generation:'g'};
   w.s.messages.push(question);
   host.control=async()=>({...empty(),items:[{...draft(question),detail:'检查长输出超时并补充诊断证据。'.repeat(60),needsClarification:true}]});
   await w.controller.run();
   const original=w.s.todos[0]!;
   w.s.todos.unshift(...Array.from({length:121},(_,i)=>({...structuredClone(original),id:'unrelated-'+i,chatId:'other',messageIds:[],detail:'看看能否让对象分批吐出'.repeat(20)})));
-  const reply={...message('batch-reply'),mentions:[],senderId:'owner',own:true,text:'看看能否让对象分批吐出',time:Date.now()+1};
-  const anchor=message('followup-anchor');
+  const reply={...message('batch-reply'),mentions:[],senderId:'owner',own:true,text:'看看能否让对象分批吐出',time:receivedAt+1000};
+  const anchor={...message('followup-anchor'),time:receivedAt+2000};
   w.s.messages.push(reply,anchor);p.controller!.lastFinishedAt=0;
   host.control=async(_a,prompt)=>{
     const input=JSON.parse(prompt);
@@ -1971,6 +2010,7 @@ test('tracked group followup receives original todo despite 121 unrelated tasks 
   await w.controller.run();
   assert.equal(w.s.todos.length,122);
   assert.equal(original.detail,reply.text);
+  assert.equal(w.s.channelNotices?.length,1,'only initial creation warrants a notification');
   assert.equal(original.state,'pending');
 });
 

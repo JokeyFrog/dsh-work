@@ -10,7 +10,7 @@ import { projectUnderstandingSchema } from "./controller-schema.js";
 import { queueSourceClarification } from "./source-clarification.js";
 import { matchesRule } from "./controller.js";
 import { contextComplexity } from "./context-budget.js";
-import { progressNotice } from "./controller-output.js";
+import { attentionNotice, progressNotice } from "./controller-output.js";
 import { workerHandoff } from "./worker-handoff.js";
 
 export const MATCH_THRESHOLD = .9;
@@ -221,7 +221,9 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
       t.state = "failed"; t.progression.phase = "review";
     t.progression.errorKind=run.state==="unknown"?"uncertain":"execution";
     }
-    w.queueControllerNotice(`run:${run.id}:start`, progressNotice(t.title,
+    if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:start`,
+      attentionNotice({action: "请在工作台核对执行对话，确认任务是否已启动。", reason: `“${t.title}”启动后未取得确定回执。` }));
+    w.recordControllerProgress(`run:${run.id}:start`, progressNotice(t.title,
       run.state === "running" ? phase === "investigate" ? "正在只读调查" : "正在执行与验证" : "启动未完成",
       `项目：${target.name}`, run.error));
     await w.store.save();
@@ -261,9 +263,11 @@ export function finishProgression(w: Workbench, run: Run) {
     t.progression.errorKind=run.state==="done"?"report":run.state==="unknown"?"uncertain":"execution";
     t.progression.nextStep = e instanceof Error ? e.message : "结果需要核对";
   }
+  if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:unknown`,
+    attentionNotice({action: "请在工作台核对执行对话，确认任务是否完成。", reason: `“${t.title}”的执行结果待核对。` }));
   if (t.state === "pending") queueSourceClarification(w, t, run);
   const status = { verified: "已验证", ready: "调查完成", waiting: "等待补充信息", review: "结果待核对" };
-  w.queueControllerNotice(`run:${run.id}:progression`, progressNotice(t.title,
+  w.recordControllerProgress(`run:${run.id}:progression`, progressNotice(t.title,
     status[t.progression.phase as keyof typeof status] ?? "本轮已结束", t.progression.summary,
     t.progression.nextStep ?? "查看执行记录", t.questions));
 }

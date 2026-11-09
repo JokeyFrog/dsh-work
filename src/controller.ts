@@ -11,6 +11,7 @@ import { repairProgressionReport, applyFollowup } from "./controller-followup.js
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
 import { retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
+import { attentionNotice, newTodoNotice } from "./controller-output.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, digest, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
@@ -534,6 +535,15 @@ export class Controller {
           sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
           record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}`,
         };
+        if (review.needsAttention) {
+          let attention = round.result.ownerAttention;
+          const question = review.followup?.kind === "clarify" && review.followup.questions?.[0];
+          if (!attention && question) attention = {
+            action: question.length <= 100 ? question : "请在工作台的待办详情中回答本次澄清问题。",
+            reason: `“${todo!.title}”需要你确认后才能继续。`,
+          };
+          if (attention) w.queueControllerNotice(`attention:${todo!.id}:${event.version}`, attentionNotice(attention));
+        }
         w.event("triage", review.needsAttention ? "事项需要关注" : "主控已复核事项", review.summary, p.id);
         await w.store.save();
       });
@@ -701,7 +711,7 @@ export class Controller {
       }
       const unread = [...newMessages, ...history].filter(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read");
       const incompleteChats = new Set(unread.map(m => m.chatId));
-      let notifyResult = newMessages.length > 0 && !(sourceId?.startsWith("native:") || (channel && w.host.controllerChat));
+      let recordUpdate = false;
       signal.throwIfAborted();
       await w.serial(async () => {
         if (
@@ -779,6 +789,7 @@ export class Controller {
         const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...transitions.flatMap(({decision}) => decision.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
+        const createdTitles: string[] = [];
         for (const { todo, decision } of transitions) {
           applyTodoTransition(todo, decision, "controller");
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
@@ -842,6 +853,7 @@ export class Controller {
             )
           )
             continue;
+          createdTitles.push(d.title);
           changes.push(`- 新增待办：${d.title}`);
           w.s.todos.push({
             ...d,
@@ -863,7 +875,7 @@ export class Controller {
           const notice = "**待办变化**\n\n" + changes.join("\n");
           result.answer += "\n\n" + notice;
         }
-        notifyResult ||= changes.length > 0 || JSON.stringify(memories) !== JSON.stringify(c.memories) || unread.length > 0;
+
         if (anchor && round) {
           const saved = await archive.put("rounds", anchor.id, {
             sourceId: anchor.id, sourceIds: newMessages.map(m => m.id), chatId: anchor.chatId, time: Date.now(), summary: round.summary,
@@ -877,6 +889,7 @@ export class Controller {
           if (contextState(p).messageRetries) for (const m of newMessages) delete contextState(p).messageRetries![m.id];
           round.clearRetrieval();
         }
+        recordUpdate = !anchor && (changes.length > 0 || unread.length > 0 || JSON.stringify(memories) !== JSON.stringify(c.memories));
         c.memories = memories;
         contextState(p).styleProcessed = [...new Set([...(contextState(p).styleProcessed ?? []), ...samples.map(styleSampleKey)])];
         w.s.triaged = [
@@ -895,18 +908,23 @@ export class Controller {
           mode: 0o600,
         });
         if (unread.length) result.answer += `\n图片读取未完成（${unread.length} 张）：` + unread.slice(0, 8).map(m => `${m.id}（${m.attachment!.reading?.detail ?? "尚未读取"}）`).join("；") + (unread.length > 8 ? "；其余见原消息图片标记。" : "");
-        if (!channel && !w.host.controllerRecords && result.answer)
-          w.queueControllerNotice("turn:" + createHash("sha256").update(JSON.stringify(newMessages.map(m => m.id))).digest("hex"), result.answer);
+        // A direct reply on a host without transcript sync already includes the changes.
+        if (newMessages.length && (!channel || (w.host.controllerChat && w.host.controllerRecords))) {
+          const sections = [
+            result.ownerAttention && attentionNotice(result.ownerAttention),
+            createdTitles.length ? newTodoNotice(createdTitles) : undefined,
+          ].filter(Boolean);
+          if (sections.length) w.queueControllerNotice("intake:" + digest(newMessages.map(m => m.id)), sections.join("\n\n"));
+        }
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();
       });
-      if (!anchor && notifyResult && p.chatSessionId && w.host.controllerNotice && result.answer) {
+      if (recordUpdate && result.answer && p.chatSessionId && w.host.controllerRecord) {
         try {
-          await w.host.controllerNotice(p.assistant, p.chatSessionId, result.answer, signal);
+          await w.host.controllerRecord(p.chatSessionId, result.answer, "update:" + digest([...newMessages, ...samples].map(m => m.id)));
         } catch (e) {
-          // The extraction is already committed. Do not retry it because a notice failed.
-          c.noticeError = e instanceof Error ? e.message : "进展通知失败";
-          w.event("triage", "主控进展通知未送达", c.noticeError, p.id);
+          c.noticeError = e instanceof Error ? e.message : "工作记录保存失败";
+          w.event("triage", "主控工作记录未保存", c.noticeError, p.id);
         }
       }
       signal.throwIfAborted();
