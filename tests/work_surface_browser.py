@@ -28,6 +28,7 @@ parser.add_argument('--cast-only', action='store_true', help='Verify cast client
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--worker-report-only', action='store_true')
+parser.add_argument('--todo-default-only', action='store_true')
 parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
@@ -51,6 +52,90 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.todo_default_only:
+        out = Path('.runtime/verification/todo-default')
+        out.mkdir(parents=True, exist_ok=True)
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        worker = next(project for project in snapshot['projects'] if not project.get('controller'))
+        controller = next(project for project in snapshot['projects'] if project.get('controller'))
+        controller['controller']['enabled'] = True
+        worker['profile'] = {'available': True, 'summary': '设备回归', 'sources': [], 'fingerprint': 'fixture', 'updatedAt': 1}
+        snapshot.update(paused=False, hostAvailable=True, runs=[], replies=[])
+        def todo(id, **extra):
+            return dict(id=id, title=id, detail='本地合成事项', action='test', messageIds=[], chatId='fixture-chat',
+                        senderId='fixture-source', senderName='张工', target=worker['target'], projectId=worker['id'],
+                        controllerId=controller['id'], state='pending', createdAt=1, autoAdvance=True, followupAction='test', **extra)
+        owner = todo('需确认验收版本', questions=['请确认按哪个版本验收？'])
+        ready = todo('主控自主推进')
+        source = todo('等待来源补充', questions=['来源设备型号？'], sourceQuestions=['来源设备型号？'])
+        failed = todo('核对失败结果'); failed['state'] = 'failed'
+        running = todo('执行中事项'); running['state'] = 'running'
+        merged = todo('审查并确认合入', pullRequest={'url': 'https://fixture.example/mr/1', 'branch': 'codex/work-fixture', 'commit': 'a'*40, 'targetBranch': 'develop'})
+        merged['state'] = 'tracking'
+        snapshot['todos'] = [owner, ready, source, failed, running, merged]
+        snapshot['seenTodoIds'] = [item['id'] for item in snapshot['todos']]
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        def visit(query=''):
+            snapshot['seenTodoIds'] = [item['id'] for item in snapshot['todos']]
+            page.goto(base + '/amr-test-work/' + query)
+            page.wait_for_load_state('networkidle')
+        filters = page.get_by_role('group', name='事项状态')
+        titles = page.locator('.todo-caption strong')
+        def active(name):
+            expect(filters.get_by_role('button', name=re.compile('^需我处理（') if name == '需我处理' else name, exact=True)).to_have_attribute('aria-pressed', 'true')
+        visit()
+        active('需我处理')
+        expect(titles).to_have_text(['需确认验收版本', '核对失败结果', '审查并确认合入'])
+        page.screenshot(path=str(out / 'attention-desktop.png'), full_page=True)
+        filters.get_by_role('button', name='待处理', exact=True).click()
+        expect(titles).to_have_count(5)
+        # Opening the same nav item resets a manual filter.
+        page.locator('nav').get_by_role('button', name='待办事项', exact=True).click()
+        active('需我处理')
+        page.get_by_label('按事项时间筛选').select_option('recent')
+        expect(titles).to_have_count(0)
+        page.locator('nav').get_by_role('button', name='消息', exact=True).click()
+        page.locator('nav').get_by_role('button', name='待办事项', exact=True).click()
+        active('需我处理')
+        expect(page.get_by_label('按事项时间筛选')).to_have_value('all')
+        visit('?view=todos&todoFilter=pending')
+        active('待处理'); expect(titles).to_have_count(5)
+        visit('?view=messages')
+        expect(page.locator('.message-panel')).to_be_visible()
+        visit('?embedded=1&view=todos')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        active('需我处理')
+        expect(titles).to_have_count(3)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert len({button.bounding_box()['y'] for button in filters.get_by_role('button').all()}) == 1
+        filters.get_by_role('button', name='全部', exact=True).click()
+        expect(titles).to_have_count(6)
+        filters.get_by_role('button', name=re.compile('^需我处理（')).click()
+        expect(titles).to_have_count(3)
+        page.screenshot(path=str(out / 'attention-mobile.png'), full_page=True)
+        page.set_viewport_size({'width': 1920, 'height': 1080})
+        visit('?view=todos')
+        snapshot['todos'] = [ready, source, running]
+        # Default follows live state when the final owner decision is resolved.
+        active('待处理')
+        expect(titles).to_have_text(['主控自主推进', '等待来源补充'])
+        visit(); active('待处理')
+        expect(titles).to_have_count(2)
+        page.screenshot(path=str(out / 'pending-fallback.png'), full_page=True)
+        # Resolve scope using the selected project, not all projects.
+        other = dict(worker, id='other-worker', name='另一个项目')
+        snapshot['projects'].append(other)
+        snapshot['todos'] = [owner, dict(ready, id='other-ready', title='另项目待处理', projectId=other['id'])]
+        visit('?view=todos&project=other-worker')
+        active('待处理'); expect(titles).to_have_text(['另项目待处理'])
+        snapshot['todos'] = []
+        visit(); active('待处理')
+        expect(page.get_by_text('暂无待办事项', exact=True)).to_be_visible()
+        assert not errors, errors
+        print('PASS: todo default, owner actions, fallback, reentry, explicit pending shortcut, project scope, empty state, desktop/mobile')
+        browser.close()
+        sys.exit(0)
 
     if args.message_experience_only:
         out = Path('.runtime/verification/message-experience')
@@ -114,7 +199,7 @@ with sync_playwright() as p:
             data['controllerActivity'] = dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')
             data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False, reviewIds=['pixel-review',data['todos'][0]['id']])
             data['todos'][0]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True,
-                ownerAttention=dict(action='请确认目标验收环境。',reason='两个环境版本不同。'))
+                ownerAttention=dict(summary='验收环境待确认。',counterpart='张工',action='请确认目标验收环境。',reason='两个环境版本不同。'))
             data['todos'][1]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True)
             data['syncStatus'] = 'syncing'
             data['runs'].append(dict(id='pixel-run', state='running', todoIds=[data['todos'][0]['id']]))
@@ -213,6 +298,7 @@ with sync_playwright() as p:
         checks.append('running task keeps old model; saved settings survive reload and are used by next actual task; completed output clears')
 
         page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
         frame = page.frame_locator('iframe')
         frame.locator('.work-metric-link').click()
         expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
@@ -931,6 +1017,7 @@ with sync_playwright() as p:
             route.fulfill(json={'ok': True})
         page.route('**/amr-test-work/api/controller/associate', associate)
         goto('todos')
+        page.get_by_role('group', name='事项状态').get_by_role('button', name='待处理', exact=True).click()
         row = page.locator('[data-todo-id="' + todo['id'] + '"]')
         expect(row.locator('.todo-summary')).to_contain_text(project['name'])
         expect(row.locator('.todo-summary')).to_contain_text('待补充信息')
@@ -997,6 +1084,7 @@ with sync_playwright() as p:
         snapshot['todos'].extend(dict(copy.deepcopy(ready), id='extra-' + str(i), title='校验设备接入回归结果 ' + str(i)) for i in range(99))
         snapshot['seenTodoIds'] = [t['id'] for t in snapshot['todos']]
         goto('todos')
+        page.get_by_role('group', name='事项状态').get_by_role('button', name='待处理', exact=True).click()
         page.get_by_label('全选当前可处理事项').check()
         expect(page.locator('.todo-card > input:checked')).to_have_count(100)
         expect(page.locator('.todo-card > input:disabled')).to_have_count(2)
@@ -1014,6 +1102,7 @@ with sync_playwright() as p:
         snapshot['todos'] = [todo, ordinary, ready]
         todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 5
         goto('todos')
+        page.get_by_role('group', name='事项状态').get_by_role('button', name='待处理', exact=True).click()
         fits('long title mobile'); shot('todo-actions-long-mobile')
         title = row.locator('.todo-caption strong')
         summary = row.locator('.todo-summary')
@@ -1043,6 +1132,7 @@ with sync_playwright() as p:
         page.set_viewport_size({'width': 1920, 'height': 1080})
         todo.update(title='汇总设备接入回归结果', state='pending')
         goto('todos')
+        page.get_by_role('group', name='事项状态').get_by_role('button', name='待处理', exact=True).click()
         fits('final todo desktop'); shot('todo-actions-desktop')
         touch = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, color_scheme='dark')
         mobile = touch.new_page()
@@ -1416,6 +1506,7 @@ with sync_playwright() as p:
             page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
             navigation = page.get_by_role('navigation', name='工作导航')
             expect(page.get_by_role('tab', name='Work', exact=True)).to_have_attribute('aria-selected', 'true')
+            expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
             expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
             expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
             expect(navigation.get_by_role('button', name='插件', exact=True)).to_have_count(0)
@@ -1423,6 +1514,7 @@ with sync_playwright() as p:
                 page.get_by_role('tab', name='DSH', exact=True).click()
                 expect(navigation.get_by_role('button', name='插件', exact=True)).to_be_visible()
                 page.get_by_role('tab', name='Work', exact=True).click()
+                expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
                 expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
                 expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
             page.get_by_role('button', name='消息', exact=True).click()

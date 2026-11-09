@@ -648,8 +648,10 @@ export class Controller {
             let attention = round.result.ownerAttention;
             const question = review.followup?.kind === "clarify" && review.followup.questions?.[0];
             if (!attention && question) attention = {
-              action: question.length <= 100 ? question : "请在工作台的待办详情中回答本次澄清问题。",
-              reason: `“${todo!.title}”需要你确认后才能继续。`,
+              summary: `“${todo!.title}”还有问题待确认。`,
+              counterpart: todo!.senderName || todo!.senderId || "待确认",
+              action: review.followup!.questions!.join("；"),
+              reason: review.summary,
             };
             if (attention) {
               todo!.review.ownerAttention = attention;

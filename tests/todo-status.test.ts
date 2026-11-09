@@ -76,3 +76,44 @@ test("unknown availability and stale automatic association cannot claim readines
   t.state = "failed";
   assert.equal(todoStatus(t, s).label, "需核对结果");
 });
+
+test("owner action excludes autonomous work and source replies, and includes concrete decisions", () => {
+  const {t,s} = fixture();
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.questions = ['是否支持五位仓位？'];
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.sourceQuestions = [...t.questions];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.sourceQuestions = [];
+  t.runId = 'run';
+  s.replies = [{id:'clarify',runId:'run',chatId:t.chatId,at:[],text:'问来源',state:'sent',clarification:{todoId:t.id,owner:'fixture',contentKey:'fixture',questions:['是否支持五位仓位？'],questionIds:[]}}];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  s.replies = []; t.questions = []; t.autoAdvance = true; t.followupAction = 'change';
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.followupAction = t.action; t.state = 'failed';
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.state = 'running';
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.state = 'tracking';
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.pullRequest = {url:'https://example.test/mr/1',branch:'codex/work-test',commit:'a'.repeat(40),targetBranch:'develop'};
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  for (const state of ['done','closed','dismissed'] as const) {
+    t.state = state;
+    assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  }
+});
+
+test("merged default preserves explicit review decisions and excludes passive retest feedback", () => {
+  const {t,s} = fixture();
+  t.progression = {phase:"waiting",inputKey:"fixture",nextStep:"等待来源复测"};
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.review = {summary:"已核对",nextStep:"等本人决定",needsAttention:true,checkedAt:10,nextCheckAt:20,eventId:"event",
+    ownerAttention:{summary:"验收环境待确认。",counterpart:"张工",reason:"两个环境版本不同。",action:"请确认验收环境。"}};
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.answers = [{id:"answer",at:11,text:"使用测试环境",questions:[]}];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.answers = []; t.feedbackOnly = true;
+  t.questions = ["请确认环境？"];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+});

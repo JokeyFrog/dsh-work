@@ -1437,11 +1437,11 @@ test('background processing keeps the handoff local and sends an owner action wi
   await w.controller.run();
   assert.ok(w.s.triaged.includes('quiet'));
   assert.equal(w.s.channelNotices?.length ?? 0,0);
-  host.control=async()=>({...empty(),answer:history,handoff:history,ownerAttention:{action:'请确认验收版本。',reason:'两个版本的字段定义不同。'}});
+  host.control=async()=>({...empty(),answer:history,handoff:history,ownerAttention:{summary:'回归验收版本待确认。',counterpart:'张工',action:'请确认验收版本。',reason:'两个版本的字段定义不同。'}});
   w.s.messages.push(message('decision'));
   await w.controller.run();
   assert.equal(w.s.todos.length,0);
-  assert.deepEqual(w.s.channelNotices?.map(n=>n.text),['**需要你处理**\n\n请确认验收版本。\n\n**原因**\n\n两个版本的字段定义不同。']);
+  assert.deepEqual(w.s.channelNotices?.map(n=>n.text),['**回归验收版本待确认。**\n\n对接用户：张工\n\n两个版本的字段定义不同。\n\n**待你决策**\n\n请确认验收版本。']);
 });
 
 test('periodic reviews notify only for a concrete owner action and do not repeat it on unchanged evidence',async t=>{
@@ -1456,7 +1456,7 @@ test('periodic reviews notify only for a concrete owner action and do not repeat
   };
   await review();
   assert.equal(w.s.channelNotices?.length??0,0);
-  attention={action:'请确认使用哪个验收环境。',reason:'两个环境的版本不同。'};
+  attention={summary:'回归验收环境待确认。',counterpart:'李工',action:'请确认使用哪个验收环境。',reason:'两个环境的版本不同。'};
   await review(); await review();
   assert.equal(w.s.channelNotices?.length,1);
   assert.ok(w.s.channelNotices![0]!.text.includes(attention.action));
@@ -4319,7 +4319,7 @@ test("a new retest update links to the passive item without issuing the proposed
       assert.ok(input.todoCandidates.some((row:any) => row.id === todo.id && row.feedbackOnly));
       return {...empty(), contextRequests:[{kind:"todo", id:todo.id}]};
     }
-    return {...empty(), items:[{...draft(update), todoId:todo.id}], ownerAttention:{action:"请重新核对",reason:"再跑一次"},
+    return {...empty(), items:[{...draft(update), todoId:todo.id}], ownerAttention:{summary:"来源复测需要重新核对。",counterpart:"来源用户",action:"请重新核对",reason:"再跑一次"},
       automaticReply:{messageIds:[update.id],text:"再跑一次",confidence:1,claims:[{text:"再跑一次",sourceIds:[update.id]}]}};
   };
   await w.controller.run();

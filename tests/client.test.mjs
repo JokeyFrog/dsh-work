@@ -14,7 +14,7 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
   const slotListeners = new Map();
   let renderedSidebar = native;
   const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
-  const registered = new Map(), cleanup=[], messages={}, queue=[], timers=[];
+  const registered = new Map(), cleanup=[], messages={}, queue=[], timers=[], frames=[];
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
     slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
@@ -27,9 +27,9 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
     effect:fn=>cleanup.push(fn()),
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>[]},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},AbortController});
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},AbortController});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
-  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,timers,
+  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,timers,frames,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
     get renderedSidebar(){return renderedSidebar;},get selection(){return selection;},get panel(){return panel;}};
 }
@@ -277,4 +277,20 @@ test('native work conversation reordering preserves hidden DSH projects and thei
   assert.deepEqual(Array.from(writes[1].__flat_session_order__),['b','hidden','a']);
   f.tabs()[0].props.onClick();
   assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).props.actions,workspaceProps.actions);
+});
+
+test('opening Work defaults to todos on every entry and pending shortcuts retain their full scope',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  const frame=()=>f.registered.get('main')().children[1];
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');
+  f.entries.sidebar[0].component(props).props.selectPanel('todos');
+  const opening=frame().props.key;
+  f.entries.sidebar[0].component(props).props.selectPanel('todos');
+  assert.notEqual(frame().props.key,opening);
+  const frameWindow = {}; f.frames.push({contentWindow:frameWindow});
+  f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/open-pending-todos'}});
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos&todoFilter=pending');
+  f.entries.sidebar[0].component(props).props.selectPanel('messages');
+  f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');
 });
