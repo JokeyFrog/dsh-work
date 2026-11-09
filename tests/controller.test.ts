@@ -2888,7 +2888,7 @@ test('lifecycle events get a reserved turn during sustained new message backlog 
   const seen:string[]=[];
   host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.mode);if(input.mode==='message-turn')throw Error('message model unavailable');return lifecycleResult(input);};
   await w.controller.drain();
-  assert.deepEqual(seen.slice(0,4),['message-turn','message-turn','message-turn','lifecycle-event']);
+  assert.deepEqual(seen.slice(0,2),['message-turn','lifecycle-event']);
   assert.ok(todo.review);assert.equal(todo.state,'pending');assert.equal(todo.autoAdvance,undefined);
   assert.equal(lifecycleState(p).completed.length,1);assert.equal(w.s.triaged.length,1);
   const record=await w.controller.sessions.archive.get<any>('rounds',todo.review!.eventId);

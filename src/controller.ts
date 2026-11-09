@@ -394,8 +394,7 @@ export class Controller {
       const focusedTodo=this.nextFocusedEvent();
       const candidate = focusedTodo ?? nextLifecycleEvent(this.project!);
       const queue = lifecycleState(this.project!);
-      const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 :
-        candidate?.closurePriority || candidate?.investigationPriority || (queue.priorityTurns ?? 0) >= 3 ? 1 : 3;
+      const messageQuota = candidate?.investigationPriority && (queue.priorityTurns ?? 0) < 2 ? 0 : 1;
       const focused=messages.some(m=>contextState(this.project!).messagePriority?.includes(m.id));
       const event = focusedTodo ?? (!focused && candidate && (!messages.length || queue.messageTurns >= messageQuota) ? candidate : undefined);
       try { await this.run(undefined, undefined, undefined, event); }
