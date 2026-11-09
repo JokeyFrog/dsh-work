@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { channelChunks, progressNotice } from '../src/controller-output.js';
+import { channelChunks, newTodoNotice, progressNotice } from '../src/controller-output.js';
 import { Store } from '../src/store.js';
 
 test('Markdown progress keeps decisions and next steps without routing internals', () => {
@@ -12,6 +12,11 @@ test('Markdown progress keeps decisions and next steps without routing internals
   assert.ok(text.includes('**需要确认**\n\n- 预期值是多少？\n- 是否保持现有兼容行为？'));
   assert.ok(text.endsWith('**下一步：** 回答后继续'));
   assert.ok(!progressNotice('任务','已验证').includes('需要确认'));
+});
+
+test('large intakes show a short list and an exact count of remaining new todos', () => {
+  assert.equal(newTodoNotice(['任务一','任务二','任务三','任务四']),
+    '**新增待办（4 项）**\n\n- 任务一\n- 任务二\n- 任务三\n\n其余 1 项见工作台「待办事项」。');
 });
 
 test('gateway chunks preserve paragraphs and Unicode without truncating explicit detail requests', () => {
@@ -42,8 +47,12 @@ test('upgrade cancels unsent DSH inputs and continuation chunks without deleting
     notice('g:conversation:s:2:0','我 · DSH\n已经入队的旧输入','queued'),
     notice('g:conversation:s:2:16000','仍未发出的续段'),
     notice('g:conversation:s:3:0','主控\n正常答复'),
+    notice('g:conversation:s:4:0','**进展**\n\n事项复核','queued'),
+    notice('g:conversation:s:4:2800','消息流水续段'),
+    notice('g:conversation:s:5:0','主控记录\n旧工作日志'),
+    notice('g:conversation:s:3:2800','**进展**\n\n答复的续段'),
   ];
   await store.save();await store.load();await store.load();
-  assert.deepEqual(store.state.channelNotices!.map(n=>n.state),['cancelled','cancelled','queued','cancelled','pending']);
-  assert.deepEqual(store.state.channelNotices!.map(n=>n.text),['','','我 · DSH\n已经入队的旧输入','','主控\n正常答复']);
+  assert.deepEqual(store.state.channelNotices!.map(n=>n.state),['cancelled','cancelled','queued','cancelled','pending','queued','cancelled','cancelled','pending']);
+  assert.deepEqual(store.state.channelNotices!.map(n=>n.text),['','','我 · DSH\n已经入队的旧输入','','主控\n正常答复','**进展**\n\n事项复核','','','**进展**\n\n答复的续段']);
 });

@@ -1,13 +1,16 @@
 ---
 status: current
-updated: 2026-11-04
+updated: 2026-11-09
 ---
 # HikBot 集中网关
 
 当前契约为[平台网关与主控对话同步](../../../docs/hikbot-platform-gateway.md)。插件不再直连 MOA Bot Gateway、不保留 Bot Secret；平台统一绑定归属、跨进程 socket 独占、持久去重中继。设置接受可重复查看和吊销的 DSH 专用凭证，无需 SSO。
 
-主控以 DSH 0.2.1-rc.5 原生会话序号同步助理回复和工作记录；DSH 用户输入留在本地，不同步至 HikBot，内部提示也不回传，每次新关联只同步关联后的交互、断线增量续传，HikLink 输入不重复回流。每次新关联在线后介绍一次，重连/重启不重复。执行权限未变化。图片仅提示查看 DSH 附件。普通 HikLink 监听排除 Bot 通道和机器人输出，避免回环。[本地记录](../../../docs/verification/2026-11-03-hikbot-platform-gateway.md)与[原环境接入验收](../../../docs/verification/2026-11-03-hikbot-gateway-activation.md)分别记录模拟覆盖与真实配置、消息和恢复证据。
+主控以 DSH 0.2.1-rc.5 原生会话序号同步直接助理回复；DSH 用户输入留在本地，不同步至 HikBot，内部提示也不回传，每次新关联只同步关联后的交互、断线增量续传，HikLink 输入不重复回流。每次新关联在线后介绍一次，重连/重启不重复。执行权限未变化。图片仅提示查看 DSH 附件。普通 HikLink 监听排除 Bot 通道和机器人输出，避免回环。[本地记录](../../../docs/verification/2026-11-03-hikbot-platform-gateway.md)与[原环境接入验收](../../../docs/verification/2026-11-03-hikbot-gateway-activation.md)分别记录模拟覆盖与真实配置、消息和恢复证据。
 
 原生进展记录持久化依赖宿主 sessions 服务，插件现已显式声明注入。2026-11-04 修复缺失声明引起的通知阻塞；真实 Cordis 复现/重载契约与当前插件重启验收通过，6 条隔离调查进展恢复且各稳定 rpcId 仅一条，未向真实联系人发信。见[验证](../../../docs/verification/2026-11-04-notice-injection.md)及[开发记录](../history/20261104-notice-injection.md)。
 
 2026-11-04 输出采用简洁 Markdown，默认结论优先、必要进展/下一步/待确认问题，用户请求详情时保留长内容。出站按段落拆分至 3000 字符以内并保持代码围栏、Unicode；升级取消本地尚未发送的旧 DSH 输入及续段。原生历史、任务整理、游标、换绑和重试语义保留。已答复的纯聊天无业务变化时不重复通知；真实 Gemini/DSH 验收只有一条 136 字符答复，输入不入队，214 项本地测试通过。HikLink 客户端视觉效果未实测。见[输入隔离与输出验证](../../../docs/verification/2026-11-04-controller-output.md)。
+
+
+2026-11-09 起，消息整理和生命周期的工作记录保留在工作台。主控通道按实际新增待办或本人介入点主动提醒；澄清与处置先写请求，再写必要事实，例行进展静默。验证范围为本地处理、发送队列与窄屏 Markdown 样例。见[当前契约](../../../docs/hikbot-platform-gateway.md#主控回复与进展)、[验收](../../../docs/verification/2026-11-09-hikbot-attention.md)。

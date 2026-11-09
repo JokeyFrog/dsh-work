@@ -69,13 +69,14 @@ export class Store {
     }
     for (const message of this.state.outgoingMessages ?? [])
       if (message.state === "sending") message.state = "unknown";
-    // Retire unsent DSH input from the old mirror policy, including continuation
-    // chunks whose first chunk was already queued. Keep delivered receipts intact.
-    const privateInputs = new Set((this.state.channelNotices ?? [])
-      .filter(n => n.id.includes(":conversation:") && n.text.startsWith("我 · DSH\n"))
+    // Only the first chunk carries a legacy envelope. A queued first chunk
+    // still identifies pending continuations of that same message.
+    const retiredHeaders = ["我 · DSH\n", "主控记录\n", "**进展**\n\n"];
+    const retiredMessages = new Set((this.state.channelNotices ?? [])
+      .filter(n => n.id.includes(":conversation:") && n.id.endsWith(":0") && retiredHeaders.some(header => n.text.startsWith(header)))
       .map(n => n.id.replace(/:\d+$/, "")));
     for (const notice of this.state.channelNotices ?? []) {
-      if (notice.state === "pending" && privateInputs.has(notice.id.replace(/:\d+$/, ""))) {
+      if (notice.state === "pending" && retiredMessages.has(notice.id.replace(/:\d+$/, ""))) {
         notice.state = "cancelled";
         notice.text = "";
       }
