@@ -59,3 +59,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 2026-11-09 工作台按已保存的会话序号续读。普通待办复核和消息整理同时就绪时，每个消息回合后给待办一次复核机会。主控消息回合按需读取相关上下文。[游标续读与待办调度验证](../../../docs/verification/2026-11-09-cursor-todo-scheduling.md)。
 
 2026-11-09 主控后台在一次复核机会中，并行处理不同来源会话的已有事项。默认三项同时取证，原生交接和状态提交仍依次完成。本人动作和已核实的待审 MR 可在「需我处理」查看，MR 提醒按目标版本去重。[生命周期契约](../../../docs/controller-lifecycle.md#并行复核和本人待办) · [本地验证](../../../docs/verification/2026-11-09-parallel-review.md)
+
+本机已加载 develop 的 `c99548f7a000`，真实主控同时复核三个不同来源会话，待办页显示两项本人动作。[本机部署验收](../../../docs/verification/2026-11-09-parallel-review.md#合入-develop-与本机生效)
