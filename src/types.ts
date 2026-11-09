@@ -103,6 +103,8 @@ export interface ControllerConfiguration {
   autoProgress?: "off" | "investigate" | "execute";
   intervalSeconds: number;
   maxWorkers: number;
+  messageConcurrency?: number;
+  reviewConcurrency?: number;
   preferences: string;
   rules: DispatchRule[];
 }
@@ -117,6 +119,8 @@ export interface ControllerState {
   greeted?: boolean;
   intervalSeconds: number;
   maxWorkers: number;
+  messageConcurrency?: number;
+  reviewConcurrency?: number;
   lastRun?: number;
   lastStartedAt?: number;
   lastFinishedAt?: number;

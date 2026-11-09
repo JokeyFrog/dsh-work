@@ -24,6 +24,8 @@ export function ControllerPanel({
     (first && { provider: first.provider, model: first.id }));
   const [enabled, setEnabled] = useState(settings?.enabled ?? true),
     [interval, setInterval] = useState(settings?.intervalSeconds ?? 60);
+  const [messageConcurrency, setMessageConcurrency] = useState(settings?.messageConcurrency ?? 1);
+  const [reviewConcurrency, setReviewConcurrency] = useState(settings?.reviewConcurrency ?? settings?.maxWorkers ?? 3);
   const [maxWorkers, setMaxWorkers] = useState(settings?.maxWorkers ?? 3);
   const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
@@ -42,6 +44,8 @@ export function ControllerPanel({
           autoProgress: enabled ? "investigate" : "off",
           intervalSeconds: interval,
           maxWorkers,
+          messageConcurrency,
+          reviewConcurrency,
           preferences,
           rules,
         });
@@ -84,7 +88,7 @@ export function ControllerPanel({
               />
             </label>
             <label>
-              复核与执行各自的并发上限
+              任务执行并行上限
               <input
                 type="number"
                 min={1}
@@ -92,6 +96,16 @@ export function ControllerPanel({
                 value={maxWorkers}
                 onChange={(e) => setMaxWorkers(Number(e.target.value))}
               />
+            </label>
+            <label>
+              消息处理并行上限
+              <input type="number" min={1} max={10} value={messageConcurrency}
+                onChange={e => setMessageConcurrency(Number(e.target.value))} />
+            </label>
+            <label>
+              待办复核并行上限
+              <input type="number" min={1} max={10} value={reviewConcurrency}
+                onChange={e => setReviewConcurrency(Number(e.target.value))} />
             </label>
             </div>
             <p className="section-description">单次请求最多等待 20 分钟。每轮结束后开始计算整理间隔；处理中不会重复触发，失败后按间隔自动重试。</p>

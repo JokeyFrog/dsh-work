@@ -4616,3 +4616,35 @@ test('new settings wait for both message and review models using the previous se
   assert.equal(p.controller!.maxWorkers,1);
   assert.equal(p.controller!.pendingConfiguration,undefined);
 });
+
+test('configured message and review concurrency use separate limits and survive loading', {timeout:10000}, async t => {
+  const {w,p,host,root} = await fixture(t);
+  await w.controller.configure({...config,messageConcurrency:2,reviewConcurrency:1,maxWorkers:3});
+  for(const id of ['a','b','c']) {
+    w.s.chats.push({...w.s.chats[0]!,id});
+    w.s.messages.push({...message('parallel-message-'+id,id),text:'请检查设备 '+id});
+    const todo = addLifecycleTodo(w,p,'parallel-review-'+id);
+    todo.chatId='review-'+id;
+    w.s.messages.at(-1)!.chatId=todo.chatId;
+    w.s.chats.push({...w.s.chats[0]!,id:todo.chatId});
+  }
+  const release = deferred(), ready = deferred();
+  let messages=0,reviews=0,messagePeak=0,reviewPeak=0;
+  host.control = async (_a,prompt) => {
+    const input=JSON.parse(prompt), review=!!input.event;
+    if(review) reviewPeak=Math.max(reviewPeak,++reviews);
+    else messagePeak=Math.max(messagePeak,++messages);
+    if(messages===2&&reviews===1)ready.resolve();
+    try {await release.promise;return review?lifecycleResult(input):empty();}
+    finally {if(review)reviews--;else messages--;}
+  };
+  const task=w.controller.drain();
+  try {await ready.promise;assert.equal(w.controller.backgroundActivity?.reviewIds.length,1);}
+  finally {release.resolve();await task;}
+  assert.equal(messagePeak,2);assert.equal(reviewPeak,1);
+  const stored=new Store(root);await stored.load();
+  assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.messageConcurrency,2);
+  assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.reviewConcurrency,1);
+  for(const field of ['messageConcurrency','reviewConcurrency']) for(const invalid of [0,11,1.5])
+    await assert.rejects(projectRoute(w,'controller/configure',false,{...config,[field]:invalid}));
+});
