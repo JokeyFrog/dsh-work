@@ -56,7 +56,7 @@ function StatusRow({ title, children, active = false }: { title: string; childre
   return <div className={active ? "is-live" : undefined}><dt>{title}</dt><dd>{children}</dd></div>;
 }
 
-export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodos: () => void }) {
+export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onPendingReplies: () => void }) {
   const [activeStage, setActiveStage] = useState<string>();
   const runs = s.runs.filter(r => r.state === "running" || r.state === "queued");
   const sending = s.replies.filter(r => r.state === "sending").length + (s.outgoingMessages ?? []).filter(m => m.state === "sending").length;
@@ -126,7 +126,7 @@ export function WorkOverview({ s, onPendingTodos }: { s: Snapshot; onPendingTodo
         {runs.map(run =>
           <p className="pixel-current-message" key={run.id}>{run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}</> },
     { title: "反馈会话", kind: "feedback", detail: sending ? `${sending} 条发送中` : `${number.format(p.draftReplies)} 条待发送`, active: sending > 0,
-      content: <><dl className="pixel-status-list">
+      content: <><button className="text-button" onClick={onPendingReplies}>查看待回复对话 · {number.format(p.draftReplies)} 条草稿 ↗</button><p className="pixel-popover-muted">进入对话查看浅色草稿，按 Tab 采用后可编辑并发送。</p><dl className="pixel-status-list">
         <StatusRow title="反馈草稿">{p.draftReplies} 条待发送</StatusRow>
         <StatusRow title="投递中" active={sending > 0}>{sending} 条发送中</StatusRow>
         <StatusRow title="进展通知">{pendingNotices} 条待投递</StatusRow>

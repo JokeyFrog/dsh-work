@@ -1635,6 +1635,76 @@ test('more than 200 memories survive storage and relevant old facts are selected
   assert.ok(input.memories.some(m=>m.id==='0'));assert.ok(countTokens(input)<=6000);
 });
 
+test('controller receives actual sent feedback in native context and the next message round', async t => {
+  const {assembleContext}=await import('../src/controller-context.js');
+  const {w,p,host}=await fixture(t);
+  w.s.replies.push({id:'manual-feedback',runId:'run',chatId:'group',at:['alice'],text:'原始草稿',state:'draft'});
+  w.cli.call=async()=>({errcode:0});
+  await w.sendMessage('owner','group',randomUUID(),{text:'用户实际发送：已核对，请按新说明回归。',reply:{id:'manual-feedback',text:'原始草稿'}});
+  const input=assembleContext(w.s,p,[],[],[],{limit:6000,ceiling:6000,complexity:'standard',count:countTokens});
+  assert.equal(input.replyHistory[0]!.state,'sent');assert.match(input.replyHistory[0]!.text,/用户实际发送/);
+  const anchor=message('after-manual-feedback');w.s.messages=[anchor];
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);
+    assert.equal(input.replyHistory[0].state,'sent');assert.match(input.replyHistory[0].text,/用户实际发送/);
+    assert.ok(input.replyHistory[0].sentAt);
+    return {...empty(),handoff:'已核对用户的实际发送记录，无待发送反馈。',coverage:{...empty().coverage!,history:{status:'checked',reason:'发送回执确认实际正文已送达',sourceIds:['manual-feedback']}}};
+  };
+  await w.controller.run();
+  assert.ok(w.s.triaged.includes(anchor.id));
+});
+
+test('sending feedback during model inference invalidates the old reply context before commit', async t => {
+  const {w,host}=await fixture(t);
+  w.s.messages=[message('feedback-race-anchor')];
+  w.s.replies.push({id:'feedback-race',runId:'run',chatId:'group',at:['alice'],text:'原草稿',state:'draft'});
+  w.cli.call=async()=>({errcode:0});
+  host.control=async()=>{
+    await w.sendMessage('owner','group',randomUUID(),{text:'用户已完成答复',reply:{id:'feedback-race',text:'原草稿'}});
+    return {...empty(),handoff:'旧上下文结论'};
+  };
+  await assert.rejects(w.controller.run(),/回复发送状态已变化/);
+  assert.deepEqual(w.s.triaged,[]);assert.equal(w.s.replies[0]!.state,'sent');
+});
+
+test('reply suggestions use active profile style, cache by profile, and retain factual source until delivery', async t => {
+  const {w,p,host}=await fixture(t);
+  const {prepareReplySuggestion}=await import('../src/reply-suggestion.js');
+  const reply={id:'styled',runId:'run',chatId:'group',at:['alice'],state:'draft' as const,text:'[amr-test-work · run] 8 项通过，2 项待复测。'};
+  w.s.replies.push(reply);
+  p.controller!.preferences='先给结论';
+  p.controller!.memories=[{id:'tone',fact:'直接、口语化，少客套',messageIds:['m'],status:'active',style:{dimension:'tone',basis:'explicit'}},
+    {id:'old-tone',fact:'旧的正式语气',messageIds:['old'],status:'superseded',style:{dimension:'tone',basis:'observed'}}];
+  let calls=0;
+  host.control=async(_a,json,_signal,instructions)=>{
+    const input=JSON.parse(json);calls++;
+    assert.equal(input.mode,'reply-suggestion');assert.equal(input.preferences,'先给结论');
+    assert.equal(input.communicationStyle.length,1);assert.equal(input.communicationStyle[0].id,'tone');
+    assert.equal(input.sourceText,reply.text);assert.match(instructions!,/保留来源中的事实/);
+    return {...empty(),answer:calls===1?'核对过了，8 项通过，2 项还要复测。':'8 项通过，2 项待复测。'};
+  };
+  const first=await prepareReplySuggestion(w,reply.id,reply.text);
+  assert.match(first.text,/核对过了/);
+  assert.match(reply.text,/amr-test-work/,'preparation does not change the source snapshot');
+  assert.deepEqual(await prepareReplySuggestion(w,reply.id,reply.text),first);assert.equal(calls,1);
+  p.controller!.memories[0]!.fact='表达再简短些';
+  const second=await prepareReplySuggestion(w,reply.id,reply.text);assert.equal(calls,2);
+  w.cli.call=async()=>({errcode:0});
+  assert.notEqual(second.text,first.text);
+  await w.sendMessage('owner','group',randomUUID(),{text:first.text,reply:{id:reply.id,text:reply.text}});
+  assert.equal(w.s.replies[0]!.userEdited,false,'accepting an earlier generated variant is still not user-authored style evidence');
+  assert.equal(w.s.replies[0]!.generatedText,first.text);
+});
+
+test('profile changes during reply preparation discard the stale suggestion', async t => {
+  const {w,p,host}=await fixture(t);
+  const {prepareReplySuggestion}=await import('../src/reply-suggestion.js');
+  w.s.replies.push({id:'style-race',runId:'run',chatId:'group',at:['alice'],state:'draft',text:'已核对'});
+  host.control=async()=>{p.controller!.preferences='更简短';return {...empty(),answer:'旧画像的措辞'};};
+  await assert.rejects(prepareReplySuggestion(w,'style-race','已核对'),/画像已变化/);
+  assert.equal(w.s.replies[0]!.suggestion,undefined);
+});
+
 for (const failure of ['create','commit'] as const) test(`session rotation resumes the same target after ${failure} interruption`, async t => {
   const {w,p,host,starts}=await fixture(t);
   p.chatSessionId='old'; w.controller.sessions.bind('old');

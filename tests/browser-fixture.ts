@@ -38,6 +38,7 @@ await mkdir(resolve(".runtime"), { recursive: true });
 const controllerRoot = await mkdtemp(resolve(".runtime/browser-controller-"));
 let releaseController: (() => void) | undefined, controllerTask: Promise<unknown> | undefined;
 const controllerCalls: {model: string; preferences: string}[] = [];
+let failNextText = false;
 const fixtureHost: Host = {
   available: true,
   countTokens: value => Math.ceil((typeof value === "string" ? value : JSON.stringify(value)).length / 4) + 8,
@@ -104,6 +105,7 @@ const controllerWorkbench = new Workbench(
 await controllerWorkbench.init();
 controllerWorkbench.cli.call=async args=>{
   if(args[0]==="im" && args[1]==="send") {
+    if (args.includes("--content") && failNextText) {failNextText=false;throw Error("fixture text timeout");}
     const chatId=args[args.indexOf("--chat-no")+1]!;
     const kind=args.includes("--image") ? "image" as const : "file" as const;
     const flag=kind === "image" ? "--image" : "--file";
@@ -308,6 +310,14 @@ const seed = () => {
   state.messages.push(broadcast);
   const broadcastInbox = attention(state.chats.find(c => c.id === "triage")!, broadcast, state.account!.username);
   if (broadcastInbox) state.inbox.push(broadcastInbox);
+  if (process.env.FIXTURE_REPLY_SUGGESTIONS === "1") {
+    state.replies = ["qa", "qa", "owner", "triage"].map((chatId,i)=>({
+      id:"suggestion-"+i,runId:"suggestion-run-"+i,chatId,at:["test-user"],state:"draft",
+      text:["回归结果已核对：8 项通过，2 项待复测。\n下一步补充失败用例日志。", "补充说明：请使用设备 D42 重新验证。", "预约时间已核对，可以安排评审。", "历史对话的回归记录已补齐。 "][i]!,
+    }));
+    state.inbox = state.inbox.filter(i=>i.chatId!=="triage");
+    state.outgoingMessages=[];
+  }
   state.coverage = "已按最近 15 天筛选";
   state.lastSync = now;
   state.lastSyncAdded = 3;
@@ -413,7 +423,7 @@ const server = createServer(async (req, res) => {
       segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
       output={sessionId:p.chatSessionId};
     }
-    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/track-resolution" || route === "todos/confirm-merge" || route === "todos/retry-merge-validation" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "replies/prepare" || route === "messages/send" || route === "todos/track-resolution" || route === "todos/confirm-merge" || route === "todos/retry-merge-validation" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {
@@ -422,6 +432,10 @@ const server = createServer(async (req, res) => {
     }
     else if (route === "fixture/add-todo") {
       state.todos.push({...state.todos[0]!, id:crypto.randomUUID(), title:"新增回归待办", createdAt:Date.now()});
+    }
+    else if (route === "fixture/reply-update" && process.env.FIXTURE_REPLY_SUGGESTIONS === "1") {
+      if (input.failNext) failNextText=true;
+      if (input.id) state.replies.find(r=>r.id===input.id)!.text=input.text;
     }
     else if (route === "catalog") output = catalog;
     else if (route === "login") {

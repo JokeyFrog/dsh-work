@@ -1,5 +1,6 @@
 import { messageCutoff, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
 import type { State, Message, Todo } from "./types.js";
+import { pendingReplies } from "./reply-feedback.js";
 
 export const isPendingTodo = (todo: Pick<Todo, "state">) => ["pending", "failed", "tracking"].includes(todo.state);
 
@@ -42,7 +43,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     pendingTodos: s.todos.filter(isPendingTodo).length,
     runningTodos: s.todos.filter(t => t.state === "running").length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,
-    draftReplies: s.replies.filter(r => r.state === "draft").length,
+    draftReplies: pendingReplies(s).length,
   };
 }
 export type WorkProgress = ReturnType<typeof workProgress>;

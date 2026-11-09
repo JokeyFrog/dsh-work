@@ -1,5 +1,6 @@
 import { redactLogin, sshEndpoint } from "./controller-credentials.js";
 import { controllerAuthority } from "./controller-authority.js";
+import { replyHistory } from "./reply-feedback.js";
 import { createHash } from "node:crypto";
 import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
 import type { HikBotInput, Message, State, WorkProject } from "./types.js";
@@ -139,6 +140,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
     hikbotHistory: hikbot ? [] as ReturnType<typeof hikbotHistory> : undefined,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
+    replyHistory: replyHistory(s, messages.length ? [...new Set(messages.map(m => m.chatId))] : s.chats.map(c => c.id)),
     messagePolicies: messages.map(m => controllerMessagePolicy(s, m, p.id)),
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
     existingTodos: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],

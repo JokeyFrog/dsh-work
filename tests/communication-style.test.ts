@@ -67,3 +67,18 @@ test("style schema rejects authority fields and duplicate dimensions; unchanged 
   const facts: MemoryFact[] = updateCommunicationStyle([], [observed], samples, []);
   assert.equal(updateCommunicationStyle(facts, [observed], samples, []).length, 1);
 });
+
+test("only deliberate edits of delivered reply suggestions become profile evidence", () => {
+  const s=emptyState();s.account={username:'owner',network:'blue'};
+  s.chats=[{id:'group',kind:'group',name:'群',unread:0,lastTime:1,latestSeq:1,preview:''}];
+  const p={id:'controller',controller:{context:{styleProcessed:[],sessions:[]}}} as unknown as WorkProject;
+  const reply={id:'edited',runId:'run',chatId:'group',at:['peer'],state:'sent' as const,sentAt:5,text:'【工作台助理】\n我核对过了，先补日志再复测。',generatedText:'原建议',userEdited:true};
+  s.replies=[reply,{...reply,id:'unchanged',text:'直接采用的自动草稿',userEdited:false},
+    {...reply,id:'unknown',text:'未确认送达的修改',state:'unknown'}];
+  s.messages=[{...sample('echo'),text:'直接采用的自动草稿'}];
+  const samples=styleSamples(s,p,[]);
+  assert.deepEqual(samples.map(m=>m.id),['reply:edited']);
+  assert.equal(samples[0]!.text,'我核对过了，先补日志再复测。');
+  p.controller!.context!.styleProcessed=samples.map(styleSampleKey);
+  assert.deepEqual(styleSamples(s,p,[]),[]);
+});

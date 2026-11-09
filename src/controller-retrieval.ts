@@ -1,5 +1,6 @@
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
+import { replyHistory } from "./reply-feedback.js";
 import { ZodError } from "zod";
 import { readMergeDiff } from "./project-evidence.js";
 import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
@@ -49,6 +50,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
+    replyHistory: replyHistory(w.s, [chatId]),
     messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
     existingTodos: [] as Todo[], todoCandidates: [] as object[],
     projects: [] as { id: string; name: string; preview?: string; description?: string; sources?: string[]; linkedToChat?: boolean }[],
@@ -86,6 +88,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     cancellation.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
       throw new Error("主控取证已取消");
+    if (digest(input.replyHistory) !== digest(replyHistory(w.s, [chatId])))
+      throw new Error("回复发送状态已变化，请重新核对本轮会话");
     for (const [id, resumed] of resumes) if (w.s.blockedChatIds?.includes(id) || w.s.chatResumedAt?.[id] !== resumed)
       throw new Error("取证来源的屏蔽状态已变化");
     for (const diff of input.mergeDiffs) {
@@ -239,7 +243,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
-        ...input.projects.map(p => p.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
+        ...input.projects.map(p => p.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.todoCandidates]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);

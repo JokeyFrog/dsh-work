@@ -1787,33 +1787,47 @@ export class Workbench {
     await Promise.race([Promise.allSettled([...this.deliveries.values()]),new Promise<void>(r=>{const timer=setTimeout(r,1000);timer.unref?.();})]);
   }
   async sendMessage(owner: string, chatId: string, requestId: string,
-    content: {text: string} | {path: string; digest: string; kind?: "file" | "image"}) {
+    content: {text: string; reply?: {id:string; text:string}} | {path: string; digest: string; kind?: "file" | "image"}) {
     return this.serial(async () => {
       this.requireLogin();
       if (this.s.account!.username !== owner) throw new Error("账号已变化，请重新发送");
       const chat = this.s.chats.find(c => c.id === chatId);
       if (!chat || !["direct", "group"].includes(chat.kind)) throw new Error("请选择当前账号的私聊或群聊");
       const fingerprint = createHash("sha256").update(JSON.stringify([chatId,
-        "text" in content ? ["text",content.text] : [content.kind ?? "file",basename(content.path),content.digest]])).digest("hex");
+        "text" in content ? ["text",content.text,...(content.reply ? [content.reply] : [])] : [content.kind ?? "file",basename(content.path),content.digest]])).digest("hex");
       const receipts = this.s.outgoingMessages ??= [];
       const old = receipts.find(r => r.id === requestId);
       if (old) {
         if (old.fingerprint !== fingerprint) throw new Error("发送标识已用于其他内容");
         return {state:old.state};
       }
+      const binding = "text" in content ? content.reply : undefined;
+      const reply = binding ? this.s.replies.find(r => r.id === binding.id) : undefined;
+      if (binding && (!reply || reply.chatId !== chatId || reply.state !== "draft" || reply.clarification ||
+          reply.text !== binding.text || this.s.blockedChatIds?.includes(chatId)))
+        throw new Error("回复草稿或会话状态已变化，请刷新后重新采用草稿");
       const receipt: MessageReceipt = {
         id:requestId,chatId,fingerprint,state:"sending",createdAt:Date.now(),
       };
       receipts.push(receipt);
+      if (reply && "text" in content) {
+        const generated = reply.suggestion?.sourceText === reply.text ? [reply.suggestion.text,...(reply.suggestion.previousTexts ?? []),reply.text] : [reply.text];
+        const unchanged=generated.find(text=>text.trim()===content.text.trim());
+        reply.generatedText = unchanged ?? generated[0]!;
+        reply.userEdited = unchanged === undefined;
+        reply.text = content.text; reply.state = "sending";
+      }
       await this.store.save();
       try {
         const result = await this.cli.call(["im","send","--chat-no",chatId,
-          ...("text" in content ? ["--content",content.text] : [content.kind === "image" ? "--image" : "--file",content.path])]);
+          ...("text" in content ? ["--content",content.text,...(reply?.at.length ? ["--at",reply.at.join(",")] : [])] : [content.kind === "image" ? "--image" : "--file",content.path])]);
         if (!result || ![0,"0"].includes(result.errcode)) throw new Error("发送回执不完整");
         receipt.state = "sent";
+        if (reply) { reply.state = "sent"; reply.sentAt = Date.now(); this.event("reply", "反馈已发送", chat.name); }
       } catch {
         // A timeout may follow delivery. A repeated request must never send twice.
         receipt.state = "unknown";
+        if (reply) reply.state = "unknown";
       }
       await this.store.save();
       return {state:receipt.state};

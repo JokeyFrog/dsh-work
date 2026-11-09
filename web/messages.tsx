@@ -18,6 +18,7 @@ import type { Chat, Message, InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import { chatDisplayName } from "../src/chat-display.js";
 import { AttachmentCard } from "./attachments.js";
+import { pendingReplies } from "../src/reply-feedback.js";
 const time = (n: number) =>
   new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
@@ -49,10 +50,14 @@ export function Messages({
   s,
   onBind,
   run,
+  replyFilterRequest = 0,
+  onRefresh,
 }: {
   s: Snapshot;
   onBind: (ids: string[]) => void;
   run: RunAction;
+  replyFilterRequest?: number;
+  onRefresh: () => void;
 }) {
   const [active, setActive] = useState<string>(),
     [focus, setFocus] = useState<number>(),
@@ -67,6 +72,7 @@ export function Messages({
     [selected, setSelected] = useState<string[]>([]);
   const [drafts,setDrafts] = useState<Record<string,MessageDraft>>({});
   const [sentVersion,setSentVersion] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
   const activeChat = useRef(active);
   activeChat.current = active;
   const dialog = useRef<HTMLDialogElement>(null),
@@ -75,14 +81,21 @@ export function Messages({
     binding = s.bindings.find((b) => b.chatId === active),
     project = s.projects.find((p) => p.id === binding?.projectId);
   const blocked = !!active && !!s.blockedChatIds?.includes(active);
+  const controller=s.projects.find(p=>p.controller)?.controller;
   const displayName = (c: Chat) =>
     chatDisplayName(c, s.inbox, [...s.messages, ...history]);
-  const inbox = [...(s.inbox ?? [])]
+  const pending = pendingReplies(s);
+  const replyCount = (id: string) => pending.filter(r => r.chatId === id).length;
+  const extra = s.chats.filter(c => replyCount(c.id) && !s.inbox.some(i => i.chatId === c.id)).map(c => ({
+    chatId:c.id, messageId:"", seq:c.latestSeq, time:c.lastTime, senderName:"", preview:c.preview,
+    kind:c.kind === "direct" ? "direct" as const : "mention" as const,
+  }));
+  const inbox = [...(s.inbox ?? []), ...(filter === "reply" ? extra : [])]
     .sort((a, b) => b.time - a.time)
     .filter(
       (i) =>
         !s.blockedChatIds?.includes(i.chatId) &&
-        (filter === "all" || i.kind === filter) &&
+        (filter === "all" || (filter === "reply" ? replyCount(i.chatId) > 0 : i.kind === filter)) &&
         (
           i.senderName +
           " " +
@@ -107,6 +120,13 @@ export function Messages({
     setFocus(seq);
     setDrawer(false);
   };
+  useEffect(() => {
+    if (!replyFilterRequest) return;
+    setFilter("reply"); setQuery("");
+    if (!pending.some(r => r.chatId === active) && pending[0]) open(pending[0].chatId);
+    search.current?.focus();
+    search.current?.scrollIntoView({block:"nearest"});
+  }, [replyFilterRequest]);
   useEffect(() => {
     if (!active && s.inbox?.length) open(s.inbox[0]!.chatId, s.inbox[0]!.seq);
   }, [s.inbox?.[0]?.messageId, active]);
@@ -159,6 +179,7 @@ export function Messages({
             <div className="search">
               <Search size={15} aria-hidden="true" />
               <input
+                ref={search}
                 aria-label="搜索相关消息"
                 placeholder="搜索相关消息"
                 value={query}
@@ -170,6 +191,7 @@ export function Messages({
                 ["all", "全部"],
                 ["mention", "@ 我 / 所有人"],
                 ["direct", "私聊"],
+                ["reply", "待回复"],
               ].map(([k, n]) => (
                 <button
                   type="button"
@@ -189,7 +211,7 @@ export function Messages({
               return c ? (
                 <button
                   key={i.chatId}
-                  className={"inbox-item " + (active === c.id ? "active" : "")}
+                  className={"inbox-item " + (active === c.id ? "active " : "") + (replyCount(c.id) ? "has-reply" : "")}
                   title={`${displayName(c)} · ${i.kind === "mention" ? "提及我或所有人" : "发给我"}${s.bindings.some((b) => b.chatId === c.id) ? " · 已关联项目" : ""}\n${i.kind === "mention" ? i.senderName + "：" : ""}${i.preview || "新消息"}`}
                   onClick={() => open(c.id, i.seq)}
                 >
@@ -207,6 +229,7 @@ export function Messages({
                       {i.preview || "新消息"}
                     </span>
                   </span>
+                  {!!replyCount(c.id) && <small className="reply-pending-badge" aria-label={`${replyCount(c.id)} 条待回复`}>待回复 {replyCount(c.id)}</small>}
                   <time>{time(i.time)}</time>
                 </button>
               ) : null;
@@ -214,8 +237,8 @@ export function Messages({
             {!inbox.length && (
               <div className="empty">
                 <Inbox size={26} />
-                <h3>{s.inboxPending ? "正在查找相关消息" : "暂无相关消息"}</h3>
-                <small>近一周群内 @ 我、@ 所有人与收到的私聊</small>
+                <h3>{filter === "reply" ? "暂无待回复对话" : s.inboxPending ? "正在查找相关消息" : "暂无相关消息"}</h3>
+                <small>{filter === "reply" ? "发送成功后，对话会自动移出此列表。" : "近一周群内 @ 我、@ 所有人与收到的私聊"}</small>
               </div>
             )}
           </div>
@@ -243,7 +266,7 @@ export function Messages({
             <>
               <div className="chat-header">
                 <div>
-                  <h2>{displayName(chat)}</h2>
+                  <h2>{displayName(chat)}{!!replyCount(chat.id) && <small className="reply-pending-badge">待回复 {replyCount(chat.id)}</small>}</h2>
                   <p>
                     {project?.name ??
                       binding?.target.name ??
@@ -319,7 +342,9 @@ export function Messages({
               {["direct","group"].includes(chat.kind) && <MessageComposer
                 key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)}
                 draft={drafts[chat.id] ?? {text:""}} onChange={value=>setDrafts(old=>({...old,[chat.id]:value}))} disabled={s.account?.status === "expired"}
-                onSent={()=>{if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}
+                replies={pending.filter(r=>r.chatId===chat.id)}
+                profileVersion={JSON.stringify([controller?.preferences,controller?.memories.filter(m=>m.style)])}
+                onSent={()=>{onRefresh();if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}
               {binding && (
                 <div className="chat-footer">
                   <FolderOpen size={13} />

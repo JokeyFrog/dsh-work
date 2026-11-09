@@ -1,9 +1,10 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useId, useRef, useState} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
+import type { Reply } from "../src/types.js";
 
 type DraftAttachment = {file:File; id:string};
-export type MessageDraft = {text:string; attachments?:DraftAttachment[]; textId?:string; uncertain?:boolean; status?:string; sending?:boolean};
+export type MessageDraft = {text:string; reply?:{id:string; text:string}; dismissedReplyId?:string; attachments?:DraftAttachment[]; textId?:string; uncertain?:boolean; status?:string; sending?:boolean};
 const isImage = (file?:File) => !!file && (/^image\/(png|jpeg|gif|webp|bmp)$/i.test(file.type) || (!file.type && /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name)));
 function AttachmentPreview({file, disabled, onRemove}: {file:File; disabled:boolean; onRemove:()=>void}) {
   const [preview, setPreview] = useState("");
@@ -16,12 +17,40 @@ function AttachmentPreview({file, disabled, onRemove}: {file:File; disabled:bool
     <small>{(file.size/1024).toFixed(1)} KB</small>
     <button type="button" className="icon" disabled={disabled} aria-label="移除附件" onClick={onRemove}><X size={14}/></button></div>;
 }
-export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled}: {
+export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled, replies = [], profileVersion = ""}: {
   chatId:string; chatName:string; draft:MessageDraft; onChange:(draft:MessageDraft)=>void; onSent:()=>void; disabled:boolean;
+  replies?:Reply[];
+  profileVersion?:string;
 }) {
   const busy=!!draft.sending;
-  const sending = useRef(false), picker = useRef<HTMLInputElement>(null);
+  const sending = useRef(false), picker = useRef<HTMLInputElement>(null), editor = useRef<HTMLTextAreaElement>(null);
+  const [choice, setChoice] = useState<string>();
+  const [deliveredReply, setDeliveredReply] = useState<string>();
+  const [preview, setPreview] = useState<{key:string; text?:string; error?:string}>();
+  const [retry, setRetry] = useState(0);
+  const hintId = useId();
+  const available = replies.filter(r=>r.id!==deliveredReply);
+  const suggestion = available.find(r => r.id === choice) ?? available[0];
+  const previewKey=JSON.stringify([suggestion?.id,suggestion?.text,profileVersion,retry]);
+  const prepared=preview?.key===previewKey ? preview : undefined;
+  const preparing=!!suggestion && !prepared;
+  const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
+  useEffect(()=>{
+    if(!suggestion)return;
+    let cancelled=false;
+    void api<{text:string}>("replies/prepare",{id:suggestion.id,sourceText:suggestion.text})
+      .then(result=>{if(!cancelled)setPreview({key:previewKey,text:result.text});})
+      .catch(error=>{if(!cancelled)setPreview({key:previewKey,error:error.message});});
+    return ()=>{cancelled=true;};
+  },[previewKey]);
+  const stale = !!draft.reply && !replies.some(r => r.id === draft.reply!.id && r.text === draft.reply!.text);
+  const ghost = !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
   const update = onChange;
+  const adopt = () => {
+    if (!suggestion || !prepared?.text || busy || disabled || draft.uncertain) return;
+    update({...draft,text:prepared.text,reply:{id:suggestion.id,text:suggestion.text},dismissedReplyId:undefined,textId:undefined,status:undefined});
+    editor.current?.focus();
+  };
   const attach = (files:FileList|null) => {
     if (!files?.length || sending.current || busy || disabled || draft.uncertain) return;
     const added=Array.from(files);
@@ -29,7 +58,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     update({...draft,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:crypto.randomUUID()}))],status:undefined});
   };
   const send = async () => {
-    if (sending.current || busy || disabled || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
+    if (sending.current || busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
     sending.current=true;
     let current:MessageDraft={...draft,sending:true,status:undefined};
     update(current);
@@ -47,9 +76,10 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       }
       if (current.text.trim()) {
         current={...current,textId:current.textId ?? crypto.randomUUID(),status:"正在发送文本…"};update(current);
-        const result=await api("messages/send",{chatId,requestId:current.textId,content:current.text});
+        const result=await api("messages/send",{chatId,requestId:current.textId,content:current.text,reply:current.reply});
         if (result.state!=="sent") throw new Error("请先核对会话中的消息，再决定是否重发。");
-        delivered=true;current={...current,text:"",textId:undefined};update(current);
+        if (current.reply) setDeliveredReply(current.reply.id);
+        delivered=true;current={...current,text:"",reply:undefined,textId:undefined};update(current);
       }
       current={...current,status:"已发送"};
     } catch (e) {
@@ -62,21 +92,34 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   return <form className="message-composer" aria-label={`发送到 ${chatName}`} onSubmit={e=>{e.preventDefault();void send();}}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
-    <textarea aria-label="消息内容" placeholder={`发送消息给 ${chatName}…`} rows={3} maxLength={8000}
+    {((suggestion && !dismissed) || draft.reply) && <div className="composer-reply-bar" id={hintId}>
+      <span>{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : preparing ? "正在按你的表达习惯准备草稿…" : prepared?.error ? "回复草稿准备失败" : ghost ? "回复草稿 · 按 Tab 采用后可发送" : "有回复草稿 · 当前输入已保留"}</span>
+      {replies.length > 1 && <select aria-label="选择回复草稿" value={suggestion?.id} disabled={busy || !!draft.text || !!draft.uncertain}
+        onChange={e=>setChoice(e.target.value)}>{replies.map((r,i)=><option key={r.id} value={r.id}>草稿 {i+1} · {r.at.map(a=>"@"+a).join(" ")}</option>)}</select>}
+      {(!draft.reply || stale) && <button type="button" className="text-button" disabled={busy || disabled || draft.uncertain || !prepared?.text} onClick={adopt}>{stale ? "重新采用草稿" : "采用草稿"}</button>}
+      {prepared?.error && <><span role="status">{prepared.error}</span><button type="button" className="text-button" onClick={()=>setRetry(v=>v+1)}>重新准备</button></>}
+      {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
+    </div>}
+    <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
+      data-suggesting={ghost || undefined} placeholder={ghost ? prepared?.text ?? (prepared?.error ? "可重新准备草稿，或直接输入回复。" : "正在按你的表达习惯准备草稿…") : `发送消息给 ${chatName}…`} rows={ghost ? 5 : 3} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
-      onChange={e=>update({...draft,text:e.target.value,textId:undefined,status:undefined})}
+      onChange={e=>update({...draft,text:e.target.value,reply:draft.reply ?? (!dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined),textId:undefined,status:undefined})}
       onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
-      onKeyDown={e=>{if(e.key==="Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing){e.preventDefault();void send();}}}/>
+      onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return;
+        if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ghost && prepared?.text){e.preventDefault();adopt();}
+        if(e.key==="Enter" && (e.metaKey || e.ctrlKey)){e.preventDefault();void send();}
+      }}/>
     {!!draft.attachments?.length && <div className="composer-attachments">{draft.attachments.map(attachment=><AttachmentPreview key={attachment.id} file={attachment.file} disabled={busy || disabled || !!draft.uncertain}
       onRemove={()=>update({...draft,attachments:draft.attachments!.filter(item=>item.id!==attachment.id)})}/>)}</div>}
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
       <button type="button" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={15}/>文件副本</button>
       <span className="composer-hint">截图 / 文件逐个发送成功后再发文本 · ⌘ / Ctrl + Enter 发送</span>
-      <button className="primary" disabled={busy || disabled || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
+      <button className="primary" disabled={busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
     </div>
     {(draft.status || disabled) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status}
-      {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button><button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:crypto.randomUUID()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button></>}
+      {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button>{(!draft.reply || !stale) && <button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:crypto.randomUUID()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button>}</>}
     </div>}
   </form>;
 }

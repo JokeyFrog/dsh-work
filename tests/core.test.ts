@@ -718,6 +718,47 @@ test('uncertain manual delivery is not retried and unfinished receipts recover a
   assert.equal(w.s.outgoingMessages![0]!.state,'unknown');
 });
 
+test('composer feedback validates the draft snapshot and records the edited reply once through HTTP', async t => {
+  const {w,calls}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const reply={id:'reply-composer',runId:'run',chatId:'chat-1',at:['alice'],text:'生成的草稿',state:'draft' as const};
+  w.s.replies.push(reply);
+  const server=createServer(createHandler(w,resolve('.')));
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
+  const send=(body:unknown)=>fetch(`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/messages/send`,{
+    method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+  const input={chatId:'chat-1',requestId:randomUUID(),content:'用户核对后的实际回复\n保留换行',reply:{id:reply.id,text:reply.text}};
+  assert.ok((await send({...input,reply:{...input.reply,text:'过期草稿'}})).status>=400);
+  assert.equal(calls.filter(a=>a[1]==='send').length,0);
+  assert.equal((await (await send(input)).json()).state,'sent');
+  assert.equal((await (await send(input)).json()).state,'sent');
+  assert.deepEqual(calls.filter(a=>a[1]==='send'),[['im','send','--chat-no','chat-1','--content',input.content,'--at','alice']]);
+  await w.store.load();
+  const stored=w.s.replies.find(r=>r.id===reply.id)!;
+  assert.equal(stored.state,'sent');assert.equal(stored.text,input.content);assert.ok(stored.sentAt);
+  assert.equal(w.progress.draftReplies,0);
+  assert.ok((await send({...input,requestId:randomUUID()})).status>=400);
+  assert.equal(calls.filter(a=>a[1]==='send').length,1);
+});
+
+test('uncertain feedback never returns to pending after timeout or restart and cannot use another chat', async t => {
+  const {w}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const reply={id:'reply-unknown',runId:'run',chatId:'chat-1',at:['alice'],text:'原草稿',state:'draft' as const};
+  w.s.replies.push(reply);
+  const content={text:'实际回复',reply:{id:reply.id,text:reply.text}};
+  w.s.chats.push({...w.s.chats[0]!,id:'other-chat'});
+  await assert.rejects(w.sendMessage('owner','other-chat',randomUUID(),content),/状态已变化/);
+  let attempts=0;w.cli.call=async()=>{attempts++;throw Error('timeout');};
+  const requestId=randomUUID();
+  assert.equal((await w.sendMessage('owner','chat-1',requestId,content)).state,'unknown');
+  await w.store.load();
+  assert.equal(w.s.replies[0]!.state,'unknown');assert.equal(w.progress.draftReplies,0);
+  assert.equal((await w.sendMessage('owner','chat-1',requestId,content)).state,'unknown');
+  await assert.rejects(w.sendMessage('owner','chat-1',randomUUID(),content),/状态已变化/);
+  assert.equal(attempts,1);
+});
+
 test('HTTP chat composer sends file copies with original safe names and cleans temporary bytes',async t=>{
   const {w,root}=await fixture(t);
   const {randomUUID}=await import('node:crypto');
