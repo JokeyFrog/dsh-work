@@ -63,3 +63,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 本机已加载 develop 的 `c99548f7a000`，真实主控同时复核三个不同来源会话，待办页显示两项本人动作。[本机部署验收](../../../docs/verification/2026-11-09-parallel-review.md#合入-develop-与本机生效)
 
 消息处理与复核独立取证，共用结果发布顺序；同一事项发生并发更新时，提交前检查已读快照，过期结果保留入口重试。两边旧配置任务结束后再切换设置。[独立调度验收](../../../docs/verification/2026-11-09-independent-message-review.md)
+
+本机 DSH 已加载 develop 的 `e3259087b671`。18:24:37 同时观察到一条消息模型处理和三个不同来源会话的事项复核；主控配置提供分别可调的并行上限。[本机独立并发验收](../../../docs/verification/2026-11-09-independent-message-review.md#合入-develop-与本机生效)
