@@ -18,3 +18,5 @@ updated: 2026-11-09
 本机 DSH 2026-11-09 已部署 develop 提交 `fa3f42b0fa47`，HikBot 通道在线，工作台与原记录保留。真实业务消息的提醒语义和 HikLink 客户端显示尚未单独验收。见[部署验收](../../../docs/verification/2026-11-09-hikbot-attention-deployment.md)。
 
 HikBot 原生答复与待办整理按同一入站时间读取该绑定已提交的近期通知和本人输入。审查提醒可还原原事项、分支、MR 版本和已知冲突。工作台记录、待发或未知通知保持各自可见范围。详见[通道契约](../../../docs/hikbot-platform-gateway.md#回复刚收到的通知)与[指令跟踪及回放](../../../docs/verification/2026-11-09-hikbot-reply-context.md)。
+
+本机 DSH 已加载插件 develop 的 `656a6602781b`，HikBot 原绑定恢复在线，真实待办已显示两个 MR 的冲突。原指令回放在原生对话与待办整理中均还原了两个分支。[本机部署验收](../../../docs/verification/2026-11-09-hikbot-reply-context.md#合入-develop-与本机生效)
