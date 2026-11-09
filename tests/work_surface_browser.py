@@ -12,6 +12,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
 parser.add_argument('--message-polish-only', action='store_true')
+parser.add_argument('--message-scroll-only', action='store_true')
 parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
@@ -136,6 +137,17 @@ with sync_playwright() as p:
         assert not errors, errors
         print('PASS: todo default, owner actions, fallback, reentry, explicit pending shortcut, project scope, empty state, desktop/mobile')
         browser.close()
+        sys.exit(0)
+
+    if args.message_scroll_only:
+        from message_scroll_browser import verify_message_scroll
+        out = Path('.runtime/verification/message-scroll')
+        out.mkdir(parents=True, exist_ok=True)
+        verify_message_scroll(page, base, out, checks)
+        assert not errors, errors
+        (out / 'result.json').write_text(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False, indent=2))
+        browser.close()
+        print(f'PASS: {len(checks)} message scroll checks')
         sys.exit(0)
 
     if args.message_polish_only:
