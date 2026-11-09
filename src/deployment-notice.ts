@@ -1,4 +1,4 @@
-import type { DeploymentNotice, Message, MessageQuote, Todo, WorkProject } from "./types.js";
+import type { DeploymentNotice, Message, MessageQuote, Todo, WorkProject, Reply } from "./types.js";
 import { availableEvidence, latestDeployments, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import { mergeIncludedInDeployment } from "./project-evidence.js";
 
@@ -9,7 +9,7 @@ interface NoticeReview {
 }
 
 export function reviewedNotice(todo: Pick<Todo, "deploymentNotice" | "chatId" | "senderId">, review: NoticeReview,
-  history: Message[], owner: string): DeploymentNotice | undefined {
+  history: Message[], owner: string, replies: Pick<Reply,"id"|"state">[] = []): DeploymentNotice | undefined {
   const { deploymentNotice: request, deploymentAlreadyNotified: receipt, deploymentNoticeWithdrawn: withdrawal } = review;
   const findQuote = (q: MessageQuote) => history.find(m =>
     m.id === q.messageId && m.chatId === todo.chatId && m.text.includes(q.quote));
@@ -18,7 +18,14 @@ export function reviewedNotice(todo: Pick<Todo, "deploymentNotice" | "chatId" | 
     const message = findQuote(request);
     if (!message || message.own || message.senderId !== todo.senderId) throw Error("上线通知必须引用原发起人在原会话的请求原文");
   }
-  const notice = todo.deploymentNotice ?? request;
+  let notice: DeploymentNotice | undefined = todo.deploymentNotice ?? request;
+  if (request && notice && request.messageId !== notice.messageId) {
+    const fulfilled = notice.manualReceipt || notice.withdrawn || replies.some(r=>r.id===notice!.replyId && r.state==="sent");
+    const previous = history.find(m=>m.id===(notice!.manualReceipt ?? notice!.withdrawn ?? notice!).messageId);
+    const incoming = findQuote(request)!;
+    if (fulfilled && !previous) throw Error("新阶段通知需读取原请求或已履行回执以核对先后");
+    if (fulfilled && incoming.seq > previous!.seq) notice=request;
+  }
   if (!withdrawal && !receipt) return notice;
 
   const source = history.find(m => m.id === notice?.messageId && m.chatId === todo.chatId);
@@ -32,6 +39,15 @@ export function reviewedNotice(todo: Pick<Todo, "deploymentNotice" | "chatId" | 
   if (!notice || !delivered?.own || delivered.senderId !== owner || !source || delivered.seq <= source.seq)
     throw Error("人工通知必须引用请求后本人在原会话的通知原文");
   return { ...notice, manualReceipt: receipt };
+}
+
+export function applyReviewedNotice(todo: Todo, notice: DeploymentNotice) {
+  const previous=todo.deploymentNotice;
+  if (previous && previous.messageId!==notice.messageId) {
+    const history=todo.deploymentNoticeHistory ??= [];
+    if (!history.some(row=>row.messageId===previous.messageId)) history.push(structuredClone(previous));
+  }
+  todo.deploymentNotice=notice;
 }
 
 export function noticeDeployment(activity: ProjectActivity | undefined, todo: Todo, id: string) {

@@ -315,6 +315,9 @@ const seed = () => {
       id:"suggestion-"+i,runId:"suggestion-run-"+i,chatId,at:["test-user"],state:"draft",
       text:["回归结果已核对：8 项通过，2 项待复测。\n下一步补充失败用例日志。", "补充说明：请使用设备 D42 重新验证。", "预约时间已核对，可以安排评审。", "历史对话的回归记录已补齐。 "][i]!,
     }));
+    const recommended=state.replies[0]!;
+    recommended.recommendation={owner:state.account!.username,controllerId:"fixture-controller",
+      sourceIds:["fixture-progress"],snapshot:"fixture",text:recommended.text,verifiedAt:now,reason:"进展有依据，发送前请确认"};
     state.inbox = state.inbox.filter(i=>i.chatId!=="triage");
     state.outgoingMessages=[];
   }

@@ -3166,7 +3166,8 @@ for(const mode of ["low","answered","wait","unsafe","race","disabled","timeout"]
   host.control=async()=>({...empty(),automaticReply:{messageIds:[m.id],text:"请检查协议",confidence:1,claims:[{text:"协议",sourceIds:[m.id]}]}});
   if(mode==="race"||mode==="disabled")await assert.rejects(w.controller.run(),/变化/);else await w.controller.run();
   assert.equal(sends,mode==="timeout"?1:0);
-  if(mode==="low"||mode==="unsafe")assert.equal(w.s.todos.length,1,"failed confidence becomes evidence work");
+  if(mode==="low"){assert.equal(w.s.todos.length,0);assert.equal(w.s.replies[0]?.state,"draft");assert.ok(w.s.replies[0]?.recommendation);}
+  if(mode==="unsafe")assert.equal(w.s.todos.length,1,"unsupported content becomes evidence work");
   if(mode==="answered"||mode==="wait")assert.equal(w.s.todos.length,0);
   if(mode==="timeout"){assert.equal(w.s.replies[0]!.state,"unknown");await w.monitor();assert.equal(sends,1);}
 });
@@ -3949,13 +3950,17 @@ test("completed retrieval deadlines do not expire independent reply verification
  }
 });
 
-test("low independent confidence still blocks sending and is retained as actionable event feedback",async t=>{
+test("low independent confidence retains a manual progress draft and never promotes it on a later review",async t=>{
  const {w,host,cli,p,local}=await fixture(t);const todo=addLifecycleTodo(w,p,"verifier-feedback");todo.projectId=local.id;todo.target=local.target;
  const source=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;w.s.runs.push({id:"confidence-read",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"read",result:"字段权重已核对；上线尚未核实"});
  let calls=0,sends=0;cli.call=async()=>{sends++;return {errcode:0};};host.verifyReply=async()=>({confidence:calls===1?0.94:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"说明证据支持与未知范围"});
- host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);if(calls===2)assert.match(input.event.error,/0\.94.*0\.99/);return {...lifecycleResult(input),automaticReply:{messageIds:[source.id],text:"字段权重已核对，上线尚未核实。",confidence:1,claims:[{text:"字段权重已核对",sourceIds:["confidence-read"]}]}};};
- const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/0\.94.*0\.99/);assert.equal(sends,0);assert.equal(w.s.replies.length,0);assert.match(event.error!,/0\.94/);
- await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.equal(w.s.replies[0]?.state,"sent");
+ host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);return {...lifecycleResult(input),automaticReply:{messageIds:[source.id],text:"字段权重已核对，上线尚未核实。",confidence:1,claims:[{text:"字段权重已核对",sourceIds:["confidence-read"]}]}};};
+ const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
+ assert.equal(sends,0);assert.equal(w.s.replies.length,1);assert.ok(w.s.replies[0]?.recommendation);
+ lifecycleState(p).snapshots[todo.id]!.nextCheckAt=0;
+ const again=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+ await w.controller.run(undefined,undefined,undefined,again);
+ assert.equal(sends,0);assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]?.automatic,undefined);
 });
 
 test("the DSH verifier never raises the model's reported confidence",async t=>{
@@ -4785,4 +4790,116 @@ test('ordinary, focused and closure evidence readers all receive thirty-minute d
   await readClosureReview(w,p,todo,event,new AbortController().signal);
   assert.equal(deadlines.length,5);
   assert.ok(deadlines.every(ms=>ms===30*60000));
+});
+
+
+test("feedback-only handoff refreshes the same item and answers verified progress without a worker", async t => {
+  const {w,p,host,cli,local,starts}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"handoff-progress");
+  todo.feedbackOnly=true;todo.projectId=local.id;todo.target=local.target;
+  todo.progression={phase:"waiting",inputKey:"original",nextStep:"等复测"};
+  const update={...message("handoff-new-request"),seq:2,text:"生产排期确定后请知会我，我来复测和发通知"};
+  w.s.messages.push(update);
+  let sends=0,checks=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async()=>{checks++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"仅确认已知进展和交接要求"};};
+  host.control=async()=>({...empty(),items:[{...draft(update),todoId:todo.id,title:"跟进生产排期与复测交接",detail:update.text,steps:["排期确定后知会来源"],suggestion:"等待生产排期，保留交接义务",acceptance:["记录通知回执"]}],
+    automaticReply:{messageIds:[update.id],text:"收到，已记录生产排期知会要求。当前尚未取得生产部署回执。",confidence:1,claims:[{text:"对方要求知会排期",sourceIds:[update.id]}]}});
+  askFor(host,()=>[{kind:"todo",id:todo.id}]);
+  await w.controller.run();
+  assert.equal(checks,1);assert.equal(sends,1);
+  assert.equal(w.s.todos.length,1);assert.equal(todo.feedbackOnly,true);
+  assert.equal(todo.title,"跟进生产排期与复测交接");assert.equal(todo.detail,update.text);
+  assert.deepEqual(todo.acceptance,["记录通知回执"]);assert.equal(todo.action,"test");
+  assert.equal(todo.progression.phase,"waiting");assert.equal(todo.progression.nextStep,"等待生产排期，保留交接义务");
+  assert.ok(todo.messageIds.includes(update.id));assert.equal(starts.length,0);
+  assert.equal(w.s.replies[0]?.state,"sent");
+});
+
+for(const delivery of ["draft","low-candidate","low-verifier"] as const)test(`verified progress ${delivery} becomes a pending recommendation without sending`,async t=>{
+  const {w,host,cli}=await fixture(t);
+  const m=message("recommended-"+delivery);w.s.messages.push(m);
+  let sends=0,checks=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async()=>{checks++;return {confidence:delivery==="low-verifier"?.94:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"事实有来源，建议本人确认措辞"};};
+  host.control=async()=>({...empty(),automaticReply:{delivery:delivery==="draft"?"draft" as const:undefined,messageIds:[m.id],text:"当前进展已记录，下一步待确认。",confidence:delivery==="low-candidate"?.94:1,claims:[{text:"来源明确提出待办",sourceIds:[m.id]}]}});
+  await w.controller.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(checks,1);assert.equal(sends,0);assert.equal(w.s.todos.length,0);
+  assert.equal(pendingReplies(w.s).length,1);
+  const reply=w.s.replies[0]!;assert.equal(reply.state,"draft");assert.equal(reply.automatic,undefined);
+  assert.deepEqual(reply.recommendation?.sourceIds,[m.id]);
+  await w.flushAutomaticReplies();assert.equal(sends,0);
+  const {prepareReplySuggestion}=await import("../src/reply-suggestion.js");
+  const sourceText=reply.text;
+  host.control=async()=>({...empty(),answer:"当前进展已记录，下一步请确认。"});
+  assert.match((await prepareReplySuggestion(w,reply.id,sourceText)).text,/下一步请确认/);
+  await w.sendMessage("owner",m.chatId,"recommendation-send-"+delivery,{text:reply.text,reply:{id:reply.id,text:reply.text}});
+  assert.equal(sends,1);assert.equal(reply.state,"sent");assert.equal(pendingReplies(w.s).length,0);
+});
+
+
+test("a new production handoff replaces a fulfilled staging notice and retains its receipt on the same passive item",async t=>{
+ const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,"notice-stages");todo.feedbackOnly=true;
+ const first=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;first.text="测试环境上线后通知";first.seq=1;
+ const delivered={...message("staging-receipt"),seq:2,own:true,senderId:"owner",text:"测试环境已上线"};
+ const request={...message("production-schedule"),seq:3,text:"生产排期确定后请告诉我"};
+ w.s.messages.push(delivered,request);w.s.triaged.push(delivered.id);
+ todo.deploymentNotice={messageId:first.id,quote:first.text,manualReceipt:{messageId:delivered.id,quote:delivered.text}};
+ const original=structuredClone(todo.deploymentNotice);
+ host.control=async()=>({...empty(),items:[{...draft(request),todoId:todo.id,deploymentNotice:{messageId:request.id,quote:request.text}}]});
+ askFor(host,()=>[{kind:"todo",id:todo.id},{kind:"around",messageId:request.id,before:3,after:0}]);
+ await w.controller.run();
+ assert.equal(todo.deploymentNotice?.messageId,request.id);assert.equal(todo.deploymentNotice?.manualReceipt,undefined);
+ assert.deepEqual(todo.deploymentNoticeHistory,[original]);
+ const {reviewedNotice}=await import("../src/deployment-notice.js");
+ assert.equal(reviewedNotice(todo,{deploymentNotice:{messageId:first.id,quote:first.text}},[first,request,delivered],"owner")?.messageId,request.id);
+ const uncertain={...todo,deploymentNotice:{messageId:first.id,quote:first.text,replyId:"uncertain-delivery"}};
+ assert.equal(reviewedNotice(uncertain,{deploymentNotice:{messageId:request.id,quote:request.text}},[first,request],"owner",[{id:"uncertain-delivery",state:"unknown"}])?.messageId,first.id);
+});
+
+test("publishing a manual recommendation removes previous automatic delivery metadata",async t=>{
+ const {w,host}=await fixture(t);const m=message("manual-demotion");w.s.messages.push(m);
+ const {prepareAutomaticReply,recordPreparedReply}=await import("../src/automatic-reply.js");
+ host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"有事实依据"});
+ const candidate={messageIds:[m.id],text:"已收到",confidence:1,claims:[{text:"收到来源要求",sourceIds:[m.id]}]};
+ const automatic=await prepareAutomaticReply(w,candidate,[m],[m],w.controllerSignal);recordPreparedReply(w,automatic.reply!);
+ const manual=await prepareAutomaticReply(w,{...candidate,delivery:"draft"},[m],[m],w.controllerSignal);recordPreparedReply(w,manual.reply!);
+ assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]?.automatic,undefined);assert.ok(w.s.replies[0]?.recommendation);
+});
+
+
+test("passive lifecycle reviews can answer from a completed investigation while retaining the wait",async t=>{
+ const {w,p,host,cli,local,starts}=await fixture(t);const todo=addLifecycleTodo(w,p,"passive-review-reply");
+ todo.feedbackOnly=true;todo.projectId=local.id;todo.target=local.target;todo.progression={phase:"waiting",inputKey:"wait"};
+ const source=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;
+ w.s.runs.push({id:"passive-evidence",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now(),requestId:"read",result:"已完成字段核对，上线未核实"});
+ let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+ host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"根据已读调查解释进展"});
+ host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),automaticReply:{messageIds:[source.id],text:"字段已核对，上线状态尚未核实。",confidence:1,claims:[{text:"字段已核对",sourceIds:["passive-evidence"]}]}});
+ const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+ await w.controller.run(undefined,undefined,undefined,event);
+ assert.equal(sends,1);assert.equal(w.s.replies[0]?.state,"sent");assert.equal(todo.progression.phase,"waiting");assert.equal(starts.length,0);
+});
+
+for(const reject of ["unsupported","recipient","wait"] as const)test(`manual reply ${reject} cannot bypass independent evidence checks`,async t=>{
+ const {w,host}=await fixture(t);const m=message("draft-rejected-"+reject);w.s.messages.push(m);
+ host.control=async()=>({...empty(),automaticReply:{delivery:"draft" as const,messageIds:[m.id],text:"待确认的进展答复",confidence:.9,claims:[{text:"来源进展",sourceIds:[m.id]}]}});
+ host.verifyReply=async()=>({confidence:.9,supported:reject!=="unsupported",lowRisk:true,alreadyAnswered:false,waitRequested:reject==="wait",recipientClear:reject!=="recipient",reason:"保留事实或等待约束"});
+ await w.controller.run();assert.equal(w.s.replies.length,0);
+});
+
+test("historical feedback backfill cannot regress the latest handoff content",async t=>{
+ const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,"backfill-passive");todo.feedbackOnly=true;
+ const current=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;
+ const old={...message("older-feedback"),time:current.time-60000,text:"旧复测计划"};w.s.messages.push(old);
+ todo.detail="当前已经确认新的生产交接";todo.steps=["等待新排期"];const before=structuredClone(todo);
+ host.control=async()=>({...empty(),items:[{...draft(old),todoId:todo.id,detail:"旧结论"}]});askFor(host,()=>[{kind:"todo",id:todo.id}]);
+ await w.controller.run();assert.equal(todo.detail,before.detail);assert.deepEqual(todo.steps,before.steps);assert.ok(todo.messageIds.includes(old.id));
+});
+
+
+for(const state of ["closed","dismissed"] as const)test(`terminal ${state} feedback retains its content when a source is linked`,async t=>{
+ const {w,p,host}=await fixture(t);const todo=addLifecycleTodo(w,p,"terminal-feedback-"+state);todo.feedbackOnly=true;todo.state=state;
+ const update=message("terminal-update-"+state);w.s.messages.push(update);const before=structuredClone(todo);
+ host.control=async()=>({...empty(),items:[{...draft(update),todoId:todo.id,detail:"不应覆盖终态内容"}]});askFor(host,()=>[{kind:"todo",id:todo.id}]);
+ await w.controller.run();assert.equal(todo.state,state);assert.equal(todo.detail,before.detail);assert.ok(todo.messageIds.includes(update.id));
 });

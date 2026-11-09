@@ -4,6 +4,8 @@ updated: 2026-11-09
 ---
 # 项目源映射
 
+2026-11-09 反馈事项的回应、待发送建议和分阶段通知以[主控契约](../../../docs/controller.md#反馈事项的回应与待发送建议2026-11-09)、[当前推进摘要](../current/controller-progression.md)及[本地验收](../../../docs/verification/2026-11-09-feedback-replies.md)为 current 来源。保持原归类与执行范围，事实复核和发送方式分开；本次仅完成本地实现、合成回归与安装 SDK 检查，未重载真实 DSH、未向真实联系人发信。
+
 2026-11-09 主控关注提醒措辞和待办默认入口以[网关契约](../../../docs/hikbot-platform-gateway.md)、[待办契约](../../../docs/controller.md#待办默认页与本人决策2026-11-09)及[本地验收](../../../docs/verification/2026-11-09-notice-todo-default.md)为 current 来源：提醒按事项摘要、对接用户、背景、明确决策组织；进入 Work 优先打开需我处理，无此类事项回退待处理。真实宿主未重载，HikBot 实发及真实模型措辞尚未验收。
 
 2026-11-09 对话内回复草稿、待回复筛选、实际发送状态及画像衔接以[回复契约](../../../docs/controller.md)、[Work 当前能力](../current/work-surface.md)和[本地验收与真实画像只读核对](../../../docs/verification/2026-11-09-reply-suggestions.md)为 current 来源。原实现本地 448 项测试通过；合入 bba0a4d 后 470 项测试、安装 SDK、浏览器及真实 DSH 重载通过。真实筛选入口生效，原数据保留；实际业务发送、真实模型润色及新样本学习效果未联调。

@@ -93,7 +93,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
     {((suggestion && !dismissed) || draft.reply) && <div className="composer-reply-bar" id={hintId}>
-      <span>{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : preparing ? "正在按你的表达习惯准备草稿…" : prepared?.error ? "回复草稿准备失败" : ghost ? "回复草稿 · 按 Tab 采用后可发送" : "有回复草稿 · 当前输入已保留"}</span>
+      <span>{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : preparing ? "正在按你的表达习惯准备草稿…" : prepared?.error ? "回复草稿准备失败" : ghost ? suggestion?.recommendation ? "推荐回复 · 待你确认，按 Tab 采用后可发送" : "回复草稿 · 按 Tab 采用后可发送" : "有回复草稿 · 当前输入已保留"}</span>
       {replies.length > 1 && <select aria-label="选择回复草稿" value={suggestion?.id} disabled={busy || !!draft.text || !!draft.uncertain}
         onChange={e=>setChoice(e.target.value)}>{replies.map((r,i)=><option key={r.id} value={r.id}>草稿 {i+1} · {r.at.map(a=>"@"+a).join(" ")}</option>)}</select>}
       {(!draft.reply || stale) && <button type="button" className="text-button" disabled={busy || disabled || draft.uncertain || !prepared?.text} onClick={adopt}>{stale ? "重新采用草稿" : "采用草稿"}</button>}

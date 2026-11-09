@@ -49,6 +49,7 @@ const evidenceCheckSchema = z.object({
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
 const messageQuote = z.object({messageId: z.string().min(1), quote: z.string().trim().min(1).max(500)}).strict();
 export const automaticReplySchema = z.object({
+  delivery: z.enum(["automatic", "draft"]).optional(),
   deploymentEvidenceId: z.string().min(1).optional(),
   messageIds: z.array(z.string().min(1)).min(1).max(8), text: z.string().trim().min(1).max(2000),
   confidence: z.number().min(0).max(1),

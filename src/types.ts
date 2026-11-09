@@ -180,6 +180,7 @@ export interface DeploymentNotice extends MessageQuote {
 
 export interface Todo {
   deploymentNotice?: DeploymentNotice;
+  deploymentNoticeHistory?: DeploymentNotice[];
   questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
@@ -247,6 +248,7 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
+  recommendation?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
   suggestion?: {text:string; sourceText:string; styleKey:string; previousTexts?:string[]};
   generatedText?: string;
   userEdited?: boolean;

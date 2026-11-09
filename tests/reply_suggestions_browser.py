@@ -30,6 +30,8 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     field = page.get_by_role('textbox', name='消息内容', exact=True)
     send = page.locator('.message-composer button.primary')
     original = reply(0)['text']
+    assert reply(0).get('recommendation') and not reply(0).get('automatic')
+    expect(page.locator('.composer-reply-bar')).to_contain_text('推荐回复 · 待你确认')
     expect(field).to_have_value('')
     expect(field).to_have_attribute('placeholder', original)
     expect(send).to_be_disabled()
