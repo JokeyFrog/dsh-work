@@ -230,9 +230,11 @@ small, .small-text { font-size: var(--work-font-caption); }
 }
 .inbox-filters button {
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 6px;
   border-radius: var(--dsw-radius-sm, 8px);
+  font-weight: 500;
 }
+.composer-surface textarea:focus-visible { outline: none; }
 dialog { background: var(--surface-card); color: var(--ink); }
 .search, .document-search { border-radius: var(--work-control-radius); }
 .search input, .document-search input { padding: 6px 0; border-radius: 0; }
