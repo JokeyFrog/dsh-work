@@ -9,3 +9,5 @@ updated: 2026-11-09
 使用同一业务接口，并按桌面系统自动选择 Windows 凭据管理器或 macOS 钥匙串。通过本地回归、macOS 系统凭据读写与 Electron 验证。Windows 已核对打包组件，未运行 Windows 实机。未部署到业务桌面或连接生产 SSH。[契约](../../../docs/controller-context.md)及[验证](../../../docs/verification/2026-11-09-controller-credentials.md)。
 
 合入 develop 后的本机迁移验证发现旧图片识别、复核、事件和通知文本中还保留账号及口令组合。补充按登记来源、账号及项目凭据引用核验的脱敏步骤，兼容已经迁入凭据库的状态。原始宿主档案与备份保留。[验证记录](../../../docs/verification/2026-11-09-controller-credentials.md)
+
+完整 develop 提交 `8536409` 已在本机桌面生效。重启后验证三项连接与密码均一致，工作台当前状态的五处历史副本降至零，原业务记录 ID 与会话文件保留。
