@@ -33,3 +33,5 @@ updated: 2026-11-08
 
 
 2026-11-08 消息与主控界面更新以[消息体验验收](../../../docs/verification/2026-11-08-message-experience.md)、[Work 当前能力](../current/work-surface.md#消息复制运行配置与像素状态2026-11-08)、[运行配置契约](../../../docs/controller.md#运行时修改配置与进展展示2026-11-08)和[界面规范](../../../docs/ui-style.md#像素状态与-mac-顶部布局2026-11-08)为 current 来源：消息复制、下次任务配置生效、像素悬停进展、统一待处理统计和导航、Mac 标题分行已通过本地验证；真实宿主未重载。
+
+2026-11-09 已关闭事项原因显示以[Work 当前能力](../current/work-surface.md)和[本机部署验收](../../../docs/verification/2026-11-09-closure-reason-deployment.md)为 current 来源：develop 的 `778de9110dcb` 已部署本机，原生插件启用，13 条已关闭事项均显示原因；真实业务执行未包含在本次验收。
