@@ -950,3 +950,49 @@ test("ordinary HikLink scanners exclude service channels, registered bots and bo
   assert.equal(w.s.cursors["chat-1"], 2);
   assert.equal(w.s.cursors["bot-service"], undefined);
 });
+
+test("restart resumes the saved message range and retries a failed page without skipping offline messages", async t => {
+  const { w, root, cli } = await fixture(t);
+  const chatId = msg.chatId;
+  w.s.cursors[chatId] = 100;
+  w.s.groupMentionIntakeVersion = 1;
+  w.s.bindings[0]!.since = 0;
+  await w.store.save();
+
+  const restart = new Workbench(new Store(root), cli, w.host, new Cloud(root), resolve("."));
+  await restart.init();
+  t.after(() => restart.stop());
+  // Check the durable sync queue before the model consumes it.
+  restart.triage = async () => {};
+  restart.inbox.sync = async () => {};
+  const sentWhileOffline = Date.now() - 60000;
+  const ranges: number[][] = [];
+  let fail = true;
+  restart.cli.call = async args => {
+    if (args[1] === "chat-list") return {data: args.length > 2 ? [] : [
+      {chatNo:chatId, chatType:"GROUP", lastChatTime:sentWhileOffline},
+    ]};
+    if (args[1] === "detail") return {data:{msgCurrSeq:202}};
+    const begin = Number(args[5]), end = Number(args[7]);
+    ranges.push([begin, end]);
+    if (begin === 201 && fail) {
+      fail = false;
+      throw Error("transient page failure");
+    }
+    return {data: Array.from({length:end - begin + 1}, (_, index) => ({
+      seqId:begin + index, senderUid:"alice", content:"群消息", atWho:"owner", gmtCreated:sentWhileOffline,
+    }))};
+  };
+  const sync = async () => {
+    await restart.sync();
+    while (restart.s.triageActive) await new Promise(r => setImmediate(r));
+  };
+  await sync();
+  assert.match(restart.s.lastError!, /transient page failure/);
+  assert.equal(restart.s.cursors[chatId], 200);
+  await sync();
+  assert.equal(restart.s.cursors[chatId], 202);
+  assert.deepEqual(ranges, [[101,200], [201,202], [201,202]]);
+  assert.deepEqual(restart.s.messages.map(m => m.seq), [1, ...Array.from({length:102}, (_, i) => 101+i)]);
+  assert.equal(restart.progress.waitingMessages, 103, "cached and offline messages are both eligible after restart");
+});
