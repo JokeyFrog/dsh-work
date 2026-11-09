@@ -21,7 +21,7 @@ import { readControllerImages } from "./controller-images.js";
 export async function retrieveControllerRound(w: Workbench, p: WorkProject, messages: Message[], signal: AbortSignal, event?: LifecycleEvent) {
   const focused=messages.some(m=>contextState(p).messagePriority?.includes(m.id)) || !!event &&
     (event.kind==="run_result" || event.investigationPriority || !!contextState(p).todoPriority?.includes(event.todoId));
-  const minutes=event && focused ? 20 : focused ? 10 : 3;
+  const minutes = 30;
   const deadline = AbortSignal.timeout(minutes*60000);
   try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), signal, focused ? 12 : 4, event); }
   catch (error) {

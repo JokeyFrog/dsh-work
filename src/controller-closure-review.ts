@@ -20,7 +20,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
   if (!sources.length || sources.length !== sourceIds.size) return;
   const start = Math.min(...sources.map(m => m.time));
   const tail = all.filter(m => m.time >= start).sort((a,b) => a.seq - b.seq);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)]);
   const imageBudget = {remaining: 8, bytesLeft: 20 * 1024 * 1024};
   for (const [index, message] of tail.entries()) {
     if (!imageBudget.remaining || !imageBudget.bytesLeft) break;

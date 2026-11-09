@@ -108,7 +108,7 @@ export function ControllerPanel({
                 onChange={e => setReviewConcurrency(Number(e.target.value))} />
             </label>
             </div>
-            <p className="section-description">单次请求最多等待 20 分钟。每轮结束后开始计算整理间隔；处理中不会重复触发，失败后按间隔自动重试。</p>
+            <p className="section-description">单次请求最多等待 30 分钟。每轮结束后开始计算整理间隔；处理中不会重复触发，失败后按间隔自动重试。</p>
             <label className="check-label controller-toggle">
               <input
                 type="checkbox"

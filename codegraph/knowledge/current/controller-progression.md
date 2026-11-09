@@ -65,3 +65,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 消息处理与复核独立取证，共用结果发布顺序；同一事项发生并发更新时，提交前检查已读快照，过期结果保留入口重试。两边旧配置任务结束后再切换设置。[独立调度验收](../../../docs/verification/2026-11-09-independent-message-review.md)
 
 本机 DSH 已加载 develop 的 `e3259087b671`。18:24:37 同时观察到一条消息模型处理和三个不同来源会话的事项复核；主控配置提供分别可调的并行上限。[本机独立并发验收](../../../docs/verification/2026-11-09-independent-message-review.md#合入-develop-与本机生效)
+
+取证回合的超时统一为三十分钟，DSH 单次模型和原生请求同时采用三十分钟上限。原取消、来源校验和失败退避继续生效。[计时回归与部署验收](../../../docs/verification/2026-11-09-evidence-timeout.md)

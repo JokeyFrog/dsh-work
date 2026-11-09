@@ -1030,7 +1030,7 @@ test("history is chronological and does not duplicate new messages", async t => 
   await w.controller.run();
 });
 
-test("extraction tolerates the old two-minute limit, aborts at twenty minutes, and distinguishes cancellation", async t => {
+test("extraction tolerates the old two-minute limit, aborts at thirty minutes, and distinguishes cancellation", async t => {
   const {root, p} = await fixture(t);
   t.mock.timers.enable({apis: ['setTimeout']});
   t.mock.method(AbortSignal, 'timeout', (ms: number) => {
@@ -1047,12 +1047,12 @@ test("extraction tolerates the old two-minute limit, aborts at twenty minutes, a
   }}}, root, resolve('.'));
   let settled = false;
   const first = host.control(p.assistant, '{}', new AbortController().signal);
-  const rejected = assert.rejects(first, /超过 20 分钟/).then(() => { settled = true; });
+  const rejected = assert.rejects(first, /超过 30 分钟/).then(() => { settled = true; });
   await entered.promise;
   t.mock.timers.tick(120000);
   await new Promise(r => setImmediate(r));
   assert.equal(settled, false);
-  t.mock.timers.tick(1079999);
+  t.mock.timers.tick(1679999);
   await new Promise(r => setImmediate(r));
   assert.equal(settled, false);
   t.mock.timers.tick(1);
@@ -1066,7 +1066,7 @@ test("extraction tolerates the old two-minute limit, aborts at twenty minutes, a
   await cancelled;
 });
 
-test("a hung native prompt still times out at twenty minutes and releases the caller", async t => {
+test("a hung native prompt still times out at thirty minutes and releases the caller", async t => {
   const {root, p} = await fixture(t);
   t.mock.timers.enable({apis: ['setTimeout']});
   const entered = deferred();
@@ -1079,11 +1079,11 @@ test("a hung native prompt still times out at twenty minutes and releases the ca
       cancel:async()=>{cancelled++;}}
   }, root, resolve('.'));
   const pending = host.controllerNotice(p.assistant, 'native', 'progress', new AbortController().signal);
-  const rejected = assert.rejects(pending, /超过 20 分钟/);
+  const rejected = assert.rejects(pending, /超过 30 分钟/);
   await entered.promise;
   t.mock.timers.tick(120000);
   assert.equal(cancelled, 0);
-  t.mock.timers.tick(1080000);
+  t.mock.timers.tick(1680000);
   await rejected;
   assert.equal(cancelled, 1);
 });
@@ -4647,4 +4647,54 @@ test('configured message and review concurrency use separate limits and survive 
   assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.reviewConcurrency,1);
   for(const field of ['messageConcurrency','reviewConcurrency']) for(const invalid of [0,11,1.5])
     await assert.rejects(projectRoute(w,'controller/configure',false,{...config,[field]:invalid}));
+});
+
+test('message evidence retrieval stays pending through the old limits and expires at thirty minutes', async t => {
+  const {w,p,host} = await fixture(t);
+  const source=message('long-evidence');w.s.messages.push(source);
+  t.mock.timers.enable({apis:['setTimeout']});
+  t.mock.method(AbortSignal,'timeout',(ms:number)=>{
+    const timer=new AbortController();
+    setTimeout(()=>timer.abort(new DOMException('timeout','TimeoutError')),ms);
+    return timer.signal;
+  });
+  const entered=deferred();
+  host.control=async(_a,_p,signal)=>{
+    entered.resolve();
+    return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  };
+  let settled=false;
+  const pending=assert.rejects(w.controller.run(),/取证超过 30 分钟/).then(()=>{settled=true;});
+  await entered.promise;
+  t.mock.timers.tick(30*60000-1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,false);
+  t.mock.timers.tick(1);await pending;
+  assert.ok(!w.s.triaged.includes(source.id));
+  assert.match(contextState(p).messageRetries![source.id]!.error!,/30 分钟/);
+});
+
+test('ordinary, focused and closure evidence readers all receive thirty-minute deadlines', async t => {
+  const {w,p,host,todo}=await closureFixture(t);
+  const deadlines:number[]=[];
+  t.mock.method(AbortSignal,'timeout',(ms:number)=>{deadlines.push(ms);return new AbortController().signal;});
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);
+    return input.event?lifecycleResult(input):empty();
+  };
+  const {retrieveControllerRound}=await import('../src/controller-retrieval.js');
+  const source=message('deadline-input');w.s.messages.push(source);
+  await retrieveControllerRound(w,p,[source],new AbortController().signal);
+  contextState(p).messagePriority=[source.id];
+  await retrieveControllerRound(w,p,[source],new AbortController().signal);
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  event.investigationPriority=false;
+  await retrieveControllerRound(w,p,[],new AbortController().signal,event);
+  event.investigationPriority=true;
+  await retrieveControllerRound(w,p,[],new AbortController().signal,event);
+  host.reviewClosure=async()=>({decision:'continue',reason:'继续跟踪'});
+  const {readClosureReview}=await import('../src/controller-closure-review.js');
+  await readClosureReview(w,p,todo,event,new AbortController().signal);
+  assert.equal(deadlines.length,5);
+  assert.ok(deadlines.every(ms=>ms===30*60000));
 });

@@ -15,7 +15,7 @@ type Result = { state: Run["state"]; result?: string; error?: string };
 function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
   return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
 }
-const ASSISTANT_TIMEOUT_MS = 20 * 60 * 1000;
+const ASSISTANT_TIMEOUT_MS = 30 * 60 * 1000;
 type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
 const workerReportInstructions = [
   "先给出简洁结论、证据和待确认问题，不输出内部推演。遵循沟通要求和明确偏好，不添加承诺或无证据事实。",
@@ -397,7 +397,7 @@ export class DshHost implements Host {
     }
     const completion = new Promise<Result>((resolve, reject) => {
       const timeout = setTimeout(
-        () => finish(new Error("助理请求超过 20 分钟，已取消本轮处理")),
+        () => finish(new Error("助理请求超过 30 分钟，已取消本轮处理")),
         ASSISTANT_TIMEOUT_MS,
       );
       const onAbort = () => finish(new Error("助理处理已取消"));
@@ -610,7 +610,7 @@ export class DshHost implements Host {
       }
     } catch (e) {
       if (signal.aborted) throw new Error("主控整理已取消", { cause: e });
-      if (timeout.aborted) throw new Error("主控整理请求超过 20 分钟，已取消本轮处理", { cause: e });
+      if (timeout.aborted) throw new Error("主控整理请求超过 30 分钟，已取消本轮处理", { cause: e });
       throw e;
     }
   }
