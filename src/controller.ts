@@ -1,8 +1,8 @@
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
-import { prepareAutomaticReply, currentAutomaticReply, recordAutomaticReply } from "./automatic-reply.js";
-import { reviewedNotice } from "./deployment-notice.js";
+import { prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
+import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
@@ -597,14 +597,14 @@ export class Controller {
       const round = await readClosureReview(w, p, todo!, event, signal) ?? await retrieveControllerRound(w, p, [], signal, event);
       if (round.result.deferred) throw new Error(round.result.answer || "事项证据不足，稍后复核");
       const review = round.result.lifecycleReview!;
-      const notice = reviewedNotice(todo!, review, round.history, owner!);
+      const notice = reviewedNotice(todo!, review, round.history, owner!, w.s.replies);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
-      const automatic=!todo!.feedbackOnly && round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
+      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
       if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
       await publish(async () => {
         await w.serial(async () => {
           current(); round.assertCurrent();
-          if(automatic?.reply && !currentAutomaticReply(w,automatic.reply))throw new Error("进展答复证据已变化");
+          if(automatic?.reply && !currentPreparedReply(w,automatic.reply))throw new Error("进展答复证据已变化");
           for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
             throw new Error("取证后待办状态已变化，重新读取后再处理");
           const matches = review.projectMatches;
@@ -628,8 +628,8 @@ export class Controller {
           }
           applyFollowup(w,todo!,review.followup,round.history);
           if (notice) {
-            todo!.deploymentNotice = { ...notice };
-            if (automatic?.reply && round.result.automaticReply?.deploymentEvidenceId) todo!.deploymentNotice.replyId = automatic.reply.id;
+            applyReviewedNotice(todo!,{...notice});
+            if (automatic?.reply && round.result.automaticReply?.deploymentEvidenceId) todo!.deploymentNotice!.replyId = automatic.reply.id;
             for (const id of [review.deploymentNotice?.messageId,review.deploymentAlreadyNotified?.messageId,review.deploymentNoticeWithdrawn?.messageId]) {
               if (id && !w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
             }
@@ -638,7 +638,7 @@ export class Controller {
             for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
             applyTodoTransition(todo, decision, "controller");
           }
-          if(automatic?.reply)recordAutomaticReply(w,automatic.reply);
+          if(automatic?.reply)recordPreparedReply(w,automatic.reply);
           todo!.routingCheckedAt = Date.now();
           finishLifecycle(w.s, p, todo!, event, nextCheckAt);
           if ("clearRetrieval" in round) round.clearRetrieval();
@@ -837,10 +837,7 @@ export class Controller {
           source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       if (result.automaticReply) {
-        const proposal = result.automaticReply;
-        const passiveItem = result.items.some(item => item.messageIds.some(id => proposal.messageIds.includes(id)) &&
-          existingItem(item,[...newMessages,...history].find(m => m.id === item.messageIds[0]))?.feedbackOnly);
-        automatic = passiveItem ? { suppressed: true, reason: "本事项仅跟踪反馈" } : await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
+        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
         if (!automatic.reply && !automatic.suppressed && !result.items.length) {
           const source=newMessages.find(m=>result.automaticReply!.messageIds.includes(m.id))!;
           result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:result.automaticReply.messageIds,
@@ -864,7 +861,7 @@ export class Controller {
         if (samples.some(m => w.s.blockedChatIds?.includes(m.chatId) || m.time < (w.s.chatResumedAt?.[m.chatId] ?? 0)))
           throw new Error("表达样本来源群的屏蔽设置已变化，本轮结果未写入");
         round?.assertCurrent();
-        if (automatic?.reply && !currentAutomaticReply(w,automatic.reply)) throw new Error("自动答复的会话证据已变化");
+        if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw new Error("自动答复的会话证据已变化");
         for (const [id, version] of round?.versions ?? []) {
           if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
         }
@@ -912,7 +909,7 @@ export class Controller {
             return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id));
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           if (d.deploymentNotice && !d.messageIds.includes(d.deploymentNotice.messageId)) throw Error("上线通知请求必须属于本事项来源");
-          const notice = reviewedNotice(old ?? first, d, sources as Message[], owner);
+          const notice = reviewedNotice(old ?? first, d, [...newMessages,...history], owner, w.s.replies);
           return { d, first, old, notice };
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
@@ -931,12 +928,22 @@ export class Controller {
         }
         for (const { d, first, old, notice } of validated) {
           if (old?.feedbackOnly) {
-            old.messageIds = [...new Set([...old.messageIds, ...d.messageIds])];
+            const latestKnown = Math.max(0,...w.s.messages.filter(m=>old.messageIds.includes(m.id)).map(m=>m.time));
+            const latestIncoming = Math.max(...d.messageIds.map(id=>evidence.get(id)!.time));
+            old.messageIds = [...new Set([...old.messageIds,...d.messageIds])];
+            if (latestIncoming >= latestKnown && !["closed","dismissed"].includes(old.state)) {
+              // Refresh communication and tracking content while retaining execution scope.
+              Object.assign(old,{title:d.title,detail:d.detail,steps:d.steps,suggestion:d.suggestion,
+                acceptance:d.acceptance ?? old.acceptance,questions:d.questions ?? old.questions,needsClarification:d.needsClarification});
+              if (notice) applyReviewedNotice(old,notice);
+              if (old.progression) old.progression.nextStep=d.suggestion;
+              changes.push(`- 更新反馈跟踪：${old.title}`);
+            }
             continue;
           }
           if (old) {
-            if (notice && !old.deploymentNotice && old.controllerId === p.id && !["dismissed","closed"].includes(old.state)) {
-              old.deploymentNotice = notice;
+            if (notice && digest(notice)!==digest(old.deploymentNotice) && old.controllerId === p.id && !["dismissed","closed"].includes(old.state)) {
+              applyReviewedNotice(old,notice);
               changes.push(`- 已跟踪上线通知：${old.title}`);
             }
             if (["pending","running"].includes(old.state) || canResumeInvestigation(old,w.s.runs)) {
@@ -1009,7 +1016,10 @@ export class Controller {
             createdAt: Date.now(),
           });
         }
-        if (automatic?.reply) recordAutomaticReply(w,automatic.reply);
+        if (automatic?.reply) {
+          recordPreparedReply(w,automatic.reply);
+          if (automatic.reply.recommendation) result.answer += "\n\n已生成待发送回复，请在来源会话确认后发送。";
+        }
         if (changes.length) {
           const notice = "**待办变化**\n\n" + changes.join("\n");
           result.answer += "\n\n" + notice;
