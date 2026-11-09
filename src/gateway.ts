@@ -24,7 +24,7 @@ export class BotGateway {
     private cloud: Pick<Cloud, "request">,
     private channelId: string,
     private fence: RelayFence,
-    private inbound: (message: BotInbound) => Promise<void>,
+    private inbound: (message: BotInbound, receivedAt: number) => Promise<void>,
     private state: (state: "connecting" | "online" | "offline" | "failed", error?: string) => void,
     private interval = 2000,
   ) {}
@@ -41,12 +41,13 @@ export class BotGateway {
       this.leaseUntil = started + 30000;
       this.state(result.data.gateway_online ? "online" : "connecting",
         result.data.outbound_unknown ? `${result.data.outbound_unknown} 条消息发送结果未确认，请在 HikLink 核对` : undefined);
+      const receivedAt = Date.now();
       for (const message of result.data.messages as BotInbound[]) {
         if (this.processing.has(message.id)) continue;
         this.processing.add(message.id);
         this.queue = this.queue.catch(() => {}).then(async () => {
           if (this.stopped || !this.leaseValid) return;
-          await this.inbound(message);
+          await this.inbound(message, receivedAt);
           if (this.stopped || !this.leaseValid) return;
           await this.cloud.request(this.path("/receipts"), { ...this.fence, message_id: message.id });
         }).catch((e) => { if (!this.stopped) this.state("offline", e.message); })

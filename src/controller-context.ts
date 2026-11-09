@@ -1,8 +1,9 @@
-import { sshEndpoint } from "./controller-credentials.js";
+import { redactLogin, sshEndpoint } from "./controller-credentials.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { createHash } from "node:crypto";
-import type { Message, State, WorkProject } from "./types.js";
-import { controllerMessagePolicy } from "./message-context.js";
+import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
+import type { HikBotInput, Message, State, WorkProject } from "./types.js";
+import { controllerMessagePolicy, isTodoBlocked } from "./message-context.js";
 import { fitText, type TokenCounter, type ContextComplexity } from "./context-budget.js";
 
 export interface MemoryFact {
@@ -99,7 +100,36 @@ export function relevance(text: string, query: string) {
   const words = query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [];
   return words.reduce((n, w) => n + Number(text.toLowerCase().includes(w)), 0);
 }
-export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[], styleSamples: Message[] = []) {
+// Only traffic submitted to this binding before the incoming message can explain a reply.
+function hikbotHistory(s: State, p: WorkProject, scope: HikBotInput) {
+  const bot = p.bot;
+  if (bot?.mode !== "local" || bot.generation !== scope.generation) return [];
+  const cutoff = scope.receivedAt - 7 * 86400000;
+  const outgoing = (s.channelNotices ?? []).flatMap(n => {
+    const at = n.queuedAt ?? n.createdAt;
+    if (n.projectId !== p.id || n.appId !== bot.appId || n.generation !== scope.generation ||
+        n.state !== "queued" || n.native || !n.text || at < cutoff || at > scope.receivedAt) return [];
+    const target = n.mergeReview;
+    const todo = target && s.todos.find(t => t.id === target.todoId);
+    if (target && (!todo || isTodoBlocked(s, todo))) return [];
+    const tracked = todo && target && matchesMergeTarget(todo, target) ? todo.requestTracking : undefined;
+    const mergeReview = target && {
+      ...target, projectName: s.projects.find(project => project.id === target.projectId)?.name,
+      status: tracked && todo && awaitsMergeReview(todo) ? "awaiting_review" : tracked?.state ?? "superseded",
+      hasConflicts: tracked?.hasConflicts,
+    };
+    return [{ at, role: "assistant", text: redactLogin(n.text).slice(0, 750), mergeReview }];
+  });
+  // A single relay poll can admit consecutive user messages at the same instant.
+  const current = s.messages.findIndex(m => m.id === scope.messageId);
+  const incoming = s.messages.filter((m, i) => m.chatId === `bot:${p.id}` &&
+    m.hikbotGeneration === scope.generation && m.time >= cutoff &&
+    (m.time < scope.receivedAt || m.time === scope.receivedAt && i < current))
+    .map(m => ({ at: m.time, role: "user", text: redactLogin(m.text).slice(0, 750) }));
+  return [...outgoing, ...incoming].sort((a,b) => a.at-b.at).slice(-12);
+}
+
+export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[], styleSamples: Message[] = [], hikbot?: HikBotInput) {
   const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, sshLogin: sshEndpoint(x.sshLogin), description: x.profile?.summary, available: x.profile?.available }));
@@ -107,6 +137,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     authority: controllerAuthority,
     owner: s.account!.username, now: Date.now(), preferences: c.preferences,
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
+    hikbotHistory: hikbot ? [] as ReturnType<typeof hikbotHistory> : undefined,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
     messagePolicies: messages.map(m => controllerMessagePolicy(s, m, p.id)),
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
@@ -127,12 +158,22 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     }
   };
   const linkedIds = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
-  const todos = s.todos.filter(t => !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(m => m.id === id && s.blockedChatIds?.includes(m.chatId))))
+  const todos = s.todos.filter(t => !isTodoBlocked(s, t))
     .map(t => ({ id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, closure: t.closure, transitions: t.transitions, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, feedbackOnly: t.feedbackOnly, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, contextComplexity: t.contextComplexity, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can
   // shrink the message batch; it must never mark a follow-up handled without them.
   input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));
   if (count(input) > limit - 512) throw new Error("本轮关联待办超过上下文预算，尚未处理，请缩小批次或使用更大容量模型");
+  if (hikbot && input.hikbotHistory) {
+    // Prefer the latest exchange when the available model context is small.
+    const before = count(input), quota = Math.floor(limit * .25);
+    for (const entry of hikbotHistory(s, p, hikbot).reverse()) {
+      input.hikbotHistory.unshift(entry);
+      if (count(input) <= limit - 512 && count(input) - before <= quota) continue;
+      input.hikbotHistory.shift();
+      input.omitted.hikbotHistory = (input.omitted.hikbotHistory ?? 0) + 1;
+    }
+  }
   // Durable user preferences must not be starved by a long conversation or a large todo list.
   add("memories", activeMemories(c.memories).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
   const styleProcessed = new Set(contextState(p).styleProcessed ?? []);

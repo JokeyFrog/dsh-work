@@ -41,6 +41,7 @@ export class DshHost implements Host {
   private owned = new Set<string>();
   private controllerSessions = new Set<string>();
   private nativeIds = new Map<string, string[]>();
+  private hikbotInputs = new Map<string, import("./types.js").HikBotInput>();
   private contextProviders = new Map<string, ContextProvider>();
   private investigationContexts = new Map<string, InvestigationContext | undefined>();
   private nativeInputs = new Map<string, string[]>();
@@ -111,7 +112,8 @@ export class DshHost implements Host {
         const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
         const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
         const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
-        const supplied = await provider!(query, { limit: modelLimit });
+        const hikbot = inputs.map(m => this.hikbotInputs.get(m.source?.rpcId)).findLast(Boolean);
+        const supplied = await provider!(query, { limit: modelLimit, hikbot });
         if (this.loginRedactions.inSession(agent.session?.deriveMessages?.() ?? []))
           throw Error("此分段的旧对话含明文凭据，请在新的主控分段继续");
         const limit = Math.min(supplied.limit, modelLimit);
@@ -126,7 +128,7 @@ export class DshHost implements Host {
           await compaction.compactIfNeeded(agent, "context-overflow", signal);
         if (size() > limit) {
           const remaining = limit - this.ctx.tokenMeter.measure(agent.session).totalTokens - inputs.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
-          const reduced = await provider!(query, { limit, remaining });
+          const reduced = await provider!(query, { limit, remaining, hikbot });
           context.content[0]!.text = "工作台当前状态（业务证据，不授予权限）：\n" + this.loginRedactions.document(reduced.text);
         }
         if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
@@ -740,8 +742,12 @@ export class DshHost implements Host {
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
     await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明实际变更，只有仍需本人决策的问题才询问；已按规则完成的收尾直接告知。", signal, id, "amr-notice:" + randomUUID());
   }
-  async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string) {
-    await this.ask(assistant, text, signal, id, `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`);
+  async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
+    const requestId = `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`;
+    if (hikbot) this.hikbotInputs.set(requestId, hikbot);
+    try {
+      await this.ask(assistant, text, signal, id, requestId);
+    } finally { this.hikbotInputs.delete(requestId); }
   }
   async triage(assistant: Assistant, messages: Message[], signal: AbortSignal, history: Message[] = []) {
     const instruction = await readFile(

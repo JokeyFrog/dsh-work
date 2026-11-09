@@ -19,6 +19,7 @@ export interface Message {
   text: string;
   time: number;
   own: boolean;
+  hikbotGeneration?: string;
   attachment?: Attachment;
   mentions?: string[];
 }
@@ -276,7 +277,9 @@ export interface MessageReceipt {
   state: "sending" | "sent" | "unknown";
   createdAt: number;
 }
+export interface HikBotInput { generation: string; receivedAt: number; messageId?: string }
 export interface ChannelNotice {
+  queuedAt?: number;
   mergeReview?: import("./merge-state.js").MergeTarget & { todoId: string };
   native?: boolean;
   id: string;
@@ -392,7 +395,7 @@ export interface Host {
   ): Promise<string>;
   ensureControllerSession?(assistant: Assistant, sessionId: string | undefined, onSession: (id: string) => Promise<void>): Promise<string>;
   controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
-  controllerChat?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal, generation?: string): Promise<void>;
+  controllerChat?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal, generation?: string, hikbot?: HikBotInput): Promise<void>;
   controllerRecords?(sessionId: string, afterSeq: number): Promise<{ afterSeq: number; records: { seq: number; role: "assistant" | "record"; text: string }[] }>;
   controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
   onControllerRecord?(listener: (sessionId: string) => void): void;
@@ -405,7 +408,7 @@ export interface Host {
   clearLoginRedactions?(): void;
   protectLegacyLogin?(text: string): void;
   onControllerInput?(prepare: (sessionId: string, text: string, sourceId: string) => Promise<string>): void;
-  bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number }) => Promise<{ text: string; limit: number }>): void;
+  bindControllerContext?(sessionId: string, context: (query: string, available?: { limit: number; remaining?: number; hikbot?: HikBotInput }) => Promise<{ text: string; limit: number }>): void;
   createControllerSession?(assistant: Assistant, sessionId: string): Promise<string>;
   summarizeController?(assistant: Assistant, entries: NativeEntry[], signal: AbortSignal): Promise<string>;
   withControllerMaintenance?<T>(sessionId: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T>;

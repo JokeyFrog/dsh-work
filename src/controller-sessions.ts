@@ -37,7 +37,7 @@ export class ControllerSessions {
       });
       const plan = this.allocation(query, { query, history, recent: entries.slice(-12) }, limit - 1024);
       if (available?.remaining !== undefined) plan.limit = Math.min(plan.limit, available.remaining - 128);
-      const input = assembleContext(this.w.s, this.p, [], history, entries, { ...plan, count: this.count }, query);
+      const input = assembleContext(this.w.s, this.p, [], history, entries, { ...plan, count: this.count }, query, undefined, [], available?.hikbot);
       return { text: JSON.stringify(input), limit };
     });
   }

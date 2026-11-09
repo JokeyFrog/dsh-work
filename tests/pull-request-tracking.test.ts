@@ -8,7 +8,7 @@ test("discover the exact todo MR and follow only deployments containing its merg
   const id="0123456789abcdef01234567", todo={id} as Todo;
   const repo={host:"git.example.test",project:"org/app"}, commit="a".repeat(40),merge="b".repeat(40),release="c".repeat(40);
   const mr={iid:4,sha:commit,web_url:"https://git.example.test/org/app/-/merge_requests/4",source_project_id:9,target_project_id:9,
-    source_branch:"codex/work-"+id.slice(0,12)+"-fix",target_branch:"develop",description:"处理事项 "+id,state:"opened",merged_at:"",merge_commit_sha:""};
+    source_branch:"codex/work-"+id.slice(0,12)+"-fix",target_branch:"develop",description:"处理事项 "+id,state:"opened",detailed_merge_status:"conflict",merged_at:"",merge_commit_sha:""};
   const receipt=(sha:string,status:string):ProjectEvidence=>({id:"receipt:"+sha,summary:status,deployment:{environment:"production",revision:sha,status,at:"2026-11-06T01:00:00Z"}});
   const requests:string[]=[];
   const api=async(path:string)=>{
@@ -18,9 +18,11 @@ test("discover the exact todo MR and follow only deployments containing its merg
   };
   const open=(await readLinkedRequests(repo,[todo],[receipt(commit,"passed")],api))[id]!;
   assert.equal(open.state,"open");assert.deepEqual(open.deployments,[]);assert.equal(open.branch,mr.source_branch);
+  assert.equal(open.hasConflicts,true);
   mr.state="merged";mr.merged_at="2026-11-05T20:00:00Z";mr.merge_commit_sha=merge;
   const correct=receipt(release,"failed");
   const merged=(await readLinkedRequests(repo,[todo],[receipt(commit,"passed"),correct],api))[id]!;
+  assert.equal(merged.hasConflicts,undefined);
   assert.equal(merged.mergeCommit,merge);assert.deepEqual(merged.deployments,[correct]);
   assert.ok(requests.every(path=>path.startsWith("/merge_requests?") || path.startsWith("/repository/merge_base?")));
   assert.equal(merged.productionReceipt,undefined);

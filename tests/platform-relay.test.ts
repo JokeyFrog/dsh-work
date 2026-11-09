@@ -66,3 +66,19 @@ test("lost outbound response reuses the durable reply identity; stop fences pend
   assert.deepEqual(identities,['stable-id','stable-id']);
   g.stop();await assert.rejects(g.send('late','stable-id'),/尚未连接/);
 });
+
+test('a queued HikBot reply keeps its poll time while earlier messages finish', async t => {
+  let clock = 1000;
+  t.mock.method(Date,'now',()=>clock);
+  const times: number[] = [];
+  const messages = [message,{...message,id:'second'}];
+  const gateway = new BotGateway({request:async path => path.endsWith('/polls')
+    ? {data:{gateway_online:true,messages}} : {data:{}}},'channel',fence(),async (_message, receivedAt)=>{
+    times.push(receivedAt);
+    clock = 5000;
+  },()=>{},60000);
+  t.after(()=>gateway.stop());
+  gateway.start();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(times,[1000,1000]);
+});

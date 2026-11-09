@@ -33,6 +33,8 @@ import {
 
 import { assessCatalogBatch } from "./controller-project-catalog.js";
 
+interface ControllerChannel { projectId: string; appId: string; generation?: string; receivedAt?: number }
+
 export interface ControllerActivity {
   kind: "messages" | "review" | "conversation" | "style";
   todoId?: string;
@@ -495,7 +497,7 @@ export class Controller {
       } finally { this.reviewGroupActive = false; }
     });
   }
-  run(text?: string, channel?: { projectId: string; appId: string }, sourceId?: string, event?: LifecycleEvent): Promise<string | undefined> {
+  run(text?: string, channel?: ControllerChannel, sourceId?: string, event?: LifecycleEvent): Promise<string | undefined> {
     if (event) return this.runReviews([event]);
     if (!text && (this.queued || this.batch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
@@ -640,7 +642,7 @@ export class Controller {
   private async turn(
     signal: AbortSignal,
     text?: string,
-    channel?: { projectId: string; appId: string },
+    channel?: ControllerChannel,
     sourceId?: string,
     incoming?: Message[],
   ) {
@@ -652,7 +654,7 @@ export class Controller {
     if (!p || !c) throw new Error("请先配置主控 Agent");
     const sameChannel = () =>
       !channel ||
-      (p.id === channel.projectId && p.bot?.appId === channel.appId);
+      (p.id === channel.projectId && p.bot?.appId === channel.appId && (!channel.generation || p.bot.generation === channel.generation));
     if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
     if (w.s.paused) throw new Error("工作台已暂停");
     if (!text && !c.enabled) return;
@@ -674,10 +676,12 @@ export class Controller {
           senderId: owner,
           senderName: owner,
           text,
-          time: Date.now(),
+          time: channel?.receivedAt ?? Date.now(),
+          hikbotGeneration: channel?.generation,
           own: false,
         }
       : undefined;
+    const hikbot = channel?.generation && source ? { generation: channel.generation, receivedAt: source.time, messageId: source.id } : undefined;
     await refreshProjectProfiles(w, !anchor);
     let newMessages = source ? [source] : incoming ?? [];
     if (anchor) contextState(p).selectionCount = (contextState(p).selectionCount ?? 0) + 1;
@@ -700,7 +704,8 @@ export class Controller {
     try {
       await w.store.save();
       if (channel && source && p.chatSessionId) {
-        if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, p.bot?.generation);
+        if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
+        if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, channel.generation ?? p.bot?.generation, hikbot);
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
       }
       const archive = new ControllerArchive(p.assistant.path);
@@ -750,7 +755,7 @@ export class Controller {
         while (true) {
           try {
             const plan = sessions.allocation(newMessages.map(m => m.text).join("\n"), { newMessages, history }, ceiling, newMessages);
-            input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects, samples); break;
+            input = assembleContext(w.s, p, newMessages, history, conversation, { ...plan, count: sessions.count }, undefined, projects, samples, hikbot); break;
           }
           catch (e) { if (source || newMessages.length <= 1) throw e; newMessages.pop(); history = historyForBatch(); }
         }

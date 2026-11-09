@@ -4424,3 +4424,49 @@ test("persistent review failures yield capacity until new business evidence arri
   assert.equal(nextLifecycleEvent(p)?.attempts, 0);
   assert.notEqual(nextLifecycleEvent(p)?.id, event.id);
 });
+
+test('HikBot follow-up refers to the submitted notices in both native and extraction contexts', async t => {
+  const {w, host, p, local, starts} = await fixture(t);
+  const now = Date.now(), generation = 'binding';
+  p.chatSessionId = 'active';
+  p.bot = {channelId:'one', appId:'bot', mode:'local', state:'online', generation};
+  const note = {id:'a', projectId:p.id, appId:'bot', generation, state:'queued' as const, text:'请审查 Excel 草稿', createdAt:now-2000};
+  w.s.channelNotices = [];
+  for (const [index, title] of ['Excel 草稿','ILR 单深位'].entries()) {
+    const target = {projectId:local.id, todoId:'todo'+index, url:'https://git/project/-/merge_requests/'+(index+1), branch:'work-'+index, targetBranch:'develop', commit:String(index+1).repeat(40)};
+    w.s.todos.push({...draft(message('origin'+index)), title, id:target.todoId, target:local.target, chatId:'group', senderId:'alice', senderName:'Alice', projectId:local.id, state:'tracking', createdAt:now-3000, pullRequest:target, requestTracking:{...target,state:'open',deployments:[]}});
+    w.s.channelNotices.push({...note, id:'notice'+index, text:'请审查 '+title, mergeReview:target});
+  }
+  w.s.channelNotices.push({...note,state:'pending',text:'排队之前'}, {...note,state:'unknown',text:'未确认发送'},
+    {...note,native:true,text:'仅在 DSH'}, {...note,generation:'prior',text:'旧绑定'}, {...note,projectId:local.id,text:'其他项目'},
+    {...note,appId:'other',text:'其他应用'}, {...note,createdAt:now-9*86400000,text:'过期通知'});
+  let provider: Parameters<NonNullable<Host['bindControllerContext']>>[1] | undefined;
+  host.bindControllerContext = (_id, callback) => { provider = callback; };
+  w.controller.sessions.bind('active');
+  let native:any, extracted:any;
+  host.controllerChat = async (_a,_id,text,_signal,_binding,hikbot) => {
+    assert.equal(text,'帮我合入这两个分支到develop');
+    native = JSON.parse((await provider!(text,{limit:100000,hikbot})).text);
+    w.s.channelNotices!.push({...note,text:'本轮之后发送',queuedAt:Date.now()+1000});
+  };
+  host.control = async (_a, prompt) => {extracted = JSON.parse(prompt); return empty();};
+  await w.botCommand(p,{id:'incoming',sender:'owner',session:'owner',text:'帮我合入这两个分支到develop',unsupported:false});
+  for (const input of [native,extracted]) {
+    assert.deepEqual(input.hikbotHistory?.map((row:any)=>[row.text,row.mergeReview?.branch,row.mergeReview?.targetBranch]),[
+      ['请审查 Excel 草稿','work-0','develop'],['请审查 ILR 单深位','work-1','develop']]);
+    assert.deepEqual(input.hikbotHistory.map((row:any)=>row.mergeReview.todoId),['todo0','todo1']);
+  }
+  assert.equal(extracted.newMessages.length,1);
+  const later = (await provider!('再说一下',{limit:100000,hikbot:{generation,receivedAt:Date.now()+2000}})).text;
+  const laterRows = JSON.parse(later).hikbotHistory;
+  assert.ok(laterRows.some((r:any) => r.role === 'user' && r.text === '帮我合入这两个分支到develop'));
+  w.s.todos[0]!.requestTracking!.commit = 'f'.repeat(40);
+  const changed = JSON.parse((await provider!('上一版',{limit:100000,hikbot:{generation,receivedAt:Date.now()+2000}})).text);
+  assert.equal(changed.hikbotHistory.find((r:any) => r.mergeReview?.todoId === 'todo0').mergeReview.status,'superseded');
+  p.bot.generation = 'rebound';
+  const rebound = JSON.parse((await provider!('继续',{limit:100000,hikbot:{generation,receivedAt:Date.now()+2000}})).text);
+  assert.deepEqual(rebound.hikbotHistory,[]);
+  assert.equal(starts.length,0);
+  assert.equal(w.s.todos.length,2);
+  assert.equal(JSON.parse((await provider!('本机新对话',{limit:100000})).text).hikbotHistory,undefined);
+});

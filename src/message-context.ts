@@ -1,5 +1,5 @@
 import { canResumeInvestigation } from "./todo-tracking.js";
-import type { Message, State } from "./types.js";
+import type { Message, State, Todo } from "./types.js";
 
 export const MESSAGE_WINDOW_DAYS = 15;
 export const groupMessageCutoff = (now = Date.now()) => now - 7 * 86400000;
@@ -29,6 +29,11 @@ export function isClarificationReply(s: State, m: Message): boolean {
     m.time > (t.closure?.at ?? s.replies.filter(r => r.clarification?.todoId === t.id && r.sentAt).at(-1)?.sentAt ?? s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
 }
 
+export function isTodoBlocked(s: State, todo: Todo) {
+  return !!s.blockedChatIds?.some(id => id === todo.chatId ||
+    s.messages.some(m => m.chatId === id && todo.messageIds.includes(m.id)));
+}
+
 // Group follow-ups are evidence for existing work, not permission to create work.
 export function controllerMessagePolicy(s: State, m: Message, controllerId: string) {
   const chat = s.chats.find(c => c.id === m.chatId);
@@ -36,7 +41,7 @@ export function controllerMessagePolicy(s: State, m: Message, controllerId: stri
     (chat?.kind === "group" && isGroupMention(m, s.account?.username));
   const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
     (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
-    !s.blockedChatIds?.includes(t.chatId) && !t.messageIds.some(id => s.messages.some(source => source.id === id && s.blockedChatIds?.includes(source.chatId))))
+    !isTodoBlocked(s, t))
     .map(t => t.id);
   return { messageId: m.id, canCreate, updateTodoIds };
 }

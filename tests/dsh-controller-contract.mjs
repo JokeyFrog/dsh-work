@@ -55,6 +55,32 @@ try {
   for(const message of admitted.messages) resumed.append('user/message',message,{surfaceOp:'append'});
   assert.match(JSON.stringify(resumed.deriveMessages()),/保留串口日志/);
   assert.equal((await host.controllerHistory(session.id)).filter(e=>e.input).length,8);
+  // Drive the actual controllerChat request ID through the native pre-step boundary.
+  const turnAgent = {...agent,session:resumed}, scopes = [];
+  const service = {
+    agents:{resolveAgent:async()=>({agent:turnAgent}),selectForNextRequest(){},selectionFor:()=>({current:{provider:'fixture',model:'fixture'}})},
+    async prompt({requestId,content}) {
+      const message = createUserMessage({source:{kind:'user',rpcId:requestId},content});
+      const decision = await handlers.get('agent/pre-step')({agent:turnAgent,signal:new AbortController().signal},
+        async()=>({kind:'enter',messages:[message]}));
+      assert.equal(decision.messages[0].content[0].text,'合入这两个分支');
+      assert.match(decision.messages.at(-1).content[0].text,/work-one.*work-two/);
+      handlers.get('session/event')(resumed,{type:'turn/end',data:{reason:{kind:'completed'}}});
+    },
+  };
+  const relayHost = new DshHost({tokenMeter:meter,on:(name,fn)=>handlers.set(name,fn),
+    agentPresets:{serviceFor:()=>engine},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),resolveCallConfig:async x=>x},
+    sessionController:service},root,resolve('.'));
+  relayHost.bindControllerContext(session.id, async (_query,available)=>{
+    scopes.push(available.hikbot);
+    return {text:JSON.stringify(available.hikbot ? ['work-one','work-two'] : []),limit:10000};
+  });
+  await relayHost.controllerChat({model:'fixture',provider:'fixture'},session.id,'合入这两个分支',new AbortController().signal,'binding',{generation:'binding',receivedAt:2200});
+  assert.deepEqual(scopes,[{generation:'binding',receivedAt:2200}]);
+  const localDecision = await handlers.get('agent/pre-step')({agent:turnAgent,signal:new AbortController().signal},
+    async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'本机新对话'}]})]}));
+  assert.equal(scopes.at(-1),undefined);
+  assert.doesNotMatch(localDecision.messages.at(-1).content[0].text,/work-one/);
   const short=Session.create('unicode-budget');
   short.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:'中'.repeat(18000)}]}),{surfaceOp:'append'});
   assert.ok(Buffer.byteLength(JSON.stringify(short.deriveMessages()))>48000);

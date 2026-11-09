@@ -11,7 +11,7 @@ import { currentSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
-import { messageCutoff, conversationHistory, isBotChat, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
+import { isTodoBlocked, messageCutoff, conversationHistory, isBotChat, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -334,6 +334,7 @@ export class Workbench {
             await gateway.send(notice.text, "notice:" + createHash("sha256").update(notice.id).digest("hex"));
           }
           notice.state = "queued";
+          notice.queuedAt = Date.now();
           if (p?.controller) p.controller.noticeError = undefined;
         } catch (e: any) {
           if (e.code === "HIKBOT_OUTCOME_UNKNOWN") notice.state = "unknown";
@@ -482,8 +483,7 @@ export class Workbench {
     });
   }
   isTodoBlocked(todo: Todo) {
-    return !!this.s.blockedChatIds?.some(id => id === todo.chatId ||
-      this.s.messages.some(m => m.chatId === id && todo.messageIds.includes(m.id)));
+    return isTodoBlocked(this.s, todo);
   }
   async setChatBlocked(chatId: string, blocked: boolean) {
     return this.serial(async () => {
@@ -822,7 +822,7 @@ export class Workbench {
     this.gateways.get(p.id)?.stop();
     const gateway = new BotGateway(this.cloud, binding.channelId,
       { connector_id: this.cloud.connectorId, generation: binding.generation, instance_id: this.cloud.instanceId },
-      (message) => this.onBotMessage(p.id, message),
+      (message, receivedAt) => this.onBotMessage(p.id, message, receivedAt),
       (state, error) => {
         if (p.bot !== binding) return;
         binding.state = state; binding.error = error;
@@ -846,7 +846,7 @@ export class Workbench {
     this.gateways.set(p.id, gateway);
     gateway.start();
   }
-  async onBotMessage(projectId: string, message: BotInbound) {
+  async onBotMessage(projectId: string, message: BotInbound, receivedAt = Date.now()) {
     const p = this.project(projectId);
     const gateway = this.gateways.get(projectId);
     if (!gateway || p.bot?.mode !== "local") return;
@@ -864,14 +864,14 @@ export class Workbench {
     const receipt = {
       id: message.id,
       state: "received" as "received" | "processed" | "unknown",
-      receivedAt: Date.now(),
+      receivedAt,
       answer: undefined as string | undefined,
       replyQueued: false,
     };
     p.botMessages.push(receipt);
     await this.store.save();
     try {
-      const answer = await this.botCommand(p, message);
+      const answer = await this.botCommand(p, message, receipt.receivedAt);
       if (p.bot !== binding || this.s.account?.username !== owner)
         throw new Error("通道关联已变化，已停止回复");
       receipt.answer = answer;
@@ -891,7 +891,7 @@ export class Workbench {
       throw e;
     }
   }
-  async botCommand(p: WorkProject, message: BotInbound): Promise<string> {
+  async botCommand(p: WorkProject, message: BotInbound, receivedAt = Date.now()): Promise<string> {
     const text = message.text.trim();
     const owner = this.s.account!.username,
       binding = p.bot;
@@ -902,7 +902,7 @@ export class Workbench {
       return (
         (await this.controller.run(
           text,
-          binding ? { projectId: p.id, appId: binding.appId } : undefined,
+          binding ? { projectId: p.id, appId: binding.appId, generation: binding.generation, receivedAt } : undefined,
         )) ?? "暂无新增事项"
       );
     const todos = this.s.todos.filter((t) => t.projectId === p.id);
