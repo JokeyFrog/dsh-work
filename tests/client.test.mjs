@@ -290,6 +290,12 @@ test('opening Work defaults to todos on every entry and pending shortcuts retain
   const frameWindow = {}; f.frames.push({contentWindow:frameWindow});
   f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/open-pending-todos'}});
   assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos&todoFilter=pending');
+  f.messages.message({origin:'https://untrusted.example',source:frameWindow,data:{type:'amr-test-work/open-owner-todos'}});
+  assert.match(frame().props.src,/todoFilter=pending$/);
+  f.messages.message({origin:'dsh-app://app',source:{},data:{type:'amr-test-work/open-owner-todos'}});
+  assert.match(frame().props.src,/todoFilter=pending$/);
+  f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/open-owner-todos'}});
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos&todoFilter=owner');
   f.entries.sidebar[0].component(props).props.selectPanel('messages');
   f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
   assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');

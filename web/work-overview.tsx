@@ -1,5 +1,4 @@
 import { type Dispatch, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { canClarifyTodo } from "../src/todo-tracking.js";
 import { ownerAction } from "./todo-status.js";
 import { PixelAgent } from "./pixel-agent.js";
 import type { Snapshot } from "./ui.js";
@@ -56,7 +55,7 @@ function StatusRow({ title, children, active = false }: { title: string; childre
   return <div className={active ? "is-live" : undefined}><dt>{title}</dt><dd>{children}</dd></div>;
 }
 
-export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onPendingReplies: () => void }) {
+export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onOwnerTodos: () => void; onPendingReplies: () => void }) {
   const [activeStage, setActiveStage] = useState<string>();
   const runs = s.runs.filter(r => r.state === "running" || r.state === "queued");
   const sending = s.replies.filter(r => r.state === "sending").length + (s.outgoingMessages ?? []).filter(m => m.state === "sending").length;
@@ -78,8 +77,7 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
   const background = s.backgroundActivity;
   const checks = [background?.supervising && "巡检", background?.advancing && "事项推进", background?.catalog && "项目匹配"].filter(Boolean);
   const ownerTodos = s.todos.filter(ownerAction);
-  const pendingInput = s.todos.filter(t => (t.needsClarification || t.questions?.length) && canClarifyTodo(t, s.runs));
-  const pendingProject = s.todos.filter(t => t.state === "pending" && !t.projectId);
+  const mergeReviews = ownerTodos.filter(t => t.state === "tracking");
   const unknownReplies = s.replies.filter(r => r.state === "unknown").length + (s.outgoingMessages ?? []).filter(r => r.state === "unknown").length;
   const pendingNotices = (s.channelNotices ?? []).filter(n => n.state === "pending").length;
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
@@ -94,7 +92,7 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
     ["待处理任务", p.pendingTodos, "与待办事项的“待处理”列表一致：包含待处理、执行失败和跟踪中的事项。"],
     ["执行中任务", p.runningTodos, "已派发、尚未完成的待办任务。"],
   ] as const;
-  const pendingLink = <button className="text-button work-pending-link" onClick={onPendingTodos}>{number.format(p.pendingTodos)} 项待处理<span aria-hidden="true"> ↗</span></button>;
+  const ownerLink = <button className="text-button work-pending-link" onClick={onOwnerTodos}>查看需我处理 · {number.format(ownerTodos.length)} 项<span aria-hidden="true"> ↗</span></button>;
   const stages = [
     { title: "消息同步", kind: "sync", detail: syncState, active: !s.paused && s.syncStatus === "syncing", error: s.syncStatus === "error",
       content: <><p>{syncState}</p><p className="pixel-popover-muted">{s.lastSync ? `最近同步 ${time.format(s.lastSync)}` : "尚未完成同步"}</p>
@@ -133,12 +131,11 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
       </> },
     { title: "用户确认", kind: "confirm", detail: `${number.format(ownerTodos.length)} 项需我处理`, active: false,
       content: <><dl className="pixel-status-list">
-        <StatusRow title="需要补充">{pendingInput.length} 项</StatusRow>
-        <StatusRow title="待关联项目">{pendingProject.length} 项</StatusRow>
-        <StatusRow title="执行未完成">{p.failedTodos} 项待核对</StatusRow>
+        <StatusRow title="补充与确认">{ownerTodos.length - mergeReviews.length} 项</StatusRow>
+        <StatusRow title="审查合入">{mergeReviews.length} 项</StatusRow>
       </dl>
       {ownerTodos.slice(0, 3).map(t => <p key={t.id} className="pixel-current-message"><strong>{t.title}</strong><br/>{ownerAction(t)}</p>)}
-      {pendingLink}</> },
+      {ownerLink}</> },
     { title: "项目执行", kind: "execute", detail: `${number.format(runningRuns)} 项运行`, active: runningRuns > 0 || checks.length > 0,
       content: <><dl className="pixel-status-list">
         <StatusRow title="执行任务" active={runningRuns > 0}>{runningRuns} 项运行 · {runs.length - runningRuns} 项排队</StatusRow>

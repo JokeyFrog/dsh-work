@@ -550,9 +550,10 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos", "amr-test-work/open-owner-todos"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
+          if (event.data.type === "amr-test-work/open-owner-todos") {showPage("todos",false,undefined,"owner");return;}
           if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos",false,undefined,"pending");return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }

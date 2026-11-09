@@ -69,13 +69,17 @@ with sync_playwright() as p:
             return dict(id=id, title=id, detail='本地合成事项', action='test', messageIds=[], chatId='fixture-chat',
                         senderId='fixture-source', senderName='张工', target=worker['target'], projectId=worker['id'],
                         controllerId=controller['id'], state='pending', createdAt=1, autoAdvance=True, followupAction='test', **extra)
-        owner = todo('需确认验收版本', questions=['请确认按哪个版本验收？'])
+        def owner_review(action):
+            return dict(summary='已复核', nextStep=action, needsAttention=True, checkedAt=10, nextCheckAt=20, eventId='owner-review',
+                ownerAttention=dict(summary='需本人决定', counterpart='张工', reason='需要本人确认', action=action))
+        owner = todo('需确认验收版本', questions=['请确认按哪个版本验收？'], review=owner_review('请确认验收版本'))
         ready = todo('主控自主推进')
         source = todo('等待来源补充', questions=['来源设备型号？'], sourceQuestions=['来源设备型号？'])
-        failed = todo('核对失败结果'); failed['state'] = 'failed'
+        failed = todo('核对失败结果', review=owner_review('请核对失败结果')); failed['state'] = 'failed'
         running = todo('执行中事项'); running['state'] = 'running'
         merged = todo('审查并确认合入', pullRequest={'url': 'https://fixture.example/mr/1', 'branch': 'codex/work-fixture', 'commit': 'a'*40, 'targetBranch': 'develop'})
         merged['state'] = 'tracking'
+        merged['requestTracking'] = dict(merged['pullRequest'], state='open', deployments=[])
         snapshot['todos'] = [owner, ready, source, failed, running, merged]
         snapshot['seenTodoIds'] = [item['id'] for item in snapshot['todos']]
         page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
@@ -91,6 +95,26 @@ with sync_playwright() as p:
         active('需我处理')
         expect(titles).to_have_text(['需确认验收版本', '核对失败结果', '审查并确认合入'])
         page.screenshot(path=str(out / 'attention-desktop.png'), full_page=True)
+        original = snapshot['todos'][:]
+        snapshot['todos'] += [todo('未复核缺信息-'+str(i), questions=['需要补充上下文'], needsClarification=True) for i in range(69)]
+        snapshot['todos'] += [dict(todo('未复核项目-'+str(i)), projectId=controller['id']) for i in range(38)]
+        snapshot['todos'] += [dict(todo('旧失败待复核', questions=['旧问题']), state='failed'), todo('等待来源复核', sourceQuestions=['来源上下文'], questions=['来源上下文'])]
+        visit('?view=messages')
+        expect(page.locator('.pixel-confirm small')).to_have_text('3 项需我处理')
+        page.get_by_role('button', name='用户确认提示', exact=True).click()
+        confirmation = page.get_by_role('dialog', name='用户确认详情')
+        expect(confirmation.locator('.pixel-status-list > div').nth(0)).to_contain_text('2 项')
+        expect(confirmation.locator('.pixel-status-list > div').nth(1)).to_contain_text('1 项')
+        confirmation.get_by_role('button', name='查看需我处理 · 3 项').click()
+        active('需我处理')
+        expect(titles).to_have_text(['需确认验收版本', '核对失败结果', '审查并确认合入'])
+        page.screenshot(path=str(out / 'owner-with-legacy-backlog.png'), full_page=True)
+        snapshot['todos'] = original
+        owner['answers'] = [dict(id='answered', at=11, text='测试环境', questions=owner['questions'])]
+        visit('?view=todos&todoFilter=owner')
+        expect(titles).to_have_text(['核对失败结果', '审查并确认合入'])
+        owner.pop('answers')
+        visit()
         filters.get_by_role('button', name='待处理', exact=True).click()
         expect(titles).to_have_count(5)
         # Opening the same nav item resets a manual filter.
@@ -245,10 +269,11 @@ with sync_playwright() as p:
         in_viewport(sync)
         page.screenshot(animations="disabled", path=str(out / 'sync-details-desktop.png'))
         page.get_by_role('button', name='用户确认提示', exact=True).click()
-        page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name=f'{pending} 项待处理').click()
-        expect(page.locator('.todo-card')).to_have_count(pending)
-        expect(page.get_by_role('button', name='待处理', exact=True)).to_have_attribute('aria-pressed', 'true')
-        checks.append('pending counter and destination use identical states and scope')
+        owner_count = int(page.locator('.pixel-confirm small').inner_text().split()[0])
+        page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name=f'查看需我处理 · {owner_count} 项').click()
+        expect(page.locator('.todo-card')).to_have_count(owner_count)
+        expect(page.get_by_role('button', name=f'需我处理（{owner_count}）', exact=True)).to_have_attribute('aria-pressed', 'true')
+        checks.append('owner counter and confirmation destination use identical explicit owner actions')
         visit()
         page.get_by_role('button', name=f'查看 {pending} 项待处理任务').click()
         expect(page.locator('.todo-card')).to_have_count(pending)
@@ -291,7 +316,7 @@ with sync_playwright() as p:
         expect(page.locator('.pixel-triage small')).to_have_text('正在复核待办')
         silhouettes = page.locator('.pixel-agent .pixel-body').evaluate_all("nodes => nodes.map(n => n.querySelector('path').getAttribute('d'))")
         assert len(set(silhouettes)) == 5
-        scopes = {'消息同步':'收件箱', '助理整理':'复核事项：设备回归', '用户确认':'需要补充', '项目执行':'巡检 · 项目匹配', '反馈会话':'反馈草稿'}
+        scopes = {'消息同步':'收件箱', '助理整理':'复核事项：设备回归', '用户确认':'补充与确认', '项目执行':'巡检 · 项目匹配', '反馈会话':'反馈草稿'}
         for title, expected in scopes.items():
             page.get_by_role('button', name=title+'提示', exact=True).click()
             panel = page.get_by_role('dialog', name=title+'详情', exact=True)
@@ -386,6 +411,12 @@ with sync_playwright() as p:
         expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
         expect(frame.locator('.todo-card')).to_have_count(sum(row['state'] in ['pending','failed','tracking'] for row in snapshot()['todos']))
         checks.append('embedded pending link also updates native navigation and opens an unscoped list')
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
+        frame.get_by_role('button', name='用户确认提示', exact=True).click()
+        frame.get_by_role('button', name=re.compile('^查看需我处理 · ')).click()
+        expect(page.locator('iframe')).to_have_attribute('src', re.compile('todoFilter=owner(?:&|$)'))
+        expect(frame.get_by_role('button', name=re.compile('^需我处理（'))).to_have_attribute('aria-pressed', 'true')
+        checks.append('embedded owner link explicitly opens the owner filter without widening to all pending')
 
         for platform in ['darwin', 'win32']:
             page.goto(base + '/shell?platform=' + platform)

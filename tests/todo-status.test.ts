@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { todoStatus } from "../web/todo-status.js";
+import { todoStatus, ownerAction } from "../web/todo-status.js";
 import { highMatch } from "../src/controller-progression.js";
 import { emptyState } from "../src/store.js";
 import { workProgress } from "../src/work-progress.js";
@@ -77,28 +77,27 @@ test("unknown availability and stale automatic association cannot claim readines
   assert.equal(todoStatus(t, s).label, "需核对结果");
 });
 
-test("owner action excludes autonomous work and source replies, and includes concrete decisions", () => {
+test("owner action requires an explicit review decision or a verified open MR", () => {
   const {t,s} = fixture();
+  t.questions = ["是否支持五位仓位？"];
   assert.equal(todoStatus(t,s).needsOwnerAction,false);
-  t.questions = ['是否支持五位仓位？'];
-  assert.equal(todoStatus(t,s).needsOwnerAction,true);
   t.sourceQuestions = [...t.questions];
   assert.equal(todoStatus(t,s).needsOwnerAction,false);
-  t.sourceQuestions = [];
-  t.runId = 'run';
-  s.replies = [{id:'clarify',runId:'run',chatId:t.chatId,at:[],text:'问来源',state:'sent',clarification:{todoId:t.id,owner:'fixture',contentKey:'fixture',questions:['是否支持五位仓位？'],questionIds:[]}}];
+  t.sourceQuestions = []; t.questions = []; t.autoAdvance = true; t.followupAction = "change";
   assert.equal(todoStatus(t,s).needsOwnerAction,false);
-  s.replies = []; t.questions = []; t.autoAdvance = true; t.followupAction = 'change';
-  assert.equal(todoStatus(t,s).needsOwnerAction,true);
-  t.followupAction = t.action; t.state = 'failed';
-  assert.equal(todoStatus(t,s).needsOwnerAction,true);
-  t.state = 'running';
+  t.followupAction = t.action; t.state = "failed";
   assert.equal(todoStatus(t,s).needsOwnerAction,false);
-  t.state = 'tracking';
-  assert.equal(todoStatus(t,s).needsOwnerAction,false);
-  t.pullRequest = {url:'https://example.test/mr/1',branch:'codex/work-test',commit:'a'.repeat(40),targetBranch:'develop'};
+  t.review = {summary:"已核对",nextStep:"请本人决定",needsAttention:true,checkedAt:10,nextCheckAt:20,eventId:"decision",
+    ownerAttention:{summary:"验收待确认",counterpart:"同事",reason:"本人决定验收环境",action:"请确认验收环境"}};
   assert.equal(todoStatus(t,s).needsOwnerAction,true);
-  for (const state of ['done','closed','dismissed'] as const) {
+  t.state = "running";
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.state = "tracking";
+  t.pullRequest = {url:"https://example.test/mr/1",branch:"codex/work-test",commit:"a".repeat(40),targetBranch:"develop"};
+  assert.equal(todoStatus(t,s).needsOwnerAction,false, "未核实状态的旧 MR 不是当前本人决策");
+  t.requestTracking = {...t.pullRequest,state:"open",deployments:[]};
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  for (const state of ["done","closed","dismissed"] as const) {
     t.state = state;
     assert.equal(todoStatus(t,s).needsOwnerAction,false);
   }
@@ -116,4 +115,20 @@ test("merged default preserves explicit review decisions and excludes passive re
   t.answers = []; t.feedbackOnly = true;
   t.questions = ["请确认环境？"];
   assert.equal(todoStatus(t,s).needsOwnerAction,false);
+});
+
+
+test("unreviewed clarification and routing backlog do not become owner actions", () => {
+  const {t,s,controller} = fixture();
+  t.questions = ["请补充设备信息"];
+  t.needsClarification = true;
+  assert.equal(ownerAction(t), undefined);
+  assert.equal(todoStatus(t,s).needsOwnerAction, false, "缺少上下文不等于需要本人回答");
+  t.questions = []; t.needsClarification = false; t.projectId = controller.id;
+  assert.equal(todoStatus(t,s).needsOwnerAction, false, "主控尚未确认项目不能自动转交本人");
+  t.review = {summary:"已复核",nextStep:"需要本人确认",needsAttention:true,checkedAt:10,nextCheckAt:20,eventId:"owner",
+    ownerAttention:{summary:"需确认验收环境",counterpart:"同事",reason:"只有本人能决定",action:"请选择验收环境"}};
+  assert.equal(todoStatus(t,s).needsOwnerAction, true);
+  t.answers = [{id:"answer",at:11,text:"测试环境",questions:[]}];
+  assert.equal(todoStatus(t,s).needsOwnerAction, false, "已回答后从本人动作中移除");
 });

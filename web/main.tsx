@@ -237,8 +237,8 @@ function App() {
   const [stateError, setStateError] = useState("");
   const [replyFilterRequest, setReplyFilterRequest] = useState(0);
   const [todoOpening, setTodoOpening] = useState(0);
-  const [todoFilter, setTodoFilter] = useState<"pending" | undefined>(() => new URLSearchParams(location.search).get("todoFilter") === "pending" ? "pending" : undefined);
-  const openTodos = (id?: string, filter?: "pending") => {
+  const [todoFilter, setTodoFilter] = useState<"pending" | "owner" | undefined>(() => { const filter = new URLSearchParams(location.search).get("todoFilter"); return filter === "pending" || filter === "owner" ? filter : undefined; });
+  const openTodos = (id?: string, filter?: "pending" | "owner") => {
     setProjectId(id); setTodoFilter(filter); setTodoOpening(value => value + 1); setView("todos");
   };
   const [catalogError, setCatalogError] = useState("");
@@ -463,6 +463,9 @@ function App() {
                   <WorkOverview s={s} onPendingReplies={()=>setReplyFilterRequest(v=>v+1)} onPendingTodos={() => {
                     openTodos(undefined, "pending");
                     if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/open-pending-todos"}, location.origin);
+                  }} onOwnerTodos={() => {
+                    openTodos(undefined, "owner");
+                    if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/open-owner-todos"}, location.origin);
                   }} />
                   <Messages
                     key={s.account?.username} replyFilterRequest={replyFilterRequest} onRefresh={()=>void refresh()}
@@ -618,7 +621,7 @@ function Todos({
   onExecute,
   run,
 }: {
-  initialFilter?: "pending";
+  initialFilter?: "pending" | "owner";
   s: Snapshot;
   projectId?: string;
   busy: boolean;
