@@ -2893,7 +2893,7 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 /* The same list is used on the work surface and inside a project. */
 .todo-page { width: 100%; max-width: 1120px; container-type: inline-size; }
 .todo-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 8px; }
-.todo-filters .segmented { flex-wrap: wrap; max-width: 100%; }
+.todo-filters .segmented { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
 .todo-filters .segmented button { flex: 0 0 auto; }
 .todo-age-filter { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
 .todo-age-filter select { width: auto; }

@@ -20,25 +20,25 @@ export function todoStatus(t: Todo, s: Snapshot) {
   const base = { project, suggested, question, delegated,
     ownership: project ? `项目：${project.name}` : suggested ? `推荐：${suggested.name}` : "未关联项目",
     delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
-  const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone });
+  const status = (label: string, reason: string, tone = "amber", needsOwnerAction = false) => ({ ...base, label, reason, tone, needsOwnerAction });
   if (t.state === "tracking") {
     if (t.autoAdvance === false) return status("跟进已暂停", "恢复后核对合入和部署记录");
     if (!t.pullRequest) return status("跟踪关联修复","调查已完成，正在核对项目提交、MR 和部署记录","blue");
-    if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求");
+    if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求", "amber", true);
     if (t.requestTracking?.state === "merged") {
       const v=currentVerification(t);
       if (!t.requestTracking.mergeCommit) return status("待合入提交","等待托管平台返回实际合入的版本");
       if (v?.state==="queued" && v.retryAt) return status("等待自动重试", v.detail ?? "稍后重新核对合入版本");
-      if (v?.state==="failed") return status("合入验证未通过",v.detail ?? "查看验证记录后可重试");
+      if (v?.state==="failed") return status("合入验证未通过",v.detail ?? "查看验证记录后可重试", "amber", true);
       return status("合入后验证中","正在核对目标分支上的实际合入提交并运行本地检查","blue");
     }
     const a=currentApproval(t);
     if (a) {
-      if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试");
+      if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试", "amber", true);
       if (a.state==="uncertain") return status("合入结果待核对",a.detail ?? "正在读取托管平台状态");
       return status(a.state==="sent" ? "等待合入回执" : "合入命令已确认",a.detail ?? "目标项目正在处理此提交","blue");
     }
-    return status("待确认合入", "审查任务分支后，点击确认合入", "blue");
+    return status("待确认合入", "审查任务分支后，点击确认合入", "blue", true);
   }
   if (t.state === "done" && verifiedMerge(t))
     return status("合入验证通过","已在实际合入版本完成本地验证","green");
@@ -48,11 +48,11 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (["pending","failed"].includes(t.state) && t.progression?.evidencePending && t.answers?.length && t.autoAdvance !== false)
     return status("已收到补充", "回答已保存，等待主控继续调查", "blue");
   if(t.state === "failed" && question && t.autoAdvance !== false)
-    return status("需要你确认",question);
+    return status("需要你确认",question, "amber", true);
   if (t.state === "failed" || t.progression?.phase === "review") {
     if (t.autoAdvance === false) return status("跟进已暂停", "恢复跟进后继续核对");
     const run = s.runs.find(r => r.id === t.runId);
-    return status("需核对结果", t.review?.nextStep ?? run?.error ?? t.progression?.nextStep ?? "查看执行记录，核对本轮结果");
+    return status("需核对结果", t.review?.nextStep ?? run?.error ?? t.progression?.nextStep ?? "查看执行记录，核对本轮结果", "amber", true);
   }
   if (t.state === "running") return status(t.progression?.phase === "investigating" ? "调查中" : "执行中", t.autoAdvance === false ? "已启动任务继续运行，后续跟进已暂停" : "已启动任务，等待结果", "blue");
   if (!controller) return status("主控未配置", "请先在主控设置中配置 Agent");
@@ -60,17 +60,17 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (!controller.controller?.enabled) return status("主控已停用", "启用主控后继续推进");
   if (s.blockedChatIds?.some(id => id === t.chatId || s.messages.some(m => m.chatId === id && t.messageIds.includes(m.id))))
     return status("来源群已屏蔽", "解除来源群屏蔽后才能自动推进");
-  if (delegated && t.followupAction !== t.action) return status("需确认新步骤", "事项动作已变化，请重新交办当前步骤");
-  if (t.progression?.phase === "ready" && !t.acceptance?.length) return status("待补充完成条件", "请说明怎样才算完成，主控再继续执行");
+  if (delegated && t.followupAction !== t.action) return status("需确认新步骤", "事项动作已变化，请重新交办当前步骤", "amber", true);
+  if (t.progression?.phase === "ready" && !t.acceptance?.length) return status("待补充完成条件", "请说明怎样才算完成，主控再继续执行", "amber", true);
   if (question || t.progression?.phase === "waiting") {
     const clarification = s.replies.find(r => r.runId === t.runId && r.clarification?.todoId === t.id && ["sent", "sending", "unknown"].includes(r.state));
-    return status(clarification?.state === "sent" ? "等待来源回复" : clarification ? "澄清待核对" : t.sourceQuestions?.length ? "等待澄清" : "待补充信息", question ?? t.progression?.nextStep ?? "请补充信息后继续");
+    return status(clarification?.state === "sent" ? "等待来源回复" : clarification ? "澄清待核对" : t.sourceQuestions?.length ? "等待澄清" : "待补充信息", question ?? t.progression?.nextStep ?? "请补充信息后继续", "amber", clarification ? clarification.state !== "sent" : !t.sourceQuestions?.length);
   }
-  if (!target) return status("待确认项目", suggested ? `推荐尚未满足自动匹配条件，请确认项目归属` : "主控尚未匹配项目，可手动关联");
+  if (!target) return status("待确认项目", suggested ? `推荐尚未满足自动匹配条件，请确认项目归属` : "主控尚未匹配项目，可手动关联", "amber", true);
   if (target.target.kind === "cloud" || controller.controller.autoProgress === "off") return status("待派发规则检查", "当前不使用本地智能推进；可检查派发规则或选择直接执行");
-  if (target.profile?.available === false) return status("项目已关闭", "在 DSH 中打开关联项目后继续");
+  if (target.profile?.available === false) return status("项目已关闭", "在 DSH 中打开关联项目后继续", "amber", true);
   if (!s.hostAvailable || !target.profile) return status("待检查项目", "主控将检查项目是否打开及执行能力是否可用");
-  if (!confirmed && !manual && (!matched || best?.projectId !== target.id)) return status("待确认项目", "项目匹配不足或存在歧义，请确认项目归属");
+  if (!confirmed && !manual && (!matched || best?.projectId !== target.id)) return status("待确认项目", "项目匹配不足或存在歧义，请确认项目归属", "amber", true);
   if (active.some(r => r.projectId === target.id)) return status("等待项目空闲", "同项目有运行中或结果待核对的任务，当前事项等待");
   if (active.filter(r => r.todoIds.some(id => s.todos.some(todo => todo.id === id && todo.controllerId === controller.id))).length >= controller.controller.maxWorkers)
     return status("等待执行名额", "主控已达到并发上限，释放后继续");

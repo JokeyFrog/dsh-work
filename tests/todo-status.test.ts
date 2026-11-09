@@ -76,3 +76,30 @@ test("unknown availability and stale automatic association cannot claim readines
   t.state = "failed";
   assert.equal(todoStatus(t, s).label, "需核对结果");
 });
+
+test("owner action excludes autonomous work and source replies, and includes concrete decisions", () => {
+  const {t,s} = fixture();
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.questions = ['是否支持五位仓位？'];
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.sourceQuestions = [...t.questions];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.sourceQuestions = [];
+  t.runId = 'run';
+  s.replies = [{id:'clarify',runId:'run',chatId:t.chatId,at:[],text:'问来源',state:'sent',clarification:{todoId:t.id,owner:'fixture',contentKey:'fixture',questions:['是否支持五位仓位？'],questionIds:[]}}];
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  s.replies = []; t.questions = []; t.autoAdvance = true; t.followupAction = 'change';
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.followupAction = t.action; t.state = 'failed';
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  t.state = 'running';
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.state = 'tracking';
+  assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  t.pullRequest = {url:'https://example.test/mr/1',branch:'codex/work-test',commit:'a'.repeat(40),targetBranch:'develop'};
+  assert.equal(todoStatus(t,s).needsOwnerAction,true);
+  for (const state of ['done','closed','dismissed'] as const) {
+    t.state = state;
+    assert.equal(todoStatus(t,s).needsOwnerAction,false);
+  }
+});

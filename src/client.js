@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       bots:IconApiOutlineRegular, cast:IconTvOutlineRegular ?? IconDeliverDocRegular, settings:IconSettingsOutlineRegular};
     function install(ctx) {
       const listeners = new Set();
-      let state = { mode: "dsh", view: "messages", projects: [], account: undefined }, previous;
+      let state = { mode: "dsh", view: "todos", projects: [], account: undefined }, previous;
       let navigation = 0;
       let transcriptCache, controllerInput, historyScroll;
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
@@ -73,12 +73,12 @@ window.__ModuleLoader__.load({
           if (request === castRequest) castBusy = false;
         }
       };
-      const showPage = (view, addProject = false, projectId) => {
+      const showPage = (view, addProject = false, projectId, todoFilter) => {
         if (view === "cast") {
           if (!state.cast) void runCast();
           return;
         }
-        navigation++; publish({view, projectId, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
+        navigation++; publish({view, projectId, todoFilter, todoOpening:view === "todos" ? navigation : undefined, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
       };
       const refresh = async () => {
         const s = await api("navigation");
@@ -113,7 +113,7 @@ window.__ModuleLoader__.load({
         if (mode === "amr") {
           previous = {panel:ctx.layout.panelInfo.getSnapshot().activePanelId, ...ctx.uiWorkspace.selection.getSnapshot()};
           publish({mode});
-          showPage("messages");
+          showPage("todos");
           void refresh().catch(()=>{});
         } else {
           navigation++;
@@ -131,12 +131,12 @@ window.__ModuleLoader__.load({
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:".5px solid "+(mode===id?"var(--dsw-alias-border-l3,#0000001f)":"transparent"),borderRadius:"var(--dsw-radius-sm,8px)",height:28,padding:"0 12px",cursor:"pointer",font:"400 14px/20px var(--dsw-font-family, system-ui)",fontWeight:mode===id?600:400,color:mode===id?"var(--dsw-alias-label-primary, #0f1115)":"var(--dsw-alias-label-tertiary, #86909c)",background:mode===id?"var(--dsw-alias-bg-layer-3, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
-        const {view,account,addProject,mode,projectId} = useMode();
+        const {view,account,addProject,mode,projectId,todoFilter,todoOpening} = useMode();
         const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
         if (mode !== "amr" || activePanel !== "amr-test-work") return null;
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
+          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??"")+":"+(todoOpening??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
       }
       function CastDialog() {
         const {cast} = useMode(), dialog = React.useRef(null), primary = React.useRef(null);
@@ -553,7 +553,7 @@ window.__ModuleLoader__.load({
           if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
-          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos");return;}
+          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos",false,undefined,"pending");return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };

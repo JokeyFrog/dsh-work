@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { channelChunks, newTodoNotice, progressNotice } from '../src/controller-output.js';
+import { attentionNotice, channelChunks, newTodoNotice, progressNotice } from '../src/controller-output.js';
+import { controllerResultSchema } from '../src/controller-schema.js';
 import { Store } from '../src/store.js';
 
 test('Markdown progress keeps decisions and next steps without routing internals', () => {
@@ -55,4 +56,16 @@ test('upgrade cancels unsent DSH inputs and continuation chunks without deleting
   await store.save();await store.load();await store.load();
   assert.deepEqual(store.state.channelNotices!.map(n=>n.state),['cancelled','cancelled','queued','cancelled','pending','queued','cancelled','cancelled','pending']);
   assert.deepEqual(store.state.channelNotices!.map(n=>n.text),['','','我 · DSH\n已经入队的旧输入','','主控\n正常答复','**进展**\n\n事项复核','','','**进展**\n\n答复的续段']);
+});
+
+test('owner notices lead with the concrete issue and contact, then context and the decision', () => {
+  const attention = {summary:'回归验收版本待确认。', counterpart:'张工',
+    reason:'张工反馈两个在测版本的字段定义不同。已核对报告，验收口径尚未统一。', action:'请确认按哪个版本验收，以及是否补跑旧版用例。'};
+  assert.equal(attentionNotice(attention), '**回归验收版本待确认。**\n\n对接用户：张工\n\n张工反馈两个在测版本的字段定义不同。已核对报告，验收口径尚未统一。\n\n**待你决策**\n\n请确认按哪个版本验收，以及是否补跑旧版用例。');
+  assert.equal(controllerResultSchema.safeParse({answer:'',items:[],memories:[],ownerAttention:attention}).success,true);
+  for (const field of ['summary','counterpart','reason','action']) {
+    const incomplete = {...attention};
+    Reflect.deleteProperty(incomplete,field);
+    assert.equal(controllerResultSchema.safeParse({answer:'',items:[],memories:[],ownerAttention:incomplete}).success,false);
+  }
 });

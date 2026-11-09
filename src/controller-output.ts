@@ -4,8 +4,9 @@ function noticeLine(text: string) {
   return text.trim().replace(/\s+/gu, " ");
 }
 
-export function attentionNotice({ action, reason }: NonNullable<ControllerResult["ownerAttention"]>) {
-  return `**需要你处理**\n\n${noticeLine(action)}\n\n**原因**\n\n${noticeLine(reason)}`;
+export function attentionNotice({ summary, counterpart, action, reason }: NonNullable<ControllerResult["ownerAttention"]>) {
+  const heading = noticeLine(summary).replace(/[\\`*_{}\[\]<>]/g, "\\$&");
+  return `**${heading}**\n\n对接用户：${noticeLine(counterpart)}\n\n${noticeLine(reason)}\n\n**待你决策**\n\n${noticeLine(action)}`;
 }
 
 export function newTodoNotice(titles: string[]) {

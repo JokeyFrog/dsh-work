@@ -4,6 +4,8 @@ updated: 2026-11-09
 ---
 # 项目源映射
 
+2026-11-09 主控关注提醒措辞和待办默认入口以[网关契约](../../../docs/hikbot-platform-gateway.md)、[待办契约](../../../docs/controller.md#待办默认页与本人决策2026-11-09)及[本地验收](../../../docs/verification/2026-11-09-notice-todo-default.md)为 current 来源：提醒按事项摘要、对接用户、背景、明确决策组织；进入 Work 优先打开需我处理，无此类事项回退待处理。真实宿主未重载，HikBot 实发及真实模型措辞尚未验收。
+
 2026-11-09 对话内回复草稿、待回复筛选、实际发送状态及画像衔接以[回复契约](../../../docs/controller.md)、[Work 当前能力](../current/work-surface.md)和[本地验收与真实画像只读核对](../../../docs/verification/2026-11-09-reply-suggestions.md)为 current 来源。本地 448 项测试与浏览器通过；真实桌面未重载，真实模型润色及新样本学习效果未联调。
 
 本映射适用于 amr-test-work 0.2.0。源码和测试是当前实现证据，文档描述与源码不一致时明确报告差异。

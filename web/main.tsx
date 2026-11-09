@@ -227,7 +227,7 @@ function Login({
 function App() {
   const [s, setS] = useState<Snapshot>();
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "messages"; });
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
@@ -236,6 +236,11 @@ function App() {
   const [batch, setBatch] = useState<{ ids: string[]; mode: "follow" | "execute" }>();
   const [stateError, setStateError] = useState("");
   const [replyFilterRequest, setReplyFilterRequest] = useState(0);
+  const [todoOpening, setTodoOpening] = useState(0);
+  const [todoFilter, setTodoFilter] = useState<"pending" | undefined>(() => new URLSearchParams(location.search).get("todoFilter") === "pending" ? "pending" : undefined);
+  const openTodos = (id?: string, filter?: "pending") => {
+    setProjectId(id); setTodoFilter(filter); setTodoOpening(value => value + 1); setView("todos");
+  };
   const [catalogError, setCatalogError] = useState("");
   const stateRequest = useRef(0);
   const refresh = useCallback(async () => {
@@ -378,8 +383,8 @@ function App() {
                       : ""
                   }
                   onClick={() => {
-                    setProjectId(undefined);
-                    setView(id);
+                    if (id === "todos") openTodos();
+                    else { setProjectId(undefined); setView(id); }
                   }}
                 >
                   {title}
@@ -403,7 +408,7 @@ function App() {
               {s.projects
                 .filter((p) => !p.controller)
                 .map((p) => (
-                  <button key={p.id} className={projectId === p.id ? "selected" : ""} onClick={() => {setProjectId(p.id);setView("todos");}}>
+                  <button key={p.id} className={projectId === p.id ? "selected" : ""} onClick={() => {openTodos(p.id);}}>
                     <FolderOpen size={14} /><span>{p.name}</span>
                   </button>
                 ))}
@@ -433,12 +438,12 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="project-page-bar"><span className="project-context-name">{project.name}</span>
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}
+                  {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => id === "todos" ? openTodos(project?.id) : setView(id)}>{label}</button>)}
                 </nav></div>
               </>}
               {view === "projects" && <>
                 <button onClick={() => setBinding([])}>新建项目</button>
-                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {setProjectId(p.id);setView("todos");}}>{p.name} · 待办事项</button>)}
+                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {openTodos(p.id);}}>{p.name} · 待办事项</button>)}
               </>}
 
               {view === "controller" && (
@@ -456,7 +461,7 @@ function App() {
               {view === "messages" && (
                 <>
                   <WorkOverview s={s} onPendingReplies={()=>setReplyFilterRequest(v=>v+1)} onPendingTodos={() => {
-                    setProjectId(undefined); setView("todos");
+                    openTodos(undefined, "pending");
                     if (window.parent !== window) window.parent.postMessage({type:"amr-test-work/open-pending-todos"}, location.origin);
                   }} />
                   <Messages
@@ -469,6 +474,8 @@ function App() {
               )}
               {view === "todos" && (
                 <Todos
+                  key={(project?.id ?? "all") + ":" + todoOpening}
+                  initialFilter={todoFilter}
                   s={s}
                   projectId={project?.id}
                   busy={busy}
@@ -604,12 +611,14 @@ function BatchExecution({ ids, initialMode, s, busy, error, onClose, onConfirm }
   </div>;
 }
 function Todos({
+  initialFilter,
   s,
   projectId,
   busy,
   onExecute,
   run,
 }: {
+  initialFilter?: "pending";
   s: Snapshot;
   projectId?: string;
   busy: boolean;
@@ -617,14 +626,16 @@ function Todos({
   run: (fn: () => Promise<void>) => void;
 }) {
   const [selection, setSelected] = useState<string[]>([]);
-  const [filter, setFilter] = useState("pending");
+  const [chosenFilter, setFilter] = useState(initialFilter ?? "auto");
   const [ageFilter, setAgeFilter] = useState<TodoAge>("all");
   const allFilterButton = useRef<HTMLButtonElement>(null);
   const now = Date.now();
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const scoped = projectId ? s.todos.filter(t => t.projectId === projectId) : s.todos;
+  const needsOwner = new Set(scoped.filter(t => isPendingTodo(t) && todoStatus(t, s).needsOwnerAction).map(t => t.id));
+  const filter = chosenFilter === "auto" ? (needsOwner.size ? "attention" : "pending") : chosenFilter;
   const items = scoped
-    .filter(t => filter === "all" || (filter === "pending" ? isPendingTodo(t) : t.state === filter))
+    .filter(t => filter === "all" || (filter === "attention" ? needsOwner.has(t.id) : filter === "pending" ? isPendingTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));
@@ -634,6 +645,7 @@ function Todos({
       <div className="todo-filters">
         <div className="segmented" role="group" aria-label="事项状态">
           {[
+            ["attention", "需我处理"],
             ["pending", "待处理"],
             ["running", "执行中"],
             ["done", "本轮结束"],
