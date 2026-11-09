@@ -55,6 +55,7 @@
     "test:ui": "python3 tests/work_surface_browser.py"
   },
   "dependencies": {
+    "@napi-rs/keyring": "2.1.2",
     "image-size": "2.0.4",
     "lucide-react": "1.14.0",
     "react": "19.2.5",

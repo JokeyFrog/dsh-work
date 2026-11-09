@@ -1,3 +1,4 @@
+import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { prepareAutomaticReply, currentAutomaticReply, recordAutomaticReply } from "./automatic-reply.js";
@@ -235,6 +236,8 @@ export class Controller {
       });
       signal.throwIfAborted();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
+      if (p.chatSessionId && this.w.host.needsLoginRotation?.(p.chatSessionId))
+        await this.sessions.maintain(signal, true);
       reconcileLifecycle(this.w.s,p,t=>this.w.isTodoBlocked(t));
       const focused=this.nextFocusedEvent();
       if(focused)await this.eventTurn(focused,signal);
@@ -572,6 +575,7 @@ export class Controller {
     )
       return;
     if (sourceId && (w.s.triaged.includes(sourceId) || contextState(p).completedInputs?.includes(sourceId))) return;
+    if (text) text = redactLogin(text);
     const source: Message | undefined = text
       ? w.s.messages.find(m => m.id === sourceId) ?? {
           id: sourceId ?? randomUUID(),

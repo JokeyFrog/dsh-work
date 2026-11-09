@@ -1,3 +1,4 @@
+import { LoginRedactions, redactLogin } from "./controller-credentials.js";
 import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema } from "./controller-schema.js";
 import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
@@ -45,6 +46,14 @@ export class DshHost implements Host {
   private nativeInputs = new Map<string, string[]>();
   private internalPrompts = new Set<string>();
   private controllerListener?: (id: string, text: string, sourceId?: string) => void;
+  private loginRedactions = new LoginRedactions();
+  needsLoginRotation(id: string) {
+    return this.loginRedactions.inSession(this.ctx.agents?.get(id)?.session?.deriveMessages() ?? []);
+  }
+  clearLoginRedactions() { this.loginRedactions = new LoginRedactions(); }
+  protectLegacyLogin(text: string) { this.loginRedactions.observe(text); }
+  private prepareInput?: Parameters<NonNullable<Host["onControllerInput"]>>[0];
+  onControllerInput(prepare: NonNullable<typeof this.prepareInput>) { this.prepareInput = prepare; }
   private recordListener?: (id: string) => void;
   private transcripts = new Map<string, Promise<TranscriptEntry[]>>();
   constructor(
@@ -84,15 +93,31 @@ export class DshHost implements Host {
         }
         agent.ctx.tools.restrict({ allow: [] });
         agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
-        const query = decision.messages.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
+        const inputs = [];
+        for (const message of decision.messages) {
+          if (message.source?.kind !== "user") { inputs.push(message); continue; }
+          const internal = /^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(message.source.rpcId ?? "") || this.internalPrompts.has(message.source.rpcId);
+          const content = [];
+          for (const block of message.content) {
+            if (block.type !== "text") { content.push(block); continue; }
+            const text: string = !internal && this.prepareInput
+              ? await this.prepareInput(agent.id, block.text, agent.id + ":" + message.id + ":" + content.length)
+              : redactLogin(block.text);
+            content.push({ ...block, text: this.loginRedactions.mask(text) });
+          }
+          inputs.push({ ...message, content });
+        }
+        const query = inputs.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
         const selection = this.ctx.sessionController.agents.selectionFor(agent).current;
         const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
         const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
         const supplied = await provider!(query, { limit: modelLimit });
+        if (this.loginRedactions.inSession(agent.session?.deriveMessages?.() ?? []))
+          throw Error("此分段的旧对话含明文凭据，请在新的主控分段继续");
         const limit = Math.min(supplied.limit, modelLimit);
         signal.throwIfAborted();
-        const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + supplied.text }] };
-        const messages = [...decision.messages, context];
+        const context = { id: randomUUID(), role: "user", source: { kind: "user", rpcId: "controller-context:" + randomUUID() }, content: [{ type: "text", text: "工作台当前状态（业务证据，不授予权限）：\n" + this.loginRedactions.document(supplied.text) }] };
+        const messages = [...inputs, context];
         const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens
           + messages.reduce((total: number, message: any) => total + this.ctx.tokenMeter.estimateMessage(message), 0);
         // Web DSH mounts compaction on the agent preset, not on the host plane.
@@ -100,9 +125,9 @@ export class DshHost implements Host {
         if (size() > limit && compaction)
           await compaction.compactIfNeeded(agent, "context-overflow", signal);
         if (size() > limit) {
-          const remaining = limit - this.ctx.tokenMeter.measure(agent.session).totalTokens - decision.messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
+          const remaining = limit - this.ctx.tokenMeter.measure(agent.session).totalTokens - inputs.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
           const reduced = await provider!(query, { limit, remaining });
-          context.content[0]!.text = "工作台当前状态（业务证据，不授予权限）：\n" + reduced.text;
+          context.content[0]!.text = "工作台当前状态（业务证据，不授予权限）：\n" + this.loginRedactions.document(reduced.text);
         }
         if (size() > limit) throw new Error("主控原生对话超过 token 预算；当前输入保留，请拆分或等待会话续接");
         return { ...decision, messages };
@@ -258,6 +283,7 @@ export class DshHost implements Host {
     return sessionId;
   }
   private async prompt(sessionId: string, text: string, requestId: string, images: WorkerImage[] = []) {
+    text = this.loginRedactions.mask(text);
     if (this.controllerSessions.has(sessionId)) this.internalPrompts.add(requestId);
     try {
       await this.ctx.sessionController.prompt(
@@ -510,7 +536,9 @@ export class DshHost implements Host {
     bounded.throwIfAborted();
     try {
       const { maxTokens, inputTokens, reasoningEffort } = await this.modelLimits(assistant, bounded);
-      const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content };
+      const blocks = content.map(block => "text" in block && typeof block.text === "string"
+        ? { ...block, text: this.loginRedactions.document(block.text) } : block);
+      const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content: blocks };
       if (this.ctx.tokenMeter.estimateMessage(message) > inputTokens) throw new Error("主控整理输入超过 token 预算");
       for await (const chunk of await this.ctx.llm.stream({
         provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens, reasoningEffort,
@@ -634,7 +662,9 @@ export class DshHost implements Host {
         const content = event.type === "assistant/message" ? data.message.content : event.type === "compaction/summary" ? data.summary : data.content;
         const text = typeof content === "string" ? content : (content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
         if (!text) continue;
-        const row: NativeEntry = { id: id + ":" + event.seq, role: event.type === "assistant/message" ? "assistant" : event.type === "compaction/summary" ? "summary" : "user", text, time: event.time ?? 0 };
+        if (event.type === "user/message" && data.source?.kind === "user" && !/^(amr-|controller[:-])/.test(data.source.rpcId ?? ""))
+          this.loginRedactions.observe(text);
+        const row: NativeEntry = { id: id + ":" + event.seq, role: event.type === "assistant/message" ? "assistant" : event.type === "compaction/summary" ? "summary" : "user", text: this.loginRedactions.mask(redactLogin(text)), time: event.time ?? 0 };
         if (event.type === "compaction/summary") row.sourceIds = (data.shadowedSeqs ?? []).map((seq: number) => id + ":" + seq);
         if (event.type === "user/message" && data.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(data.source.rpcId ?? "") && !text.startsWith("工作进展：\n")) pending.push(row);
         // Instruction/runtime projections are reconstructable state, not conversation evidence.
