@@ -39,3 +39,6 @@ updated: 2026-11-09
 2026-11-09 已关闭事项原因显示以[Work 当前能力](../current/work-surface.md)和[本机部署验收](../../../docs/verification/2026-11-09-closure-reason-deployment.md)为 current 来源：develop 的 `778de9110dcb` 已部署本机，原生插件启用，13 条已关闭事项均显示原因；真实业务执行未包含在本次验收。
 
 2026-11-09 主控并行复核与本人待办以[生命周期契约](../../../docs/controller-lifecycle.md#并行复核和本人待办)和[本地验收](../../../docs/verification/2026-11-09-parallel-review.md)为 current 来源。按来源隔离取证，按序提交及交接；工作台展示本人动作，开放 MR 的提醒绑定具体提交。真实运行版本按本机部署契约另核。
+
+
+2026-11-09 处理中对话数量及摘要以[主控进展契约](../../../docs/controller.md#运行时修改配置与进展展示2026-11-08)、[界面规范](../../../docs/ui-style.md#处理中对话概览2026-11-09)和[本地验收](../../../docs/verification/2026-11-09-message-activity.md)为 current 来源：全部有效活动和会话去重已通过本地回归与浏览器验证，真实 DSH 的上限 2 已只读核对，新增悬停信息尚未部署。

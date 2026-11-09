@@ -381,7 +381,7 @@ const server = createServer(async (req, res) => {
         ...state,
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
         backgroundActivity: controllerWorkbench.controller.backgroundActivity,
-        controllerActivity: controllerWorkbench.controller.activity,
+        controllerActivities: controllerWorkbench.controller.currentActivities,
         botAuthenticated: !!state.account,
         downloads,
         hostAvailable: true,
