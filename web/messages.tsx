@@ -1,5 +1,5 @@
 import { MessageComposer, type MessageDraft } from "./composer.js";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Inbox,
   AtSign,
@@ -78,6 +78,8 @@ export function Messages({
   activeChat.current = active;
   const dialog = useRef<HTMLDialogElement>(null),
     historyNode = useRef<HTMLDivElement>(null);
+  const historyView = useRef<{ chatId: string; focus?: number; sentVersion: number }>(undefined);
+  const scrollPending = useRef(false);
   const chat = s.chats.find((c) => c.id === active),
     binding = s.bindings.find((b) => b.chatId === active),
     project = s.projects.find((p) => p.id === binding?.projectId);
@@ -138,14 +140,27 @@ export function Messages({
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    setLoading(true);
+    const previous = historyView.current;
+    const navigate = previous?.chatId !== active || previous.focus !== focus || previous.sentVersion !== sentVersion;
+    const replace = previous?.chatId !== active || (previous.focus !== focus && previous.sentVersion === sentVersion);
+    setLoading(navigate);
     setError("");
     void api<Message[]>("history", {
       chatId: active,
-      ...(focus ? { aroundSeq: focus } : {}),
+      ...(navigate && focus ? { aroundSeq: focus } : {}),
     })
       .then((v) => {
-        if (!cancelled) setHistory(v);
+        if (cancelled) return;
+        historyView.current = { chatId: active, focus, sentVersion };
+        scrollPending.current = navigate;
+        setHistory(old => {
+          if (replace) return v;
+          // Sync returns a rolling window; retain the records already being read.
+          const ids = new Set(old.map(m => m.id));
+          const latest = old.at(-1)?.seq ?? -Infinity;
+          const added = v.filter(m => m.seq > latest && !ids.has(m.id));
+          return added.length ? [...old, ...added.sort((a, b) => a.seq - b.seq)] : old;
+        });
       })
       .catch((e) => {
         if (!cancelled) setError(e.message);
@@ -157,8 +172,9 @@ export function Messages({
       cancelled = true;
     };
   }, [active, focus, s.lastSync, sentVersion, blocked]);
-  useEffect(() => {
-    if (!loading) {
+  useLayoutEffect(() => {
+    if (!loading && scrollPending.current) {
+      scrollPending.current = false;
       const node = historyNode.current?.querySelector('[data-focused="true"]');
       if (node) node.scrollIntoView({ block: "center" });
       else if (historyNode.current)
