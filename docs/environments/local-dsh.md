@@ -16,6 +16,8 @@ updated: 2026-11-09
 
 2026-11-09 后续部署 develop 合并提交 `778de9110dcb`，包含已关闭事项原因显示修复和之前的已发布功能；版本来源、组件与真实宿主验收见[关闭原因部署验收](../verification/2026-11-09-closure-reason-deployment.md)。
 
+本机随后加载 develop 合并提交 `08c713400d59`。目标待办从原调查回执恢复，项目归属、真实弹窗及数据保留见[项目发现部署验收](../verification/2026-11-09-project-discovery.md#合入-develop-并加载至本机-dsh)。
+
 ## 组件与数据
 
 | 组件 | 处理 | 生效核对 |
