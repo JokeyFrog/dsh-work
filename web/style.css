@@ -2806,7 +2806,7 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .work-stage .pixel-agent { display: block; width: 36px; height: 40px; clip-path: none; background: none; animation: none; overflow: visible; }
 .pixel-sync { --pixel-coat: #468aaa; --pixel-accent: #94d5d6; }
 .pixel-triage { --pixel-coat: #755da0; --pixel-accent: #f4b350; }
-.pixel-confirm { --pixel-coat: #598568; --pixel-accent: #e3ac55; }
+.pixel-confirm { --pixel-coat: #57815f; --pixel-accent: #f2ad6a; }
 .pixel-execute { --pixel-coat: #567193; --pixel-accent: #efad48; }
 .pixel-feedback { --pixel-coat: #ad654e; --pixel-accent: #edbc59; }
 .pixel-shadow { fill: var(--line); }

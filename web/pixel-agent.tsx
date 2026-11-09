@@ -15,11 +15,14 @@ export function PixelAgent({ kind }: { kind: string }) {
         <path className="pixel-accent" d="M16 20h5v3h-2v2h-2v-2h-1zM10 28h4v2h-4zM22 28h4v2h-4z" />
       </>}
       {kind === "confirm" && <>
-        <path d="M5 18h3v-5h5v-3h4V5h2v6h4V4h3v9h-3v4h3v7h3v2h4v5h-4v-2h-5v4h-6v2h-4v-3H8v3H4v-5H2v-7h3z" />
-        <path className="pixel-accent" d="M3 21h2v-5h4v-2h6v2h4v4h3v7h-3v3H7v-2H4v-3H3z" />
-        <path className="pixel-face" d="M8 19h6v2h3v5h-3v2H9v-2H7v-3h4v2h3v-3h-2v-1H8z" />
-        <path className="pixel-eyes" d="M17 4h3v3h-3zM23 3h4v3h-4z" />
-        <path className="pixel-highlight" d="M25 23h5v2h-5z" />
+        {/* Flat creeping foot, raised head and two eye stalks seen from the side. */}
+        <path d="M0 32h4v-2h13v-2h5v-4h3v-5h2v-4h-2v-4h2v3h2v6h1v-5h2V9h2v7h-2v4h2v2h2v4h-2v2h-4v3h-3v2h-5v2H5v-1H0z" />
+        <path className="pixel-highlight" d="M4 32h16v-2h4v-3h3v-4h2v4h-1v3h-3v2h-4v1H4z" />
+        <path className="pixel-face" d="M23 7h5v5h-5zM30 4h5v6h-5z" />
+        <path fill="#24392f" d="M24 8h3v3h-3zM32 5h3v4h-3zM32 25h2v1h-2z" />
+        {/* A single unbroken coil stays legible at the native 36px size. */}
+        <path className="pixel-accent" d="M8 8h9v2h4v3h2v4h1v7h-2v4h-3v2H7v-2H4v-3H2V15h2v-4h4z" />
+        <path fill="none" stroke="#86452e" strokeWidth="2" d="M22 24v-8h-2v-3h-4v-2H9v2H6v4H5v6h2v3h4v1h5v-2h3v-7h-2v-2h-6v2H9v4h3v1h3v-3h-2" />
       </>}
       {kind === "execute" && <>
         <path d="M3 26h22v2h3v6h-3v2H4v-2H1v-6h2zM5 13h4V9h11v4h3v12H5z" />
