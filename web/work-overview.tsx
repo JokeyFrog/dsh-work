@@ -61,7 +61,16 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
   const runs = s.runs.filter(r => r.state === "running" || r.state === "queued");
   const sending = s.replies.filter(r => r.state === "sending").length + (s.outgoingMessages ?? []).filter(m => m.state === "sending").length;
   const runningRuns = runs.filter(r => r.state === "running").length;
-  const p = s.workProgress, activity = s.controllerActivity;
+  const p = s.workProgress, activities = s.controllerActivities;
+  const activity = activities.find(a => a.kind === "conversation" || a.kind === "style") ?? activities[0];
+  const conversations = new Map<string, { name: string; messages: Map<string, { senderName: string; text: string }> }>();
+  for (const a of activities.filter(a => a.kind === "messages" || a.kind === "conversation")) {
+    for (const message of a.messages) {
+      const conversation = conversations.get(message.chatId) ?? { name: message.chatName, messages: new Map() };
+      conversation.messages.set(message.id, message);
+      conversations.set(message.chatId, conversation);
+    }
+  }
   const controller = s.projects.find(project => project.controller)?.controller;
   const activeReviews = new Set(s.backgroundActivity?.reviewIds ?? (activity?.todoId ? [activity.todoId] : []));
   const pendingReviews = Object.values(controller?.context?.lifecycle?.pending ?? {}).filter(e => !activeReviews.has(e.todoId));
@@ -76,7 +85,7 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
   const retrying = controller?.enabled && !s.paused;
   const running = controller?.phase === "running" || !!activity;
-  const triageState = activity?.kind === "review" ? "正在复核待办" : activity?.kind === "style" ? "正在整理表达习惯" : activity?.kind === "conversation" ? "正在处理主控对话" : p.processingMessages || activity ? "正在整理" : running ? "整理收尾" : s.paused ? "整理已暂停" : controller?.phase === "error" ? retrying ? "等待自动重试" : "整理未完成" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
+  const triageState = conversations.size ? `正在处理 ${number.format(conversations.size)} 个对话` : activity?.kind === "review" ? "正在复核待办" : activity?.kind === "style" ? "正在整理表达习惯" : activity?.kind === "conversation" ? "正在处理主控对话" : p.processingMessages || activity ? "正在整理" : running ? "整理收尾" : s.paused ? "整理已暂停" : controller?.phase === "error" ? retrying ? "等待自动重试" : "整理未完成" : controller && !controller.enabled ? "自动整理已关闭" : p.waitingMessages ? "等待下一批" : "暂无积压";
   const metrics = [
     ["已同步消息", p.totalMessages, "当前本地保留的消息总数，包含历史补扫；并非账号全部历史。"],
     ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
@@ -95,14 +104,25 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
     { title: "助理整理", kind: "triage", detail: triageState, active: running || p.processingMessages > 0, error: controller?.phase === "error",
       content: <><p>{activity?.title ?? triageState}{running && controller?.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}</p>
         <dl className="pixel-status-list">
-          <StatusRow title="消息队列" active={activity?.kind === "messages" || !activity && p.processingMessages > 0}>{p.waitingMessages} 条待整理</StatusRow>
+          <StatusRow title="消息队列" active={conversations.size > 0}>{number.format(conversations.size)} 个对话处理中 · {p.waitingMessages} 条待整理</StatusRow>
           <StatusRow title="待办复核" active={activeReviews.size > 0}>{activeReviews.size > 0 && `${activeReviews.size} 项复核中 · `}{pendingReviews.length - retryingReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}</StatusRow>
           {background?.maintenance && <StatusRow title="会话维护" active>处理中</StatusRow>}
         </dl>
+        <span className="pixel-popover-label">正在处理的对话 · {number.format(conversations.size)} 个</span>
+        {[...conversations].map(([id, conversation]) => <div className="pixel-current-message" key={id}>
+          <strong>{conversation.name}</strong>
+          {[...conversation.messages].slice(0, 2).map(([messageId, message]) => {
+            const text = message.text.replace(/\s+/g, " ").trim();
+            return <p key={messageId}>{message.senderName}：{text.slice(0, 80)}{text.length > 80 ? "…" : ""}</p>;
+          })}
+          {conversation.messages.size > 2 && <p className="pixel-popover-muted">另有 {conversation.messages.size - 2} 条消息</p>}
+        </div>)}
+        {!conversations.size && <p className="pixel-popover-muted">当前没有正在处理的对话</p>}
         {activity && <>
           <p className="pixel-popover-muted">当前模型 · {activity.model}</p>
-          <span className="pixel-popover-label">{activity.kind === "review" ? "待办来源" : "正在处理的对话"}</span>
-          {activity.messages.length ? activity.messages.map(m => <div className="pixel-current-message" key={m.id}><strong>{m.chatName} · {m.senderName}</strong><p>{m.text}</p></div>) : <p className="pixel-popover-muted">{activity.kind === "review" ? "正在核对事项与执行回执" : "正在核对主控历史与工作习惯"}</p>}
+          {activity.kind === "review" && <><span className="pixel-popover-label">待办来源</span>
+            {activity.messages.length ? activity.messages.map(m => <div className="pixel-current-message" key={m.id}><strong>{m.chatName} · {m.senderName}</strong><p>{m.text}</p></div>) : <p className="pixel-popover-muted">正在核对事项与执行回执</p>}</>}
+          {activity.kind === "style" && <p className="pixel-popover-muted">正在核对主控历史与工作习惯</p>}
           <span className="pixel-popover-label">当前输出片段</span><pre className="pixel-output">{activity.output || "正在读取上下文，等待模型输出…"}</pre>
         </>}
         {running && !activity && <p className="pixel-popover-muted">正在准备上下文或保存整理结果，尚无输出片段。</p>}

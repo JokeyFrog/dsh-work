@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--message-activity-only', action='store_true')
 parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
@@ -137,6 +138,74 @@ with sync_playwright() as p:
         browser.close()
         sys.exit(0)
 
+    if args.message_activity_only:
+        out = Path('.runtime/verification/message-activity')
+        out.mkdir(parents=True, exist_ok=True)
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        controller = next(row for row in snapshot['projects'] if row.get('controller'))
+        controller['controller'].update(enabled=True, phase='running', messageConcurrency=2)
+        def activity(kind, chat, text, **extra):
+            return dict(kind=kind, title='正在整理对话', model='fixture-model', startedAt=int(time.time()*1000),
+                messages=[dict(id=chat, chatId=chat, chatName='设备回归群' if chat=='a' else '接口协作群', senderName='张工' if chat=='a' else '李工', text=text)],
+                output='正在核对记录', **extra)
+        first = activity('messages', 'a', '核对设备重连回归记录')
+        second = activity('messages', 'b', '请确认接口兼容情况 ' + '较长消息内容。'*50)
+        snapshot['controllerActivities'] = [activity('review', 'r', '复核来源不算消息并行', todoId='pixel-review'), first, second,
+            activity('conversation', 'a', '核对设备重连回归记录')]
+        snapshot['backgroundActivity'] = dict(reviewIds=['pixel-review'], maintenance=False)
+        snapshot['workProgress'].update(processingMessages=3, waitingMessages=12)
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        page.goto(base + '/amr-test-work/?view=messages')
+        page.wait_for_load_state('networkidle')
+        trigger = page.get_by_role('button', name='助理整理提示', exact=True)
+        trigger.hover()
+        panel = page.get_by_role('dialog', name='助理整理详情', exact=True)
+        expect(panel).to_contain_text('2 个对话处理中 · 12 条待整理')
+        expect(panel).to_contain_text('正在处理的对话 · 2 个')
+        expect(panel).not_to_contain_text('并行上限')
+        expect(panel).to_contain_text('设备回归群')
+        expect(panel).to_contain_text('接口协作群')
+        expect(panel).to_contain_text('张工：核对设备重连回归记录')
+        expect(panel).to_contain_text('李工：请确认接口兼容情况')
+        expect(panel).not_to_contain_text('复核来源不算消息并行')
+        summaries = panel.locator('.pixel-current-message').filter(has=page.locator('strong'))
+        expect(summaries).to_have_count(2)
+        assert len(summaries.nth(1).inner_text()) < 110
+        checks.append('all active conversations shown, same chat deduplicated, review sources excluded, summaries bounded')
+        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-desktop.png'))
+        page.emulate_media(color_scheme='dark')
+        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-dark.png'))
+        page.emulate_media(color_scheme='light')
+        page.set_viewport_size({'width':390,'height':844})
+        trigger.focus()
+        page.wait_for_function("node => { const b=node.getBoundingClientRect(); return b.left>=12 && b.right<=innerWidth-11 && b.top>=12 && b.bottom<=innerHeight-11; }", arg=panel.element_handle())
+        box = panel.bounding_box()
+        assert box and box['x'] >= 12 and box['x'] + box['width'] <= 379 and box['y'] >= 12 and box['y'] + box['height'] <= 833, box
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-mobile.png'))
+        page.keyboard.press('Escape')
+        expect(panel).to_have_count(0)
+        checks.append('light/dark desktop and narrow-screen popovers fit viewport; keyboard close works')
+        snapshot['controllerActivities'] = [second]
+        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
+        expect(panel).to_contain_text('1 个对话处理中')
+        expect(panel).not_to_contain_text('设备回归群')
+        snapshot['controllerActivities'] = []
+        snapshot['backgroundActivity']['reviewIds'] = []
+        snapshot['workProgress']['processingMessages'] = 0
+        controller['controller']['phase'] = 'idle'
+        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
+        expect(panel).to_contain_text('0 个对话处理中')
+        expect(panel).to_contain_text('当前没有正在处理的对话')
+        expect(panel).not_to_contain_text('接口协作群')
+        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'none')
+        checks.append('popover omits concurrency settings; completion removes summaries and stops animation')
+        assert not errors, errors
+        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
+        browser.close()
+        print(f'PASS: {len(checks)} message activity checks')
+        sys.exit(0)
+
     if args.message_experience_only:
         out = Path('.runtime/verification/message-experience')
         out.mkdir(parents=True, exist_ok=True)
@@ -196,7 +265,7 @@ with sync_playwright() as p:
 
         def concurrent_work(route):
             data = route.fetch().json()
-            data['controllerActivity'] = dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')
+            data['controllerActivities'] = [dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')]
             data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False, reviewIds=['pixel-review',data['todos'][0]['id']])
             data['todos'][0]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True,
                 ownerAttention=dict(summary='验收环境待确认。',counterpart='张工',action='请确认目标验收环境。',reason='两个环境版本不同。'))

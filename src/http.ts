@@ -142,7 +142,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
           ...(workbench.s.account ? workbench.s : emptyState()),
           workProgress: workbench.progress,
           backgroundActivity: workbench.controller.backgroundActivity,
-          controllerActivity: workbench.controller.activity,
+          controllerActivities: workbench.controller.currentActivities,
           bots: workbench.s.account
             ? workbench.s.bots.map(({ avatarUrl, ...b }) => ({
                 ...b,

@@ -41,7 +41,7 @@ test('failed execution exposes clarification, saves the answer and resumes only 
     progression:{phase:'execute',inputKey:'rejected',score:1,reason:'matched'},error:'宿主未接收请求'});
   applyFollowup(w,todo,{kind:'clarify',messageIds:[],questions:['是否继续修复重导冲突？']},[]);
   assert.deepEqual(todo.questions,['是否继续修复重导冲突？']);
-  const html=renderToStaticMarkup(createElement(TodoRow,{todo,sourceTime:undefined,s:{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]},
+  const html=renderToStaticMarkup(createElement(TodoRow,{todo,sourceTime:undefined,s:{...w.s,controllerActivities: [], workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]},
     run:async()=>{},busy:false,selected:false,disabled:false,onSelect:()=>{},onExecute:()=>{}}));
   assert.match(html,/>回答澄清<\/button>/);
   await projectRoute(w,'controller/clarify',false,{id:todo.id,questions:todo.questions,answer:'同意在任务分支修复',requestId:randomUUID()});
@@ -311,7 +311,7 @@ test('an evidenced wait consumes a report-only failure without another run or re
   assert.equal(todo.progression?.evidencePending,false);
   assert.equal(todo.progression?.errorKind,undefined);
   assert.equal(todo.progression?.waitKey,todoInputKey(todo));
-  assert.equal(todoStatus(todo,{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]}).label,'等待后续反馈');
+  assert.equal(todoStatus(todo,{...w.s,controllerActivities: [], workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]}).label,'等待后续反馈');
   todo.messageIds.push('new');
   assert.equal(await advanceTodo(w,todo),true);
   const proposal = {messageIds:['source'],text:'重复答复',confidence:1,claims:[{text:'重复',sourceIds:['source']}]};

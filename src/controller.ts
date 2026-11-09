@@ -41,21 +41,25 @@ export interface ControllerActivity {
   startedAt: number;
   title: string;
   model: string;
-  messages: { id: string; chatName: string; senderName: string; text: string }[];
+  messages: { id: string; chatId: string; chatName: string; senderName: string; text: string }[];
   output: string;
 }
 export class Controller {
   private activities = new Map<string, { owner: string; projectId: string; signal: AbortSignal; value: ControllerActivity }>();
+  get currentActivities(): ControllerActivity[] {
+    return [...this.activities.values()].filter(a => !a.signal.aborted &&
+      this.w.s.account?.username === a.owner && this.project?.id === a.projectId).map(a => a.value);
+  }
   get activity() {
-    const active = this.activities.get("foreground") ?? this.activities.values().next().value;
-    return active && !active.signal.aborted && this.w.s.account?.username === active.owner && this.project?.id === active.projectId ? active.value : undefined;
+    const activities = this.currentActivities;
+    return activities.find(a => a.kind === "conversation" || a.kind === "style") ?? activities[0];
   }
   private beginActivity(p: WorkProject, signal: AbortSignal, messages: Message[], title: string, kind: ControllerActivity["kind"], todoId?: string, activityId = todoId ?? "foreground") {
     const value: ControllerActivity = {
       startedAt: Date.now(), kind, todoId, title, model: p.assistant.model, output: "",
       messages: messages.slice(0, 8).map(m => {
         const chat = this.w.s.chats.find(c => c.id === m.chatId);
-        return { id: m.id, senderName: m.senderName,
+        return { id: m.id, chatId: m.chatId, senderName: m.senderName,
           chatName: chat ? chatDisplayName(chat, this.w.s.inbox, this.w.s.messages) : "主控对话",
           text: (m.text || (m.attachment ? `[${m.attachment.kind === "image" ? "图片" : "文件"}] ${m.attachment.name}` : "空消息")).slice(0, 280) };
       }),
@@ -350,8 +354,7 @@ export class Controller {
   get backgroundActivity() {
     if (!this.w.s.account || this.w.controllerSignal.aborted) return;
     return {
-      reviewIds: [...this.activities.values()].flatMap(({ owner, projectId, signal, value }) =>
-        owner === this.w.s.account?.username && projectId === this.project?.id && !signal.aborted && value.todoId ? [value.todoId] : []),
+      reviewIds: this.currentActivities.flatMap(a => a.todoId ? [a.todoId] : []),
       supervising: !!this.supervising,
       catalog: !!this.catalogWork,
       advancing: !!this.advancing,

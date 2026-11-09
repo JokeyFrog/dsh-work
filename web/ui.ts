@@ -2,7 +2,7 @@ import type { State, Model } from "../src/types.js";
 import type { WorkProgress } from "../src/work-progress.js";
 export type Snapshot = State & {
   backgroundActivity?: import("../src/controller.js").Controller["backgroundActivity"];
-  controllerActivity?: import("../src/controller.js").ControllerActivity;
+  controllerActivities: import("../src/controller.js").ControllerActivity[];
   workProgress: WorkProgress;
   hostAvailable: boolean;
   cloudConnected: boolean;

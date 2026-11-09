@@ -219,15 +219,18 @@ test("activity exposes only the current conversation, bounds output and clears o
   assert.equal(activity.kind, "messages");
   assert.equal(activity.messages[0]!.chatName,"测试群"); assert.equal(activity.messages[0]!.text,"请核对这条对话");
   assert.equal(activity.output.length,1000);
+  assert.deepEqual(w.controller.currentActivities, [activity]);
   const account = w.s.account; w.s.account=undefined;
   assert.equal(w.controller.activity,undefined);
   w.s.account=account;
   release.resolve(); await pending;
   assert.equal(w.controller.activity,undefined);
+  assert.deepEqual(w.controller.currentActivities, []);
   p.controller!.lastFinishedAt=0;
   host.control=async()=>{ assert.ok(w.controller.activity); throw Error("fixture stream error"); };
   await assert.rejects(w.controller.run("失败任务"),/fixture stream error/);
   assert.equal(w.controller.activity,undefined);
+  assert.deepEqual(w.controller.currentActivities, []);
 });
 
 test("DSH progress streams text, honors completed blocks and excludes reasoning",async t=>{
@@ -4650,6 +4653,7 @@ test('message and owner conversation activity remain distinct during overlapping
   try {
     assert.equal(w.controller.activity?.kind,'conversation');
     assert.equal(w.controller.activity?.output,'owner-output');
+    assert.deepEqual(w.controller.currentActivities.map(a => a.output).sort(), ['message-output','owner-output']);
     release.resolve();
     // The result waits for the active owner turn to publish, retaining its own activity.
     await new Promise(r=>setImmediate(r));
@@ -4709,9 +4713,23 @@ test('configured message and review concurrency use separate limits and survive 
     finally {if(review)reviews--;else messages--;}
   };
   const task=w.controller.drain();
-  try {await ready.promise;assert.equal(w.controller.backgroundActivity?.reviewIds.length,1);}
+  try {
+    await ready.promise;
+    assert.equal(w.controller.backgroundActivity?.reviewIds.length,1);
+    const activities = w.controller.currentActivities;
+    assert.equal(activities.filter(a => a.kind === "messages").length, 2);
+    assert.equal(activities.filter(a => a.kind === "review").length, 1);
+    assert.equal(new Set(activities.filter(a => a.kind === "messages").flatMap(a => a.messages.map(m => m.chatId))).size, 2);
+    const account = w.s.account; w.s.account = undefined;
+    assert.deepEqual(w.controller.currentActivities, []);
+    w.s.account = account;
+    const projectId = p.id; p.id = "changed-project";
+    assert.deepEqual(w.controller.currentActivities, []);
+    p.id = projectId;
+  }
   finally {release.resolve();await task;}
   assert.equal(messagePeak,2);assert.equal(reviewPeak,1);
+  assert.deepEqual(w.controller.currentActivities, []);
   const stored=new Store(root);await stored.load();
   assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.messageConcurrency,2);
   assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.reviewConcurrency,1);

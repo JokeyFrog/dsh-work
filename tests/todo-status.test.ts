@@ -15,7 +15,7 @@ function fixture() {
   const controller: WorkProject = { ...project, id: "controller", controller: { enabled: true, since: 0, intervalSeconds: 60, maxWorkers: 1, preferences: "", phase: "idle", rules: [], memories: [] } };
   const t: Todo = { id: "todo", title: "核对设备", detail: "设备测试", projectId: "worker", controllerId: "controller", action: "test", chatId: "group", senderId: "sender", senderName: "来源", target: project.target, messageIds: ["message"], state: "pending", createdAt: 1 };
   const state = emptyState();
-  const s: Snapshot = { ...state, projects: [project, controller], todos: [t], workProgress: workProgress(state), hostAvailable: true, cloudConnected: false, botAuthenticated: true, mode: "fixture", arch: "test", downloads: [] };
+  const s: Snapshot = { ...state, projects: [project, controller], todos: [t], controllerActivities: [], workProgress: workProgress(state), hostAvailable: true, cloudConnected: false, botAuthenticated: true, mode: "fixture", arch: "test", downloads: [] };
   return { t, s, project, controller };
 }
 
