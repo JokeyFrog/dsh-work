@@ -2671,10 +2671,11 @@ test('single-message evidence is requested explicitly and only its anchor is ack
     const input=JSON.parse(json);shapes.push(input.retrieval.responses.length);
     assert.equal(input.newMessages.length,1);assert.ok(!json.includes('完全无关的采购计划'));
     if(!input.retrieval.responses.length){
-      assert.deepEqual(input.history,[]);assert.deepEqual(input.existingTodos,[]);assert.deepEqual(input.projects,[]);assert.equal(input.checkpoint,undefined);
+      assert.deepEqual(input.history,[]);assert.deepEqual(input.existingTodos,[]);assert.deepEqual(input.projects.map((row:any)=>row.id),[local.id]);assert.equal(input.projects[0].description,undefined);assert.equal(input.checkpoint,undefined);
       return {...empty(),contextRequests:[{kind:'around',messageId:anchor.id,before:3,after:2},{kind:'search',scope:'todos',query:'reconnect'},{kind:'search',scope:'projects',query:'本地测试'}]};
     }
     if(!input.existingTodos.length) return {...empty(),contextRequests:[{kind:'todo',id:todo.id},{kind:'project',id:local.id}]};
+    assert.deepEqual(input.retrieval.responses[2].projectIds, [local.id]);
     assert.equal(input.history[0].id,nearby.id);assert.ok(input.projects[0].description);assert.equal(input.existingTodos[0].id,todo.id);
     return {...empty(),handoff:'D42 固件 2.0，重连问题未解决，待测试',items:[{...draft(anchor),todoId:todo.id,messageIds:[anchor.id,nearby.id],detail:'D42 固件 2.0 重连待测试'}]};
   };
@@ -3536,8 +3537,18 @@ test("intake discovers a component's differently named repository and hands plat
   host.control=async(_a,prompt)=>{
     const input=JSON.parse(prompt);calls++;
     assert.equal(input.authority.id,"controller-authority:v1");
-    assert.match(input.projectCandidates.find((p:any)=>p.id===local.id).description,/team-wiki/);
-    if(calls===1)return {...empty(),contextRequests:[{kind:"project",id:local.id}]};
+    const project = input.projects.find((row:any) => row.id === local.id);
+    if (calls === 1) {
+      assert.match(project.preview, /team-wiki/);
+      assert.equal(project.description, undefined);
+      return {...empty(), coverage: {...empty().coverage!, projects: {status:"needs_clarification", reason:"缺少仓库归属", sourceIds:[]}},
+        items:[{...draft(m), needsClarification:true, questions:["属于哪个仓库？"]}]};
+    }
+    if (!project.description) {
+      assert.match(input.validationFeedback.join(" "), /项目/);
+      return {...empty(),contextRequests:[{kind:"project",id:local.id}]};
+    }
+    assert.match(project.description, /team-wiki/);
     return {...empty(),items:[{...draft(m),action:"change",acceptance:["description 权重为 B"],projectMatches:[{projectId:local.id,score:1,reason:"项目职责包含 team-wiki",messageIds:[m.id]}]}]};
   };
   await w.controller.run();await w.controller.advance();
@@ -3545,6 +3556,75 @@ test("intake discovers a component's differently named repository and hands plat
   assert.match(starts[0]!.prompt,/平台授权.*controller-authority:v1/);
   assert.match(starts[0]!.prompt,/无需向用户再索取代发授权/);
   assert.equal(w.s.todos[0]!.autoAdvance,undefined);
+});
+
+test("an unsuccessful project search can leave an ownership question open without assigning a worker", async t => {
+  const {w, p, host, starts} = await fixture(t);
+  const m = message("outside-catalog");
+  w.s.messages.push(m);
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    if (!input.retrieval.responses.length) return {...empty(), contextRequests:[{kind:"search", scope:"projects", query:"unknown-component"}]};
+    const receipt = input.retrieval.responses[0];
+    assert.deepEqual(receipt.projectIds, []);
+    return {...empty(), coverage:{...empty().coverage!, projects:{status:"needs_clarification", reason:"目录没有相关组件", sourceIds:[receipt.id]}},
+      items:[{...draft(m), questions:["请补充此组件所属仓库"], needsClarification:true}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos[0]?.projectId, p.id);
+  assert.equal(w.s.todos[0]?.needsClarification, true);
+  assert.equal(starts.length, 0);
+});
+
+test("reading an existing todo in a message turn loads its available linked project", async t => {
+  const {w, host, local, p, root} = await fixture(t);
+  if (local.target.kind !== "local") throw Error("expected local project");
+  local.target.path = root;
+  host.projects = async () => [{id:"local", name:local.name, path:root}];
+  await writeFile(join(root, "README.md"), "用例库前后端");
+  const todo = addLifecycleTodo(w, p, "linked-preview");
+  todo.projectId = local.id;
+  todo.target = local.target;
+  todo.confirmedProject = {id:local.id, action:todo.action};
+  const supplement = message("preview-details");
+  w.s.messages.push(supplement);
+  host.control = async (_a, prompt) => {
+    const input = JSON.parse(prompt);
+    if (!input.existingTodos.length) return {...empty(), contextRequests:[{kind:"todo", id:todo.id}]};
+    assert.equal(input.existingTodos[0].confirmedProject.id, local.id);
+    assert.deepEqual(input.projects.find((row:any) => row.id === local.id)?.sources, ["README.md"]);
+    assert.match(input.projects.find((row:any) => row.id === local.id)?.description, /用例库前后端/);
+    return {...empty(), items:[{...draft(supplement), todoId:todo.id}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos.length, 1);
+  assert.equal(todo.projectId, local.id);
+});
+
+test("only the confirmed todo association can resolve an old ownership question while keeping a business choice", async t => {
+  const {w, p, local, host, starts} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, "ownership-question");
+  todo.projectId = local.id;
+  todo.target = local.target;
+  const ownership = "用例库属于哪个项目？", layout = "预览区需要双栏对比吗？";
+  todo.questions = [ownership, layout];
+  todo.needsClarification = true;
+  const review = () => w.controller.run(undefined, undefined, undefined, reconcileLifecycle(w.s, p, () => false).pending[todo.id]!);
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    const result = lifecycleResult(input);
+    result.lifecycleReview!.followup = {kind:"clarify", messageIds:[], questions:[layout],
+      resolvedQuestions:[{text:ownership, reason:"本人在此事项确认了项目", sourceIds:[todo.id]}]};
+    return result;
+  };
+  await assert.rejects(review(), /问题消解/);
+  assert.deepEqual(todo.questions, [ownership, layout]);
+  todo.confirmedProject = {id:local.id, action:todo.action};
+  await review();
+  assert.deepEqual(todo.questions, [layout]);
+  assert.equal(todo.needsClarification, true);
+  assert.deepEqual(todo.questionResolutions?.[0]?.sourceIds, [todo.id]);
+  assert.equal(starts.length, 0);
 });
 
 test("the controller resolves an unnecessary permission question from policy and resumes once without an owner answer",async t=>{
@@ -3944,7 +4024,7 @@ else process.exit(1);
 test("a retry loses access to a closed project and discards its selectors before a fresh investigation",async t=>{
   const {w,p,host,local}=await fixture(t);
   const m=message("project-closed-during-retry");w.s.messages.push(m);
-  host.control=async(_a,prompt)=>{if(!JSON.parse(prompt).projects.length)return {...empty(),contextRequests:[{kind:"project",id:local.id}]};throw Error("interrupted");};
+  host.control=async(_a,prompt)=>{if(!JSON.parse(prompt).projects.some((p:any)=>p.description))return {...empty(),contextRequests:[{kind:"project",id:local.id}]};throw Error("interrupted");};
   await assert.rejects(w.controller.run(),/interrupted/);
   host.projects=async()=>[];contextState(p).messageRetries![m.id]!.nextAttemptAt=0;
   host.control=async()=>{throw Error("stale context must not reach the model");};

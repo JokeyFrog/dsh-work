@@ -133,8 +133,11 @@ export function readProgressionReport(raw: string) {
   if(report.sourceQuestions?.some(q=>!report.questions.includes(q)) || report.sourceQuestions?.length && report.status!=="needs_info")
     throw Error("来源澄清必须是未解决问题的子集");
   const items=report.questionItems;
+  // Only sourceQuestions selects recipients' questions. A suggested phrasing
+  // on an owner-only question must neither queue a message nor discard the report.
+  for (const item of items ?? []) if (!report.sourceQuestions?.includes(item.text)) delete item.sourceText;
   if(items && (new Set(items.map(q=>q.id)).size!==items.length || new Set(items.map(q=>q.text)).size!==items.length || items.length!==report.questions.length ||
-    items.some(q=>!report.questions.includes(q.text) || q.sourceText && !report.sourceQuestions?.includes(q.text)) ||
+    items.some(q=>!report.questions.includes(q.text)) ||
     report.sourceQuestions?.some(text=>!items.some(q=>q.text===text && q.sourceText))))throw Error("问题标识或来源引用无效");
   return report;
 }
