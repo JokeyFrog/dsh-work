@@ -593,12 +593,20 @@ with sync_playwright() as p:
         value = page.request.get(base + '/amr-test-work/api/state').json()
         closed = next(t for t in value['todos'] if t['id'] == todo_id)
         assert closed['state'] == 'closed' and closed['closure']['actor'] == 'user'
+        assert not closed.get('questions') and not closed.get('needsClarification')
         page.get_by_role('button', name='已关闭', exact=True).click()
         card = page.locator('[data-todo-id="' + todo_id + '"]')
         expect(card.get_by_text('已关闭', exact=True)).to_be_visible()
+        summary = card.locator(':scope > details > summary')
+        expect(summary.get_by_text(closed['closure']['reason'], exact=True)).to_be_visible()
+        fits('collapsed closed desktop'); shot('closed-summary-desktop')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        expect(summary.get_by_text(closed['closure']['reason'], exact=True)).to_be_visible()
+        fits('collapsed closed mobile'); shot('closed-summary-mobile')
+        page.set_viewport_size({'width': 1920, 'height': 1080})
         card.locator(':scope > details > summary').click()
         card.get_by_text('关闭与重开记录', exact=True).click()
-        expect(card.get_by_text('用户关闭事项，必要时可重开', exact=False)).to_be_visible()
+        expect(card.locator('.todo-body').get_by_text('用户关闭事项，必要时可重开', exact=False)).to_be_visible()
         fits('closed desktop'); shot('closed-todo-desktop')
         page.set_viewport_size({'width': 390, 'height': 844})
         fits('closed mobile'); shot('closed-todo-mobile')
@@ -609,8 +617,18 @@ with sync_playwright() as p:
         reopened = next(t for t in value['todos'] if t['id'] == todo_id)
         assert reopened['state'] == 'pending' and len(reopened['transitions']) == 2
         assert 'closure' not in reopened
+        long_reason = '已核对本人交付回复及发起人的完成确认，后续完整会话没有同一问题的新反馈；观察期已满，相关依据均已保存，必要时可以重开原事项。'
+        assert page.request.post(base + '/amr-test-work/api/todos/transition',
+            data={'id': todo_id, 'kind': 'close', 'reason': long_reason}).ok
+        page.reload(); page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='已关闭', exact=True).click()
+        for width, height, label in [(1920, 1080, 'desktop'), (390, 844, 'mobile')]:
+            page.set_viewport_size({'width': width, 'height': height})
+            expect(card.locator(':scope > details')).not_to_have_attribute('open', '')
+            expect(card.locator('.todo-summary').get_by_text(long_reason, exact=True)).to_be_visible()
+            fits('long closure reasons ' + label); shot('closed-reasons-long-' + label)
         assert not errors, errors
-        result = {'result':'PASS','checks':checks + ['close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
+        result = {'result':'PASS','checks':checks + ['closed summary shows the reason without clarification questions on desktop and mobile', 'long closure reasons remain visible after reload', 'close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
         (out / 'closure-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 

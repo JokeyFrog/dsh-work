@@ -3,9 +3,10 @@ import type { todoStatus } from "./todo-status.js";
 
 const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
-export function TodoSummary({ title, status, showDelegation, source, sourceTime }: {
+export function TodoSummary({ title, status, showReason, showDelegation, source, sourceTime }: {
   title: string;
   status: ReturnType<typeof todoStatus>;
+  showReason: boolean;
   showDelegation: boolean;
   source: string;
   sourceTime: number | undefined;
@@ -15,7 +16,7 @@ export function TodoSummary({ title, status, showDelegation, source, sourceTime 
     <span className="todo-caption"><strong>{title}</strong></span>
     <span className="todo-condition">
       <span className={"todo-readiness " + status.tone} title={status.reason}>{status.label}</span>
-      {(status.question || status.tone === "amber") && <span>{status.reason}</span>}
+      {showReason && <span>{status.reason}</span>}
     </span>
     <span className="todo-row-meta">
       <span>{status.ownership}</span>
