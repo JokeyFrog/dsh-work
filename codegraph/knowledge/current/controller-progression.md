@@ -53,3 +53,5 @@ DSH 0.2.1-rc.5 的公开 sessionController.prompt 接收图片上传字段 data�
 项目活动与部署回执的判定由[项目活动模块](../../../src/project-activity.ts)集中维护，来源采集见[项目证据读取](../../../src/project-evidence.ts)。关闭项目的活动缓存退出模型预读，人工 MR 的相同版本与祖先版本都核对仓库归属，旧答复发送标识继续有效。[回归证据](../../../docs/verification/2026-11-08-controller-refactor.md)、[develop 集成验收](../../../docs/verification/2026-11-08-controller-refactor-develop.md)
 
 2026-11-09 消息和事项复核直接看到 DSH 与插件核实的业务项目目录。读取已有事项会带入可用的关联项目资料；本人已确认的归属可用于逐项消解旧提问。已结束调查中仅附礼貌措辞的问题仍可作为本人问题恢复。本机 DSH 已加载 develop 合并提交 `08c713400d59`，实际待办弹窗已核实。[项目发现与报告恢复验证](../../../docs/verification/2026-11-09-project-discovery.md)
+
+已确认的本地项目 ID 和路径进入调查输入。回执缺少可选问题标识或给出空列表时，根据问题文本生成稳定 ID。已结束只读运行的报告错误可在原事项证据充分时进入等待反馈；仅跟踪反馈的事项继续记录来源更新，自动派发和答复受事项范围限制。[回执恢复与复测跟踪](../../../docs/verification/2026-11-09-retest-followup.md)

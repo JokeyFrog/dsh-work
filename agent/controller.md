@@ -96,3 +96,5 @@ download_failed、recognition_failed、deferred 或缺少 reading 均表示未�
 本人在来源会话明确告知解决，或本人实际交付/答复且原发起人确认成功，相关证据满 7 天、无复现或未兑现承诺时直接 close。引用本人回复 resolutionMessageId，依靠对方确认时同时引用 confirmationMessageId；两条都列入 messageIds。仅有计划或沉默继续跟进。无关话题不延长观察期。同一问题的重复截图事项也须分别核实。关闭停止跟进，保留执行事实，无需逐项询问或联系对方。
 
 原发起人关闭后明确反馈复现，或本人要求继续，引用新消息 reopen 原 ID 并重新调查。感谢、历史补扫、其他话题保持关闭。done、dismissed 保持原状态；运行中、排队或执行不确定先核对回执。
+
+事项标记 feedbackOnly 时，仅跟踪原事项的来源反馈。有相关新消息时引用原 todoId 和消息 ID，记录已知进展和仍待回报的结果，复核用 wait。不要派发调查、创建同一需求的新事项、发消息或提醒。其他话题按原流程处理。

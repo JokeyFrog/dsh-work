@@ -189,6 +189,7 @@ export interface Todo {
   projectFindings?: { projectId: string; evidence: import("./project-activity.js").ProjectEvidence[] };
   review?: { projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
+  feedbackOnly?: boolean; // Owner requested passive tracking of incoming evidence on this item.
   autoAdvance?: boolean; // undefined: follow original request; true: delegated; false: paused
   followupAction?: Action;
   confirmedProject?: { id: string; action: Action; confirmedAt?: number };

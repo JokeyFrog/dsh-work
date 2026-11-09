@@ -58,6 +58,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
+  if (!event) {
+    const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
+    input.todoCandidates.push(...w.s.todos.filter(t => t.feedbackOnly && linked.has(t.id)).map(t =>
+      ({ id: t.id, title: t.title, feedbackOnly: true })));
+  }
   // A service name need not resemble its repository name. Give discovery a bounded
   // catalog; full project reads are still required before scoring or dispatch.
   const catalog = await availableProjects(w);

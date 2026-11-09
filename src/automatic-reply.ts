@@ -21,7 +21,7 @@ export type ReplyEvidenceBinding = { kind: "todo" | "run" | "project"; id: strin
 function evidenceVersion(w: Workbench, binding: Pick<ReplyEvidenceBinding,"kind"|"id">): string | undefined {
   if (binding.kind === "todo") {
     const t=w.s.todos.find(t=>t.id===binding.id);
-    if (!t || t.autoAdvance===false || ["closed","dismissed"].includes(t.state) || w.isTodoBlocked(t)) return;
+    if (!t || t.feedbackOnly || t.autoAdvance===false || ["closed","dismissed"].includes(t.state) || w.isTodoBlocked(t)) return;
     const inputs: unknown[] = [t.projectId,t.controllerId,t.state,t.autoAdvance,t.action,t.messageIds,t.detail,t.acceptance,t.answers,t.progression,t.questions,t.needsClarification,t.questionResolutions];
     if (t.deploymentNotice) inputs.push(t.deploymentNotice);
     return digest(inputs);
@@ -33,13 +33,17 @@ function evidenceVersion(w: Workbench, binding: Pick<ReplyEvidenceBinding,"kind"
   const project=w.s.projects.find(p=>p.id===binding.id && !p.controller && p.profile?.available);
   return project?.activity ? digest([project.target,project.activity.version,project.activity.sources,project.activity.unavailable]) : undefined;
 }
+function feedbackSources(w: Workbench, chatId: string, ids: string[]) {
+  return w.s.todos.some(t => t.feedbackOnly && t.chatId === chatId && t.messageIds.some(id => ids.includes(id)));
+}
+
 export function currentAutomaticReply(w: Workbench, r: Reply) {
   const a=r.automatic, p=w.controller.project;
   return !!a && !w.s.paused && w.s.account?.username===a.owner && p?.id===a.controllerId && p.controller?.enabled && p.controller.autoProgress!=="off" &&
     !w.s.blockedChatIds?.includes(r.chatId) && a.confidence>=AUTO_REPLY_THRESHOLD && r.text===a.text &&
     Date.now()-a.verifiedAt<10*60000 && replySnapshot(w,r.chatId)===a.snapshot &&
     (a.evidence ?? []).every(b=>evidenceVersion(w,b)===b.version) &&
-    a.sourceIds.length>0 && r.at.length===1 &&
+    !feedbackSources(w,r.chatId,a.sourceIds) && a.sourceIds.length>0 && r.at.length===1 &&
     a.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.chatId===r.chatId && m.senderId===r.at[0] && !m.own && !isBotMessage(w.s,m) &&
       m.time >= (w.s.chatResumedAt?.[r.chatId]??0)));
 }
@@ -115,6 +119,8 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
     throw Error("进展答复必须关联原事项和原发起人");
   const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
+  if (todo?.feedbackOnly || feedbackSources(w,source.chatId,[...proposal.messageIds,...claimIds]))
+    return { suppressed: true, reason: "本事项仅跟踪反馈" };
   const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context);
   const ids = [...new Set([...proposal.messageIds, ...claimIds])];
   if (ids.some(id => !known.has(id))) throw Error("自动答复引用了未读取的证据");

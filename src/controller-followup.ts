@@ -10,6 +10,7 @@ import { finishProgression, readProgressionReport, projectInputKey, todoInputKey
 
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[]) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
+  if (t.feedbackOnly && decision.kind !== "wait") return;
   if (decision.kind === "implement" || decision.kind === "finish" && awaitsAssessmentDecision(t,w.s.runs)) {
     if (!awaitsAssessmentDecision(t,w.s.runs) || w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state)))
       throw Error("实施接续需要当前已验证的原事项评估");
@@ -42,6 +43,15 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   const previous = t.projectFindings?.projectId === t.projectId ? t.projectFindings?.evidence ?? [] : [];
   const newRows = cited.flatMap(row => row && !previous.some(old => old.id === row.id) ? [row] : []);
   const run = w.s.runs.find(r => r.id === t.runId);
+  // A report-only failure may wait on its source. Check the original binding and
+  // blockers before a review can change questions or append its proposed evidence.
+  if (t.state === "failed" && decision.kind === "wait" && (
+    t.progression?.errorKind !== "report" || t.action !== "investigate" ||
+    run?.state !== "done" || !run.progression || !t.projectId || run.projectId !== t.projectId ||
+    !run.todoIds.includes(t.id) || run.delivery || t.pullRequest || t.questions?.length || t.needsClarification ||
+    !decision.messageIds.some(id => t.messageIds.includes(id)) ||
+    w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))
+  )) return;
   const resolutions=decision.resolvedQuestions ?? [];
   const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && [t.senderId,w.s.account?.username].includes(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
@@ -88,10 +98,19 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     t.state="pending";
     if(t.progression){t.progression.phase="review";t.progression.errorKind=undefined;delete t.progression.waitKey;t.progression.inputKey="";t.progression.nextStep="已吸收补充，继续核对剩余问题";}
   }
-  if (t.state === "failed") return;
+  if (t.state === "failed") {
+    if (decision.kind !== "wait") return;
+    t.state = "pending";
+    delete t.progression!.errorKind;
+  }
   // Execution remains bound to the same requested action; a review cannot widen it.
   if(decision.kind==="execute" && t.progression?.phase==="ready" && !t.needsClarification && t.acceptance?.length)t.state="pending";
-  if(decision.kind==="wait" && t.progression){t.progression.phase="waiting";t.progression.waitKey=todoInputKey(t);t.progression.nextStep="等待新的有效证据，不重复调查";}
+  if (decision.kind === "wait" && t.progression) {
+    t.progression.phase = "waiting";
+    t.progression.evidencePending = false;
+    t.progression.waitKey = todoInputKey(t);
+    t.progression.nextStep = t.review?.nextStep ?? decision.detail ?? "等待新的有效证据，不重复调查";
+  }
 }
 
 export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSignal) {

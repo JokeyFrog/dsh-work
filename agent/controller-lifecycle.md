@@ -56,3 +56,5 @@ remoteRecords 中带 document 的记录是部署契约及其链接验收报告�
 先答对方当前询问的已核实问题，通常 150–350 字、最多四项直接事实。完整提交哈希、测试日志和其他尚未核实需求留在待办，不扩展即时答复。event.error 若有上次独立复核反馈，缩小或澄清对应陈述并重新核对来源；不能仅提高自评分、降低门槛或改写未知状态。
 
 原发起人明确要求上线后通知时，在 lifecycleReview.deploymentNotice 保存 {messageId,quote}，引用原会话请求原文。先答已核实的技术问题。履行通知时在 automaticReply.deploymentEvidenceId 填同项目可用的部署回执或验收报告 ID，在 claims 中引用它及能证明该版本包含修复的证据，messageIds 包含原通知请求。核对目标环境、修复版本、部署时间和结果。任务里已有 deploymentNotice 时沿用原请求。deploymentNoticeDelivery 为 sent 时已送达，sending 或 unknown 时等待核对。后续本人已在原会话通知时，在 lifecycleReview.deploymentAlreadyNotified 引用 {messageId,quote}，核对明确的上线事实与收件人。发起人明确取消时，在 lifecycleReview.deploymentNoticeWithdrawn 引用请求之后同一人的原文。一般进展和“等部署”均不履行通知。
+
+事项标记 feedbackOnly 时，仅跟踪原事项的来源反馈。有相关新消息时引用原 todoId 和消息 ID，记录已知进展和仍待回报的结果，复核用 wait。不要派发调查、创建同一需求的新事项、发消息或提醒。其他话题按原流程处理。

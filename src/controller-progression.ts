@@ -132,6 +132,8 @@ export function readProgressionReport(raw: string) {
   if(report.status!=="needs_info" && report.questions.length)throw Error("仍有未解决的问题");
   if(report.sourceQuestions?.some(q=>!report.questions.includes(q)) || report.sourceQuestions?.length && report.status!=="needs_info")
     throw Error("来源澄清必须是未解决问题的子集");
+  // An omitted or empty optional mapping uses the stable IDs generated from question text.
+  if (report.questions.length && !report.questionItems?.length) delete report.questionItems;
   const items=report.questionItems;
   // Only sourceQuestions selects recipients' questions. A suggested phrasing
   // on an owner-only question must neither queue a message nor discard the report.
@@ -147,7 +149,7 @@ export function projectInputKey(contentKey: string, project: import("./types.js"
 }
 
 export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
-  if (t.pullRequest || awaitsAssessmentDecision(t,w.s.runs)) return true;
+  if (t.feedbackOnly || t.pullRequest || awaitsAssessmentDecision(t,w.s.runs)) return true;
   const p = w.controller.project, c = p?.controller;
   if (t.autoAdvance === false || !c || !c.enabled || c.autoProgress === "off" || w.s.paused) return false;
   const confirmed = t.confirmedProject?.id === t.projectId ? t.confirmedProject : undefined;
@@ -180,7 +182,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   // Serialize and recheck after all asynchronous catalog reads.
   await w.serial(async () => {
     if (w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
-      t.autoAdvance === false || t.state !== "pending" || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
+      t.feedbackOnly || t.autoAdvance === false || t.state !== "pending" || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
       !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
     await w.validateTarget(target.target);
     if (w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state) && r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return;

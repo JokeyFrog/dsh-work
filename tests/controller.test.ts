@@ -4231,3 +4231,32 @@ test("SSH admission fails closed for an ambiguous target, incomplete password or
   await assert.rejects(credentials.prepare(base + "valid","locked"),/未确认保存/);
   assert.equal(local.sshLogin,undefined);
 });
+
+test("a new retest update links to the passive item without issuing the proposed reply, owner notice or worker", async t => {
+  const {w, host, local, p, starts} = await fixture(t);
+  const todo = addLifecycleTodo(w,p,"retest");
+  todo.projectId = local.id;
+  todo.target = local.target;
+  todo.feedbackOnly = true;
+  todo.progression = {phase:"waiting", inputKey:"original", nextStep:"等来源复测"};
+  const update = message("retest-update");
+  w.s.messages.push(update);
+  host.control = async (_a,prompt) => {
+    const input = JSON.parse(prompt);
+    if (!input.existingTodos.length) {
+      assert.ok(input.todoCandidates.some((row:any) => row.id === todo.id && row.feedbackOnly));
+      return {...empty(), contextRequests:[{kind:"todo", id:todo.id}]};
+    }
+    return {...empty(), items:[{...draft(update), todoId:todo.id}], ownerAttention:{action:"请重新核对",reason:"再跑一次"},
+      automaticReply:{messageIds:[update.id],text:"再跑一次",confidence:1,claims:[{text:"再跑一次",sourceIds:[update.id]}]}};
+  };
+  await w.controller.run();
+  await w.controller.advance();
+  assert.ok(todo.messageIds.includes(update.id));
+  assert.ok(w.s.triaged.includes(update.id));
+  assert.equal(w.s.todos.length,1);
+  assert.equal(todo.progression.phase,"waiting");
+  assert.equal(starts.length,0);
+  assert.equal(w.s.replies.length,0);
+  assert.ok(!w.s.channelNotices?.length);
+});

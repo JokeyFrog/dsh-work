@@ -28,6 +28,7 @@ import { imageRetryReady, readControllerImages } from "./controller-images.js";
 import {
   controllerResultSchema,
   type DispatchRule,
+  type ControllerResult,
 } from "./controller-schema.js";
 
 import { assessCatalogBatch } from "./controller-project-catalog.js";
@@ -489,7 +490,7 @@ export class Controller {
       const review = round.result.lifecycleReview!;
       const notice = reviewedNotice(todo!, review, round.history, owner!);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
-      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
+      const automatic=!todo!.feedbackOnly && round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
       if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
       await w.serial(async () => {
         current(); round.assertCurrent();
@@ -535,7 +536,7 @@ export class Controller {
           sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
           record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}`,
         };
-        if (review.needsAttention) {
+        if (review.needsAttention && !todo!.feedbackOnly) {
           let attention = round.result.ownerAttention;
           const question = review.followup?.kind === "clarify" && review.followup.questions?.[0];
           if (!attention && question) attention = {
@@ -700,9 +701,15 @@ export class Controller {
         // add another notice when it changed work state or found missing evidence.
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
+      const existingItem = (item: ControllerResult["items"][number], source?: Message) =>
+        w.s.todos.find(t => item.todoId ? t.id === item.todoId :
+          source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       if (result.automaticReply) {
-        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
+        const proposal = result.automaticReply;
+        const passiveItem = result.items.some(item => item.messageIds.some(id => proposal.messageIds.includes(id)) &&
+          existingItem(item,[...newMessages,...history].find(m => m.id === item.messageIds[0]))?.feedbackOnly);
+        automatic = passiveItem ? { suppressed: true, reason: "本事项仅跟踪反馈" } : await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
         if (!automatic.reply && !automatic.suppressed && !result.items.length) {
           const source=newMessages.find(m=>result.automaticReply!.messageIds.includes(m.id))!;
           result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:result.automaticReply.messageIds,
@@ -761,14 +768,9 @@ export class Controller {
             d.needsClarification = true;
             d.suggestion = ("同会话仍有未读取的图片，请补充清晰图片或确认其内容。\n" + d.suggestion).slice(0, 2000);
           }
-          const old = d.todoId
-            ? w.s.todos.find((t) => t.id === d.todoId)
-            : w.s.todos.find(
-                (t) =>
-                  t.chatId === first.chatId &&
-                  t.senderId === first.senderId &&
-                  (t.topic === d.topic || t.title === d.title),
-              );
+          const old = existingItem(d,first);
+          if (old?.feedbackOnly && sources.some(m => m!.chatId !== old.chatId || ![old.senderId,owner].includes(m!.senderId)))
+            throw new Error("反馈必须来自原事项会话和参与者");
           if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
           if (d.todoId && !old) throw new Error("主控更新引用无效");
           const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
@@ -795,6 +797,10 @@ export class Controller {
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
         }
         for (const { d, first, old, notice } of validated) {
+          if (old?.feedbackOnly) {
+            old.messageIds = [...new Set([...old.messageIds, ...d.messageIds])];
+            continue;
+          }
           if (old) {
             if (notice && !old.deploymentNotice && old.controllerId === p.id && !["dismissed","closed"].includes(old.state)) {
               old.deploymentNotice = notice;
@@ -911,7 +917,7 @@ export class Controller {
         // A direct reply on a host without transcript sync already includes the changes.
         if (newMessages.length && (!channel || (w.host.controllerChat && w.host.controllerRecords))) {
           const sections = [
-            result.ownerAttention && attentionNotice(result.ownerAttention),
+            result.ownerAttention && !newMessages.every(m => w.s.todos.some(t => t.feedbackOnly && t.messageIds.includes(m.id))) && attentionNotice(result.ownerAttention),
             createdTitles.length ? newTodoNotice(createdTitles) : undefined,
           ].filter(Boolean);
           if (sections.length) w.queueControllerNotice("intake:" + digest(newMessages.map(m => m.id)), sections.join("\n\n"));

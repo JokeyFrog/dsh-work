@@ -54,7 +54,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
   const pending = t.state === "pending", active = pending || t.state === "running";
   const resumable = canResumeInvestigation(t,s.runs);
   const canAnswer = canClarifyTodo(t,s.runs);
-  const needsInput = !!status.question || t.progression?.phase === "waiting" || (t.progression?.phase === "ready" && !t.acceptance?.length);
+  const needsInput = !!status.question || (t.progression?.phase === "ready" && !t.acceptance?.length);
   const answerFirst = canAnswer && (needsInput || t.state === "failed" && !resumable && t.autoAdvance !== false);
   const projectFirst = pending && !needsInput && !status.project;
   const canClose = pending || t.state === "failed";
@@ -73,7 +73,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={disabled} checked={selected} onChange={onSelect}/>
     <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary title={t.title} status={status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
-        showReason={t.state === "closed" || !!status.question || status.tone === "amber"}
+        showReason={t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
         source={`${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>

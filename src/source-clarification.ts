@@ -5,6 +5,7 @@ import type { Todo, Run, Reply } from "./types.js";
 import { todoInputKey } from "./controller-progression.js";
 
 export function queueSourceClarification(w: Workbench, t: Todo, run: Run) {
+  if (t.feedbackOnly) return;
   const normalize=(text:string)=>text.replace(/\s+/g, "").replace(/[？?。.!！]+$/u, "");
   const attempted=w.s.replies.filter(r=>r.clarification?.todoId===t.id && r.chatId===t.chatId && r.state!=="draft");
   const questions = [...new Set(t.sourceQuestions ?? [])].filter(text=>{
@@ -44,7 +45,7 @@ export async function currentSourceClarification(w: Workbench, r: Reply) {
   const target = w.s.projects.find(p => p.id === t?.projectId && !p.controller)?.target;
   return Boolean(!w.s.paused && w.s.account?.username === info.owner &&
     target?.kind === "local" && opened.some(p => p.id === target.workspaceId && p.path === target.path) &&
-    c?.controller?.enabled && c.controller.autoProgress !== "off" && t && t.autoAdvance !== false &&
+    c?.controller?.enabled && c.controller.autoProgress !== "off" && t && !t.feedbackOnly && t.autoAdvance !== false &&
     (t.autoAdvance === undefined && (!t.requestAction || t.requestAction===t.action) || t.followupAction === t.action) && t.controllerId === c.id && t.state === "pending" && t.progression?.phase === "waiting" &&
     t.runId === r.runId && run?.state === "done" && run.progression &&
     w.s.projects.some(p => p.id === t.projectId && !p.controller) && !w.isTodoBlocked(t) &&

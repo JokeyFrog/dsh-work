@@ -42,7 +42,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
   }
   if (t.state === "done" && verifiedMerge(t))
     return status("合入验证通过","已在实际合入版本完成本地验证","green");
-  if (t.state === "done") return status("本轮结束", t.progression?.summary ?? "查看详情中的结果与证据", "green");
+  if (t.state === "done") return status("本轮结束", (t.feedbackOnly ? t.progression?.nextStep : undefined) ?? t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
   if (["pending","failed"].includes(t.state) && t.progression?.evidencePending && t.answers?.length && t.autoAdvance !== false)
@@ -62,7 +62,9 @@ export function todoStatus(t: Todo, s: Snapshot) {
     return status("来源群已屏蔽", "解除来源群屏蔽后才能自动推进");
   if (delegated && t.followupAction !== t.action) return status("需确认新步骤", "事项动作已变化，请重新交办当前步骤");
   if (t.progression?.phase === "ready" && !t.acceptance?.length) return status("待补充完成条件", "请说明怎样才算完成，主控再继续执行");
-  if (question || t.progression?.phase === "waiting") {
+  if (!question && t.progression?.phase === "waiting")
+    return status("等待后续反馈", t.progression.nextStep ?? "收到新的来源反馈后继续核对", "blue");
+  if (question) {
     const clarification = s.replies.find(r => r.runId === t.runId && r.clarification?.todoId === t.id && ["sent", "sending", "unknown"].includes(r.state));
     return status(clarification?.state === "sent" ? "等待来源回复" : clarification ? "澄清待核对" : t.sourceQuestions?.length ? "等待澄清" : "待补充信息", question ?? t.progression?.nextStep ?? "请补充信息后继续");
   }

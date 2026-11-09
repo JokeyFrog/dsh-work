@@ -252,3 +252,70 @@ test("a settled investigation can stay in pending for external repairs without s
   assert.equal(w.s.runs.length,0);assert.deepEqual(inputs,[]);
   assert.equal(w.s.events.filter(e=>e.title==="原调查继续跟踪项目修复").length,1);
 });
+
+test('replays an investigation with empty question metadata and supplies confirmed project identity to the worker', async t => {
+  const {w, todo, project} = await fixture(t);
+  const {repairProgressionReport} = await import('../src/controller-followup.js');
+  const {readProgressionReport} = await import('../src/controller-progression.js');
+  const {workerHandoff} = await import('../src/worker-handoff.js');
+  const message = {id:'source', chatId:todo.chatId, seq:1, senderId:todo.senderId, senderName:'来源', time:1, text:'核对规则', own:false};
+  w.s.messages.push(message);
+  todo.confirmedProject = {id:project.id, action:todo.action};
+  const prompt = JSON.stringify(await workerHandoff(w,todo,project));
+  assert.ok(prompt.includes(project.id) && prompt.includes('/fixture'));
+  todo.runId = 'original';
+  todo.state = 'failed';
+  todo.progression = {phase:'review', inputKey:'original', errorKind:'report'};
+  const report = {status:'ready', questions:['目标项目？','哪个版本？'], questionItems:[], sourceQuestions:[],
+    nextStep:'核实版本', summary:'已定位实现', evidence:['source.ts'], checks:[]};
+  const result = 'AMR_RESULT\n' + JSON.stringify(report);
+  w.s.runs.push({id:todo.runId, requestId:'r', todoIds:[todo.id], projectId:project.id, target:project.target,
+    state:'done', createdAt:1, progression:{phase:'investigate',inputKey:'original',score:1,reason:'已确认'},result});
+  await repairProgressionReport(w,todo,w.controllerSignal);
+  assert.deepEqual(todo.progression.evidence,report.evidence);
+  assert.deepEqual(todo.questions,report.questions);
+  assert.equal(new Set(todo.questionItems?.map(q=>q.id)).size,2);
+  assert.equal(todo.progression.phase,'waiting');
+  assert.equal(w.s.runs.length,1);
+  assert.deepEqual(w.s.replies,[]);
+  assert.throws(()=>readProgressionReport('AMR_RESULT\n'+JSON.stringify({...report,questionItems:[{id:'one',text:report.questions[0]}]})),/问题标识/);
+});
+
+test('an evidenced wait consumes a report-only failure without another run or reply and keeps monitoring new evidence', async t => {
+  const {w, todo, project,controller} = await fixture(t);
+  const {advanceTodo,todoInputKey} = await import('../src/controller-progression.js');
+  const {prepareAutomaticReply} = await import('../src/automatic-reply.js');
+  const {todoStatus} = await import('../web/todo-status.js');
+  controller.controller!.enabled = true;
+  Object.assign(todo,{controllerId:controller.id,action:'investigate',state:'failed',runId:'original',feedbackOnly:true,
+    answers:[{id:'a',text:'已答复',questions:[],at:1}],
+    progression:{phase:'review',inputKey:'original',evidencePending:true,errorKind:'report'}});
+  const run = {id:'original',requestId:'r',todoIds:[todo.id],projectId:project.id,target:project.target,state:'done' as const,
+    createdAt:1,progression:{phase:'execute' as const,inputKey:'original',score:1,reason:'已确认'}};
+  w.s.runs.push(run);
+  const source = {id:'source',chatId:todo.chatId,seq:1,senderId:todo.senderId,senderName:'来源',time:1,text:'复测中',own:false};
+  w.s.messages.push(source);
+  w.s.chats.push({id:todo.chatId,name:'来源',kind:'direct',lastTime:1,latestSeq:1,preview:'',unread:0});
+  const wait = {kind:'wait' as const,messageIds:['source'],detail:'等待来源复测结果'};
+  for (const unsafe of [{errorKind:'execution'}, {errorKind:'uncertain'}, {errorKind:'delivery'}] as const) {
+    const copy = structuredClone(todo);
+    Object.assign(copy.progression!,unsafe);
+    applyFollowup(w,copy,wait,[source]);
+    assert.equal(copy.state,'failed');
+  }
+  applyFollowup(w,todo,{...wait,messageIds:[]},[]);
+  assert.equal(todo.state,'failed');
+  applyFollowup(w,todo,wait,[source]);
+  assert.equal(todo.state,'pending');
+  assert.equal(todo.progression?.phase,'waiting');
+  assert.equal(todo.progression?.evidencePending,false);
+  assert.equal(todo.progression?.errorKind,undefined);
+  assert.equal(todo.progression?.waitKey,todoInputKey(todo));
+  assert.equal(todoStatus(todo,{...w.s,workProgress:workProgress(w.s),hostAvailable:true,cloudConnected:false,botAuthenticated:true,mode:'fixture',arch:'test',downloads:[]}).label,'等待后续反馈');
+  todo.messageIds.push('new');
+  assert.equal(await advanceTodo(w,todo),true);
+  const proposal = {messageIds:['source'],text:'重复答复',confidence:1,claims:[{text:'重复',sourceIds:['source']}]};
+  assert.equal((await prepareAutomaticReply(w,proposal,[source],[source],w.controllerSignal)).suppressed,true);
+  assert.deepEqual(w.s.runs,[run]);
+  assert.deepEqual(w.s.replies,[]);
+});
