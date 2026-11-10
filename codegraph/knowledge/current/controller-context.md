@@ -40,4 +40,4 @@ updated: 2026-11-10
 本地 553 项测试、构建及安装 SDK 回归通过；离线实际交接样例由 16,824 缩到 5,410 字符，原生同查询输入减少约 80%。已合入 develop 的 1fa6c179831e 并完成[真实重载与数据保留](../../../docs/verification/2026-11-10-context-focus-deployment.md)，真实模型按需阅读效果待验收。见[当前契约](../../../docs/controller-context.md#当前事项与按需正文2026-11-10)和[验收](../../../docs/verification/2026-11-10-context-focus.md)。
 
 
-本地功能分支已验证历史整理、推荐回复及事项复核的证据规则。原生对话仅为当前会话和实际载入的事项追加项目记忆、发送背景。历史消息隐式匹配已有事项时先补读，回合归档后发布业务变更。七天推荐构建与核对读取同一窗口，人工采用时重新验证引用。验证范围及待部署状态见[本地验收](../../../docs/verification/2026-11-10-controller-evidence-review.md)。
+历史整理、推荐回复及事项复核的证据规则已合入 develop，并从 df183deeef62 完成真实 DSH 重载。原生对话仅为当前会话和实际载入的事项追加项目记忆、发送背景。历史消息隐式匹配已有事项时先补读，回合归档后发布业务变更。七天推荐构建与核对读取同一窗口，人工采用时重新验证引用。验证范围见[本地验收](../../../docs/verification/2026-11-10-controller-evidence-review.md)，运行源与数据保留见[部署验收](../../../docs/verification/2026-11-10-controller-evidence-deployment.md)。
