@@ -67,6 +67,7 @@ export function fulfilledMergeInput(w: Workbench, p: WorkProject, input: import(
         at > input.time || input.time - at > 7 * 86400000) continue;
     const todo = w.s.todos.find(t => t.id === target.todoId);
     const approval = todo && currentApproval(todo);
+    if (todo && verifiedMerge(todo) && (todo.mergeVerification?.finishedAt ?? Infinity) < input.time) continue;
     if (approval && approval.approvedAt < input.time) continue;
     if (confirmation[1] && confirmation[1] !== target.url) continue;
     candidates.set(target.todoId, target);

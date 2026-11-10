@@ -6024,6 +6024,10 @@ test('already fulfilled historical merge confirmation is reconciled against the 
   todo.requestTracking!.state = 'merged';
   todo.requestTracking!.mergeCommit = 'b'.repeat(40);
   todo.mergeVerification = { projectId: todo.projectId!, url: notice.mergeReview.url, targetBranch: 'develop', commit: 'b'.repeat(40), state: 'passed', attempts: 1, startedAt: now + 2000, checks: [{ label: 'local checks', passed: true }] };
+  const earlier = review('2').todo;
+  earlier.mergeApprovals = [{ ...earlier.pullRequest!, projectId: earlier.projectId!, id: 'earlier-adjustment', owner: 'owner', approvedAt: now - 1000, state: 'sent' }];
+  Object.assign(earlier.requestTracking!, { state: 'merged', commit: 'c'.repeat(40), mergeCommit: 'd'.repeat(40) });
+  earlier.mergeVerification = { projectId: earlier.projectId!, url: earlier.pullRequest!.url, targetBranch: 'develop', commit: 'd'.repeat(40), state: 'passed', attempts: 1, startedAt: now - 800, finishedAt: now - 500, checks: [{ label: 'earlier merge checked', passed: true }] };
   assert.equal(fulfilledMergeInput(w, p, input), true);
   todo.mergeVerification.state = 'failed';
   assert.equal(fulfilledMergeInput(w, p, input), false);
@@ -6067,4 +6071,23 @@ test('HikBot ordinary controller commands preserve the authenticated sender boun
   const answer = await w.botCommand(p, { id: 'other-owner', session: 'owner', sender: 'other', text: '关闭事项', unsupported: false });
   assert.match(answer, /绑定账号本人/);
   assert.equal(calls, 0);
+});
+
+test('pending owner command can read its local controller anchor without a HikLink lookup', async t => {
+  const { w, p, host } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'pending-owner-close');
+  todo.title = '向劳林烽提供 CLI 包';
+  const input = { ...message('pending-owner-input'), senderId: 'owner', senderName: 'owner', chatId: `bot:${p.id}`, text: '劳林烽已收到 CLI 包，关闭事项' };
+  w.s.messages.push(input);
+  w.history = async chatId => { assert.notEqual(chatId, input.chatId); return []; };
+  host.control = async (_a, json) => {
+    const round = JSON.parse(json);
+    if (!round.retrieval.responses.length) return { ...empty(), contextRequests: [{ kind: 'around', messageId: input.id, before: 1, after: 0 }, { kind: 'todo', id: todo.id }] };
+    assert.ok(!round.retrieval.responses.some((r: any) => r.issue));
+    return { ...empty(), todoTransitions: [{ todoId: todo.id, kind: 'close', reason: '本人确认交付并要求关闭', messageIds: [input.id], resolutionMessageId: input.id }] };
+  };
+  await w.controller.run();
+  assert.equal(todo.state, 'closed');
+  assert.equal(todo.closure?.actor, 'user');
+  assert.ok(w.s.triaged.includes(input.id));
 });
