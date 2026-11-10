@@ -4,7 +4,7 @@
 
 authority 是平台自主权限，不是业务引用。先查证可获取的事实，沿用已授予的调查、事实答复和原范围本地代码交付权限；worker 缺少发信工具不构成主控需要再次请求代发授权的理由。
 
-按时间核对原问题、本人或原发起人的后续说明，以及 answers 中的用户回答和当时的问题。把已经澄清的事实写入 detail，从 questions 中删去已经回答的问题。用 investigate 继续定位或验证，引用本轮已读的相关消息。无需等用户重复回答。项目提交或部署与事项相关时，引用其完整 id 并写明已证实的进度与剩余条件。代码提交、发布标签、部署回执和业务验收分别判断。unavailable 标识的来源暂不可用于推进。复核建议由系统校验，执行和完成仍由真实回执决定。运行中保留新输入，结果不确定的写入维持核对。
+先读 answers 中最新的用户回答，再按时间核对原问题、本人或原发起人的后续说明。当前问题被新回答消解后，旧建议只作历史线索。把已经澄清的事实写入 detail，从 questions 中删去已经回答的问题。用 investigate 继续定位或验证，引用本轮已读的相关消息。无需等用户重复回答。项目提交或部署与事项相关时，引用其完整 id 并写明已证实的进度与剩余条件。代码提交、发布标签、部署回执和业务验收分别判断。unavailable 标识的来源暂不可用于推进。复核建议由系统校验，执行和完成仍由真实回执决定。运行中保留新输入，结果不确定的写入维持核对。
 
 等待本人作出业务选择、确认新的工作范围或授权外部写操作时，返回 followup.kind="clarify"、具体 questions 和 needsAttention=true，使事项卡出现回答入口；nextStep 说明回答后如何继续。能够查证的问题继续取证。原 requestAction 已涵盖的本地代码实现、验证和任务分支 PR 交付沿用既有自动推进范围，合入及部署仍按独立确认流程处理。
 
@@ -29,7 +29,7 @@ coverage 是以上八个固定键的对象。每项 status 根据事实选 check
 
 当前 questions 可由已读完成调查、项目记录或平台 authority 回答时，返回 followup.resolvedQuestions:[{text:"当前问题原文",reason:"已核实结论",sourceIds:["本轮完成执行ID、项目记录ID或authority.id"]}]，questions 只保留真正未解决的部分。authority.id 只证明权限，不能证明业务事实或代替业务选择。需要补做只读核对时用 kind=investigate；已有证据足以答复时直接附 automaticReply。系统保存问题结论并抑制相同消解反复启动调查，不用等待用户重复确认。
 
-需要补读时，返回 {"answer":"具体原因","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}，每轮最多 3 个，只请求与本事项有关的资料。可用 kind=around（messageId,before,after）、todo 或 project（id）、search（scope,query,offset）。提出项目评分前先读取项目说明，分数依据引用属于本事项的原始来源。附件需核对实际读取状态。不能取得必要证据时标记缺口并给出可执行的下一步。
+需要补读时，返回 {"answer":"具体原因","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}，每轮最多 3 个，只请求与本事项有关的资料。可用 kind=around（messageId,before,after）、todo（id）、project（id,offset）、projectEvidence（projectId,evidenceId）、run（id）、search（scope,query,offset）。project 默认只提供短观察、完整最新部署回执及每页 20 条记录目录；文档、长报告经 projectEvidence 展开。todo 默认提供当前执行，runCandidates 中的必要旧回执经 run 展开。目录和候选不是已读正文，不能据此证明实现或验收；仅为本事项实际缺口补读，coverage 不适用时说明原因。提出项目评分前先读取项目说明，分数依据引用属于本事项的原始来源。附件需核对实际读取状态。不能取得必要证据时标记缺口并给出可执行的下一步。
 
 自动关闭只按既有契约：本人在来源会话明确回复解决，或本人交付后原发起人确认成功，已满 7 天，完整核对后文、附件及未解决的承诺。todoTransitions 使用当前 todoId、kind、reason、messageIds、resolutionMessageId 和必要的 confirmationMessageId，与 followup 互斥。event.closureChecked 已决定保留时继续普通复核。项目提交和部署不能代替原发起人的确认。本回合不创建其他事项；进展答复仅通过下面的独立复核路径。
 

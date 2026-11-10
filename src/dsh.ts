@@ -26,7 +26,7 @@ const workerReportInstructions = [
   "未解决问题同时提供 questionItems: [{id,text,sourceText?}]。id 在后续报告保持稳定，text 为 questions 原文，sourceText 为可发送给原发起人的礼貌问句。",
 ].join("\n");
 const investigationContextSchema = z.object({
-  delivery:z.object({branch:z.string(),path:z.string()}).strict().optional(),
+  delivery:z.object({branch:z.string(),path:z.string(),evidenceFiles:z.array(z.string()).optional()}).strict().optional(),
   reportRequestId: z.string().min(1).optional(),
   version: z.literal(1), complexity: z.enum(["simple", "standard", "deep"]),
   budget: z.object({ unit: z.literal("tokens"), ceiling: z.number(), limit: z.number(), complexity: z.enum(["simple", "standard", "deep"]), estimated: z.number(), capacity: z.number(), model: z.string(), updatedAt: z.number() }).optional(),
@@ -331,7 +331,7 @@ export class DshHost implements Host {
     readOnly = false,
     complexity: ContextComplexity = "standard",
     images: WorkerImage[] = [],
-    delivery?: {branch:string;path:string},
+    delivery?: {branch:string;path:string;evidenceFiles?:string[]},
     reportFormat?: "amr-result",
   ) {
     if (target.kind !== "local") throw new Error("本地执行目标错误");
@@ -360,7 +360,7 @@ export class DshHost implements Host {
     }
   }
   private guardedDeliveries = new Set<string>();
-  private guardDelivery(agent:any,delivery:{branch:string;path:string}) {
+  private guardDelivery(agent:any,delivery:{branch:string;path:string;evidenceFiles?:string[]}) {
     agent.ctx.tools.restrict({allow:["read","glob","grep","edit","write","bash"]});
     if(this.guardedDeliveries.has(agent.id))return;
     this.guardedDeliveries.add(agent.id);
@@ -369,7 +369,8 @@ export class DshHost implements Host {
       if(/(?:\bgit\b|\bgh\b|\bglab\b|\.git(?:[\/\\"]|$)|git-receive-pack)/i.test(text))return "自动任务的 Git 提交、推送及 PR 由工作台执行，禁止合入 develop/main";
       for(const key of ["path","file_path","cwd","workdir"])if(typeof args[key]==="string") {
         const path=resolve(delivery.path,args[key]);
-        if(path!==delivery.path && !path.startsWith(delivery.path+sep))return "自动修改仅限当前任务工作副本";
+        if(path!==delivery.path && !path.startsWith(delivery.path+sep) &&
+          !(execution.name==="read" && delivery.evidenceFiles?.includes(path)))return "自动修改仅限当前任务工作副本";
       }
     });
   }

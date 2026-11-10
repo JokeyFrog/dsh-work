@@ -881,6 +881,7 @@ export class Controller {
         if (result.todoTransitions?.length) {
           for (const d of result.todoTransitions) {
             const t = w.s.todos.find(t => t.id === d.todoId);
+            if(!round && !nativeVersions.has(d.todoId))throw Error("事项状态尚未完整读取，不能关闭或重开");
             if (!round && (!t || nativeVersions.get(d.todoId) !== digest(t) || nativeChats.get(t.chatId) !== digest(w.s.messages.filter(m => m.chatId === t.chatId))))
               throw new Error("关闭或重开期间事项或会话已变化，请重新核对");
           }
