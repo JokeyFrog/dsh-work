@@ -34,8 +34,11 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     return;
   }
   if (t.state === "done") return;
+  const originalIds = new Set(t.requestMessageIds ?? t.messageIds);
+  const participants = new Set([t.senderId, w.s.account?.username, ...w.s.messages
+    .filter(m => originalIds.has(m.id) && m.chatId === t.chatId).map(m => m.senderId)]);
   const messages=decision.messageIds.map(id=>evidence.find(m=>m.id===id));
-  if(messages.some(m=>!m || m.chatId!==t.chatId || ![t.senderId,w.s.account?.username].includes(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
+  if(messages.some(m=>!m || m.chatId!==t.chatId || !participants.has(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
   const activity = activityForTodo(w.s,t);
   const available = availableEvidence(activity);
   const cited = (decision.projectEvidenceIds ?? []).map(id => available.find(row => row.id === id));
@@ -53,7 +56,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))
   )) return;
   const resolutions=decision.resolvedQuestions ?? [];
-  const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && [t.senderId,w.s.account?.username].includes(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
+  const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
   if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>
