@@ -56,6 +56,10 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))
   )) return;
   const resolutions=decision.resolvedQuestions ?? [];
+  // Waiting adds no new questions. Only individually sourced resolutions remove
+  // existing gaps, even when the model emits an empty questions array.
+  if (decision.kind === 'wait' && !decision.questions?.length)
+    decision = {...decision, questions:(t.questions ?? []).filter(q=>!resolutions.some(r=>r.text===q))};
   const known=new Set([controllerAuthority.id,...(t.answers ?? []).map(a=>a.id),...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
