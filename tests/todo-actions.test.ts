@@ -208,10 +208,15 @@ test('merge confirmation creates one native conversation in the opened DSH proje
   await projectRoute(w, 'todos/confirm-merge', false, request);
   await w.merges.tick();
   assert.equal(starts.length, 1, 'confirmation must start a DSH conversation instead of directly merging the repository');
+  assert.equal(workProgress(w.s).runningTodos, 1);
+  assert.equal(workProgress(w.s).pendingTodos, 0);
   assert.deepEqual(starts[0]![0], project.target);
   assert.deepEqual(starts[0]![1], project.assistant);
   assert.match(String(starts[0]![2]), /feature/);
   assert.match(String(starts[0]![2]), new RegExp(mr.commit));
+  assert.match(String(starts[0]![2]), /允许.*解决冲突/);
+  assert.match(String(starts[0]![2]), /独立工作(?:副本|树)/);
+  assert.doesNotMatch(String(starts[0]![2]), /如版本变化、冲突.*停止|只允许合入此提交/);
   assert.equal(todo.mergeApprovals![0]!.sessionId, 'merge-session');
   await projectRoute(w, 'todos/confirm-merge', false, request);
   await w.merges.tick();
@@ -222,12 +227,46 @@ test('merge confirmation creates one native conversation in the opened DSH proje
   const restored = w.s.todos[0]!;
   assert.equal(restored.mergeApprovals![0]!.sessionState, 'running');
   applyLinkedRequest(restored, {...mr, commit:'b'.repeat(40)});
+  assert.equal(workProgress(w.s).runningTodos, 1, 'the original merge session remains active across a changed head');
   await assert.rejects(projectRoute(w, 'todos/confirm-merge', false,
     {...request, requestId:randomUUID(), commit:'b'.repeat(40)}), /核对先前/);
   w.host.observe = async () => ({state:'done', result:'已完成'});
   await w.merges.tick();
   assert.equal(restored.state, 'tracking', 'conversation completion alone is not proof of a merge');
   assert.equal(restored.mergeApprovals![0]!.sessionState, 'done');
+  assert.equal(workProgress(w.s).runningTodos, 0);
+  assert.equal(workProgress(w.s).pendingTodos, 1);
+});
+
+test('different approved merge conversations in the same project start in parallel and resume without duplicates', async t => {
+  const {w, todo, project, controller} = await fixture(t);
+  controller.controller!.enabled = true; todo.controllerId = controller.id;
+  const mr = {url:'https://git.example.test/team/work/-/merge_requests/1', branch:'feature-one',
+    targetBranch:'develop', commit:'a'.repeat(40), state:'open' as const, deployments:[]};
+  applyLinkedRequest(todo, mr);
+  const other: Todo = {...todo, id:'other-merge', title:'另一个分支'};
+  applyLinkedRequest(other, {...mr, url:mr.url.replace('/1','/2'), branch:'feature-two', commit:'b'.repeat(40)});
+  w.s.todos.push(other);
+  const starts: string[] = [];
+  w.host.start = async (_, __, ___, requestId, created) => {
+    starts.push(requestId); const session = 'merge-' + requestId; await created(session); return session;
+  };
+  w.merges = new ProjectMergeQueue(w, async () => {}, async () => 'open');
+  await projectRoute(w, 'todos/confirm-merge', false,
+    {id:todo.id, requestId:randomUUID(), projectId:project.id, ...todo.pullRequest!});
+  await w.merges.tick();
+  assert.equal(starts.length, 1);
+  w.s.runs.push({id:'other-work',requestId:'other-work',todoIds:['unrelated'],projectId:project.id,target:project.target,state:'running',createdAt:1});
+  await projectRoute(w, 'todos/confirm-merge', false,
+    {id:other.id, requestId:randomUUID(), projectId:project.id, ...other.pullRequest!});
+  await w.merges.tick();
+  assert.equal(starts.length, 2, 'both approved branches must start while the first session is still running');
+  assert.equal(workProgress(w.s).runningTodos, 2);
+  const copy = new Store(w.store.root); await copy.load(); w.store.state = copy.state;
+  w.merges = new ProjectMergeQueue(w, async () => {}, async () => 'open');
+  await Promise.all([w.merges.tick(), w.merges.tick()]);
+  assert.equal(starts.length, 2, 'restart and overlapping ticks only observe each saved session');
+  assert.equal(w.s.todos.filter(t => t.mergeApprovals?.at(-1)?.sessionState === 'running').length, 2);
 });
 
 test('closed projects and a changed review prevent the merge conversation from starting', async t => {

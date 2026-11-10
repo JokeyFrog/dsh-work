@@ -1,7 +1,9 @@
 import { type Dispatch, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ownerAction } from "./todo-status.js";
+import { ownerAction, todoStatus } from "./todo-status.js";
 import { PixelAgent } from "./pixel-agent.js";
 import type { Snapshot } from "./ui.js";
+import { activeMergeSession, currentVerification } from "../src/merge-state.js";
+import { isRunningTodo } from "../src/work-progress.js";
 
 const number = new Intl.NumberFormat("zh-CN");
 const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -76,6 +78,8 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
   const retryingReviews = pendingReviews.filter(e => e.nextAttemptAt > Date.now()).length;
   const background = s.backgroundActivity;
   const checks = [background?.supervising && "巡检", background?.advancing && "事项推进", background?.catalog && "项目匹配"].filter(Boolean);
+  const merges = s.todos.filter(t => t.state === "tracking" && isRunningTodo(t));
+  const runningMerges = merges.filter(t => activeMergeSession(t)?.sessionState === "running" || currentVerification(t)?.state === "running");
   const ownerTodos = s.todos.filter(ownerAction);
   const mergeReviews = ownerTodos.filter(t => t.state === "tracking");
   const unknownReplies = s.replies.filter(r => r.state === "unknown").length + (s.outgoingMessages ?? []).filter(r => r.state === "unknown").length;
@@ -89,8 +93,8 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
     ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
     ["正在整理", p.processingMessages, "当前实际提交给助理处理的消息。"],
     ["等待整理", p.waitingMessages, "符合当前整理范围、尚未处理的消息；不含正在整理的批次。"],
-    ["待处理任务", p.pendingTodos, "与待办事项的“待处理”列表一致：包含待处理、执行失败和跟踪中的事项。"],
-    ["执行中任务", p.runningTodos, "已派发、尚未完成的待办任务。"],
+    ["待处理任务", p.pendingTodos, "与待办事项的“待处理”列表一致：等待推进、补充、审查或异常处理的事项。"],
+    ["执行中任务", p.runningTodos, "调查、实现、已确认的合入排队与执行，以及合入后验证中的事项。"],
   ] as const;
   const ownerLink = <button className="text-button work-pending-link" onClick={onOwnerTodos}>查看需我处理 · {number.format(ownerTodos.length)} 项<span aria-hidden="true"> ↗</span></button>;
   const stages = [
@@ -136,12 +140,14 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
       </dl>
       {ownerTodos.slice(0, 3).map(t => <p key={t.id} className="pixel-current-message"><strong>{t.title}</strong><br/>{ownerAction(t)}</p>)}
       {ownerLink}</> },
-    { title: "项目执行", kind: "execute", detail: `${number.format(runningRuns)} 项运行`, active: runningRuns > 0 || checks.length > 0,
+    { title: "项目执行", kind: "execute", detail: `${number.format(p.runningTodos)} 项执行中`, active: runningRuns > 0 || checks.length > 0 || runningMerges.length > 0,
       content: <><dl className="pixel-status-list">
         <StatusRow title="执行任务" active={runningRuns > 0}>{runningRuns} 项运行 · {runs.length - runningRuns} 项排队</StatusRow>
+        {merges.length > 0 && <StatusRow title="合入跟进" active={runningMerges.length > 0}>{runningMerges.length} 项运行 · {merges.length - runningMerges.length} 项排队或待回执</StatusRow>}
         <StatusRow title="后台检查" active={checks.length > 0}>{checks.length ? checks.join(" · ") : s.paused ? "已暂停" : controller?.enabled ? "等待巡检" : "未启用"}</StatusRow></dl>
         {runs.map(run =>
-          <p className="pixel-current-message" key={run.id}>{run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}</> },
+          <p className="pixel-current-message" key={run.id}>{run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}
+        {merges.map(t => <p className="pixel-current-message" key={t.id}>{todoStatus(t, s).label} · {t.title}</p>)}</> },
     { title: "反馈会话", kind: "feedback", detail: sending ? `${sending} 条发送中` : `${number.format(p.draftReplies)} 条待发送`, active: sending > 0,
       content: <><button className="text-button" onClick={onPendingReplies}>查看待回复对话 · {number.format(p.draftReplies)} 条草稿 ↗</button><p className="pixel-popover-muted">进入对话查看浅色草稿，按 Tab 采用后可编辑并发送。</p><dl className="pixel-status-list">
         <StatusRow title="反馈草稿">{p.draftReplies} 条待发送</StatusRow>

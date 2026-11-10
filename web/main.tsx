@@ -52,7 +52,7 @@ import { api, WorkbenchConnectionError, type Snapshot, type Catalog } from "./ui
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
-import { isPendingTodo } from "../src/work-progress.js";
+import { isPendingTodo, isRunningTodo } from "../src/work-progress.js";
 import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
@@ -638,7 +638,7 @@ function Todos({
   const needsOwner = new Set(scoped.filter(t => isPendingTodo(t) && todoStatus(t, s).needsOwnerAction).map(t => t.id));
   const filter = chosenFilter === "auto" ? (needsOwner.size ? "owner" : "pending") : chosenFilter;
   const items = scoped
-    .filter(t => filter === "all" || (filter === "owner" ? needsOwner.has(t.id) : filter === "pending" ? isPendingTodo(t) : t.state === filter))
+    .filter(t => filter === "all" || (filter === "owner" ? needsOwner.has(t.id) : filter === "pending" ? isPendingTodo(t) : filter === "running" ? isRunningTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));
   const selectable = items.filter(t => ["pending", "running"].includes(t.state));

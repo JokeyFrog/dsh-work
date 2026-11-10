@@ -77,7 +77,18 @@ def verify_message_polish(page, base, out, checks):
     expect(page.locator('.pixel-sync .pixel-body')).to_have_css('animation-name', 'none')
     assert animated_stages() == ['助理整理']
     progress['runningTodos'] = 1
+    mr = dict(url='https://fixture.test/mr/1', branch='feature', targetBranch='develop', commit='a'*40, state='open')
+    merge = dict(snapshot['todos'][0], state='tracking', requestTracking=mr, pullRequest=mr)
+    approval = dict(mr, projectId=merge['projectId'], id='merge', owner='fixture', approvedAt=1, state='queued')
+    merge['mergeApprovals'] = [approval]
+    snapshot['todos'] = [merge]
+    expect(page.locator('.pixel-execute small')).to_have_text('1 项执行中', timeout=10000)
+    assert animated_stages() == ['助理整理'], 'Confirmed merge queue is counted but does not animate a waiting worker'
     snapshot['runs'][0]['state'] = 'running'
+    expect(page.locator('.pixel-execute')).to_have_class('work-stage pixel-execute active', timeout=10000)
+    snapshot['runs'][0]['state'] = 'queued'
+    expect(page.locator('.pixel-execute')).to_have_class('work-stage pixel-execute', timeout=10000)
+    approval.update(state='sent', sessionId='merge-session', sessionState='running')
     expect(page.locator('.pixel-execute')).to_have_class('work-stage pixel-execute active', timeout=10000)
     assert animated_stages() == ['助理整理', '项目执行']
     snapshot['outgoingMessages'] = [dict(id='sending-work', state='sending')]
@@ -89,13 +100,14 @@ def verify_message_polish(page, base, out, checks):
     page.emulate_media(reduced_motion='no-preference')
     controller['phase'] = 'error'
     progress.update(processingMessages=0, runningTodos=0)
+    approval.update(state='uncertain', sessionState='done')
     snapshot['syncStatus'] = 'error'
     snapshot['runs'] = []
     snapshot['outgoingMessages'] = []
     expect(page.locator('.pixel-execute .pixel-body')).to_have_css('animation-name', 'none', timeout=10000)
     assert animated_stages() == [], 'Errors and pending work must not look busy'
     page.screenshot(path=str(out / 'idle-characters.png'))
-    checks.append('sync, triage, execution and sending animate only while working; completion, errors and reduced-motion stop all sprite animations')
+    checks.append('sync, triage, merge execution and sending animate only while working; queued merges are counted without animation; completion, errors and reduced-motion stop all sprite animations')
 
     page.get_by_role('button', name='反馈会话提示', exact=True).focus()
     expect(page.get_by_role('dialog', name='反馈会话详情')).to_be_visible()
