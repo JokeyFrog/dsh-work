@@ -1,7 +1,7 @@
 import type { Workbench } from "./workbench.js";
 import type { BotInbound } from "./gateway.js";
 import type { ChannelNotice, WorkProject } from "./types.js";
-import { awaitsMergeReview, currentApproval, matchesMergeTarget } from "./merge-state.js";
+import { awaitsMergeReview, currentApproval, matchesMergeTarget, verifiedMerge } from "./merge-state.js";
 import { MergeRejected } from "./merge-command.js";
 
 export function mergeConfirmation(message: BotInbound) {
@@ -52,4 +52,29 @@ export function confirmNotifiedMerge(w: Workbench, p: WorkProject, msg: BotInbou
   }
   return { mergeTodoId: todo.id, answer: "已确认合入，已提交给 DSH 合入队列。\n" + target.url + "\n" +
     target.branch + " → " + target.targetBranch + " · " + target.commit.slice(0, 12) };
+}
+
+// A historical confirmation may have been fulfilled through the original card.
+// Reconcile only an exact, unique notice/version with a subsequent verified approval.
+export function fulfilledMergeInput(w: Workbench, p: WorkProject, input: import('./types.js').Message) {
+  const confirmation = mergeConfirmation({ ...input, session: input.senderId, sender: input.senderId, unsupported: false });
+  if (!confirmation || input.chatId !== `bot:${p.id}` || input.senderId !== w.s.account?.username) return false;
+  const candidates = new Map<string, NonNullable<ChannelNotice['mergeReview']>>();
+  for (const n of w.s.channelNotices ?? []) {
+    const target = n.mergeReview, at = n.queuedAt ?? n.createdAt;
+    if (!target || n.native || n.state !== 'queued' || n.projectId !== p.id ||
+        n.appId !== p.bot?.appId || n.generation !== input.hikbotGeneration ||
+        at > input.time || input.time - at > 7 * 86400000) continue;
+    const todo = w.s.todos.find(t => t.id === target.todoId);
+    const approval = todo && currentApproval(todo);
+    if (approval && approval.approvedAt < input.time) continue;
+    if (confirmation[1] && confirmation[1] !== target.url) continue;
+    candidates.set(target.todoId, target);
+  }
+  if (candidates.size !== 1) return false;
+  const target = [...candidates.values()][0]!;
+  const todo = w.s.todos.find(t => t.id === target.todoId);
+  const approval = todo && currentApproval(todo);
+  return !!todo && !w.isTodoBlocked(todo) && matchesMergeTarget(todo, target) &&
+    approval?.owner === input.senderId && approval.approvedAt >= input.time && verifiedMerge(todo);
 }

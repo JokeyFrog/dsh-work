@@ -49,7 +49,7 @@ export function assertClosureSources(s: State, t: Todo, resolution: Message | un
 
 // Validate the entire result before mutating any todo. Semantic resolution is a
 // model judgment; identity, provenance, quiet time and execution remain checked here.
-export function validateTodoTransitions(w: Workbench, result: ControllerResult, evidence: Message[], loaded: Set<string>, now = Date.now()) {
+export function validateTodoTransitions(w: Workbench, result: ControllerResult, evidence: Message[], loaded: Set<string>, now = Date.now(), ownerInput?: Message) {
   const decisions = result.todoTransitions ?? [];
   if (decisions.length && (result.deferred || Object.values(result.coverage ?? {}).some(c => c.status === "needs_clarification")))
     throw new Error("证据仍有缺口，不能关闭或重开事项");
@@ -65,7 +65,10 @@ export function validateTodoTransitions(w: Workbench, result: ControllerResult, 
     if (sources.some(m => !m) || new Set(d.messageIds).size !== d.messageIds.length)
       throw new Error("关闭或重开缺少已读取的消息证据");
     const messages = sources as Message[];
-    if (d.kind === "close") {
+    const ownerDirected = ownerInput && ownerInput.senderId === w.s.account?.username &&
+      ownerInput.chatId === `bot:${t.controllerId}` && w.s.messages.includes(ownerInput) &&
+      d.resolutionMessageId === ownerInput.id && messages.includes(ownerInput);
+    if (d.kind === "close" && !ownerDirected) {
       if (noticePending(w.s,t)) throw Error("上线通知仍待履行或核对发送回执");
       const resolution = messages.find(m => m.id === d.resolutionMessageId);
       assertClosureSources(w.s, t, resolution, messages.find(m => m.id === d.confirmationMessageId), d.confirmationMessageId !== undefined);
@@ -77,12 +80,13 @@ export function validateTodoTransitions(w: Workbench, result: ControllerResult, 
       if (tail.some(m => !evidence.some(e => e.id === m.id)) ||
           [...tail, ...messages].some(m => m.attachment?.kind === "image" && m.attachment.reading?.state !== "read"))
         throw new Error("关闭前需完整核对解决回复后的会话及图片");
-    } else if (!messages.some(m => !t.messageIds.includes(m.id) && m.time > (t.closure?.at ?? now) && m.time <= now &&
+    } else if (d.kind === "reopen" && !messages.some(m => !t.messageIds.includes(m.id) && m.time > (t.closure?.at ?? now) && m.time <= now &&
       ((m.chatId === t.chatId && [t.senderId, w.s.account?.username].includes(m.senderId)) ||
         (m.chatId === `bot:${t.controllerId}` && m.senderId === w.s.account?.username)))) {
       throw new Error("重开必须引用关闭后本人或原发起人的新反馈");
     }
-    return { todo: t, decision: d };
+    if (ownerDirected && noticePending(w.s,t)) throw Error("上线通知仍待履行或核对发送回执");
+    return { todo: t, decision: d, actor: ownerDirected ? "user" as const : "controller" as const };
   });
 }
 

@@ -173,6 +173,13 @@ export const todoIdentityReviewSchema = z.object({
 export function controllerResultCandidate(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   let candidate = value as Record<string,unknown>;
+  const review = candidate.lifecycleReview;
+  if (review && typeof review === "object" && !Array.isArray(review) && Object.hasOwn(review, "ownerAttention")) {
+    const { ownerAttention, ...rest } = review as Record<string, unknown>;
+    const parsed = controllerResultSchema.shape.ownerAttention.safeParse(ownerAttention);
+    if (parsed.success && (candidate.ownerAttention === undefined || JSON.stringify(candidate.ownerAttention) === JSON.stringify(ownerAttention)))
+      candidate = { ...candidate, ownerAttention, lifecycleReview: rest };
+  }
   if (Object.hasOwn(candidate,"deploymentNotice") && !candidate.lifecycleReview && Array.isArray(candidate.items)) {
     const notice = messageQuote.safeParse(candidate.deploymentNotice);
     if (notice.success) {

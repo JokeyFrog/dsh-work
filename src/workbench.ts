@@ -931,6 +931,8 @@ export class Workbench {
     if (this.s.paused) return "工作台已暂停处理，请在客户端恢复同步。";
     if (message.unsupported)
       return "请使用文字管理项目；文件可在 amr-test-work 消息页下载后使用。";
+    if (p.controller && (message.sender !== owner || message.session !== owner))
+      return "主控指令仅接受通道绑定账号本人发送。";
     if (p.controller)
       return (
         (await this.controller.run(

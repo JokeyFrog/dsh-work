@@ -2611,7 +2611,7 @@ test('each queued message has an independent archived round and never replays th
   host.controllerNotice = async () => {assert.fail('background results need no second model response');};
   host.control = async (_a,json) => {
     const input=JSON.parse(json);assert.equal(input.newMessages.length,1);assert.equal(input.checkpoint,undefined);
-    assert.deepEqual(input.history,[]);assert.deepEqual(input.conversation,[]);
+    assert.ok(input.history.every((m: Message) => m.seq > input.newMessages[0].seq));assert.deepEqual(input.conversation,[]);
     processed.push(input.newMessages[0].id);return {...empty(),handoff:'本条无待办变更'};
   };
   w.s.messages=Array.from({length:3},(_,i)=>({...message('single-'+i),seq:i+1}));
@@ -5918,4 +5918,153 @@ test("HikBot bare confirmation never redirects an obsolete latest notice to an o
   assert.equal(latest.todo.mergeApprovals, undefined);
   assert.ok(sent[0]?.includes(older.notice.mergeReview.url));
   assert.ok(sent[0]?.includes(latest.notice.mergeReview.url));
+});
+
+test('owner controller close command closes the loaded original item immediately', async t => {
+  const { w, p, host } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'owner-close-command');
+  const source = { ...message('owner-command'), chatId: `bot:${p.id}`, senderId: 'owner', own: false, text: '劳林烽已经收到最新 CLI 包，关闭事项' };
+  w.s.messages.push(source);
+  host.control = async () => ({ ...empty(), todoTransitions: [{ todoId: todo.id, kind: 'close', reason: '本人确认交付并要求停止跟进', messageIds: [source.id], resolutionMessageId: source.id }] });
+  await w.controller.run(source.text, undefined, source.id);
+  assert.equal(todo.state, 'closed');
+  assert.equal(todo.closure?.actor, 'user');
+  assert.equal(todo.closure?.resolutionMessageId, source.id);
+  assert.ok(w.s.triaged.includes(source.id));
+});
+
+test('historical intake reads the latest owner intervention before making a work decision', async t => {
+  const { w, p, host } = await fixture(t);
+  const old = { ...message('old-ip'), seq: 10, text: '这个网段 IP 貌似都被用了' };
+  const latest = { ...old, id: 'owner-already-restarted', seq: 17, senderId: 'owner', own: true, text: '我手动配了 IP，重启了自动部署任务，待会再看看' };
+  w.s.messages.push(old, latest);
+  let sawLatest = false;
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    sawLatest ||= input.history.some((m: Message) => m.id === latest.id);
+    return { ...empty(), handoff: '等待本人介入后的重跑结果' };
+  };
+  await w.controller.run();
+  assert.equal(sawLatest, true);
+});
+
+test('unsupported reply document waits for changed evidence without a minute retry loop', async t => {
+  const { w, p, host } = await fixture(t);
+  const source = { ...message('pdf-reply'), time: Date.now() - 60000, attachment: { key: 'pdf', source: 'im' as const, kind: 'file' as const, name: '出行方案.pdf', size: 12869417, fileId: 'doc' } };
+  w.s.messages.push(source);
+  let calls = 0;
+  host.control = async () => { calls++; return empty(); };
+  await w.controller.unanswered.run();
+  const checked = p.controller!.replyReview!.checked[source.id]!;
+  assert.equal(checked.outcome, 'insufficient_evidence');
+  assert.equal(checked.retryAt, undefined);
+  assert.match(checked.reason!, /附件|文档/);
+  await w.controller.unanswered.run();
+  assert.equal(p.controller!.replyReview!.checked[source.id], checked);
+  assert.equal(calls, 0);
+});
+
+test('an informational owner screenshot without work changes does not queue a decision notice', async t => {
+  const { w, p, host } = await fixture(t);
+  p.bot = { channelId: 'one', appId: 'bot', mode: 'local', state: 'offline', generation: 'g' };
+  const source = { ...message('workbench-demo'), chatId: `bot:${p.id}`, senderId: 'owner', own: false, text: '我把工作台发你看看，这是待办页面' };
+  w.s.messages.push(source);
+  host.control = async () => ({ ...empty(), ownerAttention: { summary: '截图仅用于展示，无需动作', counterpart: 'owner', need: '确认是否需要处理截图', recommendation: ['等待指定任务'], action: '是演示还是要处理某条？', reason: '截图没有明确任务' } });
+  await w.controller.run(source.text, undefined, source.id);
+  assert.equal(w.s.channelNotices?.filter(n => !n.native).length ?? 0, 0);
+});
+
+test('same-version evidence failures stop scheduling and new business evidence resumes review', async t => {
+  const { w, p, host } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'blocked-review');
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  host.control = async () => { throw new SyntaxError('invalid JSON'); };
+  for (let attempt = 0; attempt < 3; attempt++)
+    await assert.rejects(w.controller.run(undefined, undefined, undefined, event), /invalid JSON/);
+  assert.equal(event.blocked, true);
+  assert.equal(nextLifecycleEvent(p, Date.now() + 86400000), undefined);
+  assert.ok(w.s.events.some(e => e.title === '事项复核等待新证据'));
+  todo.detail += ' 新增了可核对的事实';
+  const replacement = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  assert.equal(replacement.blocked, undefined);
+  assert.equal(nextLifecycleEvent(p), replacement);
+});
+
+test('another sender cannot close an original item through owner command provenance', async t => {
+  const { w, p } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'not-owner-close');
+  const source = { ...message('not-owner-command'), chatId: `bot:${p.id}`, text: '关闭事项' };
+  w.s.messages.push(source);
+  const { validateTodoTransitions } = await import('../src/controller-closure.js');
+  const result = { ...empty(), todoTransitions: [{ todoId: todo.id, kind: 'close' as const, reason: '请求关闭', messageIds: [source.id], resolutionMessageId: source.id }] };
+  assert.throws(() => validateTodoTransitions(w, result, [source], new Set([todo.id]), Date.now(), source), /本人在来源会话/);
+  assert.equal(todo.state, 'pending');
+});
+
+test('a late owner intervention invalidates an earlier intake decision at publication', async t => {
+  const { w, host } = await fixture(t);
+  const source = message('late-update');
+  w.s.messages.push(source);
+  host.control = async () => {
+    w.s.messages.push({ ...source, id: 'owner-intervened-during-read', seq: source.seq + 1, senderId: 'owner', own: true, text: '已经重启，等实际结果' });
+    return { ...empty(), items: [draft(source)] };
+  };
+  await assert.rejects(w.controller.run(), /最新进展已变化/);
+  assert.equal(w.s.todos.length, 0);
+  assert.ok(!w.s.triaged.includes(source.id));
+});
+
+test('already fulfilled historical merge confirmation is reconciled against the exact approved version', async t => {
+  const { w, p, now, review } = await hikbotMergeFixture(t);
+  const { todo, notice } = review('3');
+  const { fulfilledMergeInput } = await import('../src/hikbot-merge.js');
+  const input = { ...message('historic-confirm'), senderId: 'owner', chatId: `bot:${p.id}`, text: '确认合入', time: now, hikbotGeneration: p.bot!.generation };
+  w.s.messages.push(input);
+  todo.mergeApprovals = [{ ...notice.mergeReview, id: 'manual-recovery', owner: 'owner', approvedAt: now + 1000, state: 'sent' }];
+  todo.requestTracking!.state = 'merged';
+  todo.requestTracking!.mergeCommit = 'b'.repeat(40);
+  todo.mergeVerification = { projectId: todo.projectId!, url: notice.mergeReview.url, targetBranch: 'develop', commit: 'b'.repeat(40), state: 'passed', attempts: 1, startedAt: now + 2000, checks: [{ label: 'local checks', passed: true }] };
+  assert.equal(fulfilledMergeInput(w, p, input), true);
+  todo.mergeVerification.state = 'failed';
+  assert.equal(fulfilledMergeInput(w, p, input), false);
+  todo.mergeVerification.state = 'passed';
+  todo.requestTracking!.commit = 'c'.repeat(40);
+  assert.equal(fulfilledMergeInput(w, p, input), false);
+});
+
+test('invalid lookup feedback can select a valid source within the same evidence round', async t => {
+  const { w, p, host } = await fixture(t);
+  const source = message('lookup-recovery');
+  w.s.messages.push(source);
+  let calls = 0;
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    if (++calls === 1) return { ...empty(), contextRequests: [{ kind: 'around', messageId: 'unavailable-id', before: 1, after: 0 }] };
+    assert.match(input.retrieval.responses[0].issue, /已读取且可访问/);
+    return { ...empty(), handoff: '无效锚点已纠正，按本轮原消息完成判断' };
+  };
+  await w.controller.run();
+  assert.equal(calls, 2);
+  assert.ok(w.s.triaged.includes(source.id));
+  assert.equal(contextState(p).messageRetries?.[source.id], undefined);
+});
+
+test('misplaced lifecycle attention is normalized only to a unique valid destination', async () => {
+  const { controllerResultCandidate, controllerResultSchema } = await import('../src/controller-schema.js');
+  const attention = { summary: '等待业务选择', counterpart: '用户', need: '选择目标版本', recommendation: ['核对版本'], action: '选择哪个版本？', reason: '版本存在歧义' };
+  const nested = { ...empty(), lifecycleReview: { todoId: 'one', summary: '已核对', nextStep: '等待选择', needsAttention: true, ownerAttention: attention } };
+  const normalized = controllerResultSchema.parse(controllerResultCandidate(nested));
+  assert.deepEqual(normalized.ownerAttention, attention);
+  assert.ok(!Object.hasOwn(normalized.lifecycleReview!, 'ownerAttention'));
+  const conflicting = { ...nested, ownerAttention: { ...attention, action: '选择另一个业务？' } };
+  assert.equal(controllerResultSchema.safeParse(controllerResultCandidate(conflicting)).success, false);
+});
+
+test('HikBot ordinary controller commands preserve the authenticated sender boundary', async t => {
+  const { w, p, host } = await fixture(t);
+  let calls = 0;
+  host.control = async () => { calls++; return empty(); };
+  const answer = await w.botCommand(p, { id: 'other-owner', session: 'owner', sender: 'other', text: '关闭事项', unsupported: false });
+  assert.match(answer, /绑定账号本人/);
+  assert.equal(calls, 0);
 });

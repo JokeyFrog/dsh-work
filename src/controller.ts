@@ -1,3 +1,5 @@
+import { evidenceRetry, messageRetryVersion } from "./controller-retries.js";
+import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { incompleteDelivery, canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
@@ -312,7 +314,10 @@ export class Controller {
         throw new Error("只能优先整理当前账号尚未处理且符合准入的消息");
       const state=contextState(p);
       state.messagePriority=[...new Set([...ids,...(state.messagePriority ?? [])])].filter(id=>pending.has(id)).slice(0,8);
-      for(const id of ids)if(state.messageRetries?.[id])state.messageRetries[id]!.nextAttemptAt=0;
+      for (const id of ids) {
+        const retry = state.messageRetries?.[id];
+        if (retry) { retry.nextAttemptAt = 0; retry.blocked = false; retry.sameVersionAttempts = 0; }
+      }
       w.event("triage","已优先整理指定消息",`${ids.length} 条消息，沿用原取证与答复校验`,p.id);
       await w.store.save();
     });
@@ -327,7 +332,12 @@ export class Controller {
       const state=reconcileLifecycle(w.s,p,t=>w.isTodoBlocked(t));
       if(ids.some(id=>!state.pending[id]))throw new Error("事项当前没有待复核变化");
       contextState(p).todoPriority=[...new Set([...ids,...(contextState(p).todoPriority ?? [])])].slice(0,8);
-      for(const id of ids)state.pending[id]!.nextAttemptAt=0;
+      for (const id of ids) {
+        const event = state.pending[id]!;
+        event.nextAttemptAt = 0;
+        event.blocked = false;
+        event.sameVersionAttempts = 0;
+      }
       w.event("triage","已优先复核指定事项",`${ids.length} 项，沿用原取证与答复校验`,p.id);
       await w.store.save();
     });
@@ -339,7 +349,7 @@ export class Controller {
     return contextState(p).todoPriority?.flatMap(id=>{
       const t=this.w.s.todos.find(t=>t.id===id && t.controllerId===p.id && t.autoAdvance!==false && !["closed","dismissed"].includes(t.state) && !this.w.isTodoBlocked(t));
       const event=lifecycleState(p).pending[id];
-      return t && event && event.nextAttemptAt<=Date.now() && (!eligible || eligible(event)) ? [event] : [];
+      return t && event && !event.blocked && event.nextAttemptAt<=Date.now() && (!eligible || eligible(event)) ? [event] : [];
     })[0];
   }
   private nextMessages(excludedChats = new Set<string>(), selectionCount?: number) {
@@ -349,7 +359,12 @@ export class Controller {
     const activeInputs = new Set([...this.activities.values()].filter(a => !a.value.todoId)
       .flatMap(a => a.value.messages.map(m => m.id)));
     const rows = pendingMessages(this.w.s, { controllerId: p.id, since: p.controller.since })
-      .filter(m => !excludedChats.has(m.chatId) && !activeInputs.has(m.id) && imageRetryReady(m) && Date.now() >= (state.messageRetries?.[m.id]?.nextAttemptAt ?? 0))
+      .filter(m => {
+        if (excludedChats.has(m.chatId) || activeInputs.has(m.id) || !imageRetryReady(m)) return false;
+        const retry = state.messageRetries?.[m.id];
+        const changed = retry?.version && retry.version !== messageRetryVersion(this.w.s, m);
+        return changed || !retry?.blocked && Date.now() >= (retry?.nextAttemptAt ?? 0);
+      })
       .sort((a, b) => b.time - a.time || b.seq - a.seq || a.id.localeCompare(b.id));
     // Three recent inputs, then the oldest eligible input: priority without starvation.
     const eligible = new Set(rows.map(m => m.id));
@@ -402,6 +417,15 @@ export class Controller {
     const p = this.project, owner = this.w.s.account?.username;
     if (!owner || !p?.controller?.enabled || this.w.s.paused || this.w.controllerSignal.aborted) return Promise.resolve();
     this.supervising = (async () => {
+      await this.w.serial(async () => {
+        for (const input of this.w.s.messages) {
+          if (this.w.s.triaged.includes(input.id) || !fulfilledMergeInput(this.w, p, input)) continue;
+          this.w.s.triaged.push(input.id);
+          delete contextState(p).messageRetries?.[input.id];
+          this.w.event("triage", "历史合入指令已按实际结果收敛", input.id, p.id);
+        }
+        await this.w.store.save();
+      });
       await this.w.observeRuns();
       await this.w.completeDeliveries();
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.controllerSignal.aborted) return;
@@ -587,8 +611,10 @@ export class Controller {
           if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
             const retries = contextState(p).messageRetries ??= {};
             for (const message of incoming) {
-              const attempts = (retries[message.id]?.attempts ?? 0) + 1;
-              retries[message.id] = {attempts, nextAttemptAt: Date.now() + Math.min(300000, 30000 * 2 ** Math.min(attempts - 1, 4)), error: e instanceof Error ? e.message : "消息整理失败"};
+              const previous = retries[message.id];
+              const retry = evidenceRetry(e, previous, messageRetryVersion(this.w.s, message), 300000);
+              retries[message.id] = retry;
+              if (retry.blocked && !previous?.blocked) this.w.event("triage", "消息处理等待新证据", `${message.id} · ${retry.error}`, p.id);
             }
             await this.w.store.save();
           }
@@ -672,9 +698,9 @@ export class Controller {
               if (id && !w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
             }
           }
-          for (const { todo, decision } of transitions) {
+          for (const { todo, decision, actor } of transitions) {
             for (const id of decision.messageIds) if (!w.s.messages.some(m => m.id === id)) w.s.messages.push(round.history.find(m => m.id === id)!);
-            applyTodoTransition(todo, decision, "controller");
+            applyTodoTransition(todo, decision, actor);
           }
           if(automatic?.reply)recordPreparedReply(w,automatic.reply);
           todo!.routingCheckedAt = Date.now();
@@ -712,9 +738,13 @@ export class Controller {
     } catch (e) {
       c.phase = "error"; c.error = e instanceof Error ? e.message : "事项复核失败";
       if (!signal.aborted && this.project === p && w.s.account?.username === owner && lifecycleState(p).pending[event.todoId]?.id === event.id) {
-        event.attempts++;
-        event.nextAttemptAt = Date.now() + Math.min(3600000, 30000 * 2 ** Math.min(event.attempts - 1, 7));
-        event.error = c.error;
+        const previous = { ...event, version: event.retryVersion, error: event.error ?? "" };
+        const retry = evidenceRetry(e, previous, event.version, 3600000);
+        Object.assign(event, retry, { version: event.version, retryVersion: retry.version });
+        if (retry.blocked && !previous.blocked) {
+          w.event("triage", "事项复核等待新证据", `${todo!.title} · ${retry.error}`, p.id);
+          w.recordControllerProgress("review-wait:" + event.id, `**事项复核等待新证据**\n\n${todo!.title}\n${retry.error}`);
+        }
       }
       throw e;
     } finally {
@@ -872,6 +902,25 @@ export class Controller {
             this.reportOutputFor(),
           )),
         );
+        const missing = (result.todoTransitions ?? []).flatMap(decision => {
+          const todo = w.s.todos.find(t => t.id === decision.todoId && t.controllerId === p.id && !w.isTodoBlocked(t));
+          return todo && !nativeVersions.has(todo.id) ? [todo] : [];
+        });
+        if (source && missing.length) {
+          for (const todo of missing) {
+            input.existingTodos.push(structuredClone(todo));
+            nativeVersions.set(todo.id, digest(todo));
+            nativeChats.set(todo.chatId, digest(w.s.messages.filter(m => m.chatId === todo.chatId)));
+            const known = new Set(history.map(m => m.id));
+            const chat = w.s.messages.filter(m => m.chatId === todo.chatId);
+            const latest = Math.max(0, ...chat.map(m => m.seq));
+            history.push(...chat.filter(m => todo.messageIds.includes(m.id) || m.seq >= latest - 14)
+              .filter(m => !known.has(m.id)));
+          }
+          if (sessions.count(input) > ceiling) throw Error("本人指令关联事项超过上下文预算");
+          result = controllerResultSchema.parse(await w.host.control!(p.assistant,
+            JSON.stringify({ ...input, mode: "interaction", validationFeedback: ["已读取指令关联事项，请核对本人原话与原事项后重新判断。"] }), signal));
+        }
         // Native/chat turns already have a visible answer. Extraction should only
         // add another notice when it changed work state or found missing evidence.
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
@@ -927,7 +976,7 @@ export class Controller {
               throw new Error("关闭或重开期间事项或会话已变化，请重新核对");
           }
         }
-        const transitions = validateTodoTransitions(w, result, [...history, ...newMessages], new Set((round?.versions ?? nativeVersions).keys()));
+        const transitions = validateTodoTransitions(w, result, [...history, ...newMessages], new Set((round?.versions ?? nativeVersions).keys()), Date.now(), source ?? newMessages.find(m => m.chatId === `bot:${p.id}` && m.senderId === owner));
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
@@ -996,8 +1045,8 @@ export class Controller {
         for (const m of history) if (referenced.has(m.id) && !w.s.messages.some(saved => saved.id === m.id)) w.s.messages.push(m);
         const changes: string[] = [];
         const createdTitles: string[] = [];
-        for (const { todo, decision } of transitions) {
-          applyTodoTransition(todo, decision, "controller");
+        for (const { todo, decision, actor } of transitions) {
+          applyTodoTransition(todo, decision, actor);
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
         }
         for (const { d, first, old, notice, id } of validated) {
@@ -1125,7 +1174,7 @@ export class Controller {
         // A direct reply on a host without transcript sync already includes the changes.
         if (newMessages.length && (!channel || (w.host.controllerChat && w.host.controllerRecords))) {
           const sections = [
-            result.ownerAttention && !newMessages.every(m => w.s.todos.some(t => t.feedbackOnly && t.messageIds.includes(m.id))) && attentionNotice(result.ownerAttention),
+            result.ownerAttention && (changes.length > 0 || newMessages.some(m => !m.own && m.senderId !== owner)) && !newMessages.every(m => w.s.todos.some(t => t.feedbackOnly && t.messageIds.includes(m.id))) && attentionNotice(result.ownerAttention),
             createdTitles.length ? newTodoNotice(createdTitles) : undefined,
           ].filter(Boolean);
           if (sections.length) w.queueControllerNotice("intake:" + digest(newMessages.map(m => m.id)), sections.join("\n\n---\n\n"));
