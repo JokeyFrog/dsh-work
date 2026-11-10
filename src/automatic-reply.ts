@@ -108,8 +108,8 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
     if (!rows.length && !diffs.length) continue;
 
     if (diffs.some(diff => !currentMergeDiff(current, diff))) throw Error("合入差异来源已变化");
-    if (rows.length && (!current || digest([current.version, current.sources, current.unavailable]) !==
-        digest([activity.version, activity.sources, activity.unavailable]))) throw Error("答复的项目证据已变化");
+    if (rows.length && (!current || current.version!==activity.version || rows.some(row=>
+        !availableEvidence(current).some(live=>live.id===row.id && digest(live)===digest(row))))) throw Error("答复的项目证据已变化");
     for (const diff of diffs) known.set(diff.id, diff);
     for (const row of rows) known.set(row.id, { projectId, ...row });
     bind("project", projectId);

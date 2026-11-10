@@ -199,7 +199,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     await w.store.save();
     try {
       const owner = w.s.account?.username, signal = w.controllerSignal;
-      const handoff = await workerHandoff(w, t, target);
+      const handoff = await workerHandoff(w, t, target,phase);
       let executionTarget=run.target;
       if(phase==="execute" && ["change","test"].includes(t.action)) {
         run.delivery=await w.delivery.prepare(w.store.root,run.target,t,run.id);await w.store.save();
@@ -209,17 +209,16 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
       }
       if (todoInputKey(t) !== contentKey || w.controller.project !== p || !c.enabled || ["off"].includes(c.autoProgress ?? "") ||
         !w.s.projects.includes(target)) throw new Error("事项或项目状态已变化，调查输入准备已取消");
-      const prompt = handoff.prompt + `\n\n## 本次范围\n事项类型：${t.action}。${t.autoAdvance === true ? "用户已交办当前事项。" : "按原始需求自动推进当前事项。"}` +
-        (phase === "investigate" ? "先核对原图与来源，再只读检查项目说明、代码和已有证据，确认项目归属并回答当前问题；工具仅开放 read/glob/grep。" : "执行已明确的本地工作，并逐条验证完成条件。") +
-        "\n当前 worker 不执行部署、远程调度、凭据变更、合入或对外发信。事实答复与上线通知交回主控按平台授权发送，无需向用户再索取代发授权；这些通知尚未发送不阻止完成本次只读事实核对。缺少业务决定时列出具体问题。\n" +
-        "\n## 交付要求\n给出结论和对应证据。如需补充信息，列出具体问题。";
+      const prompt = handoff.prompt + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
+        "\n事实答复与上线通知交回主控，无需向用户再索取代发授权。";
       t.progression.evidencePending=false;
       run.sessionId = await w.host.start(executionTarget, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及 PR 创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
         run.sessionId = id; await w.store.save();
         signal.throwIfAborted();
         if (w.s.account?.username !== owner || w.s.paused || !c.enabled || w.isTodoBlocked(t) || t.autoAdvance === false ||
           todoInputKey(t) !== contentKey || !w.s.projects.includes(target)) throw new Error("事项或账号状态已变化，调查启动已取消");
-      }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images, run.delivery, "amr-result");
+      }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images,
+        run.delivery?{...run.delivery,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result");
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";

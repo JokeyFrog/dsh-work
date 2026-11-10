@@ -16,6 +16,7 @@ import { activeMemories, communicationStyle, contextState, digest, relevance } f
 import { controllerMessagePolicy, groupMessageCutoff, isBotMessage } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
+import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
 
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
@@ -38,6 +39,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
+  const projectSnapshots=new Map<string,string>();
+  const runSnapshots=new Map<string,string>();
+  const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
   const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
   const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
@@ -45,6 +49,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     projectActivities: {} as Record<string, ProjectActivity>,
+    projectEvidenceCandidates: [] as {projectId:string;total:number;nextOffset?:number;items:ReturnType<typeof projectEvidenceIndex>["items"]}[],
+    runCandidates: [] as {id:string;todoIds:string[];state:Run["state"];createdAt:number;hasResult:boolean}[],
     mergeDiffs: [] as MergeDiff[],
     deploymentNoticeDelivery: todo?.deploymentNotice?.replyId ? w.s.replies.find(r => r.id === todo.deploymentNotice!.replyId)?.state : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
@@ -97,6 +103,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!currentMergeDiff(activity, diff))
         throw Error("取证使用的合入线索已变化");
     }
+    for(const [id,version] of projectSnapshots)if(activityVersion(w.s.projects.find(project=>project.id===id)?.activity)!==version)
+      throw Error("已读取的项目记录已变化，请重新取证");
+    for(const [id,version] of runSnapshots)if(digest(w.s.runs.find(run=>run.id===id)??null)!==version)
+      throw Error("已读取的执行记录已变化，请重新取证");
   };
   const checkBudget = () => {
     const estimated = sessions.count(input);
@@ -135,8 +145,20 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!todo) throw new Error("待办不存在或不可访问");
       resumes.set(todo.chatId, w.s.chatResumedAt?.[todo.chatId]);
       versions.set(todo.id, digest(todo));
-      input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), structuredClone(todo)];
-      input.workHistory = w.s.runs.filter(r => input.existingTodos.some(t => r.todoIds.includes(t.id))).slice(0, 5);
+      const {answers,...currentTodo}=structuredClone(todo);
+      input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), {answers,...currentTodo}];
+      const runs=w.s.runs.filter(r=>r.todoIds.includes(todo.id)).sort((a,b)=>b.createdAt-a.createdAt);
+      const current=runs.find(r=>r.id===todo.runId)??runs[0];
+      if(current && !input.workHistory.some(r=>r.id===current.id)){
+        input.workHistory.push(structuredClone(current));runSnapshots.set(current.id,digest(current));
+      }
+      input.runCandidates=[...input.runCandidates.filter(r=>!r.todoIds.includes(todo.id)),...runs.slice(0,20).map(r=>({id:r.id,todoIds:r.todoIds,state:r.state,createdAt:r.createdAt,hasResult:!!r.result}))];
+      const activity=todo.projectId?input.projectActivities[todo.projectId]:undefined;
+      const live=todo.projectId?w.s.projects.find(project=>project.id===todo.projectId)?.activity:undefined;
+      if(activity && live){
+        if(live.requests?.[todo.id])(activity.requests??={})[todo.id]=structuredClone(live.requests[todo.id]);
+        if(live.checkedRequestIds?.includes(todo.id))activity.checkedRequestIds=[...new Set([...(activity.checkedRequestIds??[]),todo.id])];
+      }
       // The event's own project is read with its activity below. A message that
       // reopens a todo needs its linked profile even without a separate request.
       if (todo.id !== event?.todoId && todo.projectId && todo.projectId !== p.id) {
@@ -149,7 +171,23 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!project) throw new Error("项目不存在或已关闭");
       includeProfile(project); count = 1;
       const activity=w.s.projects.find(p=>p.id===project.id)?.activity;
-      if(activity)input.projectActivities[project.id]=structuredClone(activity);
+      if(activity){
+        projectSnapshots.set(project.id,activityVersion(activity));
+        input.projectActivities[project.id]??=projectActivityContext(activity,input.existingTodos.filter(t=>t.projectId===project.id).map(t=>t.id));
+        const index=projectEvidenceIndex(activity,q.offset);
+        input.projectEvidenceCandidates=input.projectEvidenceCandidates.filter(row=>row.projectId!==project.id);
+        input.projectEvidenceCandidates.push({projectId:project.id,...index});
+        nextOffset=index.nextOffset;
+      }
+    } else if(q.kind==="projectEvidence"){
+      const project=w.s.projects.find(project=>project.id===q.projectId && !project.controller);
+      if(!project?.activity || !input.projectActivities[project.id] || !input.projects.some(row=>row.id===project.id && row.description) || !(await availableProjects(w)).some(row=>row.id===project.id))
+        throw Error("需先读取当前可访问项目的资料与记录目录");
+      addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId);count=1;
+    } else if(q.kind==="run"){
+      const run=w.s.runs.find(run=>run.id===q.id && input.existingTodos.some(todo=>run.todoIds.includes(todo.id)));
+      if(!run)throw Error("执行记录不存在或尚未读取关联事项");
+      input.workHistory=[...input.workHistory.filter(row=>row.id!==run.id),structuredClone(run)];runSnapshots.set(run.id,digest(run));count=1;
     } else if (q.kind === "mergeDiff") {
       const activity = input.projectActivities[q.projectId];
       const candidate = availableEvidence(activity, "mergeCandidates").find(row => row.id === q.candidateId);

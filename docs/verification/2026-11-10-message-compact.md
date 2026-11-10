@@ -79,3 +79,7 @@ updated: 2026-11-10
 | `tests/work_surface_browser.py --styles-only` | PASS：30 组，0 页面异常 |
 
 浏览器继续使用上述既有包装器与入口；端口依次为 4400、4401、4402、4403、4404，fixture 参数与各专项相同。日志存于合并工作树的 `.runtime/message-compact-merge/`，截图存于该工作树的 `.runtime/verification/`。已人工复核合并后的桌面浅色界面、彩色角色、紧凑输入区及 390px 窄窗口。CodeGraph 索引、严格文档审计与文档图在合并结果上重新执行。不重载真实 DSH，不向真实联系人发信。
+
+推送前远端 develop 已推进至 `1fa6c17`（主控上下文聚焦）。本地先生成合并提交 `7aff246`，再合入该最新 develop；新增冲突仅为生成文档图，按合并后的文档重新导出。最终候选重新通过 `pnpm run build`、`pnpm run test`（553 项，0 失败）与上表五项浏览器专项；浏览器端口改为 4410–4414，对应日志为各专项 `-latest.log` 及 `test-latest.log`。原 UI 改动与远端新增上下文实现均保留。
+
+独立工作树最初缺少未跟踪的本地 CLI 依赖，导致文档存在性审计报告两处缺口；已从主工作树复制实际安装依赖到 Git 忽略的 vendor 目录，不修改文档引用策略。最终 CodeGraph bootstrap、严格审计与导出通过，本地引用缺口及阻断均为 0。所有依赖与原始证据留在本地，未作为代码提交。
