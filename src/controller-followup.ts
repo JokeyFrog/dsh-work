@@ -56,7 +56,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))
   )) return;
   const resolutions=decision.resolvedQuestions ?? [];
-  const known=new Set([controllerAuthority.id,...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
+  const known=new Set([controllerAuthority.id,...(t.answers ?? []).map(a=>a.id),...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
   if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>

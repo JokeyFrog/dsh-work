@@ -365,7 +365,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const styles = new Map(input.communicationStyle.map(style => ["communicationStyle:" + style.id, style.id]));
       coverage.preferences.sourceIds = coverage.preferences.sourceIds.map(id => styles.get(id) ?? id);
       result.coverage = coverage;
-      const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
+      const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.flatMap(t => [t.id,...(t.answers ?? []).map(a=>a.id)]),
         ...input.projects.filter(p => p.description).map(p => p.id), ...input.communicationStyle.map(style=>style.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
@@ -493,11 +493,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             input.validationFeedback = [assessmentError]; continue;
           }
           if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
-          const resolutionSources = new Set([controllerAuthority.id, ...input.history.map(m => m.id),
+          const resolutionSources = new Set([controllerAuthority.id, ...(todo!.answers ?? []).map(a=>a.id), ...input.history.map(m => m.id),
             ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
           if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
           if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
-            throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
+            throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权；已读本人补充可引用 answers.id：" + JSON.stringify((todo!.answers ?? []).map(a=>a.id)));
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
           applyFollowup(w, structuredClone(todo!), followup, input.history, result.lifecycleReview?.nextStep);

@@ -628,12 +628,20 @@ export class DshHost implements Host {
         else if (char==='"') quoted=!quoted;
       }
       try {
-        const value=JSON.parse(json);
+        let value: unknown, formatRecovery: string | undefined;
+        try { value=JSON.parse(json); }
+        catch (error) {
+          // A normally finished object may omit its last delimiter. Add only
+          // that one delimiter; incomplete strings, fields and arrays still fail.
+          if (!(error instanceof SyntaxError) || !json.startsWith('{') || quoted || escaped) throw error;
+          try { value=JSON.parse(json+'}'); formatRecovery='missing-final-object-end'; }
+          catch { throw error; }
+        }
         try {
           const folder=join(this.packageRoot,".runtime","model-responses");
           await mkdir(folder,{recursive:true,mode:0o700});
           const file=join(folder,randomUUID()+".tmp");
-          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,response:value}),{mode:0o600});
+          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,response:value,formatRecovery}),{mode:0o600});
           await rename(file,join(folder,"latest.json"));
         } catch { /* Diagnostics are optional and never change a successful result. */ }
         return value;
