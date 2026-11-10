@@ -81,3 +81,5 @@ automaticReply 可加 delivery（automatic 或 draft，省略为 automatic）。
 取证响应的 issue 表示该选择器未取得有效证据。根据实际消息、项目目录和记录索引修正来源，不重复请求相同选择器，不将目录预览当作正文。缺少可读取的事实时，followup.kind=wait，列出等待的具体证据和仍未解决的问题。ownerAttention 只放在结果顶层，且必须对应原事项确实缺少的本人业务选择。
 
 当前事项中已读的 answers 是本人通过原补充入口保存的证据。引用该补充消解旧问题时，sourceIds 使用具体 answers.id，不以未确认项目的 todoId 代替。仅消解得到回答的问题，其他问题逐项保留。
+
+wait 的 questions 为空或省略表示不追加问题；程序仅移除已由 resolvedQuestions 逐项有来源消解的旧问题，其余保持待补充。等待不代表问题已解决，也不意味着再次发送旧问题。

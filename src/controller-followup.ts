@@ -56,6 +56,10 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     w.s.runs.some(r => r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))
   )) return;
   const resolutions=decision.resolvedQuestions ?? [];
+  // Waiting adds no new questions. Only individually sourced resolutions remove
+  // existing gaps, even when the model emits an empty questions array.
+  const questions = decision.kind === 'wait' && !decision.questions?.length
+    ? (t.questions ?? []).filter(q=>!resolutions.some(r=>r.text===q)) : decision.questions;
   const known=new Set([controllerAuthority.id,...(t.answers ?? []).map(a=>a.id),...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
@@ -68,11 +72,11 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   if (resolutions.length && t.state!=="running" && !run?.delivery &&
     !w.s.runs.some(r=>r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state))) {
     const resolved=new Set(resolutions.map(q=>q.text));
-    if (decision.questions?.some(q=>resolved.has(q))) throw Error("已消解的问题不能同时保留为阻塞");
-    if (decision.questions && t.questions?.some(q=>!decision.questions!.includes(q) && !resolved.has(q)))
+    if (questions?.some(q=>resolved.has(q))) throw Error("已消解的问题不能同时保留为阻塞");
+    if (questions && t.questions?.some(q=>!questions.includes(q) && !resolved.has(q)))
       throw Error("剩余问题缺少逐项消解依据");
     t.questionResolutions=[...(t.questionResolutions ?? []),...newResolutions.map(q=>({...q,at:Date.now()}))].slice(-32);
-    t.questions=(decision.questions ?? t.questions ?? []).filter(q=>!resolved.has(q));
+    t.questions=(questions ?? t.questions ?? []).filter(q=>!resolved.has(q));
     t.needsClarification=!!t.questions.length;
     t.sourceQuestions=t.sourceQuestions?.filter(q=>!resolved.has(q));
     t.questionItems=t.questionItems?.filter(q=>!resolved.has(q.text));
@@ -87,12 +91,12 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   if(fresh || projectUpdate && decision.kind === "investigate" || resolvedUpdate) {
     t.messageIds=[...new Set([...t.messageIds,...decision.messageIds])];
     if(decision.detail)t.detail=decision.detail;
-    if(decision.questions){t.questions=decision.questions;t.needsClarification=!!decision.questions.length;t.sourceQuestions=[];t.questionItems=t.questionItems?.filter(q=>decision.questions!.includes(q.text));}
+    if(questions){t.questions=questions;t.needsClarification=!!questions.length;t.sourceQuestions=[];t.questionItems=t.questionItems?.filter(q=>questions.includes(q.text));}
     if(t.progression)t.progression.evidencePending=true;
   }
   if(t.state==="running")return;
-  if(decision.kind==="clarify" && decision.questions?.length){
-    t.questions=decision.questions;t.needsClarification=true;t.sourceQuestions=[];t.questionItems=[];
+  if(decision.kind==="clarify" && questions?.length){
+    t.questions=questions;t.needsClarification=true;t.sourceQuestions=[];t.questionItems=[];
     if(t.progression && t.state!=="failed")t.progression.phase="waiting";
     return;
   }

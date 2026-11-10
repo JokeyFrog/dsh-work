@@ -149,3 +149,5 @@ remoteRecords 和本机 records 分开标识。不可用来源不能作答复证
 历史回补拟新建事项时，程序根据同会话活动事项的原始来源交集补读候选并独立核对目标关系。同一请求须以明确原 todoId 接续；仅共享来源但目标独立时仍分别保存。关键词检索未命中不能省略此检查。[验证](verification/2026-11-11-controller-backfill-identity.md)
 
 逐项问题消解可引用当前完整读取事项的本人 answers.id；其他事项补充不跨卡引用。模型正常完成但仅缺一个对象结束符时，宿主只尝试补该结束符并记录恢复标识，业务结构与来源继续完整校验。[验证](verification/2026-11-11-controller-clarification-evidence.md)
+
+wait 不追加问题时，仅移除有来源的逐项消解结果，保留其他原问题；空 questions 不能清空业务缺口。[验证](verification/2026-11-11-controller-wait-questions.md)
