@@ -25,3 +25,15 @@ for(const mode of ["corrected","still-invalid","cancelled"] as const)test(`contr
   else await assert.rejects(work);
   assert.equal(calls,mode==="cancelled"?1:2);
 });
+
+for(const mode of ['empty','single','duplicate','ambiguous','conflict'] as const)test(`controller canonicalizes only unambiguous misplaced project matches: ${mode}`,async t=>{
+  const root=await mkdtemp(join(tmpdir(),'controller-placement-'));t.after(()=>rm(root,{recursive:true,force:true}));let calls=0;
+  const match={projectId:'11111111-1111-4111-8111-111111111111',score:.5,reason:'职责待核',messageIds:['m']};
+  const item={topic:'skill',title:'技能触发',detail:'确认触发入口',action:'investigate',messageIds:['m'],steps:['核对入口'],suggestion:'先只读调查',needsClarification:false};
+  const value={answer:'核对',items:mode==='empty'?[]:[{...item,...(mode==='duplicate'?{projectMatches:[match]}:mode==='conflict'?{projectMatches:[]}:{} )},...(mode==='ambiguous'?[{...item,topic:'another'}]:[])],memories:[],projectMatches:mode==='empty'?[]:[match]};
+  const host=new DshHost({on(){},tokenMeter:{estimateMessage:()=>1},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify(value)};yield {type:'finish',reason:{kind:'stop'}};}}},root,resolve('.'));
+  const work=host.control({provider:'test',model:'test'} as any,'{}',new AbortController().signal,undefined,undefined,'caller');
+  if(mode==='ambiguous'||mode==='conflict')await assert.rejects(work);
+  else {const result=await work;assert.ok(!Object.hasOwn(result,'projectMatches'));if(mode!=='empty')assert.deepEqual(result.items[0]!.projectMatches,[match]);}
+  assert.equal(calls,1,'placement correction must preserve the same candidate without a new business decision');
+});

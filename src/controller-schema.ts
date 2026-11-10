@@ -164,3 +164,21 @@ export type DispatchRule = z.infer<typeof dispatchRuleSchema>;
 export const todoIdentityReviewSchema = z.object({
   sameTodo: z.boolean(), reason: z.string().min(1).max(1200),
 }).strict();
+
+// Repair only a unique field placement. Conflicting or ambiguous routing stays invalid.
+export function controllerResultCandidate(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const candidate = value as Record<string,unknown>;
+  if (!Object.hasOwn(candidate,"projectMatches") || candidate.lifecycleReview || !Array.isArray(candidate.items)) return value;
+  const matches = z.array(projectMatchSchema).max(10).safeParse(candidate.projectMatches);
+  if (!matches.success) return value;
+  const items = candidate.items;
+  if (items.some(item => !item || typeof item !== "object" || Array.isArray(item))) return value;
+  const {projectMatches:_,...rest} = candidate;
+  if (!matches.data.length && items.every(item => item.projectMatches === undefined || Array.isArray(item.projectMatches) && !item.projectMatches.length)) return rest;
+  if (items.length !== 1) return value;
+  const item = items[0];
+  if (item.projectMatches === undefined) return {...rest,items:[{...item,projectMatches:matches.data}]};
+  const nested = z.array(projectMatchSchema).max(10).safeParse(item.projectMatches);
+  return nested.success && JSON.stringify(nested.data) === JSON.stringify(matches.data) ? rest : value;
+}

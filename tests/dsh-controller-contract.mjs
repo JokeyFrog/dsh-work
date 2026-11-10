@@ -107,7 +107,7 @@ try {
   assert.ok(Buffer.byteLength(evidence)>84940);
   let called=0;
   const extraction=new DshHost({tokenMeter:meter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}}),stream:async function*(){
-    called++;yield {type:'text-delta',text:'{"answer":"token contract","items":[],"memories":[]}'};yield {type:'finish',reason:{kind:'stop'}};
+    called++;yield {type:'text-delta',text:'{"answer":"token contract","items":[],"memories":[],"projectMatches":[]}'};yield {type:'finish',reason:{kind:'stop'}};
   }}},root,resolve('.'));
   assert.equal(extraction.countTokens(evidence),meter.estimateMessage(createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]})));
   await extraction.control({provider:'fixture',model:'fixture'},JSON.stringify({evidence}),new AbortController().signal);

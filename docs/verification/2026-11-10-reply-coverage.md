@@ -35,7 +35,7 @@ updated: 2026-11-10
 
 - 三项初始定向回放失败，分别复现群后文导致零模型调用、完整表达习惯 ID 被拒绝，以及目录引用未触发真实正文补读。另一个调度回放确认连续三轮均选择同一失败的最新会话。项目发现回放确认原流程没有执行搜索。
 - 修复后的回归覆盖多人后文、远处最新回复、已回答与证据不足原因保存、同批与跨批会话轮转、合法风格引用、项目补读及未命中归属问题。
-- `pnpm test` 594 项通过。`pnpm build` 通过类型检查、宿主和界面构建。
+- `pnpm test` 599 项通过。`pnpm build` 通过类型检查、宿主和界面构建。
 - 现有浏览器推荐流程通过八组检查，页面异常为零。命令使用 with_server.py、FIXTURE_REPLY_SUGGESTIONS=1 和 tests/work_surface_browser.py --reply-suggestions-only，端口为 4488。
 - 安装 DSH 的 Electron Node 入口执行 tests/dsh-controller-contract.mjs、tests/dsh-image-contract.mjs，隔离模型及附件契约通过。
 - 知识收尾执行 `node scripts/codegraph/knowledge.mjs audit --strict-all`、`node scripts/codegraph/knowledge.mjs export`、`node scripts/codegraph/bootstrap.mjs` 和 `git diff --check`。
@@ -43,3 +43,5 @@ updated: 2026-11-10
 ## 适用边界
 
 以上是本地修复结果，发布后实际推荐和新待办需按原消息处理回合继续核对。推荐数量由当前请求、已答复状态和独立证据复核共同决定。新待办由正常整理路径生成，未人工创建占位事项或恢复未经新复核的旧草稿。
+
+最终实测 b531613 仍出现顶层 projectMatches 放置错误；调用方有限纠正后重复错误，入口保留未处理。新增边界回归证明空字段、唯一事项字段归位及完全相同重复字段可在同一候选内整理，歧义或冲突必须拒绝，不重做事项判断。安装 SDK 的控制请求覆盖空字段归位。
