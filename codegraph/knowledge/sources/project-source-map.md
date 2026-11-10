@@ -4,9 +4,9 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
-2026-11-10 合入对话的分支调整与同项目并行以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-parallel.md)为 current 来源：用户授权本事项必要的分支更新、冲突解决、生成文件重建及提交推送；不同事项并行，原事项去重及实际合入后验证保留。工作台仍通过原生对话合入；本轮未重载 DSH、未重试真实业务 MR。
+2026-11-10 合入对话的分支调整与同项目并行以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)、[本地验收](../../../docs/verification/2026-11-10-native-merge-parallel.md)及[本机生效验收](../../../docs/verification/2026-11-10-native-merge-activation.md)为 current 来源：用户授权本事项必要的分支更新、冲突解决、生成文件重建及提交推送；不同事项并行，原事项去重及实际合入后验证保留。已重载 develop 的 df7fa4d，原两项真实 MR 合入提交分别为 82908f4、ecd11e7；两个实际版本均通过独立前后端检查，原事项均为 done，真实卡片“合入验证通过”。
 
-2026-11-10 事项执行中分类以[当前定义](../../../docs/controller.md#执行中事项2026-11-10)、[Work 当前能力](../current/work-surface.md#执行中事项与合入阶段2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-todo-execution-status.md)为 current 来源：合入确认后的排队、原生对话及合入后验证进入执行中，筛选与概览计数一致；内部 tracking 阶段不变，真实 DSH 未重载。
+2026-11-10 事项执行中分类以[当前定义](../../../docs/controller.md#执行中事项2026-11-10)、[Work 当前能力](../current/work-surface.md#执行中事项与合入阶段2026-11-10)、[本地验收](../../../docs/verification/2026-11-10-todo-execution-status.md)和[本机生效](../../../docs/verification/2026-11-10-native-merge-activation.md)为 current 来源：合入确认后的排队、原生对话及合入后验证进入执行中，筛选与概览计数一致；内部 tracking 阶段不变，真实 DSH 已加载 df7fa4d 并同屏核实两个原事项“合入执行中”。
 
 2026-11-10 人工确认合入以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-conversation.md)为准：在 DSH 已打开的目标项目创建原生合入对话，确认时展示当前 PR/MR 改动说明；移除直接合入 API 写路径，保留合入后独立验证。已合入 develop 的 3859654 并在本机正常重启生效；492 项回归、安装 SDK、原生插件启用、新确认窗口及原数据保留通过，真实业务 MR 未合入。
 
