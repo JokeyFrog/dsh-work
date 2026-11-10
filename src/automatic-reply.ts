@@ -41,7 +41,7 @@ export function recordPreparedReply(w:Workbench, reply:Reply) {
   }
   if(reply.recommendation && prepared.sourceIds.includes(latestReplyRequest(w.s,reply.chatId)?.id ?? "") &&
     prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
-    reply.unanswered={verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId),
+    reply.unanswered={verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId,prepared.sourceIds),
       sourceIds:prepared.sourceIds,sourceVersion:unansweredSourceVersion(w.s,prepared.sourceIds),snapshot:prepared.snapshot,
       latestMessageId:latestReplyMessage(w.s,reply.chatId),outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===reply.chatId).length??0,
       replyCount:w.s.replies.filter(r=>r.chatId===reply.chatId && r.state!=="draft").length};

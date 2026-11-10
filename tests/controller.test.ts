@@ -5666,3 +5666,29 @@ test('implicit same-topic matches also require identity review for a fresh group
   host.control=async()=>({...empty(),items:[{...draft(anchor,'old'),title:'新独立目标'}]});askFor(host,()=>[{kind:'todo',id:old.id}]);
   await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);assert.equal(reviews,1);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);assert.ok(!w.s.triaged.includes(anchor.id));
 });
+
+for(const change of ['unrelated-memory','unrelated-todo','routing-metadata'] as const)test(`weekly recommendation remains valid after ${change}`,async t=>{
+  const {w,host,p}=await fixture(t);const m={...reviewMessage('stable-'+change),seq:20};w.s.messages.push(m);
+  const linked=addLifecycleTodo(w,p,'linked-'+change);linked.messageIds=[m.id];
+  const unrelated=addLifecycleTodo(w,p,'other-'+change);unrelated.messageIds=['another-request'];
+  const entered=deferred(),release=deferred();host.verifyReply=async()=>supportedReply();
+  host.control=async(_a,json)=>{const input=JSON.parse(json);entered.resolve();await release.promise;return reviewResult(input);};
+  const work=w.controller.unanswered.run();await entered.promise;
+  if(change==='unrelated-memory')p.controller!.memories.push({id:'other-memory',fact:'另一个项目的工作记录',messageIds:['other-source'],createdAt:Date.now()});
+  if(change==='unrelated-todo')unrelated.detail='另一个请求有新进展';
+  if(change==='routing-metadata'){linked.routingCheckedAt=Date.now();linked.catalogReview={key:'refreshed-catalog',at:Date.now(),matches:[]};}
+  release.resolve();await work;const {pendingReplies}=await import('../src/reply-feedback.js');
+  assert.equal(pendingReplies(w.s).length,1);assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'prepared');
+});
+
+for(const change of ['linked-todo','communication-style'] as const)test(`weekly recommendation still rejects changed evidence after ${change}`,async t=>{
+  const {w,host,p}=await fixture(t);const m={...reviewMessage('changed-'+change),seq:20};w.s.messages.push(m);
+  const linked=addLifecycleTodo(w,p,'linked-'+change);linked.messageIds=[m.id];
+  const entered=deferred(),release=deferred();host.verifyReply=async()=>supportedReply();
+  host.control=async(_a,json)=>{const input=JSON.parse(json);entered.resolve();await release.promise;return reviewResult(input);};
+  const work=w.controller.unanswered.run();await entered.promise;
+  if(change==='linked-todo')linked.detail='版本有实际变化，旧答复不能使用';
+  else p.controller!.memories.push({id:'style-change',fact:'正式称呼并保持简洁',messageIds:['owner-style-source'],createdAt:Date.now(),style:{dimension:'tone',basis:'explicit'}});
+  release.resolve();await work;const {pendingReplies}=await import('../src/reply-feedback.js');
+  assert.equal(pendingReplies(w.s).length,0);assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'failed');
+});

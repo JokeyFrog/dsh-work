@@ -321,7 +321,7 @@ const seed = () => {
       const m={id:`reply-source-${i}`,chatId,seq:1000+i,senderId:"test-user",senderName:"测试同事",text:"请核对这次回归结果",time:now,own:false,mentions:[state.account!.username]};
       state.messages.push(m);
       const r=state.replies[i]!;
-      r.unanswered={verifiedAt:now,contextVersion:replyContextVersion(state,chatId),sourceIds:[m.id],sourceVersion:unansweredSourceVersion(state,[m.id]),snapshot:replySnapshot(state,chatId),latestMessageId:m.id,outgoingCount:0,replyCount:0};
+      r.unanswered={verifiedAt:now,contextVersion:replyContextVersion(state,chatId,[m.id]),sourceIds:[m.id],sourceVersion:unansweredSourceVersion(state,[m.id]),snapshot:replySnapshot(state,chatId),latestMessageId:m.id,outgoingCount:0,replyCount:0};
     }
     const recommended=state.replies[0]!;
     recommended.recommendation={confidence:.95,owner:state.account!.username,controllerId:state.projects.find(p=>p.controller)?.id ?? "fixture-controller",

@@ -35,10 +35,16 @@ export function latestReplyRequest(s: State, chatId: string) {
   return latestReplySource({messages:s.messages.filter(m=>m.chatId===chatId && isGroupMention(m,s.account?.username) && !isBotMessage(s,m))},chatId);
 }
 
-export function replyContextVersion(s: Pick<State,"messages"> & Partial<Pick<State,"todos"|"runs"|"chats">>, chatId: string) {
-  const todos=s.todos?.filter(t=>t.chatId===chatId) ?? [];
-  const group=s.chats?.find(chat=>chat.id===chatId && chat.kind==="group");
-  const context=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs?.filter(r=>todos.some(t=>r.todoIds.includes(t.id))) ?? []];
+// Routing refresh times and unrelated work are not evidence supplied to this reply.
+export function replyContextTodos(s: State, chatId: string, sourceIds?: string[]) {
+  return s.todos.filter(t=>t.chatId===chatId && !isTodoBlocked(s,t) && !["closed","dismissed"].includes(t.state) &&
+    (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id))))
+    .map(({routingCheckedAt,catalogReview,...todo})=>todo);
+}
+export function replyContextVersion(s: State, chatId: string, sourceIds?: string[]) {
+  const todos=replyContextTodos(s,chatId,sourceIds);
+  const group=s.chats.find(chat=>chat.id===chatId && chat.kind==="group");
+  const context=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
   return digest(group ? [...context,[group.latestSeq,group.lastTime]] : context);
 }
 
@@ -62,7 +68,7 @@ export function currentUnansweredReply(s: State, r: Reply) {
   return !!source.verifiedAt && !!latest && !!request && source.sourceIds.includes(request.id) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
     snapshot === source.snapshot &&
     unansweredSourceVersion(s,source.sourceIds) === source.sourceVersion &&
-    replyContextVersion(s,r.chatId) === source.contextVersion &&
+    replyContextVersion(s,r.chatId,source.sourceIds) === source.contextVersion &&
     (s.outgoingMessages?.filter(m=>m.chatId===r.chatId).length ?? 0) === source.outgoingCount &&
     s.replies.filter(other=>other.chatId===r.chatId && other.state!=="draft").length === source.replyCount &&
     source.sourceIds.every(id=>s.messages.some(m=>m.id===id && m.chatId===r.chatId && !m.own && m.time>=Math.max(replyCutoff(),s.chatResumedAt?.[r.chatId]??0))) &&
