@@ -4,9 +4,11 @@ updated: 2026-11-10
 ---
 # 消息格式重试和后续定稿复核
 
+结论：PASS。原消息、两张关联卡片、归档和最终重载均已核验。
+
 本机 c12929e 初检发现 666 四次重试后仍保留入口，最后错误为 deploymentNotice 错放顶层。技能自动触发事项已置顶，但原状态尚有四个澄清问题。没有活动 worker。731–734 是后续定稿及版本说明，默认前 15 条后文止于 730。
 
-两个隔离回放在原逻辑均失败。修复后的针对性测试覆盖唯一消息来源、重复字段、冲突、歧义、非法字段和远端序号处的最新定稿。pnpm test 通过 606 项，pnpm build 通过，推荐浏览器八组流程通过。实际运行结果另在下方更新。
+两个隔离回放在原逻辑均失败。修复后的针对性测试覆盖唯一消息来源、重复字段、冲突、歧义、非法字段和较晚出现的定稿。pnpm test 通过 606 项，pnpm build 通过，推荐浏览器八组流程通过。真实回合结果见下文。
 
 首次重载 438d23f 后，发现配置的复核并发为 2，却出现 3 个不同事项的活动复核。启动恢复的置顶事项绕过后台并发入口，并在整个模型调用期间占用原生对话队列。单槽回放复现峰值 2；接入同一复核入口并仅在提交时进入原生队列后，峰值恢复 1。先处理指定事项再恢复原生输入、慢复核期间其他正常并行提交的原有回归同时通过。607 项本地测试通过。首次重载的 45 项文件摘要、2200 个原会话文件、6 个项目、164 项待办、43 次执行、38 条回复均已核对。
 
@@ -27,3 +29,11 @@ updated: 2026-11-10
 - 本地运行 `pnpm test`、`pnpm build`，安装版 Electron 的 Node 入口执行 tests/dsh-{controller,channel,image,plugin}-contract.mjs。浏览器以 FIXTURE_REPLY_SUGGESTIONS=1 启动 tests/browser-fixture.ts，再执行 tests/work_surface_browser.py --reply-suggestions-only（八组通过、零页面异常）。
 - 环境证据保存在忽略目录 .runtime/environment-operations/，读取业务状态、回合、原记录 ID、会话前缀及消息归档的证据在 .runtime/666-review/。知识检查为 node scripts/codegraph/knowledge.mjs audit --strict-all、export、node scripts/codegraph/bootstrap.mjs 和 git diff --check。
 - 修改包含 src/controller-schema.ts、src/controller-retrieval.ts、src/controller.ts、src/dsh.ts、src/automatic-reply.ts、agent/controller.md、agent/controller-lifecycle.md；tests/dsh-result.test.ts、tests/context-focus.test.ts、tests/controller.test.ts；对应消息与事项契约、本机部署记录、本文及 CodeGraph 记录。
+
+## 最终重载与保留核对
+
+20:26 最终运行 develop 提交 9519dfd9c68a68da62b7068e2d17bd903242c9d1。本机原生插件详情显示启用、共 1 个组件且 1 个运行中，安装于独立发布目录 .runtime/releases/9519dfd9c68a/，新宿主 90240。该目录从远端 develop 构建，611 项测试、构建、4 项安装 SDK 契约及认证引擎摘要/帮助入口均通过。主工作区运行同版的八组浏览器回归，无页面异常。新的超时回执逻辑通过原路径的隔离失败注入验证。
+
+正常退出时宿主提示后台任务将中断，停机前再次核对没有 queued/running/unknown worker。退出后完整备份为 3,029,852,160 字节，权限 0600。最终链接、45 个发布文件摘要、账号配置、已保存回答和原生会话均核对通过。跨本次所有重载：原 6 个项目、164 个待办、43 次执行、38 条回复全部保留，新增 1 条流水线建议待办；原 2200 个会话文件有 2194 个不变、6 个仅追加，所有旧前缀一致。9 条自然到期的原消息均在归档逐项核对。
+
+最终重启后再次验证 666 的原始回合与关联事项 ID、重试清除、两张卡片现态和零回复回执。没有为验证回执再次处理已归档的 666。最终环境与核对证据位于 .runtime/environment-operations/intake-receipt-20261110/。

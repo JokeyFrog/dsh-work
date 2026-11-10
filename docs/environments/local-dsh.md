@@ -12,7 +12,7 @@ updated: 2026-11-10
 
 ## 发布来源
 
-2026-11-10 后续定稿复核及消息引用修复从 develop 的 `f985d6de30ed5351ee683ca1ace516863df01b1d` 发布，当前安装目录为 `.runtime/releases/f985d6de30ed/`。本机 DSH 和 SDK 保留 0.2.2-rc.1，工作台已启用，1 个组件运行，45 项文件摘要及停机前数据核对通过。见[运行与业务验收](../verification/2026-11-10-finalized-followup.md)。
+2026-11-10 后续定稿复核及消息引用修复从 develop 的 `9519dfd9c68a68da62b7068e2d17bd903242c9d1` 发布，当前安装目录为 `.runtime/releases/9519dfd9c68a/`。本机 DSH 和 SDK 保留 0.2.2-rc.1，工作台已启用，1 个组件运行，45 项文件摘要及停机前数据核对通过。见[运行与业务验收](../verification/2026-11-10-finalized-followup.md)。
 
 2026-11-10 群推荐和新事项覆盖修复已合入 develop，从选定提交 `c12929ecdca8066b23edc16cec71cfff6e67e820` 发布至 `.runtime/releases/c12929ecdca8/`。DSH / SDK 保留 0.2.2-rc.1，原生插件唯一组件运行、45 个文件摘要与原数据保留通过；群 702、710 图片实际已读。此为上一次发布，真实业务产出与边界见[群覆盖发布验收](../verification/2026-11-10-reply-coverage-deployment.md)。
 
