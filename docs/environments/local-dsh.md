@@ -1,10 +1,12 @@
 ---
 status: current
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 # 本机 DSH 部署契约
 
-目标为当前用户 macOS arm64 上的 DeepSeek Harness 0.2.1-rc.5，应用位于 `/Applications/DeepSeek Harness.app`。本契约仅适用于本机桌面插件，容器生命周期和远端传输流程不适用；不包含平台服务、网关或远端环境部署。
+目标为当前用户 macOS arm64 上的 DeepSeek Harness，应用位于 `/Applications/DeepSeek Harness.app`。2026-11-10 只读核对应用和 SDK 均为 **0.2.2-rc.1**；此前 0.2.1-rc.5 是历史验收版本。本契约仅适用于本机桌面插件，容器生命周期和远端传输流程不适用；不包含平台服务、网关或远端环境部署。
+
+2026-11-10 小时复盘时安装源为 `5f059bc`。模型接口修复使用 Agent.model.select/current，避免调用已移除接口及修改桌面默认模型。修复内容与原验收边界见[复盘验收](../verification/2026-11-10-controller-hour-review.md)。
 
 用户明确要求本机部署时，允许构建插件、正常重启 DSH、通过主控发送带验收标记的测试输入及验证中断恢复。保留模型、凭据、账号、项目、待办及全部历史会话；不凭此授权真实 worker 派发、对外消息或清理数据。
 

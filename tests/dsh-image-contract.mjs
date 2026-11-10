@@ -28,9 +28,8 @@ try {
   let verifying = false;
   const handlers = new Map();
   const hostContext = { on: (name, fn) => handlers.set(name, fn), attachments, tokenMeter,
-    agents: {get: () => ({ctx: {tools: {restrict: ({allow}) => {allowed = allow;}}}})},
-    sessionController: {create: async () => ({sessionId: "worker-image-contract"}), agents: {selectForNextRequest() {},
-      selectionFor: () => ({current: {provider: "fixture", model: "vision"}})},
+    agents: {get: () => ({model:{select(){},current:()=>({provider:"fixture",model:"vision"})},ctx: {tools: {restrict: ({allow}) => {allowed = allow;}}}})},
+    sessionController: {create: async () => ({sessionId: "worker-image-contract"}), agents: {},
       prompt: async request => {workerInput = request;}},
     llm: {
     resolveCallConfig: async () => ({provider: "fixture", model: "vision"}),
@@ -73,15 +72,15 @@ try {
   const admitted = await attachments.admitPromptContent(workerInput.content);
   assert.equal(workerInput.content[2].data, bytes.toString("base64"));
   assert.equal(workerInput.content[2].mediaType, "image/png");
-  // Reproduce the old boundary error: durable LLM references are not prompt uploads.
-  await assert.rejects(attachments.admitPromptContent(admitted), /Received undefined/);
+  // DSH 0.2.2 accepts already admitted references idempotently; uploads still carry bytes.
+  assert.deepEqual(await attachments.admitPromptContent(admitted),admitted);
   assert.equal(workerInput.content[1].text, "本条消息上方的第 1 张图片对应来源消息 source-image。点击缩略图可查看原图。");
   assert.equal(workerInput.content[3].text, "本条消息上方的第 2 张图片对应来源消息 second-source。点击缩略图可查看原图。");
   assert.notEqual(admitted[2].attachment.attachmentId, admitted[4].attachment.attachmentId);
   // Restore the host after admission but before the first model step.
   new DshHost(hostContext, root, resolve("."));
   const session = Session.create(workerInput.sessionId);
-  const agent = {id: session.id, session, ctx: {tools: {restrict() {}}}};
+  const agent = {model:{current:()=>({provider:"fixture",model:"vision"})},id: session.id, session, ctx: {tools: {restrict() {}}}};
   const preStep = messages => handlers.get("agent/pre-step")({agent, signal: new AbortController().signal},
     async () => ({kind: "enter", messages}));
   const userInput = {id: "business-brief", role: "user", source: {kind: "user", rpcId: workerInput.requestId}, content: admitted};

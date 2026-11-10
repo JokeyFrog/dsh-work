@@ -466,6 +466,7 @@ test("DSH text-only execution applies actual tool restrictions before prompt", a
   const order: string[] = [];
   let handler: any;
   const agent = {
+    model: { select: (selection: unknown) => assert.deepEqual(selection, { provider: "p", model: "m", reasoningEffort: "high" }) },
     ctx: {
       tools: {
         restrict: (v: any) => {
@@ -488,8 +489,7 @@ test("DSH text-only execution applies actual tool restrictions before prompt", a
     },
     sessionController: {
       create: async () => ({ sessionId: "s1" }),
-      agents: { selectForNextRequest: (_agent: unknown, selection: unknown) =>
-        assert.deepEqual(selection, { provider: "p", model: "m", reasoningEffort: "high" }) },
+      agents: {},
       prompt: async () => {
         order.push("prompt");
         handler(

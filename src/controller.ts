@@ -622,6 +622,9 @@ export class Controller {
           if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
             m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
             throw new Error("事项项目推荐缺少已读取的原始来源");
+          // Rejected follow-up evidence cannot replace the last accepted review or routing.
+          const nextTodo = structuredClone(todo!);
+          applyFollowup(w,nextTodo,review.followup,round.history);
           const nextCheckAt = Date.now() + reviewDelay(todo!);
           const archive = new ControllerArchive(p.assistant.path);
           const saved = await archive.put("rounds", event.id, {
@@ -629,14 +632,14 @@ export class Controller {
             todoIds: [todo!.id], input: round.input, result: round.result,
           });
           current(); round.assertCurrent();
+          Object.assign(todo!,nextTodo);
           todo!.review = { projectActivityVersion: activityForTodo(w.s,todo!)?.version, summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
             checkedAt: Date.now(), nextCheckAt, eventId: event.id };
-          // The review recommends routing; validated follow-up below may absorb evidence without widening scope.
+          // The accepted review recommends routing without widening scope.
           if (todo!.state === "pending" && matches && !todo!.confirmedProject) {
             todo!.projectMatches = matches;
             todo!.recommendedProjectId = [...matches].sort((a,b) => b.score-a.score)[0]?.projectId;
           }
-          applyFollowup(w,todo!,review.followup,round.history);
           if (notice) {
             applyReviewedNotice(todo!,{...notice});
             if (automatic?.reply && round.result.automaticReply?.deploymentEvidenceId) todo!.deploymentNotice!.replyId = automatic.reply.id;
