@@ -82,6 +82,6 @@ test("feedback counters and chat filters include only actionable human-chat draf
     {...draft,id:"clarify",clarification:{todoId:"todo",owner:"owner",contentKey:"key",questions:["question"]}},
     {...draft,id:"unknown",state:"unknown"},{...draft,id:"sent",state:"sent"}];
   state.blockedChatIds=["group"];
-  assert.deepEqual(pendingReplies(state).map(r=>r.id),["reply","second"]);
-  assert.equal(workProgress(state).draftReplies,2);
+  assert.deepEqual(pendingReplies(state),[]);
+  assert.equal(workProgress(state).draftReplies,0);
 });

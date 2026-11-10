@@ -84,7 +84,6 @@ export function Messages({
     binding = s.bindings.find((b) => b.chatId === active),
     project = s.projects.find((p) => p.id === binding?.projectId);
   const blocked = !!active && !!s.blockedChatIds?.includes(active);
-  const controller=s.projects.find(p=>p.controller)?.controller;
   const displayName = (c: Chat) =>
     chatDisplayName(c, s.inbox, [...s.messages, ...history]);
   const pending = pendingReplies(s);
@@ -364,7 +363,6 @@ export function Messages({
                 key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)}
                 draft={drafts[chat.id] ?? {text:""}} onChange={value=>setDrafts(old=>({...old,[chat.id]:value}))} disabled={s.account?.status === "expired"}
                 replies={pending.filter(r=>r.chatId===chat.id)}
-                profileVersion={JSON.stringify([controller?.preferences,controller?.memories.filter(m=>m.style)])}
                 onSent={()=>{onRefresh();if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}
               {binding && (
                 <div className="chat-footer">

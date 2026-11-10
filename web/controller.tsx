@@ -27,6 +27,7 @@ export function ControllerPanel({
   const [messageConcurrency, setMessageConcurrency] = useState(settings?.messageConcurrency ?? 1);
   const [reviewConcurrency, setReviewConcurrency] = useState(settings?.reviewConcurrency ?? settings?.maxWorkers ?? 3);
   const [maxWorkers, setMaxWorkers] = useState(settings?.maxWorkers ?? 3);
+  const [replyConcurrency, setReplyConcurrency] = useState(settings?.replyConcurrency ?? 3);
   const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
@@ -46,6 +47,7 @@ export function ControllerPanel({
           maxWorkers,
           messageConcurrency,
           reviewConcurrency,
+          replyConcurrency,
           preferences,
           rules,
         });
@@ -107,7 +109,12 @@ export function ControllerPanel({
               <input type="number" min={1} max={10} value={reviewConcurrency}
                 onChange={e => setReviewConcurrency(Number(e.target.value))} />
             </label>
+            <label>
+              推荐回复并发数
+              <input type="number" min={1} max={10} value={replyConcurrency} onChange={e=>setReplyConcurrency(Number(e.target.value))}/>
+            </label>
             </div>
+            <p className="section-description">推荐回复默认同时处理3个会话，可设1–10；每会话只处理近七天的最新事项，依据不足时不生成。</p>
             <p className="section-description">单次请求最多等待 30 分钟。每轮结束后开始计算整理间隔；处理中不会重复触发，失败后按间隔自动重试。</p>
             <label className="check-label controller-toggle">
               <input

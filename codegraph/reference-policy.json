@@ -26,5 +26,12 @@
       "resolution": "template",
       "reason": "Optional domain documentation layout; created lazily when an architectural decision is resolved, per setup skill."
     }
+  ],
+  "retired_paths": [
+    {
+      "path": "src/reply-suggestion.ts",
+      "reason": "2026-11-10 最新事项推荐直接构建并复核，删除历史二次润色实现；旧验收仅保留历史引用。",
+      "evidence": "docs/verification/2026-11-10-latest-reply-recommendations.md"
+    }
   ]
 }

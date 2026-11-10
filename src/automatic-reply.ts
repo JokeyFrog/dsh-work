@@ -5,7 +5,7 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { overlapsReply } from "./reply-feedback.js";
+import { overlapsReply, latestReplyMessage, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -59,6 +59,13 @@ export function recordPreparedReply(w:Workbench, reply:Reply) {
   prepared.snapshot=replySnapshot(w,reply.chatId);
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
     binding.version=evidenceVersion(w,binding) ?? binding.version;
+  }
+  if(reply.recommendation && prepared.sourceIds.includes(latestReplyMessage(w.s,reply.chatId) ?? "") &&
+    prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
+    reply.unanswered={verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId),
+      sourceIds:prepared.sourceIds,sourceVersion:unansweredSourceVersion(w.s,prepared.sourceIds),snapshot:prepared.snapshot,
+      latestMessageId:latestReplyMessage(w.s,reply.chatId),outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===reply.chatId).length??0,
+      replyCount:w.s.replies.filter(r=>r.chatId===reply.chatId && r.state!=="draft").length};
   }
   const old=w.s.replies.find(r=>r.id===reply.id);
   // An immediate answer supersedes a manual recommendation for the same sources.
@@ -114,7 +121,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
   return { known, bindings };
 }
 
-export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources) {
+export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources, reviewDraft = false) {
   const proposal = automaticReplySchema.parse(candidate);
   const p = w.controller.project!, owner = w.s.account!.username;
   const sources = proposal.messageIds.map(id => {
@@ -167,13 +174,13 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       id: evidenceId, activity, claimIds, mergeDiffs: context?.mergeDiffs, citesCompletedRun: bindings.some(b => b.kind === "run"),
     }, signal);
   }
-  if (!todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
-    return { suppressed: true, reason: "历史问题不补发自动答复" };
+  if (!reviewDraft && !todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
+    return { suppressed:true, reason:"历史问题不补发自动答复" };
   if (!w.host.verifyReply)
-    return { suppressed: false, reason: "缺少独立证据复核" };
+    return {suppressed:false,reason:"缺少独立证据复核"};
 
   const snapshot = replySnapshot(w, source.chatId);
-  const latest = w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
+  const latest = (reviewDraft ? evidence : w.s.messages).filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
   const images: WorkerImage[] = [];
   let remaining = 20 * 1024 * 1024;
   for (const id of ids) {
@@ -185,7 +192,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     images.push({ ...image, name: attachment.name, sourceId: id });
   }
   const verification = {
-    proposal, preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
+    proposal, purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: w.s.replies.filter(r => r.chatId === source.chatId && r.state !== "draft").slice(-10),
     evidence: ids.map(id => known.get(id)),
   };
@@ -193,6 +200,11 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const check = replyVerificationSchema.parse(await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline));
   signal.throwIfAborted();
   if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
+  if(reviewDraft && (replySnapshot(w,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w,b)!==b.version)))
+    throw Error("推荐回复核对期间来源或执行证据已变化");
+  const recommendable = check.supported && check.lowRisk && check.recipientClear && check.confidence >= .9 && proposal.confidence >= .9;
+  if (reviewDraft && (!recommendable || p.controller?.autoProgress==="off" || check.confidence < AUTO_REPLY_THRESHOLD || proposal.confidence < AUTO_REPLY_THRESHOLD || !todo && sources.some(m=>Date.now()-m.time>24*3600000)))
+    return {suppressed:false, recommendable, reason:check.reason};
   if (!check.supported || !check.lowRisk || !check.recipientClear)
     return { suppressed: false, reason: `独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}` };
 

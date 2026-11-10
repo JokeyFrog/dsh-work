@@ -3,6 +3,7 @@ import type { WorkProgress } from "../src/work-progress.js";
 export type Snapshot = State & {
   backgroundActivity?: import("../src/controller.js").Controller["backgroundActivity"];
   controllerActivities: import("../src/controller.js").ControllerActivity[];
+  replyActivity?: import("../src/unanswered-replies.js").UnansweredReplies["activity"];
   workProgress: WorkProgress;
   hostAvailable: boolean;
   cloudConnected: boolean;

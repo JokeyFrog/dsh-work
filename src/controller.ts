@@ -128,6 +128,7 @@ export class Controller {
       intervalSeconds: input.intervalSeconds, maxWorkers: input.maxWorkers,
       messageConcurrency: input.messageConcurrency ?? p.controller!.messageConcurrency,
       reviewConcurrency: input.reviewConcurrency ?? p.controller!.reviewConcurrency,
+      replyConcurrency:input.replyConcurrency ?? 3,
       preferences: input.preferences, rules: input.rules, phase: "idle", error: undefined,
     });
     delete p.controller!.pendingConfiguration;
@@ -136,7 +137,7 @@ export class Controller {
     const project = this.project, owner = this.w.s.account?.username, signal = this.w.controllerSignal;
     if (!project?.controller?.pendingConfiguration || this.messageBatch || this.reviewGroupActive) return;
     // Finish work already using the old settings before replacing them.
-    await Promise.all([this.maintenance, this.advancing, this.catalogWork]);
+    await Promise.all([this.maintenance, this.advancing, this.catalogWork, this.unanswered.completion]);
     await this.w.serial(async () => {
       if (signal.aborted || this.project !== project || this.w.s.account?.username !== owner) return;
       const p = this.project, input = p?.controller?.pendingConfiguration;
@@ -165,7 +166,7 @@ export class Controller {
         )
           throw new Error("云端或非文本任务需要明确允许目标执行能力");
       }
-      if (p && (p.controller?.phase === "running" || this.queued || this.messageBatch || this.reviewBatch || this.maintenance || this.advancing || this.catalogWork)) {
+      if (p && (p.controller?.phase === "running" || this.queued || this.messageBatch || this.reviewBatch || this.maintenance || this.advancing || this.catalogWork || this.unanswered.completion)) {
         p.controller!.pendingConfiguration = structuredClone({ ...input,
           autoProgress: input.autoProgress ?? p.controller!.pendingConfiguration?.autoProgress ?? p.controller!.autoProgress ?? "investigate" });
         await w.store.save();
@@ -204,6 +205,7 @@ export class Controller {
             since: Date.now(),
             intervalSeconds: 60,
             maxWorkers: 3,
+            replyConcurrency:3,
             phase: "idle",
             rules: [],
             preferences: "",

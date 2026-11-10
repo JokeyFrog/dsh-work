@@ -1,3 +1,5 @@
+import { digest } from "../src/controller-context.js";
+import { replyContextVersion } from "../src/reply-feedback.js";
 import { ProjectMergeQueue } from "../src/project-merge-queue.js";
 import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import { navigationProjects } from "../src/navigation.js";
@@ -315,9 +317,16 @@ const seed = () => {
       id:"suggestion-"+i,runId:"suggestion-run-"+i,chatId,at:["test-user"],state:"draft",
       text:["回归结果已核对：8 项通过，2 项待复测。\n下一步补充失败用例日志。", "补充说明：请使用设备 D42 重新验证。", "预约时间已核对，可以安排评审。", "历史对话的回归记录已补齐。 "][i]!,
     }));
+    // Two historical drafts coexist with a single reviewed latest recommendation.
+    for(const [i,chatId] of [[0,"qa"],[2,"owner"],[3,"triage"]] as const) {
+      const m={id:`reply-source-${i}`,chatId,seq:1000+i,senderId:"test-user",senderName:"测试同事",text:"请核对这次回归结果",time:now,own:false,mentions:[state.account!.username]};
+      state.messages.push(m);
+      const r=state.replies[i]!;
+      r.unanswered={verifiedAt:now,contextVersion:replyContextVersion(state,chatId),sourceIds:[m.id],sourceVersion:JSON.stringify([m]),snapshot:digest([state.messages.filter(m=>m.chatId===chatId).map(m=>[m.id,m.text,m.attachment?.key,m.attachment?.reading]),[],[]]),latestMessageId:m.id,outgoingCount:0,replyCount:0};
+    }
     const recommended=state.replies[0]!;
-    recommended.recommendation={owner:state.account!.username,controllerId:"fixture-controller",
-      sourceIds:["fixture-progress"],snapshot:"fixture",text:recommended.text,verifiedAt:now,reason:"进展有依据，发送前请确认"};
+    recommended.recommendation={owner:state.account!.username,controllerId:state.projects.find(p=>p.controller)?.id ?? "fixture-controller",
+      sourceIds:recommended.unanswered!.sourceIds,snapshot:recommended.unanswered!.snapshot,text:recommended.text,verifiedAt:now,reason:"进展有依据，发送前请确认"};
     state.inbox = state.inbox.filter(i=>i.chatId!=="triage");
     state.outgoingMessages=[];
   }
@@ -385,6 +394,7 @@ const server = createServer(async (req, res) => {
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
         backgroundActivity: controllerWorkbench.controller.backgroundActivity,
         controllerActivities: controllerWorkbench.controller.currentActivities,
+        replyActivity:controllerWorkbench.controller.unanswered.activity,
         botAuthenticated: !!state.account,
         downloads,
         hostAvailable: true,
@@ -427,7 +437,7 @@ const server = createServer(async (req, res) => {
       segments.push({id:"controller-history-"+segments.length,startedAt:Date.now()-1,archivedAt:Date.now()},{id:p.chatSessionId,startedAt:Date.now()});
       output={sessionId:p.chatSessionId};
     }
-    else if ((route?.startsWith("controller/") || route === "replies/prepare" || route === "messages/send" || route === "todos/track-resolution" || route === "todos/confirm-merge" || route === "todos/retry-merge-validation" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
+    else if ((route?.startsWith("controller/") || route === "messages/send" || route === "todos/track-resolution" || route === "todos/confirm-merge" || route === "todos/retry-merge-validation" || route === "todos/transition" || route === "todos/seen" || route === "todos/auto-progress" || route === "chats/block" || route === "projects/create" || route === "projects/assistant" || route === "projects/remove")) {
       controllerWorkbench.store.state = state;
       output = await projectRoute(controllerWorkbench, route, req.method === "GET", input);
     } else if (route === "dismiss") {
