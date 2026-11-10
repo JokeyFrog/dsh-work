@@ -486,9 +486,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
           if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
         }
+        const attentionTodos = todo ? [todo] : input.existingTodos.filter(t => result.items.some(item => item.todoId === t.id));
+        const originalIds = new Set(attentionTodos.flatMap(t => t.requestMessageIds ?? t.messageIds));
         const attentionCheck = await checkOwnerAttention(w, p, result, {
-          currentTodo: todo, existingTodos: input.existingTodos, proposedItems: result.items,
-          originalMessages: input.history.filter(m => (todo?.requestMessageIds ?? todo?.messageIds ?? []).includes(m.id)),
+          currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), existingTodos: input.existingTodos, proposedItems: result.items,
+          originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
         }, signal);
         assertCurrent();
