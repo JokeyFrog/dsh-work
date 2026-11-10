@@ -5728,8 +5728,15 @@ for(const withItem of [true,false])test("reply verifier deadline retains indepen
   t.after(()=>{AbortSignal.timeout=realTimeout;});
   AbortSignal.timeout=ms=>ms===180000?timer.signal:realTimeout(ms);
   host.verifyReply=async()=>{timer.abort();throw Error("主控整理已取消");};
-  host.control=async()=>({...empty(),items:withItem?[draft(m)]:[],automaticReply:{messageIds:[m.id],text:"待核实",confidence:1,claims:[{text:"待核实",sourceIds:[m.id]}]}});
-  if(withItem)await w.controller.run();else await assert.rejects(w.controller.run());
+  host.control=async()=>({...empty(),answer:"群回复草稿已备好",handoff:"已保存待发送草稿",items:withItem?[draft(m)]:[],automaticReply:{messageIds:[m.id],text:"待核实",confidence:1,claims:[{text:"待核实",sourceIds:[m.id]}]}});
+  if(withItem) {
+    const answer=await w.controller.run();
+    const archive=await w.controller.sessions.archive.get<any>("rounds",m.id);
+    for(const text of [answer,archive.summary,archive.result.answer,archive.result.handoff]){
+      assert.match(text,/未生成或发送/);
+      assert.doesNotMatch(text,/草稿已备好|已保存待发送草稿/);
+    }
+  } else await assert.rejects(w.controller.run());
   assert.equal(w.s.triaged.includes(m.id),withItem);
   assert.equal(w.s.todos.length,Number(withItem));
   assert.equal(w.s.replies.length,0);

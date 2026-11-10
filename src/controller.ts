@@ -885,7 +885,12 @@ export class Controller {
           if (!(error instanceof ReplyVerificationTimeout) || !proposal.messageIds.every(id =>
             result.items.some(item => item.messageIds.includes(id)))) throw error;
           automatic = {suppressed:true, reason:error.message};
-          result.answer += "\n\n" + error.message;
+          // The model wrote its narrative before verification. Derive the
+          // receipt and native handoff from the accepted work instead.
+          const subject = result.items.slice(0,3).map(item=>item.title).join("、");
+          result.answer = `已整理 ${result.items.length} 项：${subject}。${error.message}。`;
+          result.handoff = result.answer;
+          if (round) round.summary = result.handoff;
           delete result.automaticReply;
         }
         if (!automatic.reply && !automatic.suppressed && !result.items.length) {

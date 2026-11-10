@@ -79,4 +79,4 @@ updated: 2026-11-10
 
 2026-11-10 群覆盖修复此前的运行源为 develop 的 c12929ecdca8，真实重载、组件摘要、数据保留与原群入口产出以[发布验收](../../../docs/verification/2026-11-10-reply-coverage-deployment.md)为 evidence；实现契约仍为[消息回合](../../../docs/controller-message-turn.md)及[推荐复核](../../../docs/controller.md#未回复消息独立复核2026-11-10)。
 
-2026-11-10 当前本机运行源为 develop 的 4309c4d7c273，消息格式重试、启动复核并发及后续定稿的验证见[业务验收](../../../docs/verification/2026-11-10-finalized-followup.md)与[部署契约](../../../docs/environments/local-dsh.md)。
+2026-11-10 当前本机运行源为 develop 的 f985d6de30ed，消息格式重试、启动复核并发及后续定稿的验证见[业务验收](../../../docs/verification/2026-11-10-finalized-followup.md)与[部署契约](../../../docs/environments/local-dsh.md)。
