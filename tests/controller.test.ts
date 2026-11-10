@@ -5817,3 +5817,105 @@ for (const succeeds of [true,false]) test("an incomplete implementation reuses i
   assert.equal(todo.state,"tracking");
   assert.equal(todo.pullRequest!.branch,old.delivery.branch);
 });
+
+async function hikbotMergeFixture(t: any) {
+  const { w, p, local, host } = await fixture(t);
+  const now = Date.now();
+  p.bot = { channelId: "channel", appId: "bot", mode: "local", state: "online", generation: "generation" };
+  p.chatSessionId = "native";
+  host.controllerChat = async () => { throw Error("ordinary chat has no visible answer"); };
+  host.controllerRecords = async () => ({ afterSeq: 0, records: [] });
+  t.mock.method(w.merges, "tick", async () => {});
+  const sent: string[] = [];
+  const gateway = { stop() {}, async send(text: string) { sent.push(text); } };
+  (w as any).gateways.set(p.id, gateway);
+  function review(id: string) {
+    const todo = addLifecycleTodo(w, p, "todo-" + id);
+    const target = { todoId: todo.id, projectId: local.id, branch: "work-" + id, targetBranch: "develop",
+      url: "https://git.test/repo/-/merge_requests/" + id, commit: "a".repeat(40) };
+    Object.assign(todo, { projectId: local.id, state: "tracking", pullRequest: target,
+      requestTracking: { ...target, state: "open", deployments: [] } });
+    const notice = { id: "notice-" + id, projectId: p.id, appId: "bot", generation: "generation",
+      state: "queued" as const, text: "请确认合入", mergeReview: target, createdAt: now - 2000, queuedAt: now - 1000 };
+    (w.s.channelNotices ??= []).push(notice);
+    return { todo, notice };
+  }
+  const msg = { id: "incoming", sender: "owner", session: "owner", text: "确认合入", unsupported: false };
+  return { w, p, now, review, msg, sent, gateway };
+}
+
+test("HikBot owner confirmation records the exact merge and recovers its answer after transport failure", async t => {
+  const { w, p, now, review, msg, sent, gateway } = await hikbotMergeFixture(t);
+  const { todo, notice } = review("3");
+  t.mock.method(gateway, "send", async () => { throw Error("relay unavailable"); }, { times: 1 });
+  await assert.rejects(w.onBotMessage(p.id, msg, now), /relay unavailable/);
+  assert.equal(todo.mergeApprovals?.length, 1);
+  assert.equal(todo.mergeApprovals![0]!.commit, notice.mergeReview.commit);
+  assert.equal(p.botMessages.at(-1)?.state, "processed");
+  assert.equal(p.botMessages.at(-1)?.mergeTodoId, todo.id);
+  review("4");
+  await w.onBotMessage(p.id, msg, now + 1000);
+  await w.onBotMessage(p.id, msg, now + 2000);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /已确认合入/);
+  assert.ok(sent[0]!.includes(notice.mergeReview.url));
+  assert.equal(w.s.todos.flatMap(t => t.mergeApprovals ?? []).length, 1);
+});
+
+test("HikBot ambiguous confirmation requires a specific notified MR", async t => {
+  const { w, p, now, review, msg, sent } = await hikbotMergeFixture(t);
+  const first = review("1"), second = review("2");
+  await w.onBotMessage(p.id, msg, now);
+  assert.ok(sent[0]?.includes(first.notice.mergeReview.url) && sent[0]?.includes(second.notice.mergeReview.url));
+  assert.equal(w.s.todos.flatMap(t => t.mergeApprovals ?? []).length, 0);
+  await w.onBotMessage(p.id, { ...msg, id: "named", text: "同意合入 " + second.notice.mergeReview.url }, now);
+  assert.equal(second.todo.mergeApprovals?.length, 1);
+  assert.equal(first.todo.mergeApprovals, undefined);
+});
+
+for (const reason of ["sender", "session", "head", "pending", "expired", "future", "generation", "native", "paused", "wrong URL"] as const) {
+  test("HikBot confirmation refuses " + reason, async t => {
+    const { w, p, now, review, msg, sent } = await hikbotMergeFixture(t);
+    const { todo, notice } = review("3");
+    if (reason === "sender" || reason === "session") msg[reason] = "someone";
+    if (reason === "head") todo.requestTracking!.commit = "b".repeat(40);
+    if (reason === "pending") Object.assign(notice, { state: "pending" });
+    if (reason === "expired") notice.queuedAt = now - 8 * 86400000;
+    if (reason === "future") notice.queuedAt = now + 1;
+    if (reason === "generation") notice.generation = "old";
+    if (reason === "native") Object.assign(notice, { native: true });
+    if (reason === "paused") w.s.paused = true;
+    if (reason === "wrong URL") msg.text += " https://git.test/other/-/merge_requests/3";
+    await w.onBotMessage(p.id, msg, now);
+    assert.equal(todo.mergeApprovals, undefined);
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(sent[0]!, /已确认合入|上次处理已中断/);
+  });
+}
+
+test("HikBot repeat after restart uses the saved approval and the original response", async t => {
+  const { w, p, now, msg, review, gateway, sent } = await hikbotMergeFixture(t);
+  const { todo } = review("3");
+  t.mock.method(gateway, "send", async () => { throw Error("lost response"); }, { times: 1 });
+  await assert.rejects(w.onBotMessage(p.id, msg, now), /lost response/);
+  await w.store.load();
+  const restored = w.s.projects.find(project => project.id === p.id)!;
+  const saved = restored.botMessages.at(-1)!;
+  assert.equal(saved.id, w.s.todos.find(t => t.id === todo.id)!.mergeApprovals![0]!.id);
+  w.s.channelNotices = [];
+  await w.onBotMessage(restored.id, msg, now + 1000);
+  assert.deepEqual(sent, [saved.answer]);
+  assert.equal(w.s.todos.flatMap(t => t.mergeApprovals ?? []).length, 1);
+});
+
+test("HikBot bare confirmation never redirects an obsolete latest notice to an older open MR", async t => {
+  const { w, p, now, msg, review, sent } = await hikbotMergeFixture(t);
+  const older = review("1"), latest = review("2");
+  older.notice.queuedAt--;
+  latest.todo.requestTracking!.state = "merged";
+  await w.onBotMessage(p.id, msg, now);
+  assert.equal(older.todo.mergeApprovals, undefined);
+  assert.equal(latest.todo.mergeApprovals, undefined);
+  assert.ok(sent[0]?.includes(older.notice.mergeReview.url));
+  assert.ok(sent[0]?.includes(latest.notice.mergeReview.url));
+});

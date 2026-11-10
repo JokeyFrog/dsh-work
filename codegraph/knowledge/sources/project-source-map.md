@@ -4,6 +4,9 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-10 HikBot 本人确认合入遵循[主控通道确认规则](../../../docs/hikbot-platform-gateway.md#在-hikbot-确认合入)。实发故障、原事项接续及隔离回放见[验收记录](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md)。
+
+
 2026-11-10 推荐数量和群新待办覆盖诊断以[验收](../../../docs/verification/2026-11-10-reply-coverage.md)、[推荐契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)及[消息调度](../../../docs/controller-message-turn.md)为准。群最新提及、完整风格引用、项目补读和跨批次会话轮转在本地验证，具体发布状态按本机环境核对。
 
 2026-11-10 主控证据复核及群连续图片取证已合入 develop，选定 df183deeef62 完成真实 DSH 重载。当前运行、配置及数据保留以[部署验收](../../../docs/verification/2026-11-10-controller-evidence-deployment.md)和[本机环境](../../../docs/environments/local-dsh.md)为准。群推荐规则以[主控契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[图片摘要](../current/controller-images.md)及[本地验收](../../../docs/verification/2026-11-10-group-reply-images.md)为准，真实业务语义仍需按具体回合验证。

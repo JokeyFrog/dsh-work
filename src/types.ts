@@ -155,6 +155,7 @@ export interface WorkProject {
     id: string;
     state: "received" | "processed" | "unknown";
     receivedAt: number;
+    mergeTodoId?: string;
     answer?: string;
     replyQueued?: boolean;
   }[];
