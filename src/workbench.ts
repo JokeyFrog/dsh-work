@@ -1,3 +1,4 @@
+import { mergeConfirmation, confirmNotifiedMerge } from "./hikbot-merge.js";
 import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
 import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
@@ -292,8 +293,8 @@ export class Workbench {
       counterpart: todo.senderName || todo.senderId || "待确认",
       need: `审查提交到 ${target.targetBranch} 的改动。`,
       recommendation: ["打开合并请求，先核对改动范围和验证结果，再决定是否合入目标分支。"],
-      action: "请确认可以合入，或指出需要修改的部分。",
-      reason: `${project.name} 的任务分支已提交合并请求，目标为 ${target.targetBranch}。${target.url}`,
+      action: "同意当前版本请回复“确认合入”；有多条待审提醒时，请回复“确认合入 MR链接”。",
+      reason: `${project.name} · ${target.branch} → ${target.targetBranch} · 审查提交 ${target.commit.slice(0, 12)}。\n${target.url}`,
     }), false, target);
   }
   queueControllerNotice(id: string, text: string, native = false, mergeReview?: import("./types.js").ChannelNotice["mergeReview"]) {
@@ -859,11 +860,36 @@ export class Workbench {
     if (!gateway || p.bot?.mode !== "local") return;
     const binding = p.bot,
       owner = this.s.account!.username;
-    message = { ...message, id: p.bot.appId + ":" + message.id };
+    const confirmation = p.controller && mergeConfirmation(message);
+    const legacyId = binding.appId + ":" + message.id;
+    if (confirmation && !p.botMessages.some(m => m.id === legacyId)) {
+      const id = "hikbot-merge:" + digest([p.id, binding.appId, binding.generation, message.id]);
+      const current = () => p.bot === binding && this.gateways.get(projectId) === gateway &&
+        this.s.account?.username === owner && this.s.projects.includes(p);
+      const receipt = await this.serial(async () => {
+        if (!current()) throw Error("通道关联已变化");
+        let result = p.botMessages.find(m => m.id === id);
+        if (!result) {
+          const decision = confirmNotifiedMerge(this, p, { ...message, id }, receivedAt, confirmation[1]);
+          result = { id, state: "processed", receivedAt, replyQueued: false,
+            ...(typeof decision === "string" ? { answer: decision } : decision) };
+          p.botMessages.push(result);
+        }
+        await this.store.save();
+        return result;
+      });
+      if (!current() || receipt.replyQueued) return;
+      if (receipt.mergeTodoId) void this.merges.tick().catch(e => this.event("execute", "目标项目队列暂不可用", String(e)));
+      await gateway.send(receipt.answer!, id);
+      receipt.replyQueued = true;
+      await this.store.save();
+      return;
+    }
+    message = { ...message, id: legacyId };
     const prior = p.botMessages.find((m) => m.id === message.id);
     if (prior) {
       if (prior.replyQueued) return;
-      await gateway.send(prior.answer ?? "上次处理已中断，结果未确认，请在本地对话核对；不会重复执行。", message.id);
+      await gateway.send(prior.answer ?? "这条消息缺少已完成的处理回执，请在原事项核对执行进度。", message.id);
       prior.replyQueued = true;
       await this.store.save();
       return;
@@ -893,7 +919,7 @@ export class Workbench {
       receipt.replyQueued = true;
       await this.store.save();
     } catch (e) {
-      receipt.state = "unknown";
+      if (receipt.answer === undefined) receipt.state = "unknown";
       await this.store.save();
       throw e;
     }

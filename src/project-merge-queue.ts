@@ -34,40 +34,46 @@ export class ProjectMergeQueue {
     );
   }
 
+  // Call within w.serial so a channel receipt can commit together with the approval.
+  recordApproval(id: string, requestId: string, target: MergeTarget) {
+    const w = this.w;
+    w.requireLogin();
+    const t = w.s.todos.find((t) => t.id === id),
+      owner = w.s.account!.username;
+    if (!t) throw new MergeRejected("待办不存在");
+    const previous = t.mergeApprovals?.find((a) => a.id === requestId);
+    if (previous) {
+      if (previous.owner !== owner || !sameTarget(previous, target)) throw new MergeRejected("合入确认编号已用于其他请求");
+      return;
+    }
+    const project = w.s.projects.find(
+      (p) => p.id === target.projectId && !p.controller && p.target.kind === "local",
+    );
+    if (
+      !project ||
+      !this.eligible(t) ||
+      t.state !== "tracking" ||
+      t.requestTracking?.state !== "open" ||
+      !matchesMergeTarget(t, target)
+    )
+      throw new MergeRejected("待办或 MR 已变化，请核对当前版本后再同意合入");
+    const last = t.mergeApprovals?.at(-1);
+    if (last && sameTarget(last, target) && ["queued", "sending", "sent"].includes(last.state)) return;
+    if (!canConfirmAgain(t, project)) throw new MergeRejected("正在核对先前的合入结果，请等待 MR 刷新");
+    const approval: MergeApproval = { ...target, id: requestId, owner, approvedAt: Date.now(), state: "queued" };
+    (t.mergeApprovals ??= []).push(approval);
+    w.event(
+      "execute",
+      "已确认在目标项目新建合入对话",
+      `${t.title} · ${target.branch} → ${target.targetBranch} · ${target.commit}`,
+      project.id,
+    );
+  }
+
   async approve(id: string, requestId: string, target: MergeTarget) {
     const w = this.w;
     await w.serial(async () => {
-      w.requireLogin();
-      const t = w.s.todos.find((t) => t.id === id),
-        owner = w.s.account!.username;
-      if (!t) throw Error("待办不存在");
-      const previous = t.mergeApprovals?.find((a) => a.id === requestId);
-      if (previous) {
-        if (previous.owner !== owner || !sameTarget(previous, target)) throw Error("合入确认编号已用于其他请求");
-        return;
-      }
-      const project = w.s.projects.find(
-        (p) => p.id === target.projectId && !p.controller && p.target.kind === "local",
-      );
-      if (
-        !project ||
-        !this.eligible(t) ||
-        t.state !== "tracking" ||
-        t.requestTracking?.state !== "open" ||
-        !matchesMergeTarget(t, target)
-      )
-        throw Error("待办或 MR 已变化，请核对当前版本后再同意合入");
-      const last = t.mergeApprovals?.at(-1);
-      if (last && sameTarget(last, target) && ["queued", "sending", "sent"].includes(last.state)) return;
-      if (!canConfirmAgain(t, project)) throw Error("正在核对先前的合入结果，请等待 MR 刷新");
-      const approval: MergeApproval = { ...target, id: requestId, owner, approvedAt: Date.now(), state: "queued" };
-      (t.mergeApprovals ??= []).push(approval);
-      w.event(
-        "execute",
-        "已确认在目标项目新建合入对话",
-        `${t.title} · ${target.branch} → ${target.targetBranch} · ${target.commit}`,
-        project.id,
-      );
+      this.recordApproval(id, requestId, target);
       await w.store.save();
     });
     void this.tick().catch((e) => w.event("execute", "目标项目队列暂不可用", String(e)));

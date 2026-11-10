@@ -24,3 +24,5 @@ HikBot 原生答复与待办整理按同一入站时间读取该绑定已提交�
 2026-11-09 通知措辞更新覆盖消息整理、周期复核、澄清回退及执行回执。本地结构校验、451 项测试和安装 SDK 隔离契约通过；真实模型措辞与 HikBot 实发尚未验收。见[通知措辞与默认页验收](../../../docs/verification/2026-11-09-notice-todo-default.md)。
 
 自 2026-11-10 的实现起，HikBot 本人关注提醒使用 Markdown 标题、分段、编号方案和逐项决策问题。消息整理和复核分别提供业务需求和推荐步骤，执行回执与合并审查使用同一格式。旧复核仍可在工作台查看。见[当前契约](../../../docs/hikbot-platform-gateway.md#主控回复与进展)和[本地验收](../../../docs/verification/2026-11-10-hikbot-attention-layout.md)。
+
+本人在主控通道回复“确认合入”时，工作台校验身份、绑定代次、已发送的审查提醒及原卡当前版本。明确授权与入站回执一起保存，通道重投复用同一结果。多项可通过完整 MR 链接指定。见[通道确认契约](../../../docs/hikbot-platform-gateway.md#在-hikbot-确认合入)和[本地验收](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md)。
