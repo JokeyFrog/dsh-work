@@ -500,6 +500,7 @@ export class DshHost implements Host {
       "逐项比较当前事项的工作对象、原始来源 originalMessages、原请求、验收条件、已读后续和当前提醒。原始来源优先于可能混入新话题的当前正文。所有推荐、问题与决定都必须属于该事项。" +
       "混入新截图、其他系统或其他话题的分类、是否另立事项等问题时 withinScope=false，即使提醒的主标题仍是原事项。" +
       "仅在确实缺少本人业务选择或只有本人能提供的必要事实时 needed=true。已回答、仅展示、闲聊、例行状态或可由已有证据解决的问题，needed=false。" +
+      "previousNotices 为本通道已排队、已发送或发送结果不明的提醒，逐项比较其中已问的问题。同一事项已提醒且没有改变本人所需决定的实质新证据时 needed=false；旧消息回补、换个说法、时间流逝、复核入口不同不算新进展。不要因同一个问题仍未回答而再次提醒。真正新增且必要的本人决定可提醒，但不得重复已经问过的问题。" +
       '只输出 JSON {"needed":true或false,"withinScope":true或false,"reason":"逐项核对的具体理由"}。';
     return ownerAttentionReviewSchema.parse(await this.modelJson(assistant, [{ type: "text", text: instructions + "\n" + input }], signal));
   }

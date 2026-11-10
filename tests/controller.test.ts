@@ -6143,3 +6143,27 @@ test('independent owner notice review suppresses information that requires no ow
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
   assert.equal(result.ownerAttention, undefined);
 });
+
+test('owner notice review includes existing queued and unknown reminders across intake and lifecycle paths', async t => {
+  const { w, p, host } = await fixture(t);
+  const { checkOwnerAttention } = await import('../src/controller-attention.js');
+  p.bot = { channelId: 'one', appId: 'bot', mode: 'local', state: 'offline', generation: 'g' };
+  const notice = { projectId: p.id, appId: 'bot', generation: 'g', createdAt: Date.now() };
+  w.s.channelNotices = [
+    { ...notice, id: 'g:attention:ip:old:0', text: '已问重启后的任务状态与具体 IP', state: 'queued' },
+    { ...notice, id: 'g:intake:old:0', text: '同一 IP 问题发送结果不明', state: 'unknown' },
+    { ...notice, id: 'g:cancelled', text: '已撤销', state: 'cancelled' },
+    { ...notice, id: 'g:native', text: '仅本地记录', state: 'queued', native: true },
+    { ...notice, id: 'previous-generation', generation: 'old', text: '旧通道', state: 'queued' },
+    { ...notice, id: 'other-controller', projectId: 'other', text: '别的主控', state: 'queued' },
+  ];
+  host.reviewOwnerAttention = async (_a, json) => {
+    const input = JSON.parse(json);
+    assert.deepEqual(input.previousNotices.map((n: { text: string }) => n.text), ['已问重启后的任务状态与具体 IP', '同一 IP 问题发送结果不明']);
+    assert.deepEqual(input.previousNotices.map((n: { state: string }) => n.state), ['queued', 'unknown']);
+    return { needed: false, withinScope: true, reason: '本人已收到同一问题，历史消息回补没有新增需要本人决定的事实' };
+  };
+  const result = { ...empty(), ownerAttention: { summary: '自动部署结果待确认', counterpart: '对接人', need: '核对重启结果', recommendation: ['核对实际 IP'], action: '重启后的任务状态和 IP 是什么？', reason: '等待本人确认' } };
+  await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
+  assert.equal(result.ownerAttention, undefined);
+});

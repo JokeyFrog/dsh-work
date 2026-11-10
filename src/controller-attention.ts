@@ -14,8 +14,12 @@ export async function checkOwnerAttention(w: Workbench, p: WorkProject, result: 
   if (!attention) return;
   result.ownerAttention = undefined;
   if (!w.host.reviewOwnerAttention) return;
+  const previousNotices = (w.s.channelNotices ?? []).filter(n =>
+    n.projectId === p.id && n.generation === p.bot?.generation && !n.native && !n.mergeReview &&
+    n.state !== 'cancelled' && Date.now() - n.createdAt < 7 * 86400000
+  ).slice(-8).map(({ text, state, createdAt }) => ({ text: text.slice(0, 4000), state, createdAt }));
   const verdict = ownerAttentionReviewSchema.parse(await w.host.reviewOwnerAttention(p.assistant,
-    JSON.stringify({ attention, context }), AbortSignal.any([signal, AbortSignal.timeout(180000)])));
+    JSON.stringify({ attention, context, previousNotices }), AbortSignal.any([signal, AbortSignal.timeout(180000)])));
   if (!verdict.withinScope) throw Error('本人提醒超出原事项或混入其他话题：' + verdict.reason);
   if (verdict.needed) result.ownerAttention = attention;
   return verdict;
