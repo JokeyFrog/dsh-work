@@ -67,4 +67,4 @@ updated: 2026-11-10
 2026-11-09 本人动作分流以[当前契约](../../../docs/controller.md#待办默认页与本人决策2026-11-09)、[界面规范](../../../docs/ui-style.md#本人动作与待处理分流2026-11-09)和[验收](../../../docs/verification/2026-11-09-owner-attention.md)为 current 来源：明确复核本人动作与开放 MR 审查是统一入口依据，旧缺信息、缺项目和失败状态不自动推给本人；替代此前宽泛的待办状态筛选。
 
 
-2026-11-10 主控上下文聚焦以[上下文契约](../../../docs/controller-context.md#当前事项与按需正文2026-11-10)、[消息取证](../../../docs/controller-message-turn.md)、[当前摘要](../current/controller-context.md#当前事项优先与资料目录2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-context-focus.md)为 current 来源：最新澄清优先，必需关联事项完整保留，其他长资料按目录显式读取；部署冲突和状态校验保留。553 项本地回归与安装 SDK 通过；本次未合入或重载真实 DSH。
+2026-11-10 主控上下文聚焦以[上下文契约](../../../docs/controller-context.md#当前事项与按需正文2026-11-10)、[消息取证](../../../docs/controller-message-turn.md)、[当前摘要](../current/controller-context.md#当前事项优先与资料目录2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-context-focus.md)为 current 来源：最新澄清优先，必需关联事项完整保留，其他长资料按目录显式读取；部署冲突和状态校验保留。553 项本地回归与安装 SDK 通过；已合入 develop 的 1fa6c179831e 并完成[真实重载及原数据保留](../../../docs/verification/2026-11-10-context-focus-deployment.md)，真实模型按需阅读效果待验收。
