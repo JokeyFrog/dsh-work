@@ -691,7 +691,9 @@ export class Controller {
             if (!attention && question) attention = {
               summary: `“${todo!.title}”还有问题待确认。`,
               counterpart: todo!.senderName || todo!.senderId || "待确认",
-              action: review.followup!.questions!.join("；"),
+              need: todo!.title,
+              recommendation: [review.nextStep],
+              action: review.followup!.questions!.join("\n"),
               reason: review.summary,
             };
             if (attention) {
@@ -1121,7 +1123,7 @@ export class Controller {
             result.ownerAttention && !newMessages.every(m => w.s.todos.some(t => t.feedbackOnly && t.messageIds.includes(m.id))) && attentionNotice(result.ownerAttention),
             createdTitles.length ? newTodoNotice(createdTitles) : undefined,
           ].filter(Boolean);
-          if (sections.length) w.queueControllerNotice("intake:" + digest(newMessages.map(m => m.id)), sections.join("\n\n"));
+          if (sections.length) w.queueControllerNotice("intake:" + digest(newMessages.map(m => m.id)), sections.join("\n\n---\n\n"));
         }
         w.event("triage", unread.length ? "主控整理存在未读取图片" : "主控已整理消息", result.answer.slice(0, 300), p.id);
         await w.store.save();

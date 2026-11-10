@@ -227,7 +227,8 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     }
     if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:start`,
       attentionNotice({summary: `“${t.title}”的启动情况待核对。`, counterpart: t.senderName || t.senderId || "待确认",
-        action: "请在工作台核对执行对话，确认任务是否已启动。", reason: "启动请求发出后未取得确定回执，需要核对后再决定是否继续。" }));
+        need: "确认调查或执行是否已启动。", reason: "启动请求已发出，尚未取得确定回执。",
+        recommendation: ["先打开工作台的执行对话核对启动记录，避免重复派发。"], action: "请确认对话中是否已有本次启动记录。" }));
     w.recordControllerProgress(`run:${run.id}:start`, progressNotice(t.title,
       run.state === "running" ? phase === "investigate" ? "正在只读调查" : "正在执行与验证" : "启动未完成",
       `项目：${target.name}`, run.error));
@@ -270,7 +271,8 @@ export function finishProgression(w: Workbench, run: Run) {
   }
   if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:unknown`,
     attentionNotice({summary: `“${t.title}”的执行结果待核对。`, counterpart: t.senderName || t.senderId || "待确认",
-      action: "请在工作台核对执行对话，确认任务是否完成。", reason: "本轮执行未取得确定结果，需要核对后再决定是否继续。" }));
+      need: "确认本轮任务的完成状态。", reason: "本轮执行未取得确定结果。",
+      recommendation: ["核对工作台执行对话中的最后一条回执和验收结果，再决定是否补跑。"], action: "请确认本轮是否已完成，或还缺哪项结果。" }));
   if (t.state === "pending") queueSourceClarification(w, t, run);
   const status = { verified: "已验证", ready: "调查完成", waiting: "等待补充信息", review: "结果待核对" };
   w.recordControllerProgress(`run:${run.id}:progression`, progressNotice(t.title,

@@ -58,14 +58,24 @@ test('upgrade cancels unsent DSH inputs and continuation chunks without deleting
   assert.deepEqual(store.state.channelNotices!.map(n=>n.text),['','','我 · DSH\n已经入队的旧输入','','主控\n正常答复','**进展**\n\n事项复核','','','**进展**\n\n答复的续段']);
 });
 
-test('owner notices lead with the concrete issue and contact, then context and the decision', () => {
-  const attention = {summary:'回归验收版本待确认。', counterpart:'张工',
-    reason:'张工反馈两个在测版本的字段定义不同。已核对报告，验收口径尚未统一。', action:'请确认按哪个版本验收，以及是否补跑旧版用例。'};
-  assert.equal(attentionNotice(attention), '**回归验收版本待确认。**\n\n对接用户：张工\n\n张工反馈两个在测版本的字段定义不同。已核对报告，验收口径尚未统一。\n\n**待你决策**\n\n请确认按哪个版本验收，以及是否补跑旧版用例。');
-  assert.equal(controllerResultSchema.safeParse({answer:'',items:[],memories:[],ownerAttention:attention}).success,true);
-  for (const field of ['summary','counterpart','reason','action']) {
+test('owner notices render the need, ordered recommendation and each decision as separate Markdown blocks', () => {
+  const attention = {summary:'DDL [版本] 归档待确认', counterpart:'调度同事', need:'按实际版本归档。',
+    reason:'环境会升级。\n指纹不能确定版本。', recommendation:['优先按升级事件中的版本归档，避免错归。','核实事件中的版本字段。'],
+    action:'是否同意按事件归档？\r\n\n谁能提供事件样例？'};
+  assert.equal(attentionNotice(attention), [
+    '### DDL \\[版本\\] 归档待确认', '**对接用户**　调度同事', '**需求**　按实际版本归档。',
+    '**当前卡点**　环境会升级。  \n指纹不能确定版本。', '**推荐方案**',
+    '1. 优先按升级事件中的版本归档，避免错归。\n2. 核实事件中的版本字段。', '**需要你确认**',
+    '- 是否同意按事件归档？\n- 谁能提供事件样例？',
+  ].join('\n\n'));
+  const candidate = {answer:'',items:[],memories:[],ownerAttention:attention};
+  assert.equal(controllerResultSchema.safeParse(candidate).success,true);
+  for (const field of Object.keys(attention)) {
     const incomplete = {...attention};
     Reflect.deleteProperty(incomplete,field);
-    assert.equal(controllerResultSchema.safeParse({answer:'',items:[],memories:[],ownerAttention:incomplete}).success,false);
+    assert.equal(controllerResultSchema.safeParse({...candidate,ownerAttention:incomplete}).success,false);
+  }
+  for (const recommendation of [[], [' '], ['一','二','三','四']]) {
+    assert.equal(controllerResultSchema.safeParse({...candidate,ownerAttention:{...attention,recommendation}}).success,false);
   }
 });

@@ -4,9 +4,19 @@ function noticeLine(text: string) {
   return text.trim().replace(/\s+/gu, " ");
 }
 
-export function attentionNotice({ summary, counterpart, action, reason }: NonNullable<ControllerResult["ownerAttention"]>) {
+export function attentionNotice({ summary, counterpart, need, reason, recommendation, action }: NonNullable<ControllerResult["ownerAttention"]>) {
   const heading = noticeLine(summary).replace(/[\\`*_{}\[\]<>]/g, "\\$&");
-  return `**${heading}**\n\n对接用户：${noticeLine(counterpart)}\n\n${noticeLine(reason)}\n\n**待你决策**\n\n${noticeLine(action)}`;
+  const decisions = action.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return [
+    `### ${heading}`,
+    `**对接用户**　${noticeLine(counterpart)}`,
+    `**需求**　${need.trim()}`,
+    `**当前卡点**　${reason.trim().replace(/\r?\n/g, "  \n")}`,
+    "**推荐方案**",
+    recommendation.map((step, i) => `${i + 1}. ${noticeLine(step)}`).join("\n"),
+    "**需要你确认**",
+    decisions.map(decision => `- ${decision}`).join("\n"),
+  ].join("\n\n");
 }
 
 export function newTodoNotice(titles: string[]) {

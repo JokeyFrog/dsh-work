@@ -28,7 +28,7 @@ updated: 2026-11-10
 
 2026-11-09 本机 DSH 曾加载 develop 的 2d0afc3，[重载验收](../../../docs/verification/2026-11-09-owner-attention.md#本机重载与实际生效)确认消息悬停及本人分流实际生效。该部署事实更新下文较早的“未重载”边界；真实模型措辞、对外实发等未验收项仍保留原边界。
 
-2026-11-09 主控关注提醒措辞和待办默认入口以[网关契约](../../../docs/hikbot-platform-gateway.md)、[待办契约](../../../docs/controller.md#待办默认页与本人决策2026-11-09)及[本地验收](../../../docs/verification/2026-11-09-notice-todo-default.md)为 current 来源：提醒按事项摘要、对接用户、背景、明确决策组织；进入 Work 优先打开需我处理，无此类事项回退待处理。真实宿主未重载，HikBot 实发及真实模型措辞尚未验收。
+2026-11-09 主控关注提醒措辞和待办默认入口以[网关契约](../../../docs/hikbot-platform-gateway.md)、[待办契约](../../../docs/controller.md#待办默认页与本人决策2026-11-09)及[本地验收](../../../docs/verification/2026-11-09-notice-todo-default.md)为 current 来源：2026-11-10 提醒更新为事项标题、对接用户、需求、卡点、编号推荐方案和需本人确认的问题，见[本地验收](../../../docs/verification/2026-11-10-hikbot-attention-layout.md)；进入 Work 优先打开需我处理，无此类事项回退待处理。真实宿主未重载，HikBot 实发及真实模型措辞尚未验收。
 
 2026-11-09 对话内回复草稿、待回复筛选、实际发送状态及画像衔接以[回复契约](../../../docs/controller.md)、[Work 当前能力](../current/work-surface.md)和[本地验收与真实画像只读核对](../../../docs/verification/2026-11-09-reply-suggestions.md)为 current 来源。原实现本地 448 项测试通过；合入 bba0a4d 后 470 项测试、安装 SDK、浏览器及真实 DSH 重载通过。真实筛选入口生效，原数据保留；实际业务发送、真实模型润色及新样本学习效果未联调。
 
