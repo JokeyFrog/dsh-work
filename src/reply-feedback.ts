@@ -1,5 +1,30 @@
 import type { Message, Reply, State } from "./types.js";
+import { digest } from "./digest.js";
+import { isTodoBlocked } from "./message-context.js";
 
+export const replySnapshot = (s: State, chatId: string) => digest([
+  s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
+  s.replies.filter(r => r.chatId === chatId && r.state !== "draft").map(r => [r.id,r.state,r.text,r.sentAt]),
+  s.outgoingMessages?.filter(r => r.chatId === chatId) ?? [],
+]);
+export type ReplyEvidenceBinding = { kind: "todo" | "run" | "project"; id: string; version: string };
+export function evidenceVersion(s: State, binding: Pick<ReplyEvidenceBinding,"kind"|"id">): string | undefined {
+  if (binding.kind === "todo") {
+    const t=s.todos.find(t=>t.id===binding.id);
+    if (!t || t.autoAdvance===false || ["closed","dismissed"].includes(t.state) || isTodoBlocked(s,t)) return;
+    const inputs: unknown[] = [t.projectId,t.controllerId,t.state,t.autoAdvance,t.feedbackOnly,t.action,t.messageIds,t.detail,t.acceptance,t.answers,t.progression,t.questions,t.needsClarification,t.questionResolutions];
+    if (t.deploymentNotice) inputs.push(t.deploymentNotice);
+    return digest(inputs);
+  }
+  if (binding.kind === "run") {
+    const run=s.runs.find(r=>r.id===binding.id);
+    return run?.state==="done" ? digest(run) : undefined;
+  }
+  const project=s.projects.find(p=>p.id===binding.id && !p.controller && p.profile?.available);
+  return project?.activity ? digest([project.target,project.activity.version,project.activity.sources,project.activity.unavailable]) : undefined;
+}
+
+export const RECOMMENDATION_THRESHOLD = .9;
 export const replyCutoff = (now = Date.now()) => now - 7 * 86400000;
 export function latestReplySource(s: Pick<State,"messages">, chatId: string): Message | undefined {
   return s.messages.filter(m=>m.chatId===chatId).sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id)).at(-1);
@@ -7,18 +32,27 @@ export function latestReplySource(s: Pick<State,"messages">, chatId: string): Me
 
 export function replyContextVersion(s: Pick<State,"messages"> & Partial<Pick<State,"todos"|"runs">>, chatId: string) {
   const todos=s.todos?.filter(t=>t.chatId===chatId) ?? [];
-  return JSON.stringify([s.messages.filter(m=>m.chatId===chatId),todos,s.runs?.filter(r=>todos.some(t=>r.todoIds.includes(t.id))) ?? []]);
+  return digest([s.messages.filter(m=>m.chatId===chatId),todos,s.runs?.filter(r=>todos.some(t=>r.todoIds.includes(t.id))) ?? []]);
 }
 
 export const replySources = (r: Reply) => r.unanswered?.sourceIds ?? r.automatic?.sourceIds ?? r.recommendation?.sourceIds ?? [];
 export const overlapsReply = (r: Reply, ids: string[]) => replySources(r).some(id => ids.includes(id));
 export const unansweredSourceVersion = (s: Pick<State,"messages">, ids: string[]) =>
-  JSON.stringify(ids.map(id=>s.messages.find(m=>m.id===id)));
+  digest(ids.map(id=>s.messages.find(m=>m.id===id)));
 export const latestReplyMessage = (s: Pick<State,"messages">, chatId: string) =>
   latestReplySource(s,chatId)?.id;
-export function currentUnansweredReply(s: Pick<State,"messages"|"outgoingMessages"|"replies"> & Partial<Pick<State,"blockedChatIds"|"chatResumedAt"|"todos"|"runs">>, r: Reply) {
+export function currentUnansweredReply(s: State, r: Reply) {
+  const recommendation = r.recommendation;
   const source = r.unanswered;
-  return !source || !!source.verifiedAt && source.sourceIds.includes(latestReplyMessage(s,r.chatId) ?? "") && !s.blockedChatIds?.includes(r.chatId) && latestReplyMessage(s,r.chatId) === source.latestMessageId &&
+  if (!source && !recommendation) return true;
+  const snapshot = replySnapshot(s,r.chatId);
+  if (recommendation && ((recommendation.confidence ?? 0) < RECOMMENDATION_THRESHOLD || recommendation.owner !== s.account?.username ||
+      r.text !== recommendation.text || snapshot !== recommendation.snapshot ||
+      recommendation.evidence?.some(binding => evidenceVersion(s,binding) !== binding.version))) return false;
+  if (!source) return true;
+  const latest = latestReplyMessage(s,r.chatId);
+  return !!source.verifiedAt && !!latest && source.sourceIds.includes(latest) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
+    snapshot === source.snapshot &&
     unansweredSourceVersion(s,source.sourceIds) === source.sourceVersion &&
     replyContextVersion(s,r.chatId) === source.contextVersion &&
     (s.outgoingMessages?.filter(m=>m.chatId===r.chatId).length ?? 0) === source.outgoingCount &&
@@ -28,11 +62,11 @@ export function currentUnansweredReply(s: Pick<State,"messages"|"outgoingMessage
 }
 
 // Source clarifications and Bot deliveries keep their dedicated sending paths.
-export function pendingReplies(s: Pick<State, "replies" | "chats" | "blockedChatIds"> & Partial<Pick<State,"messages"|"outgoingMessages"|"todos"|"runs">>): Reply[] {
+export function pendingReplies(s: State): Reply[] {
   const selected = new Map<string, Reply>();
   for (const r of s.replies) {
-    if (r.state !== "draft" || r.clarification || !r.unanswered || !s.messages ||
-      !currentUnansweredReply({...s,messages:s.messages},r) ||
+    if (r.state !== "draft" || r.clarification || !r.unanswered ||
+      !currentUnansweredReply(s,r) ||
       s.blockedChatIds?.includes(r.chatId) || !s.chats.some(c=>c.id===r.chatId && ["direct","group"].includes(c.kind))) continue;
     if ((r.unanswered.verifiedAt ?? 0) >= (selected.get(r.chatId)?.unanswered?.verifiedAt ?? 0)) selected.set(r.chatId,r);
   }

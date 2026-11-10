@@ -3,7 +3,7 @@ import { ownerAction, todoStatus } from "./todo-status.js";
 import { PixelAgent } from "./pixel-agent.js";
 import type { Snapshot } from "./ui.js";
 import { activeMergeSession, currentVerification } from "../src/merge-state.js";
-import { isRunningTodo } from "../src/work-progress.js";
+import { isRunningTodo } from "../src/todo-tracking.js";
 
 const number = new Intl.NumberFormat("zh-CN");
 const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });

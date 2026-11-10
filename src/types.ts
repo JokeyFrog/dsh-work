@@ -251,12 +251,12 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  recommendation?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
+  recommendation?: {confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
 
   unanswered?: { verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
-  automatic?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
+  automatic?: {evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
   clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[] };
   id: string;
   runId: string;
@@ -433,6 +433,7 @@ export interface Host {
     signal: AbortSignal,
     instructions?: string,
     onOutput?: (text: string) => void,
+    formatCorrection?: "host" | "caller",
   ): Promise<ControllerResult>;
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;

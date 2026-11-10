@@ -148,5 +148,15 @@ export const controllerResultSchema = z
       .max(10),
   })
   .strict();
+// Return only the failing fields of the real protocol in a correction prompt.
+export function controllerFormatFeedback(error: z.ZodError) {
+  const issues = error.issues.slice(0,8);
+  const schema = z.toJSONSchema(controllerResultSchema,{io:"input"});
+  const properties = schema.properties ?? {};
+  const keys = new Set(issues.map(issue => String(issue.path[0] ?? "")));
+  const fields = Object.fromEntries([...keys].filter(key => Object.hasOwn(properties,key)).map(key => [key,properties[key]]));
+  return [...issues.map(issue => issue.path.join(".") + "：" + issue.message),
+    Object.keys(fields).length ? "涉及字段的协议：" + JSON.stringify(fields) : "允许的顶层字段：" + Object.keys(properties).join("、")];
+}
 export type ControllerResult = z.infer<typeof controllerResultSchema>;
 export type DispatchRule = z.infer<typeof dispatchRuleSchema>;

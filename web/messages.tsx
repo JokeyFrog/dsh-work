@@ -18,7 +18,6 @@ import type { Chat, Message, InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import { chatDisplayName } from "../src/chat-display.js";
 import { AttachmentCard } from "./attachments.js";
-import { pendingReplies } from "../src/reply-feedback.js";
 const day = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" });
 const time = (n: number) =>
   new Intl.DateTimeFormat("zh-CN", {
@@ -86,7 +85,7 @@ export function Messages({
   const blocked = !!active && !!s.blockedChatIds?.includes(active);
   const displayName = (c: Chat) =>
     chatDisplayName(c, s.inbox, [...s.messages, ...history]);
-  const pending = pendingReplies(s);
+  const pending = s.replies.filter(r => s.workProgress.pendingReplyIds.includes(r.id));
   const replyCount = (id: string) => pending.filter(r => r.chatId === id).length;
   const extra = s.chats.filter(c => replyCount(c.id) && !s.inbox.some(i => i.chatId === c.id)).map(c => ({
     chatId:c.id, messageId:"", seq:c.latestSeq, time:c.lastTime, senderName:"", preview:c.preview,

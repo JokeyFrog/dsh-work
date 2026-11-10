@@ -1,4 +1,5 @@
 import { availableProjects } from "./controller-progression.js";
+import { projectActivityContext, projectEvidenceIndex } from "./project-context.js";
 import { activityForTodo } from "./project-activity.js";
 import type { Workbench } from "./workbench.js";
 import type { Todo, WorkProject } from "./types.js";
@@ -52,10 +53,12 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
   const activity = activityForTodo(w.s, todo);
   // Closure can still be decided from the conversation when the host cannot list its projects.
   const opened = activity ? await availableProjects(w).catch(() => []) : [];
+  const visible = activity && opened.some(project => project.id === todo.projectId) ? activity : undefined;
   const input = {
-    projectActivity: opened.some(project => project.id === todo.projectId) ? activity : undefined,
+    projectActivity: visible ? projectActivityContext(visible,[todo.id]) : undefined,
+    projectEvidenceCandidates: visible ? projectEvidenceIndex(visible) : undefined,
     mode: "closure-review", todo: structuredClone(todo),
-    workHistory: structuredClone(w.s.runs.filter(run => run.todoIds.includes(todo.id)).slice(0, 5)),
+    workHistory: structuredClone(w.s.runs.filter(run => run.todoIds.includes(todo.id)).sort((a,b) => b.createdAt-a.createdAt).slice(0, 5)),
     originalSeqs: sources.map(m => m.seq), quietBefore: new Date(Date.now() - CLOSURE_QUIET_MS).toISOString(),
     messages: history.map(m => [m.seq, new Date(m.time).toISOString(),
       m.own && m.senderId === w.s.account?.username ? "本人" : m.senderId === todo.senderId ? "发起人" : "其他",

@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
 import type { Message, Run, Todo, WorkProject } from "./types.js";
-import { contextRequestSchema, controllerResultSchema, evidenceCoverageSchema, type ContextRequest } from "./controller-schema.js";
+import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema, evidenceCoverageSchema, type ContextRequest, type ControllerResult } from "./controller-schema.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
@@ -17,6 +17,12 @@ import { controllerMessagePolicy, groupMessageCutoff, isBotMessage } from "./mes
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
+
+// Resolve the same identity during evidence acquisition and again at publication.
+export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
+  return todos.find(t => item.todoId ? t.id === item.todoId :
+    source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
+}
 
 // This is an evidence reader, not a topic classifier. Only the model decides
 // whether a source concerns an existing todo or several independent requests.
@@ -39,6 +45,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
+  // Downloads measure image size and add OCR. Bind the original message and attachment identity.
+  const messageVersions = new Map<string,string>();
+  const messageVersion = (m?: Message) => digest(m ? {...m, attachment:m.attachment && {...m.attachment, size:undefined, reading:undefined}} : null);
+  const observeMessages = (rows: Message[]) => {
+    const live = new Map(w.s.messages.map(m => [m.id,m]));
+    for (const m of rows) if (!messageVersions.has(m.id)) messageVersions.set(m.id,messageVersion(live.get(m.id)));
+  };
+  observeMessages(messages);
   const projectSnapshots=new Map<string,string>();
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
@@ -103,6 +117,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!currentMergeDiff(activity, diff))
         throw Error("取证使用的合入线索已变化");
     }
+    const live = new Map(w.s.messages.map(m => [m.id,m]));
+    for (const [id,version] of messageVersions) if (messageVersion(live.get(id)) !== version)
+      throw Error("已读取的消息已变化，请重新取证");
+    for (const [id,version] of versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
+      throw Error("取证后待办状态已变化，重新读取后再处理");
     for(const [id,version] of projectSnapshots)if(activityVersion(w.s.projects.find(project=>project.id===id)?.activity)!==version)
       throw Error("已读取的项目记录已变化，请重新取证");
     for(const [id,version] of runSnapshots)if(digest(w.s.runs.find(run=>run.id===id)??null)!==version)
@@ -116,6 +135,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const addMessages = async (rows: Message[]) => {
     const known = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id)]);
     const added = rows.filter(m => allowed(m) && !known.has(m.id));
+    observeMessages(added);
     for (const row of added) {
       if (!row.attachment) continue;
       const cached = w.s.messages.find(m => m.attachment?.key === row.attachment!.key)?.attachment?.reading;
@@ -266,23 +286,37 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
     const snapshot = digest(w.s.messages.filter(m => chats.has(m.chatId)));
-    let result;
+    let result: ControllerResult;
     try {
       const reportOutput = w.controller.reportOutputFor(event?.todoId ?? "message:" + messages[0]!.id);
       reportOutput("");
-      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, reportOutput)));
+      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, reportOutput, "caller")));
+      if (!result.contextRequests?.length && !result.coverage) controllerResultSchema.required({coverage:true}).parse(result);
     } catch (error) {
       if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || input.validationFeedback.length) throw error;
-      input.validationFeedback = error instanceof ZodError ? error.issues.slice(0,8).map(issue => issue.path.join(".") + "：" + issue.message) :
+      input.validationFeedback = error instanceof ZodError ? controllerFormatFeedback(error) :
         ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown，保留已读取证据和未解决问题。"];
       continue;
     }
     assertCurrent();
+    if (!event && !result.contextRequests?.length && !result.deferred) {
+      // A new-looking item may resolve to an existing one. Read it and ask for a
+      // fresh decision within the same expansion budget, before accepting any edits.
+      const evidence = new Map([...input.history, ...messages].map(m => [m.id, m]));
+      const missing = new Set<string>();
+      for (const item of result.items) {
+        if (item.todoId) continue;
+        const match = matchingTodo(w.s.todos, item, evidence.get(item.messageIds[0]!));
+        if (match && !versions.has(match.id)) missing.add(match.id);
+      }
+      if (missing.size) result = {answer:"", items:[], memories:[],
+        contextRequests:[...missing].slice(0,3).map(id => ({kind:"todo", id}))};
+    }
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
-        ...input.projects.map(p => p.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
-      for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.todoCandidates]) {
+        ...input.projects.filter(p => p.description).map(p => p.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
+      for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }

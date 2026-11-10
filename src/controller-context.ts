@@ -1,11 +1,13 @@
 import { redactLogin, sshEndpoint } from "./controller-credentials.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { replyHistory } from "./reply-feedback.js";
-import { createHash } from "node:crypto";
+import { digest } from "./digest.js";
 import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
 import type { HikBotInput, Message, State, WorkProject } from "./types.js";
 import { controllerMessagePolicy, isTodoBlocked } from "./message-context.js";
 import { fitText, type TokenCounter, type ContextComplexity } from "./context-budget.js";
+
+export { digest } from "./digest.js";
 
 export interface MemoryFact {
   fact: string;
@@ -54,7 +56,6 @@ export interface ControllerContextState {
   maintenanceError?: string;
   maintenanceRetryAt?: number;
 }
-export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export function contextState(p: WorkProject): ControllerContextState {
   return p.controller!.context ??= { captureSince: Date.now(), sessions: p.chatSessionId ? [{ id: p.chatSessionId, startedAt: p.createdAt }] : [] };
 }
@@ -135,10 +136,15 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const policies=messages.map(m=>controllerMessagePolicy(s,m,p.id));
   const linkedIds=new Set(policies.flatMap(policy=>policy.updateTodoIds));
-  const relatedIds=new Set(s.todos.filter(t=>!isTodoBlocked(s,t) && relevance(JSON.stringify([
-    t.id,t.title,t.detail,t.questions,t.answers,t.topic,s.messages.filter(m=>[...t.messageIds,t.closure?.resolutionMessageId,t.closure?.confirmationMessageId].includes(m.id)).map(m=>m.text)
-  ]),query)>0).map(t=>t.id));
-  const focusedChats=new Set([...messages.map(m=>m.chatId),...s.todos.filter(t=>linkedIds.has(t.id)||relatedIds.has(t.id)).map(t=>t.chatId)]);
+  const sources = new Map(s.messages.map(m => [m.id, m]));
+  const visible = s.todos.filter(t => !isTodoBlocked(s, t));
+  const scores = new Map(visible.map(t => {
+    const ids = [...t.messageIds, t.closure?.resolutionMessageId, t.closure?.confirmationMessageId];
+    const subject = [t.id, t.title, t.topic].join("\n");
+    const detail = [t.detail, ...(t.questions ?? []), ...(t.answers ?? []).map(a => a.text),
+      ...ids.map(id => id && sources.get(id)?.text)].join("\n");
+    return [t.id, 3 * relevance(subject,query) + relevance(detail,query)];
+  }));
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, sshLogin: sshEndpoint(x.sshLogin), description: x.profile?.summary, available: x.profile?.available }));
   const input = {
     authority: controllerAuthority,
@@ -146,7 +152,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
     hikbotHistory: hikbot ? [] as ReturnType<typeof hikbotHistory> : undefined,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
-    replyHistory: replyHistory(s,[...focusedChats]),
+    replyHistory: [] as ReturnType<typeof replyHistory>,
     messagePolicies: policies,
     checkpoint: contextState(p).checkpoint ? { id: contextState(p).checkpoint!.id, summary: contextState(p).checkpoint!.summary, archive: contextState(p).checkpoint!.archive, digest: contextState(p).checkpoint!.digest } : undefined,
     existingTodos: [] as object[], todoCandidates: [] as object[], memories: [] as MemoryFact[], workHistory: [] as object[],
@@ -156,7 +162,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   };
   // Reserve bookkeeping space. Required evidence and explicit preferences are never silently cut.
   if (count(input) > limit - 512) throw new Error("当前输入或固定上下文超过 token 预算，请拆分消息或缩短偏好设置");
-  const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory" | "styleSamples", rows: T[]) => {
+  const add = <T>(key: "history" | "conversation" | "existingTodos" | "memories" | "workHistory" | "styleSamples" | "replyHistory", rows: T[]) => {
     const target = input[key] as T[];
     const before = count(input);
     const quota = key === "existingTodos" ? Math.floor(limit * .35) : key === "styleSamples" ? Math.floor(limit * .15) : key === "conversation" ? Math.floor(limit * .2) : key === "memories" ? Math.floor(limit * .2) : limit;
@@ -165,8 +171,8 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
       if (count(input) > limit - 512 || count(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
     }
   };
-  const todos = s.todos.filter(t => !isTodoBlocked(s, t))
-    .map(t => ({ answers:t.answers, questionResolutions:t.questionResolutions, id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...s.messages.filter(m => t.messageIds.includes(m.id)).map(m => m.time)), title: t.title, topic: t.topic, state: t.state, closure: t.closure, transitions: t.transitions, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, feedbackOnly: t.feedbackOnly, deploymentNoticeHistory:t.deploymentNoticeHistory, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, contextComplexity: t.contextComplexity, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
+  const todos = visible
+    .map(t => ({ answers:t.answers, questionResolutions:t.questionResolutions, id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...t.messageIds.map(id => sources.get(id)?.time ?? 0)), title: t.title, topic: t.topic, state: t.state, closure: t.closure, transitions: t.transitions, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, autoAdvance: t.autoAdvance, feedbackOnly: t.feedbackOnly, deploymentNoticeHistory:t.deploymentNoticeHistory, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt })), acceptance: t.acceptance, contextComplexity: t.contextComplexity, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can
   // shrink the message batch; it must never mark a follow-up handled without them.
   input.existingTodos.push(...todos.filter(t => linkedIds.has(t.id)));
@@ -182,7 +188,12 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     }
   }
   // Durable user preferences must not be starved by a long conversation or a large todo list.
-  add("memories", activeMemories(c.memories).filter(m=>!m.style && (!m.scope || m.scope==="user" || s.bindings.some(b=>b.projectId===m.scope && focusedChats.has(b.chatId)) || todos.some(t=>(linkedIds.has(t.id)||relatedIds.has(t.id)) && t.projectId===m.scope))).sort((a,b) => relevance(b.fact,query)-relevance(a.fact,query)));
+  const facts = activeMemories(c.memories).filter(m => !m.style)
+    .sort((a,b) => relevance(b.fact,query) - relevance(a.fact,query));
+  const primaryChats = new Set([...messages.map(m => m.chatId), ...todos.filter(t => linkedIds.has(t.id)).map(t => t.chatId)]);
+  const primaryScopes = new Set([...todos.filter(t => linkedIds.has(t.id)).map(t => t.projectId),
+    ...s.bindings.filter(b => primaryChats.has(b.chatId)).map(b => b.projectId)]);
+  add("memories", facts.filter(m => !m.scope || m.scope === "user" || primaryScopes.has(m.scope)));
   const styleProcessed = new Set(contextState(p).styleProcessed ?? []);
   add("styleSamples", styleSamples.map(m => ({ ...m, styleFresh: !styleProcessed.has(digest([m.id, m.text])) })));
   // Project descriptions use remaining tokens after required work and preferences.
@@ -199,8 +210,8 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const recent = uncovered.slice(-12);
   const retrieved = uncovered.slice(0,-12).filter(e => relevance(e.text, query)>0).sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,8);
   add("conversation", [...recent.toReversed(), ...retrieved]); input.conversation.sort((a,b)=>a.time-b.time);
-  const rank=(t:typeof todos[number])=>3*relevance(JSON.stringify([t.id,t.title,t.topic]),query)+relevance(JSON.stringify([t.detail,t.questions,t.answers]),query);
-  todos.sort((a,b)=>rank(b)-rank(a) || Number(["pending","running"].includes(b.state))-Number(["pending","running"].includes(a.state)));
+  todos.sort((a,b) => scores.get(b.id)! - scores.get(a.id)! ||
+    Number(["pending","running"].includes(b.state)) - Number(["pending","running"].includes(a.state)));
   // The mention's surrounding replies precede unrelated optional tasks.
   const recentHistory=new Set(history.slice(-12).map(m=>m.id));
   const focusedHistory=history.filter(m=>recentHistory.has(m.id) || relevance(m.text,query)>0 ||
@@ -208,21 +219,27 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   input.omitted.unrelatedHistory=history.length-focusedHistory.length;
   add("history", focusedHistory.toReversed()); input.history.reverse();
   const optional=todos.filter(t=>!linkedIds.has(t.id));
-  const related=optional.filter(t=>relatedIds.has(t.id));
+  const related=optional.filter(t=>scores.get(t.id)! > 0);
   input.omitted.unrelatedTodos=optional.length-related.length;
   input.omitted.relatedTodos=Math.max(0,related.length-6);
   add("existingTodos", related.slice(0,6));
   // Candidate identities are discovery hints; their bodies and runs are not preloaded.
   const loadedIds=new Set(input.existingTodos.map(t=>(t as {id:string}).id));
+  const loaded = todos.filter(t => loadedIds.has(t.id));
+  const chats = new Set([...messages.map(m => m.chatId), ...loaded.map(t => t.chatId)]);
+  const projectIds = new Set([...loaded.map(t => t.projectId),
+    ...s.bindings.filter(b => chats.has(b.chatId)).map(b => b.projectId)]);
+  add("memories", facts.filter(m => !!m.scope && m.scope !== "user" && !primaryScopes.has(m.scope) && projectIds.has(m.scope)));
+  add("replyHistory", replyHistory(s,[...chats]).reverse());
+  input.replyHistory.reverse();
   const candidates=optional.filter(t=>!loadedIds.has(t.id));
   for(const t of candidates.slice(0,12)){
     input.todoCandidates.push({id:t.id,title:t.title,state:t.state,projectId:t.projectId});
     if(count(input)>limit-512){input.todoCandidates.pop();break;}
   }
   input.omitted.todoCandidates=candidates.length-input.todoCandidates.length;
-  const selectedTodos=new Set(input.existingTodos.map(t=>(t as {id:string}).id));
   const runs=s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
-  const currentRuns=[...new Set(s.todos.filter(t=>selectedTodos.has(t.id)).flatMap(t=>{
+  const currentRuns=[...new Set(s.todos.filter(t=>loadedIds.has(t.id)).flatMap(t=>{
     const run=runs.find(r=>r.id===t.runId && r.todoIds.includes(t.id))??runs.find(r=>r.todoIds.includes(t.id));
     return run?[run]:[];
   }))];

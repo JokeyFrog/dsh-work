@@ -166,3 +166,31 @@ test("reading a todo after its project restores only that todo's checked PR trac
   });
   await retrieveControllerRound(w,controller,[message],w.controllerSignal);assert.equal(calls,3);
 });
+
+
+test("an index-only todo cannot supply sent replies or project memory to native thinking",async t=>{
+  const {s,todo,controller,message}=await fixture(t);
+  s.todos=Array.from({length:7},(_,i)=>({...todo,id:`match-${i}`,chatId:`chat-${i}`,projectId:`project-${i}`,
+    title:"相同的复制问题",messageIds:[],answers:[]}));
+  s.replies.push({id:"hidden",chatId:"chat-6",runId:"old",at:["alice"],state:"sent",text:"EXCLUDED_CHAT_RECEIPT"});
+  controller.controller.memories=[{scope:"project-6",fact:"EXCLUDED_PROJECT_MEMORY",messageIds:[message.id]}];
+  const context=assembleContext(s,controller,[],[],[],{limit:100000,ceiling:100000,complexity:"standard",count:value=>JSON.stringify(value).length},"复制");
+  assert.equal(context.existingTodos.length,6);assert.equal((context.todoCandidates[0] as {id:string}).id,"match-6");
+  assert.doesNotMatch(JSON.stringify(context),/EXCLUDED_CHAT_RECEIPT|EXCLUDED_PROJECT_MEMORY/);
+});
+
+test("todo and project previews cannot be cited as reviewed evidence in coverage",async t=>{
+  const {w,todo,project,controller,message}=await fixture(t);
+  for(const kind of ["todo","project"]){
+    let calls=0;
+    retrieval(w,project,async(_a:any,json:string)=>{
+      const input=JSON.parse(json);calls++;
+      if(kind==="todo" && calls===1)return {...result(),contextRequests:[{kind:"search",scope:"todos",query:"复制"}]};
+      if(kind==="todo")assert.equal(input.todoCandidates[0].id,todo.id);
+      const value=result();
+      return {...value,coverage:{...value.coverage,[kind==="todo"?"todos":"projects"]:{
+        status:"checked",reason:"目录命中",sourceIds:[kind==="todo"?todo.id:project.id]}}};
+    });
+    await assert.rejects(retrieveControllerRound(w,controller,[message],w.controllerSignal),/未读取的来源/);
+  }
+});

@@ -5,15 +5,10 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { overlapsReply, latestReplyMessage, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
-export const replySnapshot = (w: Workbench, chatId: string) => digest([
-  w.s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
-  w.s.replies.filter(r => r.chatId === chatId && r.state !== "draft").map(r => [r.id,r.state,r.text,r.sentAt]),
-  w.s.outgoingMessages?.filter(r => r.chatId === chatId) ?? [],
-]);
 export interface AutomaticReplySources {
   existingTodos: Todo[];
   workHistory: Run[];
@@ -22,29 +17,13 @@ export interface AutomaticReplySources {
   followupTodoId?: string;
   deploymentNotice?: Todo["deploymentNotice"];
 }
-export type ReplyEvidenceBinding = { kind: "todo" | "run" | "project"; id: string; version: string };
-function evidenceVersion(w: Workbench, binding: Pick<ReplyEvidenceBinding,"kind"|"id">): string | undefined {
-  if (binding.kind === "todo") {
-    const t=w.s.todos.find(t=>t.id===binding.id);
-    if (!t || t.autoAdvance===false || ["closed","dismissed"].includes(t.state) || w.isTodoBlocked(t)) return;
-    const inputs: unknown[] = [t.projectId,t.controllerId,t.state,t.autoAdvance,t.feedbackOnly,t.action,t.messageIds,t.detail,t.acceptance,t.answers,t.progression,t.questions,t.needsClarification,t.questionResolutions];
-    if (t.deploymentNotice) inputs.push(t.deploymentNotice);
-    return digest(inputs);
-  }
-  if (binding.kind === "run") {
-    const run=w.s.runs.find(r=>r.id===binding.id);
-    return run?.state==="done" ? digest(run) : undefined;
-  }
-  const project=w.s.projects.find(p=>p.id===binding.id && !p.controller && p.profile?.available);
-  return project?.activity ? digest([project.target,project.activity.version,project.activity.sources,project.activity.unavailable]) : undefined;
-}
 // Preparation and publication validate the same evidence for both delivery paths.
 export function currentPreparedReply(w: Workbench, r: Reply) {
   const a=r.automatic ?? r.recommendation, p=w.controller.project;
   return !!a && !w.s.paused && w.s.account?.username===a.owner && p?.id===a.controllerId && p.controller?.enabled &&
     !w.s.blockedChatIds?.includes(r.chatId) && r.text===a.text &&
-    Date.now()-a.verifiedAt<10*60000 && replySnapshot(w,r.chatId)===a.snapshot &&
-    (a.evidence ?? []).every(b=>evidenceVersion(w,b)===b.version) &&
+    Date.now()-a.verifiedAt<10*60000 && replySnapshot(w.s,r.chatId)===a.snapshot &&
+    (a.evidence ?? []).every(b=>evidenceVersion(w.s,b)===b.version) &&
     a.sourceIds.length>0 && r.at.length===1 &&
     a.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.chatId===r.chatId && m.senderId===r.at[0] && !m.own && !isBotMessage(w.s,m) &&
       m.time >= (w.s.chatResumedAt?.[r.chatId]??0)));
@@ -56,9 +35,9 @@ export function currentAutomaticReply(w: Workbench, r: Reply) {
 // Called only inside the state transaction after checking the read versions.
 export function recordPreparedReply(w:Workbench, reply:Reply) {
   const prepared=(reply.automatic ?? reply.recommendation)!;
-  prepared.snapshot=replySnapshot(w,reply.chatId);
+  prepared.snapshot=replySnapshot(w.s,reply.chatId);
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
-    binding.version=evidenceVersion(w,binding) ?? binding.version;
+    binding.version=evidenceVersion(w.s,binding) ?? binding.version;
   }
   if(reply.recommendation && prepared.sourceIds.includes(latestReplyMessage(w.s,reply.chatId) ?? "") &&
     prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
@@ -85,7 +64,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
   const bindings: ReplyEvidenceBinding[] = [];
   function bind(kind: ReplyEvidenceBinding["kind"], id: string) {
     if (bindings.some(binding => binding.kind === kind && binding.id === id)) return;
-    const version = evidenceVersion(w, { kind, id });
+    const version = evidenceVersion(w.s, { kind, id });
     if (!version) throw Error("答复的项目、事项或执行证据已失效");
     bindings.push({ kind, id, version });
   }
@@ -94,7 +73,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
     if (related.chatId !== source.chatId || related.senderId !== source.senderId || todo && related.id !== todo.id) continue;
     for (const run of context?.workHistory ?? []) {
       if (run.state !== "done" || !run.todoIds.includes(related.id) || run.projectId !== related.projectId || !claimIds.includes(run.id)) continue;
-      if (digest(w.s.runs.find(r => r.id === run.id)) !== digest(run)) throw Error("答复的执行证据已变化");
+      if (digest(w.s.runs.find(r => r.id === run.id) ?? null) !== digest(run)) throw Error("答复的执行证据已变化");
       known.set(run.id, run);
       bind("run", run.id);
       bind("todo", related.id);
@@ -179,8 +158,8 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   if (!w.host.verifyReply)
     return {suppressed:false,reason:"缺少独立证据复核"};
 
-  const snapshot = replySnapshot(w, source.chatId);
-  const latest = (reviewDraft ? evidence : w.s.messages).filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
+  const snapshot = replySnapshot(w.s, source.chatId);
+  const latest = reviewDraft ? evidence : w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
   const images: WorkerImage[] = [];
   let remaining = 20 * 1024 * 1024;
   for (const id of ids) {
@@ -193,29 +172,34 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   }
   const verification = {
     proposal, purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
-    previousReplies: w.s.replies.filter(r => r.chatId === source.chatId && r.state !== "draft").slice(-10),
-    evidence: ids.map(id => known.get(id)),
+    previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
+    existingTodos: reviewDraft ? context?.existingTodos : undefined,
+    workHistory: reviewDraft ? context?.workHistory : undefined,
+    // Weekly verification already contains the complete messages and linked runs.
+    evidence: reviewDraft ? undefined : ids.map(id => known.get(id)),
   };
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
   const check = replyVerificationSchema.parse(await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline));
   signal.throwIfAborted();
   if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
-  if(reviewDraft && (replySnapshot(w,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w,b)!==b.version)))
+  if(reviewDraft && (replySnapshot(w.s,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w.s,b)!==b.version)))
     throw Error("推荐回复核对期间来源或执行证据已变化");
-  const recommendable = check.supported && check.lowRisk && check.recipientClear && check.confidence >= .9 && proposal.confidence >= .9;
+  const confidence = Math.min(check.confidence, proposal.confidence);
+  const recommendable = check.supported && check.lowRisk && check.recipientClear && confidence >= RECOMMENDATION_THRESHOLD;
   if (reviewDraft && (!recommendable || p.controller?.autoProgress==="off" || check.confidence < AUTO_REPLY_THRESHOLD || proposal.confidence < AUTO_REPLY_THRESHOLD || !todo && sources.some(m=>Date.now()-m.time>24*3600000)))
     return {suppressed:false, recommendable, reason:check.reason};
-  if (!check.supported || !check.lowRisk || !check.recipientClear)
-    return { suppressed: false, reason: `独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}` };
+  if (!recommendable)
+    return { suppressed: false, reason: `候选及独立复核须达到 0.9，并核实事实、风险与收件人。${check.reason}` };
 
   const text = ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
-  const confidence = Math.min(check.confidence, proposal.confidence);
-  const manual = proposal.delivery === "draft" || confidence < AUTO_REPLY_THRESHOLD || !!w.s.replies.find(r=>r.id===id)?.recommendation;
+  const prior = w.s.replies.find(r => r.id === id);
+  const manual = proposal.delivery === "draft" || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
+    reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
   const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings};
   const reason = manual ? `待本人确认：${check.reason}（候选 ${proposal.confidence}，复核 ${check.confidence}）` : check.reason;
   const reply: Reply = {
     id, runId:id, chatId:source.chatId, at:[source.senderId], text, state:"draft",
-    ...(manual ? {recommendation:{...prepared,reason}} : {automatic:{...prepared,confidence}}),
+    ...(manual ? {recommendation:{...prepared,confidence,reason}} : {automatic:{...prepared,confidence}}),
   };
   if (!currentPreparedReply(w,reply) || !manual && !currentAutomaticReply(w,reply))
     throw Error("答复复核期间会话、账号或项目证据发生变化，请重新判断");

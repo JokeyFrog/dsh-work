@@ -9,7 +9,7 @@ import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
-import { retrieveControllerRound } from "./controller-retrieval.js";
+import { matchingTodo, retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { attentionNotice, newTodoNotice } from "./controller-output.js";
 import { ControllerSessions } from "./controller-sessions.js";
@@ -615,8 +615,6 @@ export class Controller {
         await w.serial(async () => {
           current(); round.assertCurrent();
           if(automatic?.reply && !currentPreparedReply(w,automatic.reply))throw new Error("进展答复证据已变化");
-          for (const [id, version] of round.versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
-            throw new Error("取证后待办状态已变化，重新读取后再处理");
           const matches = review.projectMatches;
           const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()));
           if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
@@ -624,17 +622,21 @@ export class Controller {
             throw new Error("事项项目推荐缺少已读取的原始来源");
           // Rejected follow-up evidence cannot replace the last accepted review or routing.
           const nextTodo = structuredClone(todo!);
-          applyFollowup(w,nextTodo,review.followup,round.history);
-          const nextCheckAt = Date.now() + reviewDelay(todo!);
+          applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep);
+          const checkedAt = Date.now(), nextCheckAt = checkedAt + reviewDelay(nextTodo);
+          nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version, summary:review.summary,
+            nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id};
           const archive = new ControllerArchive(p.assistant.path);
           const saved = await archive.put("rounds", event.id, {
             sourceId: event.id, sourceIds: [], chatId: todo!.chatId, time: Date.now(), summary: round.summary,
             todoIds: [todo!.id], input: round.input, result: round.result,
           });
           current(); round.assertCurrent();
+          if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw Error("归档期间答复证据已变化");
           Object.assign(todo!,nextTodo);
-          todo!.review = { projectActivityVersion: activityForTodo(w.s,todo!)?.version, summary: review.summary, nextStep: review.nextStep, needsAttention: review.needsAttention,
-            checkedAt: Date.now(), nextCheckAt, eventId: event.id };
+          for (const m of round.history) {
+            if (nextTodo.messageIds.includes(m.id) && !w.s.messages.some(old => old.id === m.id)) w.s.messages.push(m);
+          }
           // The accepted review recommends routing without widening scope.
           if (todo!.state === "pending" && matches && !todo!.confirmedProject) {
             todo!.projectMatches = matches;
@@ -670,7 +672,7 @@ export class Controller {
               reason: review.summary,
             };
             if (attention) {
-              todo!.review.ownerAttention = attention;
+              todo!.review!.ownerAttention = attention;
               w.queueControllerNotice(`attention:${todo!.id}:${event.version}`, attentionNotice(attention));
             }
           }
@@ -845,9 +847,6 @@ export class Controller {
         // add another notice when it changed work state or found missing evidence.
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
-      const existingItem = (item: ControllerResult["items"][number], source?: Message) =>
-        w.s.todos.find(t => item.todoId ? t.id === item.todoId :
-          source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       if (result.automaticReply) {
         automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
@@ -875,9 +874,6 @@ export class Controller {
           throw new Error("表达样本来源群的屏蔽设置已变化，本轮结果未写入");
         round?.assertCurrent();
         if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw new Error("自动答复的会话证据已变化");
-        for (const [id, version] of round?.versions ?? []) {
-          if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version) throw new Error("取证后待办状态已变化，重新读取后再处理");
-        }
         if (result.todoTransitions?.length) {
           for (const d of result.todoTransitions) {
             const t = w.s.todos.find(t => t.id === d.todoId);
@@ -890,6 +886,7 @@ export class Controller {
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
+        const plannedTitles = new Map<string,string>();
         const validated = result.items.map((d) => {
           const sources = d.messageIds.map((id) => evidence.get(id));
           if (
@@ -910,8 +907,8 @@ export class Controller {
             d.needsClarification = true;
             d.suggestion = ("同会话仍有未读取的图片，请补充清晰图片或确认其内容。\n" + d.suggestion).slice(0, 2000);
           }
-          const old = existingItem(d,first);
-          if (old && !round && nativeVersions.get(old.id) !== digest(old))
+          const old = matchingTodo(w.s.todos, d, first);
+          if (old && (round?.versions ?? nativeVersions).get(old.id) !== digest(old))
             throw new Error("取证后待办状态已变化，重新读取后再处理");
           if (old?.feedbackOnly && sources.some(m => m!.chatId !== old.chatId || ![old.senderId,owner].includes(m!.senderId)))
             throw new Error("反馈必须来自原事项会话和参与者");
@@ -924,12 +921,31 @@ export class Controller {
           })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           if (d.deploymentNotice && !d.messageIds.includes(d.deploymentNotice.messageId)) throw Error("上线通知请求必须属于本事项来源");
           const notice = reviewedNotice(old ?? first, d, [...newMessages,...history], owner, w.s.replies);
-          return { d, first, old, notice };
+          if (old && transitions.some(transition => transition.todo === old))
+            throw Error("同一事项不能同时更新和变更关闭状态");
+          const titleKey = JSON.stringify([first.chatId,first.senderId,d.title]);
+          const id = old?.id ?? plannedTitles.get(titleKey) ?? digest([first.chatId,first.senderId,d.topic]).slice(0,24);
+          if (!old) plannedTitles.set(titleKey,id);
+          return {d, first, old, notice, id};
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateCommunicationStyle(
           updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects),
           result.communicationStyles ?? [], samples, contextState(p).styleProcessed ?? []);
+        // Archive the accepted model decision before publishing its business effects.
+        let roundPath: string | undefined;
+        if (anchor && round) {
+          const saved = await archive.put("rounds", anchor.id, {
+            sourceId:anchor.id, sourceIds:newMessages.map(m => m.id), chatId:anchor.chatId,
+            time:Date.now(), summary:round.summary, input:round.input, result,
+            todoIds:[...new Set([...transitions.map(t => t.todo.id), ...validated.map(item => item.id)])],
+          });
+          roundPath = saved.path;
+          round.assertCurrent();
+          if (validated.some(item => matchingTodo(w.s.todos,item.d,item.first) !== item.old))
+            throw Error("归档期间事项归属已变化，重新核对");
+          if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw Error("归档期间答复证据已变化");
+        }
         // Persist referenced expanded evidence for provenance and rule checks,
         // without turning it into a new processing trigger.
         const referenced = new Set([...result.items.flatMap(d => d.messageIds), ...transitions.flatMap(({decision}) => decision.messageIds), ...memories.flatMap(m => m.messageIds), ...(result.automaticReply?.claims.flatMap(c=>c.sourceIds)??[])]);
@@ -940,7 +956,7 @@ export class Controller {
           applyTodoTransition(todo, decision, "controller");
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
         }
-        for (const { d, first, old, notice } of validated) {
+        for (const { d, first, old, notice, id } of validated) {
           if (old?.feedbackOnly) {
             const latestKnown = Math.max(0,...w.s.messages.filter(m=>old.messageIds.includes(m.id)).map(m=>m.time));
             const latestIncoming = Math.max(...d.messageIds.map(id=>evidence.get(id)!.time));
@@ -999,10 +1015,6 @@ export class Controller {
             }
             continue;
           }
-          const id = createHash("sha256")
-            .update(JSON.stringify([first.chatId, first.senderId, d.topic]))
-            .digest("hex")
-            .slice(0, 24);
           if (
             w.s.todos.some(
               (t) =>
@@ -1039,15 +1051,10 @@ export class Controller {
           result.answer += "\n\n" + notice;
         }
 
-        if (anchor && round) {
-          const saved = await archive.put("rounds", anchor.id, {
-            sourceId: anchor.id, sourceIds: newMessages.map(m => m.id), chatId: anchor.chatId, time: Date.now(), summary: round.summary,
-            todoIds: [...transitions.map(({todo}) => todo.id), ...validated.map(({ d, old }) => old?.id ?? w.s.todos.find(t => t.topic === d.topic && t.chatId === anchor.chatId)?.id).filter(Boolean)],
-            input: round.input, result,
-          });
+        if (anchor && round && roundPath) {
           if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
             sourceId: anchor.id, sessionId: p.chatSessionId, summary: round.summary,
-            record: `**消息处理**\n\n${result.answer}\n\n交接：${round.summary}`, archive: saved.path,
+            record: `**消息处理**\n\n${result.answer}\n\n交接：${round.summary}`, archive: roundPath,
           };
           if (contextState(p).messageRetries) for (const m of newMessages) delete contextState(p).messageRetries![m.id];
           round.clearRetrieval();

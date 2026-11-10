@@ -1,7 +1,7 @@
 import { verifiedMerge } from "./merge-state.js";
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
 import { recoverTodoAnswers } from "./todo-answers.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { defaultAssistantName } from "./project-names.js";
 import type { State } from "./types.js";
@@ -158,6 +158,13 @@ export function migrateState(value: any): State {
     if (assistant.followProjectName === undefined)
       assistant.followProjectName = assistant.name === project.name + "助理" || assistant.name === defaultAssistantName(project.name);
     if (assistant.followProjectName) assistant.name = defaultAssistantName(project.name);
+  }
+  // Hash the saved observation itself. Recomputing from live state could revive a stale draft.
+  for (const reply of value.replies ?? []) {
+    for (const key of ["contextVersion", "sourceVersion"] as const) {
+      const raw = reply.unanswered?.[key];
+      if (typeof raw === "string" && raw.startsWith("[")) reply.unanswered[key] = createHash("sha256").update(raw).digest("hex");
+    }
   }
   return value;
 }

@@ -52,7 +52,7 @@ import { api, WorkbenchConnectionError, type Snapshot, type Catalog } from "./ui
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
-import { isPendingTodo, isRunningTodo } from "../src/work-progress.js";
+import { isPendingTodo, isRunningTodo } from "../src/todo-tracking.js";
 import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";

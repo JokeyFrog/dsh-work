@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -2844,6 +2844,79 @@ test("rejected lifecycle follow-up leaves the previous review and routing intact
   const copy=new Store(root);await copy.load();assert.deepEqual(copy.state.todos[0],before);
 });
 
+for (const failArchive of [false, true]) test(`review publishes fresh history with its accepted next step; archive fails=${failArchive}`, async t => {
+  const {w, p, host, root} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, "fresh-history");
+  const earlier = todo.messageIds[0]!, fresh = {...message("new-remote-evidence"), seq:2};
+  todo.progression = {phase:"review", inputKey:"before"};
+  todo.review = {summary:"旧复核", nextStep:"旧步骤", needsAttention:false, checkedAt:1, nextCheckAt:2, eventId:"old"};
+  const before = structuredClone(todo);
+  w.history = async () => [fresh];
+  host.control = async (_assistant, json) => {
+    const input = JSON.parse(json);
+    if (!input.history.some((m: Message) => m.id === fresh.id))
+      return {...empty(), contextRequests:[{kind:"around", messageId:earlier, before:0, after:3}]};
+    return {...empty(), lifecycleReview:{todoId:todo.id, summary:"已收到补充", nextStep:"等待新设备复测",
+      needsAttention:false, followup:{kind:"wait", messageIds:[fresh.id]}}};
+  };
+  if (failArchive) {
+    await mkdir(join(p.assistant.path, "context"), {recursive:true});
+    await writeFile(join(p.assistant.path, "context", "rounds"), "fixture prevents archive write");
+  }
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  const work = w.controller.run(undefined,undefined,undefined,event);
+  if (failArchive) {
+    await assert.rejects(work,/EEXIST|ENOTDIR/);
+    assert.deepEqual(todo,before);
+  } else {
+    await work;
+    assert.equal(todo.progression.nextStep,"等待新设备复测");
+    assert.equal(todo.review.nextStep,todo.progression.nextStep);
+    assert.equal(todo.review.nextCheckAt-todo.review.checkedAt,24*3600000);
+    assert.deepEqual(todo.messageIds,[earlier,fresh.id]);
+  }
+  const disk = new Store(root); await disk.load();
+  assert.equal(disk.state.messages.filter(m => m.id === fresh.id).length,failArchive ? 0 : 1);
+  assert.deepEqual(disk.state.todos[0],JSON.parse(JSON.stringify(todo)));
+});
+
+for (const concurrentlyEdited of [false, true]) test(`implicit topic matches require a fresh read before update; concurrent edit=${concurrentlyEdited}`,async t=>{
+  const {w,p,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"implicit-topic");
+  todo.answers=[{id:"owner-answer",text:"仅验证设备A",questions:["范围"],at:Date.now()}];
+  const incoming={...message("implicit-new"),seq:2};w.s.messages.push(incoming);
+  let calls=0;
+  host.control=async (_assistant,json) => {
+    const input=JSON.parse(json);calls++;
+    const item={...draft(incoming),detail:"尚未核对旧澄清"};
+    if(calls===2){
+      assert.equal(input.existingTodos[0].answers[0].text,"仅验证设备A");
+      item.detail="按已澄清范围验证设备A";
+      if(concurrentlyEdited) todo.detail="用户在复核中修改了范围";
+    }
+    return {...empty(),items:[item]};
+  };
+  if(concurrentlyEdited){
+    await assert.rejects(w.controller.run(),/待办状态已变化/);
+    assert.equal(todo.detail,"用户在复核中修改了范围");assert.ok(!w.s.triaged.includes(incoming.id));
+  } else {
+    await w.controller.run();
+    assert.equal(todo.detail,"按已澄清范围验证设备A");assert.equal(w.s.todos.length,1);
+  }
+  assert.equal(calls,2);
+});
+
+test("retrieval owns the single format correction even with the real DSH adapter",async t=>{
+  const {w,host,root,p}=await fixture(t); const m=message("invalid-native-json"); w.s.messages.push(m);
+  let calls=0;
+  const dsh=new DshHost({on(){},tokenMeter,llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),
+    stream:async function*(){calls++;yield {type:"text-delta",text:JSON.stringify({...empty(),ownerAttention:null})};yield {type:"finish",reason:{kind:"stop"}};}
+  }},root,resolve("."));
+  host.control=dsh.control.bind(dsh);
+  await assert.rejects(w.controller.run(),/ownerAttention/);
+  assert.equal(calls,2); assert.equal(w.s.triaged.length,0);assert.equal(contextState(p).messageRetries?.[m.id]?.attempts,1);
+});
+
 async function closureFixture(t: any) {
   const f = await fixture(t), { w, p, host } = f;
   const todo = addLifecycleTodo(w, p, "copy-fixed");
@@ -5208,4 +5281,137 @@ test("reply recommendations load the current report without filling the budget w
     return {...empty(),replyReview:[{messageIds:[m.id],reason:"合成回归不发信",confidence:0}]};
   };
   await w.controller.unanswered.run();assert.equal(calls,1);assert.equal(w.s.replies.length,0);
+});
+
+
+test("both reply passes see all 41 short weekly messages and only actual delivery text",async t=>{
+  const {w,host}=await fixture(t);
+  const rows=Array.from({length:41},(_,i)=>({...reviewMessage("week-"+i,60000+(41-i)*1000),seq:i+1}));
+  w.s.messages.push(...rows);
+  w.s.replies.push({id:"old-receipt",runId:"old",chatId:rows[0]!.chatId,at:["alice"],text:"实际投递正文",state:"sent",
+    generatedText:"DO_NOT_REINJECT_THE_ORIGINAL_DRAFT",sentAt:rows[0]!.time-10000});
+  let built=0,verified=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);built++;assert.deepEqual(input.conversation.map((m:Message)=>m.id),rows.map(m=>m.id));
+    return reviewResult(input);
+  };
+  host.verifyReply=async(_a,json)=>{
+    const input=JSON.parse(json);verified++;assert.deepEqual(input.context.map((m:Message)=>m.id),rows.map(m=>m.id));
+    assert.equal(input.previousReplies[0].text,"实际投递正文");assert.doesNotMatch(json,/DO_NOT_REINJECT/);return supportedReply();
+  };
+  await w.controller.unanswered.run();assert.equal(built,1);assert.equal(verified,1);assert.equal(w.progress.draftReplies,1);
+});
+
+test("weekly history that exceeds the real token budget cannot yield a partial recommendation",async t=>{
+  const {w,host,p}=await fixture(t);const latest={...reviewMessage("latest-over-budget"),seq:2};
+  w.s.messages.push({...latest,id:"essential-old-instruction",seq:1,text:"请等我确认。".repeat(20000)},latest);
+  let calls=0;host.control=async()=>{calls++;return empty();};
+  await w.controller.unanswered.run();
+  assert.equal(calls,0);assert.equal(w.s.replies.length,0);assert.match(p.controller!.replyReview!.checked[latest.id]!.error!,/预算/);
+});
+
+test("a failed current run supersedes an older success in both reply passes",async t=>{
+  const {w,host,p,local}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"current-failed");todo.projectId=local.id;
+  const source=w.s.messages[0]!;source.time=Date.now()-60000;
+  todo.runId="failed-current";
+  w.s.runs.push({id:"older-success",requestId:"old",projectId:local.id,todoIds:[todo.id],target:local.target,state:"done",createdAt:1,result:"OLD_SUCCESS"},
+    {id:todo.runId,requestId:"current",projectId:local.id,todoIds:[todo.id],target:local.target,state:"failed",createdAt:2,error:"CURRENT_FAILURE"});
+  const check=(json:string)=>{const evidence=JSON.parse(json);assert.deepEqual(evidence.workHistory.map((r:any)=>[r.id,r.state]),[[todo.runId,"failed"]]);assert.doesNotMatch(json,/OLD_SUCCESS/);};
+  host.control=async(_a,json)=>{check(json);return reviewResult(JSON.parse(json));};
+  host.verifyReply=async(_a,json)=>{check(json);return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+});
+
+test("a withdrawn project receipt removes a recommendation from Work and both human send paths",async t=>{
+  const {w,host,local,cli}=await fixture(t);const m=reviewMessage("withdrawn-receipt");w.s.messages.push(m);
+  local.profile={...local.profile!,available:true};
+  const row={id:"confirmed",summary:"操作日志已归档"};
+  local.activity={checkedAt:1,version:"v1",sources:{records:[row]},unavailable:[]};
+  host.verifyReply=async()=>supportedReply();
+  const {prepareAutomaticReply,recordPreparedReply}=await import("../src/automatic-reply.js");
+  const prepared=await prepareAutomaticReply(w,{delivery:"draft",text:"操作日志已归档",messageIds:[m.id],confidence:1,
+    claims:[{text:row.summary,sourceIds:[row.id]}]},[m],[m],w.controllerSignal,{existingTodos:[],workHistory:[],projectActivities:{[local.id]:local.activity}});
+  const reply=prepared.reply!;recordPreparedReply(w,reply);
+  assert.deepEqual(w.progress.pendingReplyIds,[reply.id]);
+  local.activity.sources.records=[];assert.deepEqual(w.progress.pendingReplyIds,[]);
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  await assert.rejects(w.sendMessage("owner",m.chatId,"revoked-evidence",{text:reply.text,reply:{id:reply.id,text:reply.text}}),/草稿/);
+  await assert.rejects(w.send(reply.id,reply.text),/变化/);
+  assert.equal(sends,0);assert.equal(reply.state,"draft");
+});
+
+test("background re-verification preserves manual delivery after a higher score",async t=>{
+  const {w,host,cli}=await fixture(t);const m=reviewMessage("manual-refresh");w.s.messages.push(m);
+  let score=.95,sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),score);host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+  m.text="更正为3.4版本？";score=1;
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);assert.equal(sends,0);
+});
+
+test("legacy full-text recommendation versions migrate without validating stale observations",async t=>{
+  const {w,host,root}=await fixture(t);const m=reviewMessage("legacy-verified");w.s.messages.push(m);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const binding=w.s.replies[0]!.unanswered!;
+  assert.match(binding.contextVersion!,/^[a-f0-9]{64}$/);
+  const legacy=JSON.stringify([[m],[],[]]);binding.contextVersion=legacy;binding.sourceVersion=JSON.stringify([m]);await w.store.save();
+  const disk=new Store(root);await disk.load();
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.deepEqual(pendingReplies(disk.state).map(r=>r.id),[w.s.replies[0]!.id]);
+  const migrated=disk.state.replies[0]!.unanswered!;
+  assert.match(migrated.contextVersion!,/^[a-f0-9]{64}$/);
+  m.text="同步到的新内容";await w.store.save();await disk.load();
+  assert.equal(pendingReplies(disk.state).length,0);
+});
+
+
+test("closure reads the entire conversation even when an unrelated project document exceeds the budget",async t=>{
+  const {w,host,local,todo,review,resolution}=await closureFixture(t);
+  todo.projectId=local.id;
+  const longDocument="UNRELATED_DEPLOYMENT_POLICY ".repeat(10000);
+  local.activity={checkedAt:1,unavailable:[],sources:{records:[{id:"policy",summary:longDocument,document:{path:"deployment.md",commit:"a".repeat(40),excerpt:true}}]}};
+  for(let i=0;i<6;i++)w.s.runs.push({id:"run-"+i,todoIds:[todo.id],target:local.target,state:"done",createdAt:i,requestId:"run-"+i});
+  let calls=0;host.reviewClosure=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    assert.equal(input.projectEvidenceCandidates.items[0].id,"policy");assert.doesNotMatch(json,/UNRELATED_DEPLOYMENT_POLICY/);
+    assert.deepEqual(input.workHistory.map((r:any)=>r.createdAt),[5,4,3,2,1]);
+    assert.ok(input.messages.some((row:any[])=>row[0]===resolution.seq));
+    return {decision:"close",reason:"核对原始解决回复及全部后文",resolutionSeq:resolution.seq};
+  };
+  await review();assert.equal(calls,1);assert.equal(todo.state,"closed");
+});
+
+test("an immediate manual candidate below the shared recommendation threshold stays out of Work",async t=>{
+  const {w,host}=await fixture(t);const m=reviewMessage("low-immediate");w.s.messages.push(m);
+  host.control=async()=>({...empty(),automaticReply:{delivery:"draft",messageIds:[m.id],text:"版本已确认",confidence:.62,claims:[{text:"版本",sourceIds:[m.id]}]}});
+  host.verifyReply=async()=>supportedReply();
+  await w.controller.run();assert.equal(w.s.replies.length,0);assert.equal(w.progress.draftReplies,0);
+});
+
+
+test("editing or replacing a read message invalidates the pending history decision",async t=>{
+  for (const replace of [false,true]) {
+    const {w,host}=await fixture(t);const m=message("history-edited");w.s.messages.push(m);
+    host.control=async()=>{
+      if(replace) w.s.messages=[{...m,text:"更正事项范围"}];else m.text="更正事项范围";
+      return {...empty(),items:[draft(m)]};
+    };
+    await assert.rejects(w.controller.run(),/已读取的消息已变化/);
+    assert.equal(w.s.todos.length,0);assert.ok(!w.s.triaged.includes(m.id));
+  }
+});
+
+
+test("failed history archiving leaves a new todo and its source uncommitted across restart",async t=>{
+  const {w,p,host,root}=await fixture(t);
+  const source=message("archive-retry");w.s.messages.push(source);
+  host.control=async()=>({...empty(),items:[draft(source)]});
+  const dir=join(p.assistant.path,"context");await mkdir(dir,{recursive:true});
+  const rounds=join(dir,"rounds");await writeFile(rounds,"force failure");
+  await assert.rejects(w.controller.run(),/EEXIST|ENOTDIR/);
+  const disk=new Store(root);await disk.load();
+  assert.equal(disk.state.todos.length,0);assert.ok(!disk.state.triaged.includes(source.id));
+  await rm(rounds);contextState(p).messageRetries![source.id]!.nextAttemptAt=0;
+  await w.controller.run();assert.equal(w.s.todos.length,1);assert.ok(w.s.triaged.includes(source.id));
 });

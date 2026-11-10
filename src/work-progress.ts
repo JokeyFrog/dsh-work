@@ -1,26 +1,7 @@
 import { messageCutoff, isBotMessage, isGroupMention, isClarificationReply } from "./message-context.js";
-import type { State, Message, Todo } from "./types.js";
+import type { State, Message } from "./types.js";
 import { pendingReplies } from "./reply-feedback.js";
-import { activeMergeSession, currentApproval, currentVerification } from "./merge-state.js";
-
-// Work categories include the merge workflow without changing its persisted tracking phase.
-export function isRunningTodo(todo: Todo) {
-  if (todo.state === "running") return true;
-  if (todo.state !== "tracking") return false;
-  if (activeMergeSession(todo)) return true;
-  const verification = currentVerification(todo);
-  if (verification?.state === "running") return true;
-  if (todo.autoAdvance === false) return false;
-  const mr = todo.requestTracking;
-  if (mr?.state === "merged" && mr.mergeCommit)
-    return !verification || verification.state === "queued";
-  const approval = currentApproval(todo);
-  return mr?.state === "open" && !!approval &&
-    ["queued", "sending", "sent"].includes(approval.state) &&
-    !["done", "failed"].includes(approval.sessionState ?? "unknown");
-}
-
-export const isPendingTodo = (todo: Todo) => ["pending", "failed", "tracking"].includes(todo.state) && !isRunningTodo(todo);
+import { isPendingTodo, isRunningTodo } from "./todo-tracking.js";
 
 // The queue and the overview share eligibility; counts must not include messages
 // the configured assistant would never receive.
@@ -52,6 +33,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
   const present = new Set(s.messages.map(m => m.id));
   const active = new Set([...processing].filter(id => present.has(id)));
   const waiting = new Set(candidates.filter(m => !active.has(m.id)).map(m => m.id));
+  const pendingReplyIds = pendingReplies(s).map(reply => reply.id);
   return {
     totalMessages: present.size,
     syncAdded: s.lastSyncAdded,
@@ -61,7 +43,8 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     pendingTodos: s.todos.filter(isPendingTodo).length,
     runningTodos: s.todos.filter(isRunningTodo).length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,
-    draftReplies: pendingReplies(s).length,
+    draftReplies: pendingReplyIds.length,
+    pendingReplyIds,
   };
 }
 export type WorkProgress = ReturnType<typeof workProgress>;

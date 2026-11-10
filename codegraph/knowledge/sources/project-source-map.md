@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-10 主控三条路径的本地复核以[消息取证](../../../docs/controller-message-turn.md)、[事项复核](../../../docs/controller-lifecycle.md)、[推荐回复](../../../docs/controller.md#未回复消息独立复核2026-11-10)及[验收记录](../../../docs/verification/2026-11-10-controller-evidence-review.md)为准。历史关联补读、归档失败恢复、窗口完整性与采用时重验已在功能分支验证。真实桌面发布仍以本机部署记录为准。
+
 2026-11-10 紧凑消息界面以[当前样式契约](../../../docs/ui-style.md#消息展示与单行分类2026-11-09)、[Work 当前能力](../current/work-surface.md#紧凑消息界面2026-11-10)、[本地验收](../../../docs/verification/2026-11-10-message-compact.md)及[真实重载与保留验收](../../../docs/verification/2026-11-10-message-compact-deployment.md)为 current 来源：未关联会话不占项目说明行，@ 筛选改为图标，气泡与列表收紧；移除独立推荐栏和采用按钮，采用提示紧随建议正文。553 项回归、四项安装 SDK 与 45 个文件摘要通过；本机已加载 develop 的 18ea163dc401，真实页面及 Tab 采用/清空恢复通过，现有配置与业务数据保留。一条到期消息已按既有规则完整归档；主控模型输出校验告警不作为本次界面验收通过项。
 
 2026-11-10 本地主控小时复盘以[审计报告](../../../docs/analysis/2026-11-10-controller-hour-review.md)、[可靠性契约](../../../docs/controller.md#运行可靠性与证据强度2026-11-10)、[本机环境](../../../docs/environments/local-dsh.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)为准：当前安装 DSH 为0.2.2-rc.1；已修复独立回复宿主绑定、原生模型接口和失败复核覆盖旧摘要，增加有界格式纠正及证据强度指令。修复现已合入develop的4122430ccaec并完成[真实重载与原澄清事项接续](../../../docs/verification/2026-11-10-controller-reliability-develop.md)：539项合并回归及四项安装SDK检查通过，原生插件唯一组件运行，原数据保留；指定事项进入真实只读调查。业务完成及全部语义质量仍未验收，未手动向联系人发验收消息。

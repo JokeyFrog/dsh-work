@@ -1,5 +1,26 @@
 import type { Reply, Run, State, Todo } from "./types.js";
 
+import { activeMergeSession, currentApproval, currentVerification } from "./merge-state.js";
+
+// Work categories include the merge workflow without changing its persisted tracking phase.
+export function isRunningTodo(todo: Todo) {
+  if (todo.state === "running") return true;
+  if (todo.state !== "tracking") return false;
+  if (activeMergeSession(todo)) return true;
+  const verification = currentVerification(todo);
+  if (verification?.state === "running") return true;
+  if (todo.autoAdvance === false) return false;
+  const mr = todo.requestTracking;
+  if (mr?.state === "merged" && mr.mergeCommit)
+    return !verification || verification.state === "queued";
+  const approval = currentApproval(todo);
+  return mr?.state === "open" && !!approval &&
+    ["queued", "sending", "sent"].includes(approval.state) &&
+    !["done", "failed"].includes(approval.sessionState ?? "unknown");
+}
+
+export const isPendingTodo = (todo: Todo) => ["pending", "failed", "tracking"].includes(todo.state) && !isRunningTodo(todo);
+
 export function canClarifyTodo(todo: Todo, runs: Run[]) {
   return ["pending", "failed"].includes(todo.state) && !runs.some(r => r.todoIds.includes(todo.id) &&
     (["queued", "running", "unknown"].includes(r.state) || r.id === todo.runId && r.delivery && r.delivery.state !== "prepared"));

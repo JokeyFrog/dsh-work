@@ -8,7 +8,7 @@ import { followupSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
 import { finishProgression, readProgressionReport, projectInputKey, todoInputKey } from "./controller-progression.js";
 
-export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[]) {
+export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
   if (t.feedbackOnly && decision.kind !== "wait") return;
   if (decision.kind === "implement" || decision.kind === "finish" && awaitsAssessmentDecision(t,w.s.runs)) {
@@ -82,7 +82,6 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   if (projectUpdate && t.projectId) t.projectFindings = { projectId: t.projectId, evidence: [...previous,...newRows].slice(-32) };
   const fresh=messages.some(m=>!t.messageIds.includes(m!.id));
   if(fresh || projectUpdate && decision.kind === "investigate" || resolvedUpdate) {
-    for(const m of messages)if(!w.s.messages.some(old=>old.id===m!.id))w.s.messages.push(m!);
     t.messageIds=[...new Set([...t.messageIds,...decision.messageIds])];
     if(decision.detail)t.detail=decision.detail;
     if(decision.questions){t.questions=decision.questions;t.needsClarification=!!decision.questions.length;t.sourceQuestions=[];t.questionItems=t.questionItems?.filter(q=>decision.questions!.includes(q.text));}
@@ -109,7 +108,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     t.progression.phase = "waiting";
     t.progression.evidencePending = false;
     t.progression.waitKey = todoInputKey(t);
-    t.progression.nextStep = t.review?.nextStep ?? decision.detail ?? "等待新的有效证据，不重复调查";
+    t.progression.nextStep = nextStep ?? decision.detail ?? "等待新的有效证据，不重复调查";
   }
 }
 

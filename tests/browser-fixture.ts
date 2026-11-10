@@ -1,5 +1,4 @@
-import { digest } from "../src/controller-context.js";
-import { replyContextVersion } from "../src/reply-feedback.js";
+import { replySnapshot, replyContextVersion, unansweredSourceVersion } from "../src/reply-feedback.js";
 import { ProjectMergeQueue } from "../src/project-merge-queue.js";
 import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import { navigationProjects } from "../src/navigation.js";
@@ -322,10 +321,10 @@ const seed = () => {
       const m={id:`reply-source-${i}`,chatId,seq:1000+i,senderId:"test-user",senderName:"测试同事",text:"请核对这次回归结果",time:now,own:false,mentions:[state.account!.username]};
       state.messages.push(m);
       const r=state.replies[i]!;
-      r.unanswered={verifiedAt:now,contextVersion:replyContextVersion(state,chatId),sourceIds:[m.id],sourceVersion:JSON.stringify([m]),snapshot:digest([state.messages.filter(m=>m.chatId===chatId).map(m=>[m.id,m.text,m.attachment?.key,m.attachment?.reading]),[],[]]),latestMessageId:m.id,outgoingCount:0,replyCount:0};
+      r.unanswered={verifiedAt:now,contextVersion:replyContextVersion(state,chatId),sourceIds:[m.id],sourceVersion:unansweredSourceVersion(state,[m.id]),snapshot:replySnapshot(state,chatId),latestMessageId:m.id,outgoingCount:0,replyCount:0};
     }
     const recommended=state.replies[0]!;
-    recommended.recommendation={owner:state.account!.username,controllerId:state.projects.find(p=>p.controller)?.id ?? "fixture-controller",
+    recommended.recommendation={confidence:.95,owner:state.account!.username,controllerId:state.projects.find(p=>p.controller)?.id ?? "fixture-controller",
       sourceIds:recommended.unanswered!.sourceIds,snapshot:recommended.unanswered!.snapshot,text:recommended.text,verifiedAt:now,reason:"进展有依据，发送前请确认"};
     state.inbox = state.inbox.filter(i=>i.chatId!=="triage");
     state.outgoingMessages=[];
