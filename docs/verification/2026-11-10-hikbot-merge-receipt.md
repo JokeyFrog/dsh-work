@@ -20,3 +20,15 @@ updated: 2026-11-10
 - npm run build 通过。npm test 全部 631 项通过。使用安装版 DSH Electron 执行 tests/dsh-controller-contract.mjs、tests/dsh-channel-contract.mjs、tests/dsh-plugin-contract.mjs 均通过。通道端到端新消息需要本机加载修复并收到本人新指令后验收。
 
 完整输出保存在本任务工作树的 .runtime/merge-receipt/。
+
+## 合入与本机重载
+
+用户确认“合入 !6 并重载 DSH”。GitLab 于 2026-11-10 21:25:18 将 !6 的 98540fe6c35c 合入 develop，合入提交为 bc1aef35eeff7eea0655fb250b90cae77734b11f。从该提交的独立目录 .runtime/releases/bc1aef35eeff/ 构建并安装，保留 DSH / SDK 0.2.2-rc.1 和原官方认证程序。
+
+- npm run build 成功，npm test 全部 631 项通过。安装版 Electron 分别运行 tests/dsh-controller-contract.mjs、tests/dsh-channel-contract.mjs、tests/dsh-image-contract.mjs 和 tests/dsh-plugin-contract.mjs，四项通过。
+- 正常退出前核对运行中或未知的业务执行、排队或运行中的合入对话、执行中的合入验证、发送中回执和处理中通道入站均为零。确认旧主进程与后端退出后，备份 hikwork、sessions 和 desktop profile。保留旧构建、旧安装目录与停机备份。
+- 新主进程 83742、后端 83766。真实插件页显示工作台已启用，共 1 个组件、1 个运行中，安装路径指向 bc1aef35eeff。SDK 读取实际 profile 的插件列表及组合配置各有一份工作台。宿主实时接口返回 live，实际提供的 HTML、JS、CSS 与发布文件逐字节相同，主控工作区的指令也与本次发布一致。45 项发布文件摘要通过，安装目录中的官方认证程序返回帮助成功。
+- HikBot 原绑定重新在线。原有 6 个项目、166 张事项、43 条执行、5,036 条消息、38 条回复、8 条主控通道回执和 1,128 份会话日志保留。原卡仍在“本轮结束”中显示“合入验证通过”，关联业务 MR !3 的批准、合入提交和三项独立检查保持一致。
+- 通过本机安装目录的工作台入站入口，以原消息、提醒和批准前的状态在内存副本中回放。重复投递同一入站得到一次版本批准和一次答复，均指向 !3 的 0a94a6210168。此项使用本地接收器收集答复。重载后的新指令从真实 HikBot 客户端到达、回执送达客户端，仍待后续实际操作验证。
+
+备份和本次发布核对记录位于工作区的 .runtime/environment-operations/hikbot-merge-6-20261110/。

@@ -26,3 +26,5 @@ HikBot 原生答复与待办整理按同一入站时间读取该绑定已提交�
 自 2026-11-10 的实现起，HikBot 本人关注提醒使用 Markdown 标题、分段、编号方案和逐项决策问题。消息整理和复核分别提供业务需求和推荐步骤，执行回执与合并审查使用同一格式。旧复核仍可在工作台查看。见[当前契约](../../../docs/hikbot-platform-gateway.md#主控回复与进展)和[本地验收](../../../docs/verification/2026-11-10-hikbot-attention-layout.md)。
 
 本人在主控通道回复“确认合入”时，工作台校验身份、绑定代次、已发送的审查提醒及原卡当前版本。明确授权与入站回执一起保存，通道重投复用同一结果。多项可通过完整 MR 链接指定。见[通道确认契约](../../../docs/hikbot-platform-gateway.md#在-hikbot-确认合入)和[本地验收](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md)。
+
+2026-11-10 21:30，本机 DSH 已加载 !6 合入版本 bc1aef35eeff。真实插件页显示一个组件运行，原 HikBot 绑定在线。原指令通过本机安装版入口的隔离回放完成版本匹配和重复投递检查，真实新入站仍待下一次实际确认。见[本机重载记录](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md#合入与本机重载)。
