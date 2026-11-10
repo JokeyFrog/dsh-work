@@ -106,6 +106,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  replyReview?: { selection: number; checked: Record<string, { version: string; retryAt?: number; error?: string }> };
   savedSshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
   autoProgress?: "off" | "investigate" | "execute";
@@ -240,6 +241,7 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
+  unanswered?: { sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   suggestion?: {text:string; sourceText:string; styleKey:string; previousTexts?:string[]};
   generatedText?: string;
   userEdited?: boolean;

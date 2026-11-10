@@ -5,12 +5,14 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
+import { overlapsReply } from "./reply-feedback.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
 export const replySnapshot = (w: Workbench, chatId: string) => digest([
   w.s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
   w.s.replies.filter(r => r.chatId === chatId && r.state !== "draft").map(r => [r.id,r.state,r.text,r.sentAt]),
+  w.s.outgoingMessages?.filter(r => r.chatId === chatId) ?? [],
 ]);
 export interface AutomaticReplySources {
   existingTodos: Todo[];
@@ -55,8 +57,10 @@ export function recordAutomaticReply(w:Workbench, reply:Reply) {
     binding.version=evidenceVersion(w,binding) ?? binding.version;
   }
   const old=w.s.replies.find(r=>r.id===reply.id);
+  // An immediate answer supersedes a manual recommendation for the same sources.
+  w.s.replies = w.s.replies.filter(r=>r.id===reply.id || r.state!=="draft" || !r.unanswered || !overlapsReply(r,automatic.sourceIds));
   if (!old) w.s.replies.push(reply);
-  else if (old.state==="draft") Object.assign(old,reply);
+  else if (old.state==="draft") { delete old.unanswered; Object.assign(old,reply); }
 }
 
 function collectReplyEvidence(w: Workbench, source: Message, history: Message[], claimIds: string[],
@@ -141,6 +145,11 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   }
   if (w.s.replies.some(reply => reply.id === id && reply.state !== "draft"))
     return { suppressed: true, reason: evidenceId ? "该上线通知已有发送记录" : "该问题或同一进展已尝试答复" };
+  if (!todo && w.s.replies.some(reply => reply.state !== "draft" && overlapsReply(reply,proposal.messageIds)))
+    return { suppressed: true, reason: "这些消息已有答复或发送结果待核对" };
+  if (!todo && w.s.outgoingMessages?.some(receipt=>receipt.chatId===source.chatId && receipt.createdAt>=Math.min(...sources.map(m=>m.time)) &&
+    (receipt.state!=="sent" || !w.s.messages.some(m=>m.chatId===source.chatId && m.own && m.time>=receipt.createdAt))))
+    return { suppressed: true, reason: "本人消息仍待同步或发送结果待核对" };
   let verifiedMerges: string[] = [];
   if (evidenceId && todo) {
     const project = w.s.projects.find(project => project.id === todo.projectId);
@@ -152,7 +161,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   if (proposal.confidence < AUTO_REPLY_THRESHOLD || !w.host.verifyReply)
     return { suppressed: false, reason: "答复置信度不足或缺少独立证据复核" };
   if (!todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
-    return { suppressed: true, reason: "历史问题不补发自动答复" };
+    return { suppressed: false, reason: "历史问题保留推荐，需本人确认后发送" };
 
   const snapshot = replySnapshot(w, source.chatId);
   const latest = w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);

@@ -31,6 +31,7 @@ import {
 } from "./controller-schema.js";
 
 import { assessCatalogBatch } from "./controller-project-catalog.js";
+import { UnansweredReplies } from "./unanswered-replies.js";
 
 export interface ControllerActivity {
   startedAt: number;
@@ -74,7 +75,14 @@ export class Controller {
     this.tail = next;
     return next;
   }
-  constructor(private w: Workbench) {}
+  readonly replyChats = new Set<string>();
+  readonly unanswered: UnansweredReplies;
+  constructor(private w: Workbench) { this.unanswered = new UnansweredReplies(w); }
+  private async withReplyChats<T>(chatIds: string[], action: () => Promise<T>) {
+    for(const id of chatIds){this.replyChats.add(id);this.unanswered.yieldChat(id);}
+    try { return await action(); }
+    finally { for(const id of chatIds)this.replyChats.delete(id); }
+  }
   get project() {
     return this.w.s.projects.find((p) => p.controller);
   }
@@ -423,7 +431,8 @@ export class Controller {
         }
         else if (anchor) lifecycleState(p).messageTurns++;
       }
-      return event ? this.eventTurn(event, signal) : this.turn(signal, text, channel, sourceId, incoming);
+      const chatIds=event ? this.w.s.todos.filter(t=>t.id===event.todoId).map(t=>t.chatId) : [...new Set(incoming?.map(m=>m.chatId)??[])];
+      return this.withReplyChats(chatIds,()=>event ? this.eventTurn(event, signal) : this.turn(signal, text, channel, sourceId, incoming));
     });
     if (text) return run();
     this.batch = (async () => {

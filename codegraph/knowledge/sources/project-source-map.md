@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-10 未回复消息独立复核、同源发送协调及草稿加载提速以[当前契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[Work摘要](../current/work-surface.md#未回复来源复核与即时草稿2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-unanswered-replies.md)为current来源：后台复核与历史/事项队列并行，同会话即时抢占，可靠新近答复独立复核、其他内容保留推荐；原稿/缓存立即展示。真实DSH未重载、真实联系人未发信、真实模型语义质量未验收。
+
 2026-11-10 事项执行中分类以[当前定义](../../../docs/controller.md#执行中事项2026-11-10)、[Work 当前能力](../current/work-surface.md#执行中事项与合入阶段2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-todo-execution-status.md)为 current 来源：合入确认后的排队、原生对话及合入后验证进入执行中，筛选与概览计数一致；内部 tracking 阶段不变，真实 DSH 未重载。
 
 2026-11-10 人工确认合入以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-conversation.md)为准：在 DSH 已打开的目标项目创建原生合入对话，确认时展示当前 PR/MR 改动说明；移除直接合入 API 写路径，保留合入后独立验证。真实宿主未重载、真实业务 MR 未合入。
