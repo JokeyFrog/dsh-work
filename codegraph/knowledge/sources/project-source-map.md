@@ -4,7 +4,7 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
-2026-11-10 人工确认合入以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-conversation.md)为准：在 DSH 已打开的目标项目创建原生合入对话，确认时展示当前 PR/MR 改动说明；移除直接合入 API 写路径，保留合入后独立验证。真实宿主未重载、真实业务 MR 未合入。
+2026-11-10 人工确认合入以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-conversation.md)为准：在 DSH 已打开的目标项目创建原生合入对话，确认时展示当前 PR/MR 改动说明；移除直接合入 API 写路径，保留合入后独立验证。已合入 develop 的 3859654 并在本机正常重启生效；492 项回归、安装 SDK、原生插件启用、新确认窗口及原数据保留通过，真实业务 MR 未合入。
 
 2026-11-09 反馈事项的回应、待发送建议和分阶段通知以[主控契约](../../../docs/controller.md#反馈事项的回应与待发送建议2026-11-09)、[当前推进摘要](../current/controller-progression.md)及[本地验收](../../../docs/verification/2026-11-09-feedback-replies.md)为 current 来源。保持原归类与执行范围，事实复核和发送方式分开；修复已合入 develop 的 1baac28a6036 并在本机正常重启生效，488 项本地测试、安装 SDK、原生插件启用、资源摘要及原数据保留均通过；未手动重放真实消息或向真实联系人发信。
 
