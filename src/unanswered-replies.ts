@@ -3,12 +3,13 @@ import type { Message, Reply } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
 import { communicationStyle, digest } from "./controller-context.js";
 import { ControllerSessions } from "./controller-sessions.js";
-import { isBotMessage, isGroupMention } from "./message-context.js";
+import { isBotMessage, isGroupMention, originalMessage } from "./message-context.js";
+import { readControllerImages } from "./controller-images.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, currentUnansweredReply, latestReplyMessage, replyCutoff, replyContextVersion, overlapsReply, replyHistory, unansweredSourceVersion } from "./reply-feedback.js";
 import { chatDisplayName } from "./chat-display.js";
 import { prepareAutomaticReply, recordPreparedReply } from "./automatic-reply.js";
 
-const instructions = `你是主控的最新事项回复构建通道。只根据近七天 conversation 中最新一条 newMessages 的当前事项准备一条回复，不补答历史问题，不整理事项或记忆，不执行工具。
+const instructions = `你是主控的最新事项回复构建通道。只根据近七天 conversation 中最新一段 newMessages 的当前事项准备一条回复，不补答历史问题，不整理事项或记忆，不执行工具。同一发起人连续发送的文字和图片共同表达当前请求，必须结合原文和图片 reading 阅读，replyReview.messageIds 覆盖全部 newMessages。
 先判断最新消息与前文的承接、更正、话题切换、本人回复和实际投递状态。最新事项已回答、已结束、要求等待、仅广播或不需要当前用户回复时，省略 text 并解释 reason；不能回退推荐更早的话题。
 只有上下文和已读取证据足够时才填写 text 和 claims。缺少问题指代、关键事实、原图或附件、执行结果存在缺口或冲突时，不生成回复，也不要用“我再核对后回复你”等无依据承诺填充。不得虚构数字、版本、进展、授权、完成结论或用户承诺；可核实的追问必须明确来自最新请求，不能冒充已知答案。
 用 preferences 和 communicationStyle 直接构建简短、自然、可发给同事的正文，回答最新问题并保留不确定性。existingTodos/workHistory 只作为当前事项的证据；workHistory 提供事项当前执行状态与回执，运行中或失败不能当成已成功，未提供的旧报告不视为已读取，执行结束不等于业务验收成功。claims 必须逐项引用本次已读取的消息或执行 sourceIds，覆盖正文全部事实及建议的依据。
@@ -31,7 +32,22 @@ export class UnansweredReplies {
       });
     return {limit:p?.controller?.replyConcurrency ?? 3, waiting:this.candidates().length, running};
   }
-  private candidates() {
+  private sources(m: Message) {
+    const s=this.w.s;
+    if (!s.chats.some(c=>c.id===m.chatId && c.kind==="group")) return [m];
+    const rows=s.messages.filter(row=>row.chatId===m.chatId && row.seq<=m.seq)
+      .sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id));
+    const result=[m];
+    for (let i=rows.findIndex(row=>row.id===m.id)-1;i>=0 && result.length<8;i--) {
+      const previous=rows[i]!;
+      if (previous.own || previous.senderId!==m.senderId || result[0]!.time-previous.time>20000 ||
+        previous.time>result[0]!.time || previous.time<Math.max(replyCutoff(),s.chatResumedAt?.[m.chatId]??0,
+          this.w.controller.project?.controller?.since??0) || isBotMessage(s,previous)) break;
+      result.unshift(previous);
+    }
+    return result.some(row=>row.attachment) ? result : [m];
+  }
+  private candidates(includeChatId?: string) {
     const w=this.w,p=w.controller.project,c=p?.controller,owner=w.s.account?.username;
     if(!p || !c?.enabled || !owner || w.s.paused || w.controllerSignal.aborted)return [];
     const latest=new Map<string,Message>();
@@ -41,11 +57,12 @@ export class UnansweredReplies {
     }
     return [...latest.values()].filter(m=>{
       const chat=w.s.chats.find(chat=>chat.id===m.chatId);
+      const sources=this.sources(m);
       if (!chat || !["direct","group"].includes(chat.kind) || m.own || m.senderId===owner || isBotMessage(w.s,m) ||
         !m.senderId || !(m.text || m.attachment) || m.time<Math.max(c.since,replyCutoff(),w.s.chatResumedAt?.[m.chatId]??0) ||
-        Date.now()-m.time<3000 || w.s.blockedChatIds?.includes(m.chatId) || w.controller.replyChats.has(m.chatId) || this.active.has(m.chatId) ||
-        chat.kind==="group" && !isGroupMention(m,owner)) return false;
-      if (w.s.replies.some(r=>r.chatId===m.chatId && (r.clarification && r.state==="draft" || overlapsReply(r,[m.id]) &&
+        Date.now()-m.time<3000 || w.s.blockedChatIds?.includes(m.chatId) || w.controller.replyChats.has(m.chatId) || this.active.has(m.chatId) && m.chatId!==includeChatId ||
+        chat.kind==="group" && !sources.some(source=>isGroupMention(source,owner))) return false;
+      if (w.s.replies.some(r=>r.chatId===m.chatId && (r.clarification && r.state==="draft" || overlapsReply(r,sources.map(source=>source.id)) &&
         (r.state!=="draft" || r.automatic || r.unanswered && currentUnansweredReply(w.s,r))))) return false;
       if(w.s.outgoingMessages?.some(receipt=>receipt.chatId===m.chatId && receipt.createdAt>=m.time &&
         (receipt.state!=="sent" || !w.s.messages.some(own=>own.chatId===m.chatId && own.own && own.time>=receipt.createdAt))))return false;
@@ -57,7 +74,7 @@ export class UnansweredReplies {
     const s = this.w.s, p = this.w.controller.project!;
     const bindings = s.replies.filter(r => r.state === "draft" && r.recommendation && overlapsReply(r,[m.id]))
       .flatMap(r => r.recommendation!.evidence ?? []);
-    return digest(["latest-weekly-reply-v2", replySnapshot(s,m.chatId), replyContextVersion(s,m.chatId),
+    return digest(["latest-weekly-reply-v3", replySnapshot(s,m.chatId), replyContextVersion(s,m.chatId),
       s.messages.filter(row => row.chatId === m.chatId && row.time >= replyCutoff()).map(row => row.id),
       p.assistant, p.controller!.preferences, communicationStyle(p.controller!.memories), p.controller!.autoProgress,
       bindings.map(b => evidenceVersion(s,b))]);
@@ -83,15 +100,16 @@ export class UnansweredReplies {
     let rounds=0;
     const worker=async()=>{
       while(rounds++<Math.max(8,concurrency) && current()) {
-        const seed=this.candidates()[0];
-        if (!seed) return;
-        const sources=[seed];
+        const candidate=this.candidates()[0];
+        if (!candidate) return;
+        let seed:Message=candidate;
+        let sources=this.sources(seed);
         const abort=new AbortController();
         const active={abort,owner,controllerId:p.id,startedAt:Date.now(),stage:"构建回复",source:seed};
         this.active.set(seed.chatId,active);
         const signal=AbortSignal.any([w.controllerSignal,abort.signal,AbortSignal.timeout(60000)]);
         const preferences=digest([p.assistant,c.preferences,c.memories,c.autoProgress]);
-        const before=replySnapshot(w.s,seed.chatId), beforeContext=replyContextVersion(w.s,seed.chatId);
+        let before=replySnapshot(w.s,seed.chatId), beforeContext=replyContextVersion(w.s,seed.chatId);
         const assertCurrent=()=>{
           signal.throwIfAborted();
           if(!current() || w.controller.replyChats.has(seed.chatId) || w.s.blockedChatIds?.includes(seed.chatId) ||
@@ -100,9 +118,28 @@ export class UnansweredReplies {
             throw Error("未回复消息的会话或主控状态已变化");
         };
         try {
+          if (w.s.chats.some(chat=>chat.id===seed.chatId && chat.kind==="group")) {
+            active.stage="补读上下文";
+            const history=await w.history(seed.chatId,seed.seq,{before:30,after:15});
+            await w.serial(async()=>{
+              assertCurrent();
+              const known=new Set(w.s.messages.map(m=>m.id));
+              const cutoff=Math.max(replyCutoff(),w.s.chatResumedAt?.[seed.chatId]??0);
+              for (const m of history) {
+                if (m.chatId!==seed.chatId || m.seq<seed.seq-30 || m.seq>seed.seq+15 || m.time<cutoff ||
+                  known.has(m.id) || isBotMessage(w.s,m)) continue;
+                w.s.messages.push(m);known.add(m.id);
+              }
+              before=replySnapshot(w.s,seed.chatId);beforeContext=replyContextVersion(w.s,seed.chatId);
+              await w.store.save();
+            });
+            const latest=this.candidates(seed.chatId).find(m=>m.chatId===seed.chatId);
+            if (!latest) continue;
+            seed=latest;sources=this.sources(seed);active.source=seed;
+          }
           const sessions=new ControllerSessions(w,p);
           const limit=Math.min(16000,await sessions.budget()-sessions.count(instructions)-512);
-          const existingTodos=w.s.todos.filter(t=>t.chatId===seed.chatId && !w.isTodoBlocked(t) && t.messageIds.includes(seed.id) && !["closed","dismissed"].includes(t.state));
+          const existingTodos=w.s.todos.filter(t=>t.chatId===seed.chatId && !w.isTodoBlocked(t) && sources.some(m=>t.messageIds.includes(m.id)) && !["closed","dismissed"].includes(t.state));
           const runs=w.s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
           const workHistory=[...new Set(existingTodos.flatMap(t=>{
             const current=runs.find(r=>r.id===t.runId && r.todoIds.includes(t.id)) ?? runs.find(r=>r.todoIds.includes(t.id));
@@ -116,6 +153,20 @@ export class UnansweredReplies {
             communicationStyle:communicationStyle(c.memories),newMessages:sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
           if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
           assertCurrent();
+          const imageInputVersion=()=>{
+            const state={...w.s,messages:w.s.messages.map(originalMessage)};
+            return digest([replySnapshot(state,seed.chatId),replyContextVersion(state,seed.chatId)]);
+          };
+          const imageInput=imageInputVersion();
+          active.stage="读取图片";
+          await readControllerImages(w,p.assistant,owner,sources,conversation,signal);
+          if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
+          before=replySnapshot(w.s,seed.chatId);beforeContext=replyContextVersion(w.s,seed.chatId);
+          assertCurrent();
+          if (input.conversation.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
+            throw Error("推荐回复的附件证据尚未完整读取");
+          if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
+          active.stage="构建回复";
           const result=controllerResultSchema.parse(await control(p.assistant,JSON.stringify(input),signal,instructions));
           assertCurrent();
           if(result.replyReview?.length!==1 || result.items.length || result.memories.length || result.automaticReply || result.contextRequests?.length ||
@@ -130,9 +181,6 @@ export class UnansweredReplies {
             const id="answer:"+digest([owner,seed.chatId,[...row.messageIds].sort()]);
             if(row.claims?.some(claim=>claim.sourceIds.some(id=>!input.conversation.some(m=>m.id===id) && !workHistory.some(r=>r.id===id))))
               throw Error("回复建议引用了未读取的证据");
-            const incomplete=input.conversation.some(m=>m.attachment &&
-              (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read"));
-            if(incomplete)continue;
             if(!w.host.verifyReply)throw Error("缺少推荐回复的独立证据复核能力");
             active.stage="核对依据";
             const automatic=await prepareAutomaticReply(w,{messageIds:row.messageIds,text:row.text,confidence:row.confidence,claims:row.claims},sources,input.conversation,signal,evidenceContext,true);

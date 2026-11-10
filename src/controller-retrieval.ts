@@ -13,7 +13,7 @@ import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema,
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
-import { controllerMessagePolicy, groupMessageCutoff, isBotMessage } from "./message-context.js";
+import { controllerMessagePolicy, groupMessageCutoff, isBotMessage, originalMessage } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
@@ -47,7 +47,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
   // Downloads measure image size and add OCR. Bind the original message and attachment identity.
   const messageVersions = new Map<string,string>();
-  const messageVersion = (m?: Message) => digest(m ? {...m, attachment:m.attachment && {...m.attachment, size:undefined, reading:undefined}} : null);
+  const messageVersion = (m?: Message) => digest(m ? originalMessage(m) : null);
   const observeMessages = (rows: Message[]) => {
     const live = new Map(w.s.messages.map(m => [m.id,m]));
     for (const m of rows) if (!messageVersions.has(m.id)) messageVersions.set(m.id,messageVersion(live.get(m.id)));

@@ -30,9 +30,11 @@ export function latestReplySource(s: Pick<State,"messages">, chatId: string): Me
   return s.messages.filter(m=>m.chatId===chatId).sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id)).at(-1);
 }
 
-export function replyContextVersion(s: Pick<State,"messages"> & Partial<Pick<State,"todos"|"runs">>, chatId: string) {
+export function replyContextVersion(s: Pick<State,"messages"> & Partial<Pick<State,"todos"|"runs"|"chats">>, chatId: string) {
   const todos=s.todos?.filter(t=>t.chatId===chatId) ?? [];
-  return digest([s.messages.filter(m=>m.chatId===chatId),todos,s.runs?.filter(r=>todos.some(t=>r.todoIds.includes(t.id))) ?? []]);
+  const group=s.chats?.find(chat=>chat.id===chatId && chat.kind==="group");
+  const context=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs?.filter(r=>todos.some(t=>r.todoIds.includes(t.id))) ?? []];
+  return digest(group ? [...context,[group.latestSeq,group.lastTime]] : context);
 }
 
 export const replySources = (r: Reply) => r.unanswered?.sourceIds ?? r.automatic?.sourceIds ?? r.recommendation?.sourceIds ?? [];

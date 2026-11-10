@@ -4968,6 +4968,84 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
 
+test("group recommendation fetches and reads the unmentioned image following its mention", async t => {
+  const {w,host}=await fixture(t);
+  const mention={...reviewMessage("group:701"),seq:701,text:"@owner 这个技能怎么自动触发？"};
+  const image={...imageMessage("group:702"),seq:702,time:mention.time+1000,mentions:[]};
+  w.s.messages.push(mention);
+  let fetched=0,read=0,generated=0,verified=0;
+  w.history=async(chatId,seq)=>{assert.equal(chatId,"group");assert.equal(seq,701);fetched++;return [mention,image];};
+  w.files.download=async()=>{};
+  w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  host.readImage=async()=>{read++;return {state:"read",detail:"技能示例使用人工执行，未说明自动触发入口"};};
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);generated++;
+    assert.deepEqual(input.newMessages.map((m:Message)=>m.id),[mention.id,image.id]);
+    assert.equal(input.conversation.find((m:Message)=>m.id===image.id)?.attachment?.reading?.state,"read");
+    return {...empty(),replyReview:[{messageIds:[mention.id,image.id],text:"这个技能准备由哪个事件触发？",reason:"基于文字和截图核对触发方式",confidence:.95,
+      claims:[{text:"已有技能待确认触发入口",sourceIds:[mention.id,image.id]}]}]};
+  };
+  host.verifyReply=async(_a,json,images)=>{
+    verified++;assert.equal(images.length,1);assert.equal(images[0]!.sourceId,image.id);
+    assert.ok(JSON.parse(json).context.some((m:Message)=>m.id===image.id));return supportedReply();
+  };
+  await w.controller.unanswered.run();
+  assert.equal(fetched,1);assert.equal(read,1);assert.equal(generated,1);assert.equal(verified,1);
+  assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]!.state,"draft");
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(pendingReplies(w.s).length,1);assert.equal(w.s.todos.length,0);assert.deepEqual(w.s.triaged,[]);
+  await w.controller.unanswered.run();assert.equal(fetched,1);assert.equal(generated,1);
+});
+
+test("a later unmentioned image invalidates the checked recommendation and is fetched on the next scan", async t => {
+  const {w,host}=await fixture(t);
+  const mention={...reviewMessage("group:701"),seq:701};
+  const image={...imageMessage("group:702"),seq:702,time:mention.time+1000,mentions:[]};
+  w.s.messages.push(mention);
+  let history=[mention],fetched=0,generated=0;
+  w.history=async()=>{fetched++;return history;};
+  w.files.download=async()=>{};w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  host.readImage=async()=>({state:"read",detail:"补充技能截图"});
+  host.verifyReply=async()=>supportedReply();
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);generated++;
+    return {...empty(),replyReview:[{messageIds:input.newMessages.map((m:Message)=>m.id),text:"请确认技能的触发入口。",reason:"请求触发方式",confidence:.95,
+      claims:[{text:"触发入口待核对",sourceIds:input.newMessages.map((m:Message)=>m.id)}]}]};
+  };
+  await w.controller.unanswered.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(pendingReplies(w.s).length,1);
+  history=[mention,image];w.s.chats[0]!.latestSeq=702;w.s.chats[0]!.lastTime+=1000;
+  assert.equal(pendingReplies(w.s).length,0);
+  await w.controller.unanswered.run();
+  assert.equal(fetched,2);assert.equal(generated,2);assert.equal(pendingReplies(w.s).length,1);
+  assert.deepEqual(pendingReplies(w.s)[0]!.unanswered!.sourceIds,[mention.id,image.id]);
+});
+
+for (const interruption of ["answered","blocked","fetch-failed","edited-during-image-read"] as const)
+test(`group image acquisition withholds a recommendation when ${interruption}`, async t => {
+  const {w,host,p}=await fixture(t);
+  const mention={...reviewMessage("group:701"),seq:701};
+  const image={...imageMessage("group:702"),seq:702,time:mention.time+1000,mentions:[]};
+  const answer={...message("group:703"),seq:703,own:true,senderId:"owner",mentions:[],time:image.time+1000};
+  w.s.messages.push(mention);
+  w.history=async()=>{
+    if(interruption==="fetch-failed")throw Error("group history unavailable");
+    if(interruption==="blocked")w.s.blockedChatIds=["group"];
+    return interruption==="answered"?[mention,image,answer]:[mention,image];
+  };
+  w.files.download=async()=>{};w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  host.readImage=async()=>{mention.text="来源已修订";return {state:"read",detail:"技能截图"};};
+  let calls=0;host.control=async(_a,json)=>{calls++;return reviewResult(JSON.parse(json));};
+  await w.controller.unanswered.run();
+  assert.equal(calls,0);assert.equal(w.s.replies.length,0);assert.equal(w.s.todos.length,0);assert.deepEqual(w.s.triaged,[]);
+  if(interruption==="blocked" || interruption==="fetch-failed")assert.equal(w.s.messages.length,1);
+  if(interruption==="fetch-failed" || interruption==="edited-during-image-read"){
+    const latest=interruption==="fetch-failed"?mention:image;
+    assert.ok(p.controller!.replyReview!.checked[latest.id]!.retryAt);
+  }
+});
+
 test("unanswered lane covers already-triaged historical questions and persists recommendations without creating todos", async t=>{
   const {w,host,p,root}=await fixture(t);const m=reviewMessage("unanswered-history",2*86400000);w.s.messages.push(m);w.s.triaged.push(m.id);
   let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);assert.equal(input.mode,"unanswered-replies");assert.ok(input.conversation.some((row:Message)=>row.id===m.id));return reviewResult(input,1);};
@@ -5350,15 +5428,17 @@ test("background re-verification preserves manual delivery after a higher score"
   await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);assert.equal(sends,0);
 });
 
-test("legacy full-text recommendation versions migrate without validating stale observations",async t=>{
+for(const kind of ["direct","group"] as const)
+test(`legacy ${kind} recommendation migration preserves evidence and group context requires a fresh review`,async t=>{
   const {w,host,root}=await fixture(t);const m=reviewMessage("legacy-verified");w.s.messages.push(m);
+  w.s.chats[0]!.kind=kind;
   host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
   await w.controller.unanswered.run();const binding=w.s.replies[0]!.unanswered!;
   assert.match(binding.contextVersion!,/^[a-f0-9]{64}$/);
   const legacy=JSON.stringify([[m],[],[]]);binding.contextVersion=legacy;binding.sourceVersion=JSON.stringify([m]);await w.store.save();
   const disk=new Store(root);await disk.load();
   const {pendingReplies}=await import("../src/reply-feedback.js");
-  assert.deepEqual(pendingReplies(disk.state).map(r=>r.id),[w.s.replies[0]!.id]);
+  assert.deepEqual(pendingReplies(disk.state).map(r=>r.id),kind==="direct"?[w.s.replies[0]!.id]:[]);
   const migrated=disk.state.replies[0]!.unanswered!;
   assert.match(migrated.contextVersion!,/^[a-f0-9]{64}$/);
   m.text="同步到的新内容";await w.store.save();await disk.load();

@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-10 群推荐连续图片以[主控契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[图片摘要](../current/controller-images.md)及[验收](../../../docs/verification/2026-11-10-group-reply-images.md)为准。远端背景补读、连续附件来源、读图与新消息失效在本地功能分支通过，真实运行版本仍按本机部署记录核对。
+
 2026-11-10 主控三条路径的本地复核以[消息取证](../../../docs/controller-message-turn.md)、[事项复核](../../../docs/controller-lifecycle.md)、[推荐回复](../../../docs/controller.md#未回复消息独立复核2026-11-10)及[验收记录](../../../docs/verification/2026-11-10-controller-evidence-review.md)为准。历史关联补读、归档失败恢复、窗口完整性与采用时重验已在功能分支验证。真实桌面发布仍以本机部署记录为准。
 
 2026-11-10 紧凑消息界面以[当前样式契约](../../../docs/ui-style.md#消息展示与单行分类2026-11-09)、[Work 当前能力](../current/work-surface.md#紧凑消息界面2026-11-10)、[本地验收](../../../docs/verification/2026-11-10-message-compact.md)及[真实重载与保留验收](../../../docs/verification/2026-11-10-message-compact-deployment.md)为 current 来源：未关联会话不占项目说明行，@ 筛选改为图标，气泡与列表收紧；移除独立推荐栏和采用按钮，采用提示紧随建议正文。553 项回归、四项安装 SDK 与 45 个文件摘要通过；本机已加载 develop 的 18ea163dc401，真实页面及 Tab 采用/清空恢复通过，现有配置与业务数据保留。一条到期消息已按既有规则完整归档；主控模型输出校验告警不作为本次界面验收通过项。

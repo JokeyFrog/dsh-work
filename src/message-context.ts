@@ -7,6 +7,10 @@ export const isGroupMention = (m: Message, owner: string | undefined) =>
   !m.own && Boolean(owner && (m.mentions?.includes(owner) || m.mentions?.includes("all"))) && m.time >= groupMessageCutoff();
 export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 86400000;
 
+// Exclude download measurements and generated readings from source comparisons.
+export const originalMessage = (m: Message): Message => ({...m,
+  attachment: m.attachment && {...m.attachment, size: 0, reading: undefined}});
+
 // A transport turn is consecutive speech, never a classification of its topics.
 export function messageTurn(s: State, anchor: Message, eligible: Set<string>, count: (value: unknown) => number, now = Date.now()) {
   if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct") || anchor.own || anchor.senderId === s.account?.username) return [anchor];
