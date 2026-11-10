@@ -6167,3 +6167,32 @@ test('owner notice review includes existing queued and unknown reminders across 
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
   assert.equal(result.ownerAttention, undefined);
 });
+
+for (const sameTodo of [true, false]) test(`backfilled requests read overlapping original evidence before creating a differently named todo: same=${sameTodo}`, async t => {
+  const { w, p, host } = await fixture(t);
+  const original = { ...message('vm-original'), chatId: 'direct', text: '虚拟机创建两个小时了', senderId: 'counterpart', seq: 10 };
+  const progress = { ...original, id: 'vm-restart', seq: 11, senderId: 'owner', own: true, text: '手动配了 IP 并重启，待会再看看' };
+  w.s.chats.push({ id: 'direct', name: '对接人', kind: 'direct', lastTime: progress.time, latestSeq: 11, preview: progress.text, unread: 1 });
+  w.s.messages.push(original, progress);
+  const old = addLifecycleTodo(w, p, 'vm-existing');
+  Object.assign(old, { chatId: 'direct', senderId: 'owner', title: '跟进重启结果与网段占用', messageIds: [original.id, progress.id], requestMessageIds: [original.id, progress.id] });
+  const { retrieveControllerRound } = await import('../src/controller-retrieval.js');
+  let controls = 0, reviews = 0;
+  host.reviewTodoIdentity = async (_a, json) => {
+    const input = JSON.parse(json); reviews++;
+    assert.equal(input.currentTodo.id, old.id);
+    assert.equal(input.proposedItem.todoId, undefined);
+    return { sameTodo, reason: sameTodo ? '同一创建卡住与重启结果，原发起人不同并非独立事项' : '共享消息内实际提出两个独立目标，必须分别保留' };
+  };
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json); controls++;
+    if (controls > 1) {
+      assert.ok(input.existingTodos.some((row: { id: string }) => row.id === old.id));
+      assert.ok(input.validationFeedback.some((text: string) => text.includes('新建事项与原待办重复')));
+    }
+    return { ...empty(), items: [{ ...draft(original, 'different-vm-topic'), title: '排查创建虚拟机卡住', messageIds: [original.id, progress.id], ...(controls > 1 ? { todoId: old.id } : {}) }] };
+  };
+  const result = await retrieveControllerRound(w, p, [original], w.controllerSignal);
+  assert.equal(result.result.items[0]!.todoId, sameTodo ? old.id : undefined);
+  assert.equal(controls, sameTodo ? 2 : 1); assert.equal(reviews, 1);
+});
