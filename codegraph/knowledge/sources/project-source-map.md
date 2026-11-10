@@ -79,6 +79,6 @@ updated: 2026-11-10
 
 2026-11-10 群覆盖修复此前的运行源为 develop 的 c12929ecdca8，真实重载、组件摘要、数据保留与原群入口产出以[发布验收](../../../docs/verification/2026-11-10-reply-coverage-deployment.md)为 evidence；实现契约仍为[消息回合](../../../docs/controller-message-turn.md)及[推荐复核](../../../docs/controller.md#未回复消息独立复核2026-11-10)。
 
-2026-11-10 当前本机运行源为 develop 的 9519dfd9c68a，消息格式重试、启动复核并发及后续定稿的验证见[业务验收](../../../docs/verification/2026-11-10-finalized-followup.md)与[部署契约](../../../docs/environments/local-dsh.md)。
+2026-11-10 此前本机运行源为 develop 的 9519dfd9c68a，消息格式重试、启动复核并发及后续定稿的验证见[业务验收](../../../docs/verification/2026-11-10-finalized-followup.md)与[部署契约](../../../docs/environments/local-dsh.md)。
 
-2026-11-10 实现对话在原业务项目下创建，缺验收正文的已结束执行可复用任务副本接续。见[推进契约](../../../docs/controller-progression.md#独立代码工作副本与-pr)与[本地验收](../../../docs/verification/2026-11-10-delivery-recovery.md)。此项为本地实现证据，安装版本以本机部署记录为准。
+2026-11-10 实现对话在原业务项目下创建，缺验收正文的已结束执行可复用任务副本接续。见[推进契约](../../../docs/controller-progression.md#独立代码工作副本与-pr)与[本地验收](../../../docs/verification/2026-11-10-delivery-recovery.md)。当前本机 DSH 已加载 develop 的 e1335c9d7791，原卡已关联开放业务 MR 并待确认合入，见[发布验收](../../../docs/verification/2026-11-10-delivery-recovery.md#真实交付与-dsh-重载)。
