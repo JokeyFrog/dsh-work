@@ -292,6 +292,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   }
   const identityDecisions = new Map<string, boolean>();
   const identityRejected = new Set<string>();
+  let correctedFormat = false, correctedCoverage = false;
   for (let round = 0; round <= expansionLimit; round++) {
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
@@ -303,7 +304,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, reportOutput, "caller")));
       if (!result.contextRequests?.length && !result.coverage) controllerResultSchema.required({coverage:true}).parse(result);
     } catch (error) {
-      if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || input.validationFeedback.length) throw error;
+      if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || correctedFormat) throw error;
+      correctedFormat = true;
       input.validationFeedback = error instanceof ZodError ? controllerFormatFeedback(error) :
         ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown，保留已读取证据和未解决问题。"];
       continue;
@@ -335,6 +337,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     }
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
+      // Store the canonical ID for a qualified reference to a style supplied
+      // in this round. Unknown references still need an evidence correction.
+      const styles = new Map(input.communicationStyle.map(style => ["communicationStyle:" + style.id, style.id]));
+      coverage.preferences.sourceIds = coverage.preferences.sourceIds.map(id => styles.get(id) ?? id);
+      result.coverage = coverage;
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
         ...input.projects.filter(p => p.description).map(p => p.id), ...input.communicationStyle.map(style=>style.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries]) {
@@ -358,7 +365,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (invalid.length) {
         // One correction stays inside the existing call, token and time budgets.
         // Never accept a fabricated citation or repeat the same opaque failure forever.
-        if (round < expansionLimit && !input.validationFeedback.length) {
+        if (round < expansionLimit && !correctedCoverage) {
+          correctedCoverage = true;
           input.validationFeedback = invalid;
           continue;
         }

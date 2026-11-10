@@ -5734,3 +5734,16 @@ for(const withItem of [true,false])test("reply verifier deadline retains indepen
   assert.equal(w.s.todos.length,Number(withItem));
   assert.equal(w.s.replies.length,0);
 });
+
+for(const loaded of [true,false])test("qualified preference cites only a style actually read after format correction: "+loaded,async t=>{
+  const {w,host,p}=await fixture(t);const source=message("qualified-style-source");w.s.messages.push(source);
+  if(loaded)p.controller!.memories.push({id:"style-id",fact:"直接",messageIds:[],status:"active",style:{dimension:"tone",basis:"explicit"}});
+  let calls=0;
+  host.control=async()=>{
+    if(++calls===1)throw new SyntaxError("incomplete JSON");
+    return {...empty(),coverage:{...empty().coverage!,preferences:{status:"checked",reason:"依照已读习惯",sourceIds:["communicationStyle:style-id"]}},items:[draft(source)]};
+  };
+  if(loaded)await w.controller.run();else await assert.rejects(w.controller.run(),/未读取的来源/);
+  assert.equal(calls,loaded?2:3);
+  assert.equal(w.s.triaged.includes(source.id),loaded);
+});

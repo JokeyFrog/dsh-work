@@ -30,7 +30,7 @@ mode=interaction 是原生对话/HikBot 的结构化整理：只使用已提供�
 - attachments：入口及相关证据的图片、文件是否完整可读；普通文件未读取时不能声称已核实其内容。
 - conflicts：多来源矛盾、时间先后、用户纠正和推断不确定性是否处理；缺少证据时保留具体问题。
 
-每项 status 为 checked（sourceIds 至少一项，引用本轮消息/已读取待办/项目 ID，或 retrieval.responses 的 lookup:N；偏好可引用 preferences、communicationStyle）、not_needed（说明对当前入口为何不适用，sourceIds 可空）、needs_clarification（明确缺口）。需求不相关时不强行读取；有实质缺口时继续取证，剩余缺口必须体现为带 questions 的 needsClarification 待办，或 deferred=true 保留入口。不得用“已综合考虑”替代具体理由。coverage 与 handoff 随最终结果保存，用于复查遗漏。validationFeedback 非空时，上一份结果因来源无效而未提交；根据具体错误重新核对并返回完整结果，不得编造来源。该纠正仍占用原有模型调用和时间额度。
+每项 status 为 checked（sourceIds 至少一项，引用本轮消息/已读取待办/项目 ID，或 retrieval.responses 的 lookup:N；偏好可引用 preferences、communicationStyle 或本轮 communicationStyle 数组中逐字的 id）、not_needed（说明对当前入口为何不适用，sourceIds 可空）、needs_clarification（明确缺口）。需求不相关时不强行读取；有实质缺口时继续取证，剩余缺口必须体现为带 questions 的 needsClarification 待办，或 deferred=true 保留入口。不得用“已综合考虑”替代具体理由。coverage 的 reason 概括结论并列最少必要来源；事项背景与方案集中写进 detail，answer 和 handoff 各用简短结论，避免在多个字段重复完整方案。coverage 与 handoff 随最终结果保存，用于复查遗漏。validationFeedback 非空时，上一份结果因来源无效而未提交；根据具体错误重新核对并返回完整结果，不得编造来源。该纠正仍占用原有模型调用和时间额度。
 
 取证请求格式（只读，不能请求发信、执行代码或任意路径）：
 - {"kind":"around","messageId":"本轮已读消息 ID","before":10,"after":5}：同会话序号范围，before 最大 30，after 最大 15。
