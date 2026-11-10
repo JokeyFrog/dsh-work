@@ -108,7 +108,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     input.projects = [...input.projects.filter(row => row.id !== project.id), project];
   };
   const resumes = new Map<string, number | undefined>([[chatId, w.s.chatResumedAt?.[chatId]]]);
-  const allowed = (m: Message) => !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
+  const ownerAnchor = (m: Message) => m.chatId === `bot:${p.id}` && m.senderId === owner && messages.some(source => source.id === m.id);
+  const allowed = (m: Message) => ownerAnchor(m) || !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
       (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
@@ -164,7 +165,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (q.kind === "around") {
       const m = [...messages, ...input.history].find(m => m.id === q.messageId) ?? w.s.messages.find(m => m.id === q.messageId && m.chatId === chatId && allowed(m));
       if (!m || !allowed(m)) throw new EvidenceLookupError("前后文必须围绕本轮已读取且可访问的消息");
-      const rows = await w.history(m.chatId, m.seq, { before: q.before, after: q.after });
+      const rows = ownerAnchor(m) ? messages : await w.history(m.chatId, m.seq, { before: q.before, after: q.after });
       assertCurrent();
       const selected = [...new Map([...w.s.messages, ...rows].filter(r => r.chatId === m.chatId && r.seq >= m.seq - q.before && r.seq <= m.seq + q.after).map(r => [r.id, r])).values()].sort((a, b) => a.seq - b.seq).slice(-(q.before + q.after + 1));
       count = selected.filter(allowed).length;
