@@ -1,6 +1,6 @@
 import type { Message, Reply, State } from "./types.js";
 import { digest } from "./digest.js";
-import { isTodoBlocked } from "./message-context.js";
+import { isTodoBlocked, isGroupMention, isBotMessage } from "./message-context.js";
 
 export const replySnapshot = (s: State, chatId: string) => digest([
   s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
@@ -30,6 +30,11 @@ export function latestReplySource(s: Pick<State,"messages">, chatId: string): Me
   return s.messages.filter(m=>m.chatId===chatId).sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id)).at(-1);
 }
 
+export function latestReplyRequest(s: State, chatId: string) {
+  if (!s.chats.some(chat=>chat.id===chatId && chat.kind==="group")) return latestReplySource(s,chatId);
+  return latestReplySource({messages:s.messages.filter(m=>m.chatId===chatId && isGroupMention(m,s.account?.username) && !isBotMessage(s,m))},chatId);
+}
+
 export function replyContextVersion(s: Pick<State,"messages"> & Partial<Pick<State,"todos"|"runs"|"chats">>, chatId: string) {
   const todos=s.todos?.filter(t=>t.chatId===chatId) ?? [];
   const group=s.chats?.find(chat=>chat.id===chatId && chat.kind==="group");
@@ -53,7 +58,8 @@ export function currentUnansweredReply(s: State, r: Reply) {
       recommendation.evidence?.some(binding => evidenceVersion(s,binding) !== binding.version))) return false;
   if (!source) return true;
   const latest = latestReplyMessage(s,r.chatId);
-  return !!source.verifiedAt && !!latest && source.sourceIds.includes(latest) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
+  const request = latestReplyRequest(s,r.chatId);
+  return !!source.verifiedAt && !!latest && !!request && source.sourceIds.includes(request.id) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
     snapshot === source.snapshot &&
     unansweredSourceVersion(s,source.sourceIds) === source.sourceVersion &&
     replyContextVersion(s,r.chatId) === source.contextVersion &&

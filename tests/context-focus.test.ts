@@ -179,7 +179,7 @@ test("an index-only todo cannot supply sent replies or project memory to native 
   assert.doesNotMatch(JSON.stringify(context),/EXCLUDED_CHAT_RECEIPT|EXCLUDED_PROJECT_MEMORY/);
 });
 
-test("todo and project previews cannot be cited as reviewed evidence in coverage",async t=>{
+test("todo previews stay unread and project citations are reconsidered after a real profile read",async t=>{
   const {w,todo,project,controller,message}=await fixture(t);
   for(const kind of ["todo","project"]){
     let calls=0;
@@ -187,10 +187,12 @@ test("todo and project previews cannot be cited as reviewed evidence in coverage
       const input=JSON.parse(json);calls++;
       if(kind==="todo" && calls===1)return {...result(),contextRequests:[{kind:"search",scope:"todos",query:"复制"}]};
       if(kind==="todo")assert.equal(input.todoCandidates[0].id,todo.id);
+      if(kind==="project" && calls>1)assert.ok(input.projects.find((row:any)=>row.id===project.id).description);
       const value=result();
       return {...value,coverage:{...value.coverage,[kind==="todo"?"todos":"projects"]:{
         status:"checked",reason:"目录命中",sourceIds:[kind==="todo"?todo.id:project.id]}}};
     });
-    await assert.rejects(retrieveControllerRound(w,controller,[message],w.controllerSignal),/未读取的来源/);
+    if(kind==="todo")await assert.rejects(retrieveControllerRound(w,controller,[message],w.controllerSignal),/未读取的来源/);
+    else {const round=await retrieveControllerRound(w,controller,[message],w.controllerSignal);assert.equal(calls,2);assert.ok(round.input.projects.find(row=>row.id===project.id)?.description);}
   }
 });

@@ -299,6 +299,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       continue;
     }
     assertCurrent();
+    if (!result.contextRequests?.length && !result.deferred && result.coverage) {
+      const cited=new Set(Object.values(result.coverage).flatMap(check=>check.sourceIds));
+      const unread=input.projects.filter(project=>cited.has(project.id) && !project.description);
+      if(unread.length)result={answer:"",items:[],memories:[],contextRequests:unread.slice(0,3).map(project=>({kind:"project",id:project.id}))};
+      else if(catalog.length && result.coverage.projects.status!=="not_needed" &&
+        (result.coverage.projects.status==="needs_clarification" || result.items.some(item=>item.needsClarification) || result.lifecycleReview?.needsAttention) &&
+        !input.projects.some(project=>project.description) && !input.retrieval.responses.some(r=>r.request.kind==="search" && r.request.scope==="projects")) {
+        const query=messages.map(m=>m.text || m.attachment?.name || "").join(" ").trim().slice(0,200);
+        if(query.length>=2)result={answer:"",items:[],memories:[],contextRequests:[{kind:"search",scope:"projects",query}]};
+      }
+    }
     if (!event && !result.contextRequests?.length && !result.deferred) {
       // A new-looking item may resolve to an existing one. Read it and ask for a
       // fresh decision within the same expansion budget, before accepting any edits.
@@ -315,7 +326,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (!result.contextRequests?.length) {
       const coverage = evidenceCoverageSchema.parse(result.coverage);
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.map(t => t.id),
-        ...input.projects.filter(p => p.description).map(p => p.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
+        ...input.projects.filter(p => p.description).map(p => p.id), ...input.communicationStyle.map(style=>style.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
       for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);

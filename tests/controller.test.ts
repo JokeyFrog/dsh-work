@@ -3681,7 +3681,7 @@ test("intake discovers a component's differently named repository and hands plat
         items:[{...draft(m), needsClarification:true, questions:["属于哪个仓库？"]}]};
     }
     if (!project.description) {
-      assert.match(input.validationFeedback.join(" "), /项目/);
+      assert.ok(input.retrieval.responses.some((row:any)=>row.request.kind==="search" && row.request.scope==="projects" && row.projectIds.includes(local.id)));
       return {...empty(),contextRequests:[{kind:"project",id:local.id}]};
     }
     assert.match(project.description, /team-wiki/);
@@ -4967,6 +4967,88 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
   claims:[{text:"需核对版本",sourceIds:[m.id]}],
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
+
+test("group reply review keeps the latest mention as its request after other members continue talking",async t=>{
+  const {w,host}=await fixture(t);
+  const request={...reviewMessage("group-request"),seq:701,text:"@owner 请建议升级后怎么自动通知维护人"};
+  const chatter={...reviewMessage("group-discussion"),seq:702,senderId:"bob",mentions:[],text:"我这边已经更新了库结构"};
+  w.s.messages.push(request,chatter);w.history=async()=>[request,chatter];
+  let calls=0;host.control=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);assert.deepEqual(input.newMessages.map((m:Message)=>m.id),[request.id]);
+    assert.ok(input.conversation.some((m:Message)=>m.id===chatter.id));return reviewResult(input);
+  };
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(calls,1);assert.equal(pendingReplies(w.s).length,1);
+  assert.deepEqual(pendingReplies(w.s)[0]!.unanswered!.sourceIds,[request.id]);
+});
+
+test("a group request far behind the current tail reads the latest replies before deciding",async t=>{
+  const {w,host,p}=await fixture(t);const request={...reviewMessage("tail-request"),seq:701};
+  const answered={...reviewMessage("tail-answer"),seq:900,own:true,senderId:"owner",mentions:[],text:"这个触发入口已经回答清楚"};
+  w.s.messages.push(request);w.s.chats[0]!.latestSeq=900;let fetches=0;
+  w.history=async(_id,seq)=>{fetches++;return seq?[request]:[answered];};
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.ok(input.conversation.some((m:Message)=>m.id===answered.id));return {...empty(),replyReview:[{messageIds:[request.id],reason:"本人已在最新后文回答",confidence:1}]};};
+  await w.controller.unanswered.run();assert.equal(fetches,2);assert.equal(w.s.replies.length,0);
+  assert.equal(p.controller!.replyReview!.checked[request.id]!.outcome,"no_reply");
+});
+
+for(const decision of ["answered","unsupported"] as const)
+test(`group reply review persists the actual ${decision} reason instead of only marking it checked`,async t=>{
+  const {w,host,p}=await fixture(t);const request={...reviewMessage("request-reason"),seq:701};
+  const tail={...reviewMessage("discussion-reason"),seq:702,mentions:[],senderId:"bob"};w.s.messages.push(request,tail);
+  w.history=async()=>[request,tail];
+  host.control=async(_a,json)=>decision==="answered"?{...empty(),replyReview:[{messageIds:[request.id],reason:"本人已在后文给出该技能的触发入口",confidence:1}]}:reviewResult(JSON.parse(json));
+  host.verifyReply=async()=>({...supportedReply(),supported:false,reason:"缺少可引用的触发事件样例"});
+  await w.controller.unanswered.run();
+  const check=p.controller!.replyReview!.checked[request.id]!;
+  assert.equal(check.outcome,decision==="answered"?"no_reply":"insufficient_evidence");
+  assert.match(check.reason!,decision==="answered"?/本人已在后文/:/缺少可引用/);assert.ok(check.checkedAt);assert.equal(w.s.replies.length,0);
+});
+
+test("a loaded communication style ID is valid evidence when extracting a new todo",async t=>{
+  const {w,host,p}=await fixture(t);const source=message("style-evidence-task");w.s.messages.push(source);
+  p.controller!.memories.push({id:"loaded-style",fact:"简短直接",messageIds:[],status:"active",style:{dimension:"tone",basis:"explicit"}});
+  host.control=async()=>({...empty(),coverage:{...empty().coverage!,preferences:{status:"checked",reason:"采用已读表达习惯",sourceIds:["loaded-style"]}},items:[draft(source)]});
+  await w.controller.run();assert.equal(w.s.todos.length,1);assert.ok(w.s.triaged.includes(source.id));
+});
+
+test("a final project citation triggers a real profile read before the todo is reconsidered",async t=>{
+  const {w,host,local}=await fixture(t);const source=message("profile-read-task");w.s.messages.push(source);let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    if(calls===1)assert.equal(input.projects.find((p:any)=>p.id===local.id)?.description,undefined);
+    else assert.ok(input.projects.find((p:any)=>p.id===local.id)?.description);
+    return {...empty(),coverage:{...empty().coverage!,projects:{status:"checked",reason:"核对该项目职责",sourceIds:[local.id]}},items:[draft(source)]};
+  };
+  await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,1);assert.ok(w.s.triaged.includes(source.id));
+});
+
+test("an unresolved project scope performs discovery before saving a clarification todo",async t=>{
+  const {w,host}=await fixture(t);const source={...message("unknown-iwms-project"),text:"IWMS5-ZETA DDL 通知触发"};w.s.messages.push(source);let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    if(calls>1)assert.ok(input.retrieval.responses.some((r:any)=>r.request.kind==="search" && r.request.scope==="projects" && r.projectIds.length===0));
+    return {...empty(),coverage:{...empty().coverage!,projects:{status:"needs_clarification",reason:"待确认该工程的仓库归属",sourceIds:[]}},
+      items:[{...draft(source),needsClarification:true,questions:["IWMS5-ZETA 的目标仓库在哪里？"]}]};
+  };
+  await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,1);assert.equal(w.s.todos[0]!.needsClarification,true);assert.ok(w.s.triaged.includes(source.id));
+});
+
+test("ready failures in newer chats do not starve an unprocessed group request",async t=>{
+  const {w,host,p}=await fixture(t);let now=Date.now();t.mock.method(Date,"now",()=>now);
+  const sources=["newest","second","target","oldest"].map((id,i)=>({...message(id,id),time:now-(i+1)*60000}));
+  w.s.chats=sources.map(m=>({...w.s.chats[0]!,id:m.chatId}));w.s.messages.push(...sources);
+  const selected:string[]=[];
+  host.control=async(_a,json)=>{const source=JSON.parse(json).newMessages[0] as Message;selected.push(source.id);if(source.id!=="target")throw Error("temporary retrieval failure");return {...empty(),items:[draft(source)]};};
+  contextState(p).selectionCount=0;
+  contextState(p).messageRetries=Object.fromEntries(sources.map(m=>[m.id,{attempts:1,nextAttemptAt:now-1,error:"previous read failed"}]));
+  for(let i=0;i<3;i++){
+    const input=(w.controller as any).nextMessages();
+    await (w.controller as any).runMessages([input]).catch(()=>{});now+=10*60000;p.controller!.lastFinishedAt=0;
+  }
+  assert.deepEqual(selected,["newest","second","target"]);assert.equal(w.s.todos.length,1);
+});
 
 test("group recommendation fetches and reads the unmentioned image following its mention", async t => {
   const {w,host}=await fixture(t);

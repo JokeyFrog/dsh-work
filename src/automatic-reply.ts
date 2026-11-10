@@ -5,7 +5,7 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -39,7 +39,7 @@ export function recordPreparedReply(w:Workbench, reply:Reply) {
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
     binding.version=evidenceVersion(w.s,binding) ?? binding.version;
   }
-  if(reply.recommendation && prepared.sourceIds.includes(latestReplyMessage(w.s,reply.chatId) ?? "") &&
+  if(reply.recommendation && prepared.sourceIds.includes(latestReplyRequest(w.s,reply.chatId)?.id ?? "") &&
     prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
     reply.unanswered={verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId),
       sourceIds:prepared.sourceIds,sourceVersion:unansweredSourceVersion(w.s,prepared.sourceIds),snapshot:prepared.snapshot,

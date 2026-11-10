@@ -338,8 +338,12 @@ export class Controller {
     // unattempted inputs the recent slots so that retry cannot starve the runner-up.
     const recent = [...rows.filter(m => !state.messageRetries?.[m.id]), ...rows.filter(m => state.messageRetries?.[m.id])];
     const focused=(state.messagePriority ?? []).flatMap(id=>rows.filter(m=>m.id===id));
-    const ordered = focused.length ? [...focused,...rows.filter(m=>!focused.includes(m))] : (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
-    for (const seed of ordered) {
+    const ordered = (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
+    // Rotate chats across batches as well as within one concurrent batch.
+    const chatOrder=new Map((state.messageChatOrder ?? []).map((id,index)=>[id,index]));
+    ordered.sort((a,b)=>(chatOrder.get(a.chatId)??-1)-(chatOrder.get(b.chatId)??-1));
+    const prioritized=[...focused,...ordered.filter(m=>!focused.includes(m))];
+    for (const seed of prioritized) {
       const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
       if (messages.length) return messages;
     }
@@ -745,7 +749,11 @@ export class Controller {
     const hikbot = channel?.generation && source ? { generation: channel.generation, receivedAt: source.time, messageId: source.id } : undefined;
     await refreshProjectProfiles(w, !anchor);
     let newMessages = source ? [source] : incoming ?? [];
-    if (anchor) contextState(p).selectionCount = (contextState(p).selectionCount ?? 0) + 1;
+    if (anchor) {
+      const state=contextState(p),knownChats=new Set(w.s.messages.map(m=>m.chatId));
+      state.selectionCount = (state.selectionCount ?? 0) + 1;
+      state.messageChatOrder=[...(state.messageChatOrder ?? []).filter(id=>id!==anchor.chatId && knownChats.has(id)),anchor.chatId];
+    }
     let conversation = newMessages.length ? [] : await this.sessions.history();
     let samples = anchor ? [] : styleSamples(w.s, p, conversation, newMessages);
     if (!newMessages.length && !samples.length) {

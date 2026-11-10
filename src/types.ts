@@ -110,7 +110,8 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
-  replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string }> };
+  replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
+    outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number }> };
   savedSshInputs?: string[];
   maskedLegacySshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
