@@ -23,7 +23,7 @@ export function styleSamples(s: State, p: WorkProject, conversation: NativeEntry
     id:"reply:"+r.id,chatId:r.chatId,senderId:owner,senderName:owner,seq:r.sentAt!,time:r.sentAt!,
     text:r.text.replace(/^(?:\[amr-test-work[^\n]*\]|【工作台助理】)\s*\n?/,""),own:true,
   }));
-  const automated = new Set(s.replies.flatMap(r => [r.userEdited ? undefined : r.text,r.generatedText,r.suggestion?.text,r.suggestion?.sourceText,...(r.suggestion?.previousTexts ?? [])]).filter((text):text is string=>!!text).map(text=>text.trim()));
+  const automated = new Set(s.replies.flatMap(r => [r.userEdited ? undefined : r.text,r.generatedText]).filter((text):text is string=>!!text).map(text=>text.trim()));
   const candidates = [...new Map([...native, ...s.messages, ...edited, ...extra].map(m => [m.id, m])).values()]
     .filter(m => m.senderId === owner && m.text.trim() && !m.attachment &&
       !s.blockedChatIds?.includes(m.chatId) && m.time >= (s.chatResumedAt?.[m.chatId] ?? 0) &&

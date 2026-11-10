@@ -102,11 +102,12 @@ export interface ControllerConfiguration {
   autoProgress?: "off" | "investigate" | "execute";
   intervalSeconds: number;
   maxWorkers: number;
+  replyConcurrency?: number;
   preferences: string;
   rules: DispatchRule[];
 }
 export interface ControllerState {
-  replyReview?: { selection: number; checked: Record<string, { version: string; retryAt?: number; error?: string }> };
+  replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string }> };
   savedSshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
   autoProgress?: "off" | "investigate" | "execute";
@@ -116,6 +117,7 @@ export interface ControllerState {
   greeted?: boolean;
   intervalSeconds: number;
   maxWorkers: number;
+  replyConcurrency?: number;
   lastRun?: number;
   lastStartedAt?: number;
   lastFinishedAt?: number;
@@ -241,8 +243,7 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  unanswered?: { sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
-  suggestion?: {text:string; sourceText:string; styleKey:string; previousTexts?:string[]};
+  unanswered?: { verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
   automatic?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};

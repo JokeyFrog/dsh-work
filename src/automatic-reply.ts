@@ -105,7 +105,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
   return { known, bindings };
 }
 
-export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources) {
+export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources, reviewDraft = false) {
   const proposal = automaticReplySchema.parse(candidate);
   const p = w.controller.project!, owner = w.s.account!.username;
   const sources = proposal.messageIds.map(id => {
@@ -158,13 +158,13 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       id: evidenceId, activity, claimIds, mergeDiffs: context?.mergeDiffs, citesCompletedRun: bindings.some(b => b.kind === "run"),
     }, signal);
   }
-  if (proposal.confidence < AUTO_REPLY_THRESHOLD || !w.host.verifyReply)
+  if (!w.host.verifyReply || !reviewDraft && proposal.confidence < AUTO_REPLY_THRESHOLD)
     return { suppressed: false, reason: "答复置信度不足或缺少独立证据复核" };
-  if (!todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
+  if (!reviewDraft && !todo && sources.some(m => Date.now() - m.time > 24 * 3600000))
     return { suppressed: false, reason: "历史问题保留推荐，需本人确认后发送" };
 
   const snapshot = replySnapshot(w, source.chatId);
-  const latest = w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
+  const latest = (reviewDraft ? evidence : w.s.messages).filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
   const images: WorkerImage[] = [];
   let remaining = 20 * 1024 * 1024;
   for (const id of ids) {
@@ -176,7 +176,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     images.push({ ...image, name: attachment.name, sourceId: id });
   }
   const verification = {
-    proposal, preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
+    proposal, purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: w.s.replies.filter(r => r.chatId === source.chatId && r.state !== "draft").slice(-10),
     evidence: ids.map(id => known.get(id)),
   };
@@ -184,6 +184,11 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const check = replyVerificationSchema.parse(await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline));
   signal.throwIfAborted();
   if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
+  if(reviewDraft && (replySnapshot(w,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w,b)!==b.version)))
+    throw Error("推荐回复核对期间来源或执行证据已变化");
+  const recommendable = check.supported && check.lowRisk && check.recipientClear && check.confidence >= .9 && proposal.confidence >= .9;
+  if (reviewDraft && (!recommendable || p.controller?.autoProgress==="off" || check.confidence < AUTO_REPLY_THRESHOLD || proposal.confidence < AUTO_REPLY_THRESHOLD || !todo && sources.some(m=>Date.now()-m.time>24*3600000)))
+    return {suppressed:false, recommendable, reason:check.reason};
   if (!check.supported || !check.lowRisk || !check.recipientClear || check.confidence < AUTO_REPLY_THRESHOLD)
     return { suppressed: false, reason: `独立复核置信度 ${check.confidence}，要求 ${AUTO_REPLY_THRESHOLD}；${check.reason}` };
 

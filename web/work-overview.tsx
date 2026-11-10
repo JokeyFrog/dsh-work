@@ -72,7 +72,8 @@ function StageHint({ title, kind, children }: { title: string; kind: string; chi
 }
 
 export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onPendingReplies: () => void }) {
-  const p = s.workProgress, activity = s.controllerActivity;
+  const p = s.workProgress, activity = s.controllerActivity, replies=s.replyActivity;
+  const replying=!!replies?.running.length;
   const controller = s.projects.find(project => project.controller)?.controller;
   const syncState = s.paused ? "同步已暂停" : s.syncStatus === "error" ? "同步异常" : s.syncStatus === "syncing" ? "正在同步" : "同步就绪";
   const retrying = controller?.enabled && !s.paused;
@@ -92,7 +93,7 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
       content: <><p>{syncState}</p><p className="pixel-popover-muted">{s.lastSync ? `最近同步 ${time.format(s.lastSync)}` : "尚未完成同步"}</p>{pendingLink}
         {p.failedTodos > 0 && <p className="pixel-popover-muted">其中 {number.format(p.failedTodos)} 项执行未完成</p>}
         {s.syncStatus === "error" && <p className="pixel-popover-warning">{s.lastError || "同步异常，请检查网络或登录状态。"}</p>}</> },
-    { title: "助理整理", kind: "triage", detail: triageState, active: running || p.processingMessages > 0, error: controller?.phase === "error",
+    { title: "助理整理", kind: "triage", detail: replying ? "正在准备回复" : triageState, active: replying || running || p.processingMessages > 0, error: controller?.phase === "error",
       content: <><p>{activity?.title ?? triageState}{running && controller?.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}</p>
         {activity && <>
           <p className="pixel-popover-muted">当前模型 · {activity.model}</p>
@@ -101,6 +102,12 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
           <span className="pixel-popover-label">当前输出片段</span><pre className="pixel-output">{activity.output || "正在读取上下文，等待模型输出…"}</pre>
         </>}
         {running && !activity && <p className="pixel-popover-muted">正在准备上下文或保存整理结果，尚无输出片段。</p>}
+        {replies && <div className="pixel-reply-activity">
+          <span className="pixel-popover-label">推荐回复</span>
+          <p>{replies.running.length} 个会话处理中 · {replies.waiting} 个等待 · 并发上限 {replies.limit}</p>
+          {replies.running.map(r=><div className="pixel-current-message" key={r.messageId}><strong>{r.chatName} · {r.senderName}</strong><p>{r.stage} · 已用 {Math.max(0,Math.floor((Date.now()-r.startedAt)/1000))} 秒</p><p>{r.text || "核对最新消息的附件"}</p></div>)}
+          {!replying && <p className="pixel-popover-muted">{s.paused ? "已暂停" : controller?.enabled ? "只处理近七天的最新事项；依据不足时不推荐。" : "启用主控后处理推荐回复。"}</p>}
+        </div>}
         {controller?.error && !running && <p className="pixel-popover-warning">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}
         {controller?.noticeError && <p className="pixel-popover-warning">整理结果已保存，进展通知未送达；可在待办事项中查看。</p>}
         {!running && !controller?.error && <p className="pixel-popover-muted">{number.format(p.waitingMessages)} 条消息等待整理；每轮按当前配置处理。</p>}

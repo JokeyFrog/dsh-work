@@ -1665,44 +1665,6 @@ test('sending feedback during model inference invalidates the old reply context 
   assert.deepEqual(w.s.triaged,[]);assert.equal(w.s.replies[0]!.state,'sent');
 });
 
-test('reply suggestions use active profile style, cache by profile, and retain factual source until delivery', async t => {
-  const {w,p,host}=await fixture(t);
-  const {prepareReplySuggestion}=await import('../src/reply-suggestion.js');
-  const reply={id:'styled',runId:'run',chatId:'group',at:['alice'],state:'draft' as const,text:'[amr-test-work · run] 8 项通过，2 项待复测。'};
-  w.s.replies.push(reply);
-  p.controller!.preferences='先给结论';
-  p.controller!.memories=[{id:'tone',fact:'直接、口语化，少客套',messageIds:['m'],status:'active',style:{dimension:'tone',basis:'explicit'}},
-    {id:'old-tone',fact:'旧的正式语气',messageIds:['old'],status:'superseded',style:{dimension:'tone',basis:'observed'}}];
-  let calls=0;
-  host.control=async(_a,json,_signal,instructions)=>{
-    const input=JSON.parse(json);calls++;
-    assert.equal(input.mode,'reply-suggestion');assert.equal(input.preferences,'先给结论');
-    assert.equal(input.communicationStyle.length,1);assert.equal(input.communicationStyle[0].id,'tone');
-    assert.equal(input.sourceText,reply.text);assert.match(instructions!,/保留来源中的事实/);
-    return {...empty(),answer:calls===1?'核对过了，8 项通过，2 项还要复测。':'8 项通过，2 项待复测。'};
-  };
-  const first=await prepareReplySuggestion(w,reply.id,reply.text);
-  assert.match(first.text,/核对过了/);
-  assert.match(reply.text,/amr-test-work/,'preparation does not change the source snapshot');
-  assert.deepEqual(await prepareReplySuggestion(w,reply.id,reply.text),first);assert.equal(calls,1);
-  p.controller!.memories[0]!.fact='表达再简短些';
-  const second=await prepareReplySuggestion(w,reply.id,reply.text);assert.equal(calls,2);
-  w.cli.call=async()=>({errcode:0});
-  assert.notEqual(second.text,first.text);
-  await w.sendMessage('owner','group',randomUUID(),{text:first.text,reply:{id:reply.id,text:reply.text}});
-  assert.equal(w.s.replies[0]!.userEdited,false,'accepting an earlier generated variant is still not user-authored style evidence');
-  assert.equal(w.s.replies[0]!.generatedText,first.text);
-});
-
-test('profile changes during reply preparation discard the stale suggestion', async t => {
-  const {w,p,host}=await fixture(t);
-  const {prepareReplySuggestion}=await import('../src/reply-suggestion.js');
-  w.s.replies.push({id:'style-race',runId:'run',chatId:'group',at:['alice'],state:'draft',text:'已核对'});
-  host.control=async()=>{p.controller!.preferences='更简短';return {...empty(),answer:'旧画像的措辞'};};
-  await assert.rejects(prepareReplySuggestion(w,'style-race','已核对'),/画像已变化/);
-  assert.equal(w.s.replies[0]!.suggestion,undefined);
-});
-
 for (const failure of ['create','commit'] as const) test(`session rotation resumes the same target after ${failure} interruption`, async t => {
   const {w,p,host,starts}=await fixture(t);
   p.chatSessionId='old'; w.controller.sessions.bind('old');
@@ -4291,8 +4253,8 @@ test("SSH admission fails closed for an ambiguous target, incomplete password or
 });
 
 const reviewMessage = (id: string, age = 60000): Message => ({...message(id),time:Date.now()-age,text:"3.3版本对吧？"});
-const reviewResult = (input: any, confidence = .7): ControllerResult => ({...empty(),replyReview:input.newMessages.map((m:Message)=>({
-  messageIds:[m.id],text:"我再核对一下具体版本后回复你。",reason:"当前缺少版本依据",confidence,
+const reviewResult = (input: any, confidence = .95): ControllerResult => ({...empty(),replyReview:input.newMessages.map((m:Message)=>({
+  messageIds:[m.id],text:"你问的是3.3版本吗？",reason:"最新消息明确询问版本，可核实地追问",confidence,
   claims:[{text:"需核对版本",sourceIds:[m.id]}],
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
@@ -4300,7 +4262,7 @@ const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyA
 test("unanswered lane covers already-triaged historical questions and persists recommendations without creating todos", async t=>{
   const {w,host,p,root}=await fixture(t);const m=reviewMessage("unanswered-history",2*86400000);w.s.messages.push(m);w.s.triaged.push(m.id);
   let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);assert.equal(input.mode,"unanswered-replies");assert.ok(input.conversation.some((row:Message)=>row.id===m.id));return reviewResult(input,1);};
-  host.verifyReply=async()=>{throw Error("old questions must remain manual");};
+  host.verifyReply=async()=>supportedReply();
   await w.controller.unanswered.run();
   assert.equal(calls,1);assert.equal(w.s.todos.length,0);assert.deepEqual(w.s.triaged,[m.id]);
   assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]!.state,"draft");assert.ok(w.s.replies[0]!.unanswered);
@@ -4309,7 +4271,7 @@ test("unanswered lane covers already-triaged historical questions and persists r
 });
 
 test("unanswered lane independently verifies reliable recent answers and shares source deduplication with immediate replies", async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("unanswered-reliable");w.s.messages.push(m);let sends=0,verified=0;
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("unanswered-reliable");w.s.messages.push(m);let sends=0,verified=0;
   cli.call=async()=>{sends++;return {errcode:0};};host.verifyReply=async()=>{verified++;return supportedReply();};
   host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);
   await w.controller.unanswered.run();assert.equal(sends,1);assert.equal(verified,1);assert.equal(w.s.replies[0]!.state,"sent");
@@ -4319,7 +4281,7 @@ test("unanswered lane independently verifies reliable recent answers and shares 
 });
 
 test("unanswered lane makes progress while the history controller is awaiting a different conversation", async t=>{
-  const {w,host}=await fixture(t);w.s.chats.push({...w.s.chats[0]!,id:"other",kind:"direct"});
+  const {w,host}=await fixture(t);host.verifyReply=async()=>supportedReply();w.s.chats.push({...w.s.chats[0]!,id:"other",kind:"direct"});
   const realtime=reviewMessage("history-held"),backlog=reviewMessage("parallel-backlog",2*86400000);backlog.chatId="other";
   w.s.messages.push(realtime,backlog);const entered=deferred(),release=deferred();
   host.control=async(_a,json)=>{const input=JSON.parse(json);if(input.mode==="unanswered-replies")return reviewResult(input);entered.resolve();await release.promise;return empty();};
@@ -4329,7 +4291,7 @@ test("unanswered lane makes progress while the history controller is awaiting a 
 });
 
 test("immediate replies preempt a delayed recommendation for the same conversation", async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("preempt-recommendation");w.s.messages.push(m);
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("preempt-recommendation");w.s.messages.push(m);
   const entered=deferred(),release=deferred();let sends=0;
   cli.call=async()=>{sends++;return {errcode:0};};host.verifyReply=async()=>supportedReply();
   host.control=async(_a,json)=>{const input=JSON.parse(json);if(input.mode==="unanswered-replies"){entered.resolve();await release.promise;return reviewResult(input);}
@@ -4339,7 +4301,7 @@ test("immediate replies preempt a delayed recommendation for the same conversati
 });
 
 for(const change of ["new-message","manual-send","block","logout","same-source-edit"] as const)test(`unanswered recommendation rejects stale state after ${change}`,async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("stale-"+change);w.s.messages.push(m);
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("stale-"+change);w.s.messages.push(m);
   host.control=async(_a,json)=>reviewResult(JSON.parse(json));await w.controller.unanswered.run();const reply=w.s.replies[0]!;assert.ok(reply.unanswered);
   let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
   if(change==="new-message")w.s.messages.push({...message("new-owner-answer"),seq:2,own:true,text:"我已回复"});
@@ -4352,26 +4314,26 @@ for(const change of ["new-message","manual-send","block","logout","same-source-e
   assert.equal(sends,previous);
 });
 
-test("unanswered unknown delivery never retries and unavailable verification yields a recommendation",async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("unanswered-unknown");w.s.messages.push(m);let sends=0;
+test("unanswered unknown delivery never retries and unavailable verification withholds a recommendation",async t=>{
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("unanswered-unknown");w.s.messages.push(m);let sends=0;
   host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);host.verifyReply=async()=>supportedReply();cli.call=async()=>{sends++;throw Error("timeout");};
   await w.controller.unanswered.run();assert.equal(w.s.replies[0]!.state,"unknown");await w.controller.unanswered.run();await w.monitor();assert.equal(sends,1);
   const next={...reviewMessage("unanswered-no-verifier"),seq:2};w.s.messages.push(next);host.verifyReply=undefined;
-  await w.controller.unanswered.run();assert.ok(w.s.replies.find(r=>r.unanswered?.sourceIds.includes(next.id)));assert.equal(sends,1);
+  await w.controller.unanswered.run();assert.equal(w.s.replies.some(r=>r.unanswered?.sourceIds.includes(next.id)),false);assert.equal(sends,1);
 });
 
-test("unanswered lane scans eligible private and mention sources fairly and backs off malformed coverage",async t=>{
+test("unanswered lane only scans the latest eligible source per conversation and backs off malformed coverage",async t=>{
   const {w,host,p}=await fixture(t);w.s.chats.push({...w.s.chats[0]!,id:"direct",kind:"direct"},{...w.s.chats[0]!,id:"service",kind:"service"});
   const valid=Array.from({length:20},(_,i)=>({...reviewMessage("coverage-"+i,60000+i*1000),chatId:"direct",seq:i+1}));
   w.s.messages.push(...valid,{...reviewMessage("not-mentioned"),mentions:[]}, {...reviewMessage("bot"),chatId:"service"}, {...reviewMessage("own"),own:true});
   const seen:string[]=[];host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(...input.newMessages.map((m:Message)=>m.id));return {...empty(),replyReview:input.newMessages.map((m:Message)=>({messageIds:[m.id],reason:"对话已经结束，无需回应",confidence:1}))};};
-  await w.controller.unanswered.run();assert.equal(new Set(seen).size,20);assert.equal(w.s.replies.length,0);
-  const bad=reviewMessage("coverage-bad");w.s.messages.push(bad);host.control=async()=>({...empty(),replyReview:[]});
+  await w.controller.unanswered.run();assert.deepEqual(seen,[valid.at(-1)!.id]);assert.equal(w.s.replies.length,0);
+  const bad={...reviewMessage("coverage-bad"),chatId:"direct",seq:21};w.s.messages.push(bad);host.control=async()=>({...empty(),replyReview:[]});
   await w.controller.unanswered.run();assert.ok(p.controller!.replyReview!.checked[bad.id]!.retryAt!>Date.now());assert.equal(w.s.triaged.includes(bad.id),false);
 });
 
 test("manual adoption sends a reviewed recommendation once and suppresses subsequent automatic answers",async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("adopt-reviewed");w.s.messages.push(m);
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("adopt-reviewed");w.s.messages.push(m);
   host.control=async(_a,json)=>reviewResult(JSON.parse(json));await w.controller.unanswered.run();const reply=w.s.replies[0]!;
   let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
   assert.deepEqual(await w.sendMessage("owner","group","adopt-reviewed-request",{text:reply.text,reply:{id:reply.id,text:reply.text}}),{state:"sent"});
@@ -4380,29 +4342,29 @@ test("manual adoption sends a reviewed recommendation once and suppresses subseq
   assert.equal((await prepareAutomaticReply(w,{messageIds:[m.id],text:"另一个自动答复",confidence:1,claims:[{text:"版本",sourceIds:[m.id]}]},[m],[m],w.controllerSignal)).suppressed,true);
 });
 
-test("failed independent verification keeps a manual recommendation",async t=>{
-  const {w,host}=await fixture(t);w.s.messages.push(reviewMessage("verifier-unavailable"));
+test("failed independent verification withholds a manual recommendation",async t=>{
+  const {w,host}=await fixture(t);host.verifyReply=async()=>supportedReply();w.s.messages.push(reviewMessage("verifier-unavailable"));
   host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);host.verifyReply=async()=>{throw Error("service unavailable");};
-  await w.controller.unanswered.run();assert.ok(w.s.replies[0]!.unanswered);assert.equal(w.s.replies[0]!.automatic,undefined);
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
 });
 
 test("changed source recommendations leave pending and can be regenerated",async t=>{
-  const {w,host}=await fixture(t);const m=reviewMessage("source-refresh");w.s.messages.push(m);let calls=0;
+  const {w,host}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("source-refresh");w.s.messages.push(m);let calls=0;
   host.control=async(_a,json)=>{calls++;return reviewResult(JSON.parse(json));};await w.controller.unanswered.run();
   const {pendingReplies}=await import("../src/reply-feedback.js");assert.equal(pendingReplies(w.s).length,1);
   m.text="需要核对4.0版本";assert.equal(pendingReplies(w.s).length,0);
   await w.controller.unanswered.run();assert.equal(calls,2);assert.equal(pendingReplies(w.s).length,1);assert.equal(w.s.replies.length,1);
 });
 
-test("continuous traffic does not starve the middle of a large unanswered conversation",async t=>{
-  const {w,host}=await fixture(t);const all=Array.from({length:160},(_,i)=>({...reviewMessage("large-source-"+i,60000+i*1000),seq:i+1}));w.s.messages.push(...all);
+test("continuous traffic never brings older questions back into recommendation selection",async t=>{
+  const {w,host}=await fixture(t);host.verifyReply=async()=>supportedReply();const all=Array.from({length:160},(_,i)=>({...reviewMessage("large-source-"+i,60000+i*1000),seq:i+1}));w.s.messages.push(...all);
   const seen=new Set<string>();host.control=async(_a,json)=>{const input=JSON.parse(json);for(const m of input.newMessages)seen.add(m.id);return {...empty(),replyReview:input.newMessages.map((m:Message)=>({messageIds:[m.id],reason:"无需回应",confidence:1}))};};
   for(let n=0;n<3;n++){await w.controller.unanswered.run();w.s.messages.push({...reviewMessage("traffic-"+n),seq:161+n});}
-  assert.ok(all.every(m=>seen.has(m.id)),"all original sources including middle pages must be checked");
+  assert.deepEqual([...seen],[all.at(-1)!.id,"traffic-0","traffic-1"]);
 });
 
 test("an unbound manual send awaiting synchronization prevents competing automatic replies",async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("unbound-manual-source");w.s.messages.push(m);let modelCalls=0,sends=0;
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("unbound-manual-source");w.s.messages.push(m);let modelCalls=0,sends=0;
   cli.call=async()=>{sends++;return {errcode:0};};await w.sendMessage("owner","group","unbound-manual",{text:"本人已经回复"});
   host.control=async(_a,json)=>{modelCalls++;return reviewResult(JSON.parse(json),1);};host.verifyReply=async()=>supportedReply();
   await w.controller.unanswered.run();assert.equal(modelCalls,0);
@@ -4411,11 +4373,139 @@ test("an unbound manual send awaiting synchronization prevents competing automat
 });
 
 test("immediate automatic takeover removes obsolete recommendation metadata",async t=>{
-  const {w,host,cli}=await fixture(t);const m=reviewMessage("takeover-old-draft");w.s.messages.push(m);
+  const {w,host,cli}=await fixture(t);host.verifyReply=async()=>supportedReply();const m=reviewMessage("takeover-old-draft");w.s.messages.push(m);
   host.control=async(_a,json)=>reviewResult(JSON.parse(json));await w.controller.unanswered.run();assert.ok(w.s.replies[0]!.unanswered);
   w.s.messages.push({...message("new-context"),seq:2,own:true,text:"补充上下文"});
   const {prepareAutomaticReply,recordAutomaticReply}=await import("../src/automatic-reply.js");host.verifyReply=async()=>supportedReply();
   const result=await prepareAutomaticReply(w,{messageIds:[m.id],text:"有依据的新答复",confidence:1,claims:[{text:"版本",sourceIds:[m.id]}]},[m],w.s.messages,w.controllerSignal);assert.ok(result.reply);
   recordAutomaticReply(w,result.reply!);assert.equal(w.s.replies[0]!.unanswered,undefined);
   let sends=0;cli.call=async()=>{sends++;return {errcode:0};};await w.serial(()=>w.flushAutomaticReplies());assert.equal(sends,1);
+});
+
+for(const mode of ["outside-week","low-confidence","unsupported","missing-claims","unknown-evidence","unread-image","answered","wait","unclear-recipient"] as const)
+test(`latest weekly recommendation withholds ${mode} content`,async t=>{
+  const {w,host}=await fixture(t);
+  const m=reviewMessage("quality-"+mode,mode==="outside-week"?7*86400000+1000:60000);
+  w.s.messages.push(m);
+  if(mode==="unread-image")m.attachment=imageMessage("unread").attachment;
+  let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;const result=reviewResult(JSON.parse(json),mode==="low-confidence"?.89:.95);
+    if(mode==="missing-claims")delete result.replyReview![0]!.claims;
+    if(mode==="unknown-evidence")result.replyReview![0]!.claims![0]!.sourceIds=["not-read"];
+    return result;
+  };
+  host.verifyReply=async()=>({...supportedReply(),supported:mode!=="unsupported",alreadyAnswered:mode==="answered",waitRequested:mode==="wait",recipientClear:mode!=="unclear-recipient"});
+  await w.controller.unanswered.run();
+  assert.equal(w.s.replies.length,0);
+  if(mode==="outside-week")assert.equal(calls,0);
+});
+
+test("latest recommendation uses weekly context and skips obsolete drafts before the newest source settles",async t=>{
+  const {w,host}=await fixture(t);
+  w.s.chats[0]!.kind="direct";
+  const old=reviewMessage("old-topic",8*86400000),first={...reviewMessage("first-topic",60000),seq:2};
+  w.s.messages.push(old,first);host.verifyReply=async()=>supportedReply();
+  host.control=async(_a,json,_signal,prompt)=>{
+    const input=JSON.parse(json);
+    assert.ok(input.conversation.every((m:Message)=>m.time>=Date.now()-7*86400000));
+    assert.equal(input.newMessages.length,1);
+    assert.ok(input.replyHistory.every((r:any)=>r.state!=="draft"));
+    assert.match(prompt!,/不补答历史问题/);
+    return reviewResult(input);
+  };
+  await w.controller.unanswered.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(pendingReplies(w.s).length,1);
+  const newer={...reviewMessage("newest-topic",1000),seq:3};w.s.messages.push(newer);
+  assert.equal(pendingReplies(w.s).length,0);
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1,"do not fall back to an older topic during the grace period");
+  newer.time=Date.now()-4000;
+  await w.controller.unanswered.run();
+  assert.equal(w.s.replies.length,1,"new recommendation replaces old drafts in the conversation");
+  assert.deepEqual(pendingReplies(w.s)[0]!.unanswered!.sourceIds,[newer.id]);
+  w.s.messages.push({...reviewMessage("owner-answered"),seq:4,own:true});
+  assert.equal(pendingReplies(w.s).length,0);
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1);
+});
+
+test("a recommendation expires at the weekly boundary and when supporting context is edited",async t=>{
+  const {w,host}=await fixture(t);
+  const context={...reviewMessage("support"),seq:1},m={...reviewMessage("expires"),seq:2};
+  w.s.messages.push(context,m);host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");assert.equal(pendingReplies(w.s).length,1);
+  context.text="已更正的证据";assert.equal(pendingReplies(w.s).length,0);
+  await w.controller.unanswered.run();assert.equal(pendingReplies(w.s).length,1);
+  m.time=Date.now()-7*86400000-1;assert.equal(pendingReplies(w.s).length,0);
+  const r=w.s.replies[0]!;
+  await assert.rejects(w.sendMessage("owner","group","expired-bound-reply",{text:r.text,reply:{id:r.id,text:r.text}}));
+});
+
+test("latest recommendation discards a late response when a newer topic arrives during evidence verification",async t=>{
+  const {w,host}=await fixture(t);const m=reviewMessage("verification-race");w.s.messages.push(m);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));
+  let checked=false;
+  host.verifyReply=async()=>{
+    if(!checked){checked=true;w.s.messages.push({...reviewMessage("replacement-topic",1000),seq:2});}
+    return supportedReply();
+  };
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
+});
+
+for(const mode of ["review-score","autonomy-off"] as const)test(`latest recommendation stays manual with ${mode}`,async t=>{
+  const {w,host,p}=await fixture(t);w.s.messages.push(reviewMessage(mode));
+  if(mode==="autonomy-off")p.controller!.autoProgress="off";
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);
+  host.verifyReply=async()=>({...supportedReply(),confidence:mode==="review-score"?.95:1});
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1);assert.ok(w.s.replies[0]!.unanswered);
+});
+
+for(const limit of [1,2,3,10])test(`recommendation concurrency ${limit} bounds real model requests and reports live progress`,async t=>{
+  const {w,host,p}=await fixture(t);p.controller!.replyConcurrency=limit;
+  const total=Math.max(5,limit);
+  for(let i=0;i<total;i++){
+    w.s.chats.push({...w.s.chats[0]!,id:"concurrent-"+i,kind:"direct"});
+    w.s.messages.push({...reviewMessage("concurrent-source-"+i),chatId:"concurrent-"+i});
+  }
+  const release=deferred(),entered=deferred();let active=0,peak=0,calls=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);active++;calls++;peak=Math.max(peak,active);
+    if(active===limit)entered.resolve();await release.promise;active--;
+    return reviewResult(input);
+  };
+  host.verifyReply=async()=>supportedReply();
+  const work=w.controller.unanswered.run();await entered.promise;
+  const status=w.controller.unanswered.activity;
+  assert.equal(status.limit,limit);assert.equal(status.running.length,limit);assert.equal(status.waiting,total-limit);
+  assert.ok(status.running.every(r=>r.stage==="构建回复" && r.chatName && r.text));
+  assert.equal(new Set(status.running.map(r=>r.messageId)).size,limit);
+  release.resolve();await work;
+  assert.equal(peak,limit);assert.equal(calls,total);assert.equal(w.s.replies.length,total);
+  assert.equal(w.controller.unanswered.activity.running.length,0);assert.equal(w.controller.unanswered.activity.waiting,0);
+});
+
+test("reply configuration validates concurrency and waits for current recommendations to finish",async t=>{
+  const {w,host,p}=await fixture(t);w.s.messages.push(reviewMessage("configuration-in-flight"));
+  const entered=deferred(),release=deferred();host.verifyReply=async()=>supportedReply();
+  host.control=async(_a,json)=>{entered.resolve();await release.promise;return reviewResult(JSON.parse(json));};
+  const work=w.controller.unanswered.run();await entered.promise;
+  await w.controller.configure({...config,replyConcurrency:5});
+  assert.equal(p.controller!.pendingConfiguration?.replyConcurrency,5);
+  assert.equal(p.controller!.replyConcurrency ?? 3,3);
+  release.resolve();await work;
+  // A controller task applies the saved configuration before its model turn.
+  host.control=async()=>empty();await w.controller.run("检查配置");
+  assert.equal(p.controller!.replyConcurrency,5);assert.equal(p.controller!.pendingConfiguration,undefined);
+  for(const replyConcurrency of [0,11,1.5])await assert.rejects(projectRoute(w,"controller/configure",false,{...config,replyConcurrency}));
+});
+
+
+test("new execution evidence invalidates and regenerates the latest recommendation",async t=>{
+  const {w,host,p}=await fixture(t);const m=reviewMessage("work-evidence-refresh");w.s.messages.push(m);
+  const todo={...draft(m),id:"work-evidence",target:p.target,chatId:m.chatId,senderId:m.senderId,senderName:m.senderName,state:"pending" as const,createdAt:Date.now()};
+  w.s.todos.push(todo);host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");assert.equal(pendingReplies(w.s).length,1);
+  todo.detail="执行结果已更新，需重新核对";assert.equal(pendingReplies(w.s).length,0);
+  await w.controller.unanswered.run();assert.equal(pendingReplies(w.s).length,1);
 });

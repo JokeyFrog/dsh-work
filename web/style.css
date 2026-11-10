@@ -2729,8 +2729,6 @@ dialog::backdrop {
 .message-composer textarea[data-suggesting]::placeholder { color: var(--muted); opacity: .7; }
 .composer-reply-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 8px; color: var(--text-secondary); font-size: var(--work-font-caption); }
 .composer-reply-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-right: auto; }
-.composer-reply-summary small, .composer-reply-fallback { color: var(--muted); font-size: inherit; }
-.composer-reply-bar select { max-width: 100%; min-height: 28px; }
 .reply-pending-badge { display: inline-flex; flex-shrink: 0; padding: 1px 6px; border-radius: var(--dsw-radius-sm, 8px); background: var(--selected); color: var(--text-secondary); font-size: var(--work-font-caption); font-weight: 500; white-space: nowrap; }
 .chat-header h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .list-toolbar .inbox-filters { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }

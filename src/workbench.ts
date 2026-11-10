@@ -1803,7 +1803,7 @@ export class Workbench {
       };
       receipts.push(receipt);
       if (reply && "text" in content) {
-        const generated = reply.suggestion?.sourceText === reply.text ? [reply.suggestion.text,...(reply.suggestion.previousTexts ?? []),reply.text] : [reply.text];
+        const generated = [reply.text];
         const unchanged=generated.find(text=>text.trim()===content.text.trim());
         reply.generatedText = unchanged ?? generated[0]!;
         reply.userEdited = unchanged === undefined;

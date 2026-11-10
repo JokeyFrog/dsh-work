@@ -17,34 +17,17 @@ function AttachmentPreview({file, disabled, onRemove}: {file:File; disabled:bool
     <small>{(file.size/1024).toFixed(1)} KB</small>
     <button type="button" className="icon" disabled={disabled} aria-label="移除附件" onClick={onRemove}><X size={14}/></button></div>;
 }
-export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled, replies = [], profileVersion = ""}: {
+export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled, replies = []}: {
   chatId:string; chatName:string; draft:MessageDraft; onChange:(draft:MessageDraft)=>void; onSent:()=>void; disabled:boolean;
   replies?:Reply[];
-  profileVersion?:string;
 }) {
   const busy=!!draft.sending;
   const sending = useRef(false), picker = useRef<HTMLInputElement>(null), editor = useRef<HTMLTextAreaElement>(null);
-  const [choice, setChoice] = useState<string>();
   const [deliveredReply, setDeliveredReply] = useState<string>();
-  const [preview, setPreview] = useState<{key:string; text?:string; error?:string}>();
-  const [retry, setRetry] = useState(0);
   const hintId = useId();
-  const available = replies.filter(r=>r.id!==deliveredReply);
-  const suggestion = available.find(r => r.id === choice) ?? available[0];
-  const previewKey=JSON.stringify([suggestion?.id,suggestion?.text,profileVersion,retry]);
-  const prepared=preview?.key===previewKey ? preview : undefined;
-  const preparing=!!suggestion && !prepared;
-  // Persisted text is ready to review; model polishing must not delay first paint.
-  const suggestedText=prepared?.text ?? (suggestion?.suggestion?.sourceText===suggestion?.text ? suggestion?.suggestion?.text : undefined) ?? suggestion?.text;
+  const suggestion = replies.find(r=>r.id!==deliveredReply);
+  const suggestedText = suggestion?.text;
   const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
-  useEffect(()=>{
-    if(!suggestion)return;
-    let cancelled=false;
-    void api<{text:string}>("replies/prepare",{id:suggestion.id,sourceText:suggestion.text})
-      .then(result=>{if(!cancelled)setPreview({key:previewKey,text:result.text});})
-      .catch(error=>{if(!cancelled)setPreview({key:previewKey,error:error.message});});
-    return ()=>{cancelled=true;};
-  },[previewKey]);
   const stale = !!draft.reply && !replies.some(r => r.id === draft.reply!.id && r.text === draft.reply!.text);
   const ghost = !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
   const update = onChange;
@@ -95,13 +78,9 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
     {((suggestion && !dismissed) || draft.reply) && <div className="composer-reply-bar" id={hintId}>
-      <span className="composer-reply-summary">{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : ghost ? "推荐回复 · 待你确认" : "有回复草稿 · 当前输入已保留"}
-        {!draft.reply && preparing && <small>正在优化表达</small>}</span>
-      {replies.length > 1 && <select aria-label="选择回复草稿" value={suggestion?.id} disabled={busy || !!draft.text || !!draft.uncertain}
-        onChange={e=>setChoice(e.target.value)}>{replies.map((r,i)=><option key={r.id} value={r.id}>草稿 {i+1} · {r.at.map(a=>"@"+a).join(" ")}</option>)}</select>}
+      <span className="composer-reply-summary">{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : ghost ? "推荐回复 · 待你确认" : "有回复草稿 · 当前输入已保留"}</span>
       {(!draft.reply || stale) && <button type="button" className="composer-adopt" aria-label={stale ? "重新采用草稿" : "采用草稿"} title="填入编辑框，编辑后再发送（Tab）" disabled={busy || disabled || draft.uncertain || !suggestedText} onClick={adopt}>
         <CornerDownLeft size={14} aria-hidden="true"/><span>{stale ? "重新采用草稿" : "采用草稿"}</span><kbd aria-hidden="true">Tab</kbd></button>}
-      {prepared?.error && <><span className="composer-reply-fallback" role="status">表达优化暂不可用，已保留原草稿</span><button type="button" className="text-button" title={prepared.error} onClick={()=>setRetry(v=>v+1)}>重新准备</button></>}
       {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
     </div>}
     <div className="composer-surface">

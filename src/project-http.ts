@@ -11,7 +11,6 @@ import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 import { controllerTranscript } from "./controller-transcript.js";
 import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
-import { prepareReplySuggestion } from "./reply-suggestion.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -23,10 +22,6 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
-  if (route === "replies/prepare") {
-    const v=z.object({id:text,sourceText:z.string().max(8000)}).strict().parse(input);
-    return prepareReplySuggestion(w,v.id,v.sourceText);
-  }
   if (route === "todos/track-resolution") {
     const {id} = z.object({id:text}).strict().parse(input);
     return w.serial(async () => {
@@ -114,6 +109,7 @@ export async function projectRoute(
           autoProgress: z.enum(["off", "investigate", "execute"]).optional(),
           intervalSeconds: z.number().int().min(30).max(3600),
           maxWorkers: z.number().int().min(1).max(10).default(3),
+          replyConcurrency:z.number().int().min(1).max(10).default(3),
           preferences: z.string().max(10000),
           rules: z.array(dispatchRuleSchema).max(30),
         })
