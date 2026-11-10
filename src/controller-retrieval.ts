@@ -1,3 +1,4 @@
+import { checkOwnerAttention } from "./controller-attention.js";
 import { applyFollowup } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
@@ -86,6 +87,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     omittedProjectCandidates: 0,
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
+    ownerAttentionChecks: [] as { needed: boolean; withinScope: boolean; reason: string }[],
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
@@ -484,6 +486,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
           if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
         }
+        const attentionCheck = await checkOwnerAttention(w, p, result, {
+          currentTodo: todo, existingTodos: input.existingTodos, proposedItems: result.items,
+          originalMessages: input.history.filter(m => (todo?.requestMessageIds ?? todo?.messageIds ?? []).includes(m.id)),
+          messages: [...messages, ...input.history], review: result.lifecycleReview,
+        }, signal);
+        assertCurrent();
+        if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
         if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
         const summary = result.handoff ?? result.answer;
         if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");

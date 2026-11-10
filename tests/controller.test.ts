@@ -95,6 +95,7 @@ async function fixture(t: any) {
     openWorkspace: async () => "controller-workspace",
     triage: async () => [],
     control: async () => empty(),
+    reviewOwnerAttention: async () => ({ needed: true, withinScope: true, reason: '合成场景的原事项确实需要本人决定' }),
     reviewTodoIdentity: async () => ({sameTodo:true,reason:"合成场景明确为同一请求的后续"}),
     start: async (_t, _a, p, _r, created, textOnly) => {
       starts.push({ textOnly, prompt: p });
@@ -6105,4 +6106,40 @@ test('owner-anchored todo follow-up accepts its evidenced original counterpart',
   assert.match(todo.detail, /等待原对接人验证/);
   assert.ok(todo.messageIds.includes(progress.id));
   assert.throws(() => applyFollowup(w, todo, { kind: 'wait', messageIds: ['outsider'] }, [{ ...progress, id: 'outsider', senderId: 'not-in-original-evidence' }]), /原事项参与者证据/);
+});
+
+test('independent owner notice review rejects mixed topics and corrects the current round before publication', async t => {
+  const { w, p, host } = await fixture(t);
+  p.bot = { channelId: 'one', appId: 'bot', mode: 'local', state: 'offline', generation: 'g' };
+  const todo = addLifecycleTodo(w, p, 'notice-scope');
+  todo.title = '清理重庆海康环境连接信息';
+  let calls = 0, checks = 0;
+  host.reviewOwnerAttention = async (_a, json) => {
+    const input = JSON.parse(json);
+    assert.equal(input.context.currentTodo.id, todo.id);
+    assert.match(input.attention.action, /DataAgent/);
+    checks++;
+    return { needed: true, withinScope: false, reason: '环境清理与 DataAgent 新事项无关，不能混入同一提醒' };
+  };
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json), result = lifecycleResult(input);
+    if (++calls === 1) return { ...result, ownerAttention: { summary: '环境清理待确认', counterpart: '同事', need: todo.title, recommendation: ['核对环境清理证据'], reason: '需要清理后的验证证据', action: '清理是否完成？DataAgent 截图是否另立事项？' } };
+    assert.ok(input.validationFeedback.some((text: string) => text.includes('本人提醒超出原事项')));
+    return { ...result, lifecycleReview: { ...result.lifecycleReview!, summary: '保留原环境清理范围，等待相关验证证据', needsAttention: false } };
+  };
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  await w.controller.run(undefined, undefined, undefined, event);
+  assert.equal(checks, 1);
+  assert.equal(calls, 2);
+  assert.equal(w.s.channelNotices?.filter(n => !n.native).length ?? 0, 0);
+  assert.doesNotMatch(todo.review!.summary, /DataAgent/);
+});
+
+test('independent owner notice review suppresses information that requires no owner decision', async t => {
+  const { w, p, host } = await fixture(t);
+  const { checkOwnerAttention } = await import('../src/controller-attention.js');
+  host.reviewOwnerAttention = async () => ({ needed: false, withinScope: true, reason: '原会话已经回答，仅为界面展示' });
+  const result = { ...empty(), ownerAttention: { summary: '展示页', counterpart: '本人', need: '确认页面', recommendation: ['保持现状'], action: '是否要处理某条？', reason: '仅展示截图' } };
+  await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
+  assert.equal(result.ownerAttention, undefined);
 });
