@@ -1,7 +1,7 @@
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
-import { prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
+import { ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
 import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
@@ -875,11 +875,22 @@ export class Controller {
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
-      if (result.automaticReply) {
-        automatic = await prepareAutomaticReply(w,result.automaticReply,newMessages,[...newMessages,...history],signal,round?.input);
+      const proposal = result.automaticReply;
+      if (proposal) {
+        try {
+          automatic = await prepareAutomaticReply(w,proposal,newMessages,[...newMessages,...history],signal,round?.input);
+        } catch (error) {
+          // The reply is optional only if every one of its inputs is accounted
+          // for by an item, which still goes through all normal commit checks.
+          if (!(error instanceof ReplyVerificationTimeout) || !proposal.messageIds.every(id =>
+            result.items.some(item => item.messageIds.includes(id)))) throw error;
+          automatic = {suppressed:true, reason:error.message};
+          result.answer += "\n\n" + error.message;
+          delete result.automaticReply;
+        }
         if (!automatic.reply && !automatic.suppressed && !result.items.length) {
-          const source=newMessages.find(m=>result.automaticReply!.messageIds.includes(m.id))!;
-          result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:result.automaticReply.messageIds,
+          const source=newMessages.find(m=>proposal.messageIds.includes(m.id))!;
+          result.items.push({topic:"answer:"+source.id,title:"核对消息并答复",detail:source.text || source.attachment?.reading?.detail || "核对来源截图后答复",action:"answer",messageIds:proposal.messageIds,
             steps:["补充证据后再答复"],suggestion:automatic.reason,needsClarification:false});
         }
       }

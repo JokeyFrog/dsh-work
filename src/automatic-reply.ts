@@ -9,6 +9,7 @@ import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory,
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
+export class ReplyVerificationTimeout extends Error {}
 export interface AutomaticReplySources {
   existingTodos: Todo[];
   workHistory: Run[];
@@ -180,7 +181,16 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     evidence: reviewDraft ? undefined : ids.map(id => known.get(id)),
   };
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
-  const check = replyVerificationSchema.parse(await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline));
+  let verified;
+  try {
+    verified = await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline);
+    deadline.throwIfAborted();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (deadline.aborted) throw new ReplyVerificationTimeout("回复独立复核超时，未生成或发送该回复", {cause:error});
+    throw error;
+  }
+  const check = replyVerificationSchema.parse(verified);
   signal.throwIfAborted();
   if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
   if(reviewDraft && (replySnapshot(w.s,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w.s,b)!==b.version)))

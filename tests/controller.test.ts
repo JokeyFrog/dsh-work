@@ -5719,3 +5719,18 @@ test("startup focus and background drains share the configured review limit", {t
   assert.equal(peak,1);
   assert.ok(todo.review?.checkedAt);
 });
+
+for(const withItem of [true,false])test("reply verifier deadline retains independently sourced intake: "+withItem,async t=>{
+  const {w,host}=await fixture(t),m=message("reply-deadline");
+  w.s.messages.push(m);
+  const timer=new AbortController();
+  const realTimeout=AbortSignal.timeout;
+  t.after(()=>{AbortSignal.timeout=realTimeout;});
+  AbortSignal.timeout=ms=>ms===180000?timer.signal:realTimeout(ms);
+  host.verifyReply=async()=>{timer.abort();throw Error("主控整理已取消");};
+  host.control=async()=>({...empty(),items:withItem?[draft(m)]:[],automaticReply:{messageIds:[m.id],text:"待核实",confidence:1,claims:[{text:"待核实",sourceIds:[m.id]}]}});
+  if(withItem)await w.controller.run();else await assert.rejects(w.controller.run());
+  assert.equal(w.s.triaged.includes(m.id),withItem);
+  assert.equal(w.s.todos.length,Number(withItem));
+  assert.equal(w.s.replies.length,0);
+});
