@@ -67,7 +67,7 @@ export class UnansweredReplies {
   private async scan() {
     const w=this.w, p=w.controller.project, c=p?.controller, owner=w.s.account?.username;
     if (!p || !c?.enabled || !owner || !w.host.control || w.s.paused || w.controllerSignal.aborted) return;
-    const control=w.host.control;
+    const control=w.host.control.bind(w.host);
     const state=c.replyReview ??= {checked:{}};
     const present=new Set(w.s.messages.filter(m=>m.time>=replyCutoff()).map(m=>m.id));
     for (const id of Object.keys(state.checked)) if (!present.has(id)) delete state.checked[id];

@@ -17,6 +17,10 @@
     "docs/agents/triage-labels.md": {
       "status": "accepted",
       "reason": "User confirmed default labels"
+    },
+    "docs/analysis/2026-11-10-controller-hour-review.md": {
+      "status": "evidence",
+      "reason": "Dated read-only desktop audit; not current runtime acceptance"
     }
   },
   "reference_dispositions": [
@@ -25,6 +29,20 @@
       "target": "docs/adr/",
       "resolution": "template",
       "reason": "Optional domain documentation layout; created lazily when an architectural decision is resolved, per setup skill."
+    },
+    {
+      "source": "docs/analysis/2026-11-10-controller-hour-review.md",
+      "target": "docs/development/local-checks.md",
+      "resolution": "documented-unavailable",
+      "reason": "2026-11-10 root agent instructions reference this file, but it is absent from the audited worktree. No content or acceptance is inferred.",
+      "evidence": "docs/verification/2026-11-10-controller-hour-review.md"
+    },
+    {
+      "source": "docs/analysis/2026-11-10-controller-hour-review.md",
+      "target": "docs/integration-standard/README.md",
+      "resolution": "documented-unavailable",
+      "reason": "2026-11-10 root agent instructions reference this file, but it is absent from the audited worktree. No content or acceptance is inferred.",
+      "evidence": "docs/verification/2026-11-10-controller-hour-review.md"
     }
   ],
   "retired_paths": [

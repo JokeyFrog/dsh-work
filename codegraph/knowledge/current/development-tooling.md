@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-04
+updated: 2026-11-10
 ---
 # 开发工具与仓库
 
@@ -14,6 +14,8 @@ updated: 2026-11-04
 初始化与验证方法见 [CodeGraph 使用说明](../../README.md)。当前 chat 是否已经载入 MCP 工具须单独核对，配置文件存在不代表当前会话已重新加载。
 
 ## 本机 DSH 插件安装
+
+2026-11-10 安装应用和 SDK 已为 0.2.2-rc.1。当前 [DSH 边界](../../../src/dsh.ts) 使用 Agent.model.select/current，模型选择只作用于当前会话；[安装 SDK 回归](../../../tests/dsh-controller-contract.mjs) 使用真实 AgentModel 核对持久选择事件及原生上下文。独立回复保留宿主绑定，结果协议最多一次无工具格式纠正；事项后续校验失败保留原 review。499 项本地回归和四项安装 SDK 契约通过，真实桌面仍指向 `5f059bc`、本次未重载，见[小时复盘](../../../docs/analysis/2026-11-10-controller-hour-review.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)。以下旧版本安装事实保留原适用范围。
 
 DeepSeek Harness 0.2.1-rc.5 的原生插件列表按 bundle 枚举；只有依赖链接和直接 Cordis 加载配置时，插件可以运行但不进入已安装列表。本项目通过 [包声明](../../../package.json) 的 `dsh.bundle.patch` 与 [bundle 补丁](../../../cordis.patch.yml) 接入；[安装脚本](../../../scripts/install.mjs) 迁移旧直接加载块并登记 profile bundle，避免重复加载。[卸载脚本](../../../scripts/uninstall.mjs) 同时移除该选择并保留数据。真实列表、配置组合、重复安装和保留边界由 [SDK 契约](../../../tests/dsh-plugin-contract.mjs) 与 [本机重启记录](../../../docs/verification/2026-11-04-plugin-list.md) 验证。
 

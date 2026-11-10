@@ -602,6 +602,7 @@ test("DSH controller turns resume the same session after host reload and restric
   let handler: any;
   let restricted = false;
   const agent = {
+    model: {select() {}, current: () => ({provider:"test",model:"test"})},
     ctx: {
       tools: {
         restrict: ({ allow }: any) => {
@@ -629,7 +630,6 @@ test("DSH controller turns resume the same session after host reload and restric
           resumeCount++;
           return { agent };
         },
-        selectForNextRequest: () => {},
       },
       create: async () => {
         createCount++;
@@ -770,8 +770,8 @@ test("native user input is processed once, internal notices and cancelled turns 
   const {root,p} = await fixture(t);
   let event: (session:any,event:any)=>void;
   const input:string[]=[];
-  const agent={ctx:{tools:{restrict:()=>{},guard:()=>{}}}};
-  const ctx={on:(_name:string,fn:any)=>event=fn,llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'})},sessionController:{rename:async()=>{},agents:{resolveAgent:async()=>({agent}),selectForNextRequest:()=>{}},cancel:async()=>{},prompt:async({sessionId,requestId,content}:any)=>{
+  const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},ctx:{tools:{restrict:()=>{},guard:()=>{}}}};
+  const ctx={on:(_name:string,fn:any)=>event=fn,llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'})},sessionController:{rename:async()=>{},agents:{resolveAgent:async()=>({agent})},cancel:async()=>{},prompt:async({sessionId,requestId,content}:any)=>{
     event({id:sessionId},{type:'user/message',data:{content,source:{kind:'user',rpcId:requestId}}});
     event({id:sessionId},{type:'user/message',data:{content:[{type:'text',text:'用户补充'}],source:{kind:'user',rpcId:'native-input'}}});
     event({id:sessionId},{type:'assistant/message',data:{message:{content:[{type:'text',text:'已收到'}]}}});
@@ -1069,10 +1069,11 @@ test("a hung native prompt still times out at twenty minutes and releases the ca
   t.mock.timers.enable({apis: ['setTimeout']});
   const entered = deferred();
   let cancelled = 0;
-  const agent = {ctx:{tools:{restrict:()=>{}, guard:()=>{}}}};
+  const agent = {
+    model: {select() {}, current: () => ({provider:"test",model:"test"})},ctx:{tools:{restrict:()=>{}, guard:()=>{}}}};
   const host = new DshHost({on:()=>{},
     llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'})},
-    sessionController:{agents:{resolveAgent:async()=>({agent}), selectForNextRequest:()=>{}},
+    sessionController:{agents:{resolveAgent:async()=>({agent})},
       prompt:async()=>{entered.resolve(); await new Promise(()=>{});},
       cancel:async()=>{cancelled++;}}
   }, root, resolve('.'));
@@ -1702,10 +1703,10 @@ test('failed or cancelled summarization leaves the original session usable and a
 
 test('native context boundary compacts before admission and refuses an irreducible oversized input',async t=>{
   const {root}=await fixture(t);const handlers=new Map<string,any>();let surface:any[]=[{text:'old'.repeat(500)}],compacted=0;
-  const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),tokenMeter:{measure:()=>({totalTokens:Buffer.byteLength(JSON.stringify(surface))}),estimateMessage:(message:any)=>Buffer.byteLength(JSON.stringify(message))},agentPresets:{serviceFor:(_agent:any,name:string)=>{assert.equal(name,'compaction');return {compactIfNeeded:async()=>{compacted++;surface=[{text:'compressed'}];}};}},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{selectionFor:()=>({current:{provider:'test',model:'test'}})}}},root,resolve('.'));
+  const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),tokenMeter:{measure:()=>({totalTokens:Buffer.byteLength(JSON.stringify(surface))}),estimateMessage:(message:any)=>Buffer.byteLength(JSON.stringify(message))},agentPresets:{serviceFor:(_agent:any,name:string)=>{assert.equal(name,'compaction');return {compactIfNeeded:async()=>{compacted++;surface=[{text:'compressed'}];}};}},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}})},sessionController:{agents:{}}},root,resolve('.'));
   host.bindControllerContext('native',async()=>({text:'{"preferences":"先测试"}',limit:1000}));
   const restored:any[]=[];
-  const agent={id:'native',send:(message:any,target:string,wake:boolean)=>{assert.equal(target,'next-turn');assert.equal(wake,false);restored.push(message);},ctx:{tools:{restrict(){},guard(){}}},session:{deriveMessages:()=>surface}};
+  const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},id:'native',send:(message:any,target:string,wake:boolean)=>{assert.equal(target,'next-turn');assert.equal(wake,false);restored.push(message);},ctx:{tools:{restrict(){},guard(){}}},session:{deriveMessages:()=>surface}};
   const next=()=>Promise.resolve({kind:'enter',messages:[{role:'user',content:[{type:'text',text:'继续'}]}]});
   const result=await handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},next);
   assert.equal(compacted,1);assert.ok(JSON.stringify(result.messages).includes('先测试'));
@@ -2172,12 +2173,12 @@ test('investigation token allocation grows on tool-only steps and survives resta
   const {root,local}=await fixture(t);const handlers=new Map<string,any>();
   let pressure=10000,capacity=500000,compact=true,compactions=0;
   const allowed:string[][]=[];
-  const agent={id:'investigation-budget',session:{},ctx:{tools:{restrict:({allow}:{allow:string[]})=>allowed.push(allow)}}};
+  const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},id:'investigation-budget',session:{},ctx:{tools:{restrict:({allow}:{allow:string[]})=>allowed.push(allow)}}};
   const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},
     tokenMeter:{...tokenMeter,measure:()=>({totalTokens:pressure})},
     llm:{resolveCallConfig:async()=>({provider:'test',model:'test-model'}),resolveModelInfo:async()=>({context:{contextWindow:capacity}})},
     agentPresets:{serviceFor:()=>({compactIfNeeded:async()=>{compactions++;if(compact)pressure=40000;}})},
-    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{selectForNextRequest:()=>{},selectionFor:()=>({current:{provider:'test',model:'test-model'}})}}};
+    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{}}};
   const dsh=new DshHost(ctx,root,resolve('.'));
   await dsh.start(local.target,local.assistant,'只读调查','request',async()=>{},false,true,'simple');
   const step=()=>handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},async()=>({kind:'enter',messages:[]}));
@@ -2354,8 +2355,8 @@ test("clarification replies only update a waiting task and cannot create unrelat
 test("DSH investigation restricts real tools before delivering its prompt", async t => {
   const { root, local }=await fixture(t);
   let allowed:string[]|undefined;
-  const agent={ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:()=>{}}}};
-  const ctx:any={on:()=>{},agents:{get:()=>agent},llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"})},sessionController:{create:async()=>({sessionId:"read-only-worker"}),agents:{selectForNextRequest:()=>{}},prompt:async()=>{assert.deepEqual(allowed,["read","glob","grep"]);}}};
+  const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:()=>{}}}};
+  const ctx:any={on:()=>{},agents:{get:()=>agent},llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"})},sessionController:{create:async()=>({sessionId:"read-only-worker"}),agents:{},prompt:async()=>{assert.deepEqual(allowed,["read","glob","grep"]);}}};
   const host=new DshHost(ctx,root,resolve("."));
   await host.start(local.target,local.assistant,"调查","request",async()=>{},false,true);
 });
@@ -2821,6 +2822,23 @@ function addLifecycleTodo(w: Workbench, p: WorkProject, id: string) {
 }
 const lifecycleResult = (input: any): ControllerResult => ({...empty(),handoff:'复核已完成，阶段与授权保持原样',lifecycleReview:{todoId:input.event.todoId,summary:'已核对当前事项和运行状态',nextStep:'等待用户补充设备信息',needsAttention:true}});
 
+test("rejected lifecycle follow-up leaves the previous review and routing intact on disk",async t=>{
+  const {w,p,host,root}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"rejected-followup");
+  const outsider={...message("outside-participant"),senderId:"outsider",seq:2};w.s.messages.push(outsider);
+  todo.review={summary:"已核实的旧结论",nextStep:"原步骤",needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:"previous"};
+  const before=structuredClone(todo);
+  host.control=async(_a,json)=>{
+    const result=lifecycleResult(JSON.parse(json));
+    result.lifecycleReview!.followup={kind:"clarify",messageIds:[outsider.id],questions:["无效问题"]};
+    return result;
+  };
+  reconcileLifecycle(w.s,p,()=>false);
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!),/原事项参与者/);
+  assert.deepEqual(todo,before);
+  const copy=new Store(root);await copy.load();assert.deepEqual(copy.state.todos[0],before);
+});
+
 async function closureFixture(t: any) {
   const f = await fixture(t), { w, p, host } = f;
   const todo = addLifecycleTodo(w, p, "copy-fixed");
@@ -3029,10 +3047,10 @@ test("investigation handoff delivers original images with a readable brief inste
     review: {summary:"internal-review-marker",nextStep:"retry",needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:"internal-event"} };
   w.s.todos.push(todo);
   let submitted: any;
-  const ctx = {on:()=>{}, agents:{get:()=>({ctx:{tools:{restrict:()=>{},guard:()=>{}}}})},
+  const ctx = {on:()=>{}, agents:{get:()=>({model:{select(){}},ctx:{tools:{restrict:()=>{},guard:()=>{}}}})},
     attachments:{saveImages:async (images:any[])=>images.map(image=>{assert.deepEqual(image.data,png);return {attachmentId:"sha256:fixture",mediaType:image.mediaType};})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"}),resolveModelInfo:async()=>({inputModalities:["text","image"]})},
-    sessionController:{create:async()=>({sessionId:"handoff-session"}),agents:{selectForNextRequest:()=>{}},prompt:async (request:any)=>{submitted=request;}}};
+    sessionController:{create:async()=>({sessionId:"handoff-session"}),agents:{},prompt:async (request:any)=>{submitted=request;}}};
   const dsh = new DshHost(ctx,root,resolve("."));
   host.start = dsh.start.bind(dsh);
   w.files.download = async () => {};
@@ -3174,10 +3192,10 @@ test("lifecycle consumes replies received before source questions are sent and c
 
 test("worker delivery guard persists and refuses Git publishing or writes outside its work copy",async t=>{
   const {root,local}=await fixture(t);const handlers=new Map<string,any>();let guard:any;let allowed:string[]=[];
-  const agent={id:"delivery-worker",session:{},ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:(fn:any)=>{guard=fn;}}}};
+  const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},id:"delivery-worker",session:{},ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:(fn:any)=>{guard=fn;}}}};
   const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},tokenMeter:{...tokenMeter,measure:()=>({totalTokens:10})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test"}),resolveModelInfo:async()=>({context:{contextWindow:100000}})},
-    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{selectForNextRequest:()=>{},selectionFor:()=>({current:{provider:"test",model:"test"}})}}};
+    sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{}}};
   const host=new DshHost(ctx,root,resolve("."));await host.start(local.target,local.assistant,"work","request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-fixture"});
   assert.ok(allowed.includes("bash"));assert.match(guard({name:"bash",arguments:{command:"git push origin main"}}),/禁止/);assert.match(guard({name:"write",arguments:{path:"../outside.ts"}}),/工作副本/);
   assert.equal(guard({name:"bash",arguments:{command:"pnpm test"}}),undefined);
@@ -4153,7 +4171,7 @@ test("native SSH credential admission masks the password and retrieves the exact
     on: (key: string, fn: any) => handlers.set(key,fn),
     tokenMeter: {measure: () => ({totalTokens: 0}), estimateMessage: () => 1},
     llm: {resolveModelInfo: async () => ({context:{contextWindow:131072}})},
-    sessionController: {agents: {selectionFor: () => ({current:{provider:"test", model:"test"}})}},
+    sessionController: {agents: {}},
     agentPresets: {serviceFor: () => undefined}
   },root,resolve("."));
   const {ControllerCredentials} = await import("../src/controller-credentials.js");
@@ -4169,7 +4187,8 @@ test("native SSH credential admission masks the password and retrieves the exact
   const step = async (session: string, text: string, rpcId?: string) => {
     dsh.bindControllerContext(session,async () => ({text:"{}",limit:5000}));
     const input = {kind:"enter",messages:[{id:randomUUID(),role:"user",source:{kind:"user",rpcId},content:[{type:"text",text}]}]};
-    const agent = {id: session,session:{},ctx:{tools:{restrict(){},guard(){}}}};
+    const agent = {
+    model: {select() {}, current: () => ({provider:"test",model:"test"})},id: session,session:{},ctx:{tools:{restrict(){},guard(){}}}};
     return (await handlers.get("agent/pre-step")({agent,signal:new AbortController().signal},async () => input)).messages[0].content[0].text;
   };
   const secret = "a test@$&'42";
@@ -4268,6 +4287,31 @@ test("unanswered lane covers already-triaged historical questions and persists r
   assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]!.state,"draft");assert.ok(w.s.replies[0]!.unanswered);
   assert.equal(p.controller!.phase,"idle");await w.controller.unanswered.run();assert.equal(calls,1);
   const restored=new Store(root);await restored.load();assert.ok(restored.state.replies[0]!.unanswered);assert.ok(restored.state.projects.find(p=>p.controller)!.controller!.replyReview!.checked[m.id]);
+});
+
+test("unanswered lane preserves the real DSH host receiver", async t=>{
+  const {w,root}=await fixture(t);
+  const m=reviewMessage("bound-host");w.s.messages.push(m);
+  let calls=0;
+  const dsh=new DshHost({on(){},tokenMeter,llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:131072}}),
+    stream:async function*(){calls++;yield {type:"text-delta",text:JSON.stringify({answer:"",items:[],memories:[],replyReview:[{messageIds:[m.id],reason:"无需回复",confidence:1}]})};yield {type:"finish",reason:{kind:"stop"}};},
+  }},root,resolve("."));
+  w.host=dsh;
+  await w.controller.unanswered.run();
+  assert.equal(calls,1);
+  assert.equal(w.controller.project!.controller!.replyReview!.checked[m.id]!.error,undefined);
+  assert.equal(w.s.replies.length,0);
+});
+
+test("native controller selects the current Agent model without changing the desktop default", async t=>{
+  const {root,p}=await fixture(t);
+  const selections:unknown[]=[];
+  const agent={model:{select:(value:unknown)=>selections.push(value)},ctx:{tools:{restrict(){},guard(){}}}};
+  const host=new DshHost({on(){},llm:{resolveCallConfig:async(value:unknown)=>value},
+    sessionController:{rename:async()=>{},agents:{resolveAgent:async()=>({agent})}}},root,resolve("."));
+  assert.equal(await host.ensureControllerSession(p.assistant,"current-sdk",async()=>assert.fail("existing identity must survive")),"current-sdk");
+  assert.deepEqual(selections,[{provider:p.assistant.provider,model:p.assistant.model}]);
 });
 
 test("unanswered lane independently verifies reliable recent answers and shares source deduplication with immediate replies", async t=>{

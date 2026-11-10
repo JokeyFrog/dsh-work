@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-10 本地主控小时复盘以[审计报告](../../../docs/analysis/2026-11-10-controller-hour-review.md)、[可靠性契约](../../../docs/controller.md#运行可靠性与证据强度2026-11-10)、[本机环境](../../../docs/environments/local-dsh.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)为准：当前安装 DSH 为0.2.2-rc.1；已修复独立回复宿主绑定、原生模型接口和失败复核覆盖旧摘要，增加有界格式纠正及证据强度指令。499项本地测试和安装SDK隔离契约通过；真实桌面仍为5f059bc，本次未部署/重载，未进行真实语义或发信验收。
+
 2026-11-10 最新事项推荐回复以[当前契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[Work摘要](../current/work-surface.md#未回复来源复核与即时草稿2026-11-10)和[最新验收](../../../docs/verification/2026-11-10-latest-reply-recommendations.md)为current来源：近七天、每会话只推荐最新事项，证据不足不展示；移除历史草稿选择及二次润色；并发数默认3、可设1–10，助理像素悬浮卡展示真实回复处理信息。此前广泛补扫历史来源与失败保留未核实推荐的约定已被替代。真实DSH未重载、真实联系人未发信、真实模型语义质量未验收。
 
 2026-11-10 事项执行中分类以[当前定义](../../../docs/controller.md#执行中事项2026-11-10)、[Work 当前能力](../current/work-surface.md#执行中事项与合入阶段2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-todo-execution-status.md)为 current 来源：合入确认后的排队、原生对话及合入后验证进入执行中，筛选与概览计数一致；内部 tracking 阶段不变，真实 DSH 未重载。
