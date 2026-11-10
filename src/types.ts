@@ -394,7 +394,7 @@ export interface Host {
     readOnly?: boolean,
     contextComplexity?: import("./context-budget.js").ContextComplexity,
     images?: WorkerImage[],
-    delivery?: {branch:string; path:string},
+    delivery?: {branch:string; path:string; evidenceFiles?:string[]},
     reportFormat?: "amr-result",
   ): Promise<string>;
   observe(

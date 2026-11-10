@@ -36,7 +36,9 @@ export const contextRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("around"), messageId: z.string().min(1), before: z.number().int().min(0).max(30), after: z.number().int().min(0).max(15) }).strict(),
   z.object({ kind: z.literal("search"), scope: z.enum(["messages", "todos", "projects", "rounds", "memories"]), query: z.string().trim().min(2).max(200), chatId: z.string().optional(), offset: z.number().int().min(0).max(100).optional() }).strict(),
   z.object({ kind: z.literal("todo"), id: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal("project"), id: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("project"), id: z.string().min(1), offset:z.number().int().min(0).max(1000).optional() }).strict(),
+  z.object({ kind:z.literal("projectEvidence"),projectId:z.string().min(1),evidenceId:z.string().min(1).max(1000) }).strict(),
+  z.object({ kind:z.literal("run"),id:z.string().min(1) }).strict(),
   z.object({ kind: z.literal("mergeDiff"), projectId:z.string().min(1), candidateId:z.string().min(1).max(1000) }).strict(),
 ]);
 export type ContextRequest = z.infer<typeof contextRequestSchema>;

@@ -1645,7 +1645,7 @@ test('controller receives actual sent feedback in native context and the next me
   w.s.replies.push({id:'manual-feedback',runId:'run',chatId:'group',at:['alice'],text:'原始草稿',state:'draft'});
   w.cli.call=async()=>({errcode:0});
   await w.sendMessage('owner','group',randomUUID(),{text:'用户实际发送：已核对，请按新说明回归。',reply:{id:'manual-feedback',text:'原始草稿'}});
-  const input=assembleContext(w.s,p,[],[],[],{limit:6000,ceiling:6000,complexity:'standard',count:countTokens});
+  const input=assembleContext(w.s,p,[message('native-feedback-scope')],[],[],{limit:6000,ceiling:6000,complexity:'standard',count:countTokens});
   assert.equal(input.replyHistory[0]!.state,'sent');assert.match(input.replyHistory[0]!.text,/用户实际发送/);
   const anchor=message('after-manual-feedback');w.s.messages=[anchor];
   host.control=async(_a,json)=>{
@@ -3202,12 +3202,19 @@ test("worker delivery guard persists and refuses Git publishing or writes outsid
   const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},tokenMeter:{...tokenMeter,measure:()=>({totalTokens:10})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test"}),resolveModelInfo:async()=>({context:{contextWindow:100000}})},
     sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{}}};
-  const host=new DshHost(ctx,root,resolve("."));await host.start(local.target,local.assistant,"work","request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-fixture"});
+  const evidence=resolve(root,"../private-evidence.json");
+  const host=new DshHost(ctx,root,resolve("."));await host.start(local.target,local.assistant,"work","request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-fixture",evidenceFiles:[evidence]});
   assert.ok(allowed.includes("bash"));assert.match(guard({name:"bash",arguments:{command:"git push origin main"}}),/禁止/);assert.match(guard({name:"write",arguments:{path:"../outside.ts"}}),/工作副本/);
   assert.equal(guard({name:"bash",arguments:{command:"pnpm test"}}),undefined);
+  assert.equal(guard({name:"read",arguments:{path:evidence}}),undefined);
+  assert.equal(guard({name:"read",arguments:{file_path:evidence}}),undefined);
+  assert.match(guard({name:"write",arguments:{path:evidence}}),/工作副本/);
+  assert.match(guard({name:"read",arguments:{path:evidence+".other"}}),/工作副本/);
   new DshHost(ctx,root,resolve("."));guard=undefined;
   await handlers.get("agent/pre-step")({agent,signal:new AbortController().signal},async()=>({kind:"enter",messages:[]}));
   assert.match(guard({name:"bash",arguments:{command:"glab mr merge"}}),/禁止/);
+  assert.equal(guard({name:"read",arguments:{path:evidence}}),undefined);
+  assert.match(guard({name:"write",arguments:{path:evidence}}),/工作副本/);
 });
 
 
@@ -3491,7 +3498,7 @@ test("a saved clarification wakes an unchanged waiting project and includes the 
   await projectRoute(w,"controller/clarify",false,{id:todo.id,questions:todo.questions,answer:"两个都同意",requestId:randomUUID()});
   await w.controller.advance(); await w.controller.advance();
   assert.equal(starts.length,1);assert.equal(w.s.runs[0]?.progression?.phase,"investigate");
-  assert.match(starts[0]!.prompt,/当时的问题：提交前只保存草稿？ \/ 删除草稿是否放弃差异？/);
+  assert.match(starts[0]!.prompt,/历史待确认事项/);assert.match(starts[0]!.prompt,/提交前只保存草稿/);assert.match(starts[0]!.prompt,/删除草稿是否放弃差异/);
   assert.match(starts[0]!.prompt,/用户回答：两个都同意/);
   assert.equal(todo.autoAdvance,undefined);
 });
@@ -5188,4 +5195,17 @@ test("new execution evidence invalidates and regenerates the latest recommendati
   await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");assert.equal(pendingReplies(w.s).length,1);
   todo.detail="执行结果已更新，需重新核对";assert.equal(pendingReplies(w.s).length,0);
   await w.controller.unanswered.run();assert.equal(pendingReplies(w.s).length,1);
+});
+
+
+test("reply recommendations load the current report without filling the budget with old reports",async t=>{
+  const {w,host,p,local}=await fixture(t);const m=reviewMessage("focused-reply");w.s.messages.push(m);
+  const todo=addLifecycleTodo(w,p,"focused-reply-todo");todo.messageIds=[m.id];todo.projectId=local.id;todo.runId="current-reply-run";
+  w.s.runs.push({id:"old-reply-run",requestId:"old",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:1,result:"UNRELATED_OLD_REPORT ".repeat(20000)},
+    {id:"current-reply-run",requestId:"current",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:2,result:"CURRENT_REPLY_REPORT"});
+  let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);
+    assert.deepEqual(input.workHistory.map((r:any)=>r.id),["current-reply-run"]);assert.doesNotMatch(json,/UNRELATED_OLD_REPORT/);
+    return {...empty(),replyReview:[{messageIds:[m.id],reason:"合成回归不发信",confidence:0}]};
+  };
+  await w.controller.unanswered.run();assert.equal(calls,1);assert.equal(w.s.replies.length,0);
 });
