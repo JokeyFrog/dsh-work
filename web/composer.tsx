@@ -1,5 +1,5 @@
-import {useEffect, useId, useRef, useState} from "react";
-import {CornerDownLeft, Paperclip, Send, X} from "lucide-react";
+import {useEffect, useId, useLayoutEffect, useRef, useState} from "react";
+import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
 import type { Reply } from "../src/types.js";
 
@@ -30,6 +30,13 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
   const stale = !!draft.reply && !replies.some(r => r.id === draft.reply!.id && r.text === draft.reply!.text);
   const ghost = !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
+  useLayoutEffect(() => {
+    const node = editor.current;
+    if (!node) return;
+    if (ghost) { node.style.height = "100%"; return; }
+    node.style.height = "0px";
+    node.style.height = `${Math.min(132, Math.max(60, node.scrollHeight))}px`;
+  }, [draft.text, ghost]);
   const update = onChange;
   const adopt = () => {
     if (!suggestion || !suggestedText || busy || disabled || draft.uncertain) return;
@@ -77,28 +84,29 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   return <form className="message-composer" aria-label={`发送到 ${chatName}`} onSubmit={e=>{e.preventDefault();void send();}}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
-    {((suggestion && !dismissed) || draft.reply) && <div className="composer-reply-bar" id={hintId}>
-      <span className="composer-reply-summary">{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : ghost ? "推荐回复 · 待你确认" : "有回复草稿 · 当前输入已保留"}</span>
-      {(!draft.reply || stale) && <button type="button" className="composer-adopt" aria-label={stale ? "重新采用草稿" : "采用草稿"} title="填入编辑框，编辑后再发送（Tab）" disabled={busy || disabled || draft.uncertain || !suggestedText} onClick={adopt}>
-        <CornerDownLeft size={14} aria-hidden="true"/><span>{stale ? "重新采用草稿" : "采用草稿"}</span><kbd aria-hidden="true">Tab</kbd></button>}
-      {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
-    </div>}
+    <span className="sr-only" id={hintId}>{stale ? "草稿已更新，按 Tab 替换为最新建议，或改为普通消息。" : ghost ? `回复建议：${suggestedText}。按 Tab 采用草稿，编辑后再发送。` : draft.reply ? "回复草稿已采用，可编辑后发送。" : "⌘ 或 Ctrl + Enter 发送消息。"}</span>
     <div className="composer-surface">
+    {stale && <div className="composer-stale" role="status">草稿已更新，<kbd>Tab</kbd> 替换为最新建议</div>}
+    <div className="composer-editor">
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
-      data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={ghost ? 5 : 3} maxLength={8000}
+      data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={2} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
-      onChange={e=>update({...draft,text:e.target.value,reply:draft.reply ?? (!dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined),textId:undefined,status:undefined})}
+      onChange={e=>update({...draft,text:e.target.value,reply:e.target.value ? draft.reply ?? (!dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined) : undefined,textId:undefined,status:undefined})}
+      onPointerDown={e=>{if(e.pointerType === "touch" && ghost) adopt();}}
       onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return;
-        if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ghost && suggestedText){e.preventDefault();adopt();}
+        if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (ghost || stale) && suggestedText){e.preventDefault();adopt();}
         if(e.key==="Enter" && (e.metaKey || e.ctrlKey)){e.preventDefault();void send();}
       }}/>
+    {ghost && <div className="composer-suggestion" aria-hidden="true"><span>{suggestedText}</span>{" "}<span className="composer-suggestion-hint"><span className="composer-keyboard-hint"><kbd>Tab</kbd> 采用草稿</span><span className="composer-touch-hint">轻触采用</span></span></div>}
+    </div>
     {!!draft.attachments?.length && <div className="composer-attachments">{draft.attachments.map(attachment=><AttachmentPreview key={attachment.id} file={attachment.file} disabled={busy || disabled || !!draft.uncertain}
       onRemove={()=>update({...draft,attachments:draft.attachments!.filter(item=>item.id!==attachment.id)})}/>)}</div>}
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
-      <button type="button" title="截图或文件按顺序发送，完成后发送文字" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={15}/>文件副本</button>
+      <button type="button" className="icon" aria-label="添加文件副本" title="添加图片或文件副本，按顺序发送" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={17}/></button>
+      {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
       <span className="composer-hint">⌘ / Ctrl + Enter 发送</span>
       <button className="primary" disabled={busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
     </div>

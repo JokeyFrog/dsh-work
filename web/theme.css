@@ -235,23 +235,10 @@ small, .small-text { font-size: var(--work-font-caption); }
   font-weight: 500;
 }
 .composer-surface textarea:focus-visible { outline: none; }
-.composer-adopt {
-  min-height: 36px;
-  gap: 7px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--surface-muted);
-  border-color: var(--control-line);
-  color: var(--ink);
-  font-size: var(--work-font-label);
-  font-weight: 500;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
-  transition: border-color .15s ease;
-}
-.composer-adopt:not(:disabled):hover { border-color: color-mix(in srgb, var(--ink) 25%, var(--control-line)); }
-.composer-adopt kbd {
+.composer-surface textarea { resize: none; }
+.composer-surface textarea[data-suggesting]::placeholder { color: transparent; }
+.composer-suggestion-hint kbd, .composer-stale kbd {
   padding: 0 4px;
-  margin-left: 3px;
   border: 1px solid var(--control-line);
   border-radius: 4px;
   background: var(--surface-card);
@@ -259,8 +246,6 @@ small, .small-text { font-size: var(--work-font-caption); }
   font: var(--work-font-caption)/18px var(--work-font-family);
   box-shadow: 0 1px 0 var(--control-line);
 }
-@media (pointer: coarse) { .composer-adopt kbd { display: none; } }
-@media (prefers-reduced-motion: reduce) { .composer-adopt { transition: none; } }
 dialog { background: var(--surface-card); color: var(--ink); }
 .search, .document-search { border-radius: var(--work-control-radius); }
 .search input, .document-search input { padding: 6px 0; border-radius: 0; }
