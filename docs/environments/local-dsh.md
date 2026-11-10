@@ -12,6 +12,8 @@ updated: 2026-11-10
 
 ## 发布来源
 
+2026-11-11 当前安装版本为 develop 的 f6b960b792f6，目录 .runtime/releases/f6b960b792f6/。包含主控运行审查修复及真实记录复查后的补充修正。原生插件唯一组件运行，HikBot 在线，本人旧指令已收敛；构建、644 项回归、数据保留与实际复核边界见[本机发布及运行验收](../verification/2026-11-11-controller-audit-recovery.md#发布与实际运行)。
+
 2026-11-10 21:30 已加载 develop 的 bc1aef35eeff。HikBot 本人确认合入修复随 !6 发布，当前目录为 .runtime/releases/bc1aef35eeff/。桌面插件启用，唯一组件运行，原通道在线，原事项“合入验证通过”。实发验收边界及回滚位置见[本机重载记录](../verification/2026-11-10-hikbot-merge-receipt.md#合入与本机重载)。
 
 2026-11-10 当前发布源为 develop 的 `e1335c9d779185022f9cdaa00a97aafda43af0e0`，本机安装目录为 `.runtime/releases/e1335c9d7791/`。DSH 与 SDK 为 0.2.2-rc.1。插件唯一组件运行，45 项制品和停机数据核对通过。原失败卡已关联开放业务 MR，在 Work 显示“待确认合入”。见[接续发布验收](../verification/2026-11-10-delivery-recovery.md#真实交付与-dsh-重载)。
