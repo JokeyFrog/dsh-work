@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Snapshot } from "./ui.js";
+import { activeMergeSession, currentVerification } from "../src/merge-state.js";
 
 const number = new Intl.NumberFormat("zh-CN");
 const time = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -82,8 +83,8 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
     ["本轮新增", p.syncAdded, "本轮同步新入库的消息；空轮次归零，失败时保留已入库数量。"],
     ["正在整理", p.processingMessages, "当前实际提交给助理处理的消息。"],
     ["等待整理", p.waitingMessages, "符合当前整理范围、尚未处理的消息；不含正在整理的批次。"],
-    ["待处理任务", p.pendingTodos, "与待办事项的“待处理”列表一致：包含待处理、执行失败和跟踪中的事项。"],
-    ["执行中任务", p.runningTodos, "已派发、尚未完成的待办任务。"],
+    ["待处理任务", p.pendingTodos, "与待办事项的“待处理”列表一致：等待推进、补充、审查或异常处理的事项。"],
+    ["执行中任务", p.runningTodos, "调查、实现、已确认的合入排队与执行，以及合入后验证中的事项。"],
   ] as const;
   const pendingLink = <button className="text-button work-pending-link" onClick={onPendingTodos}>{number.format(p.pendingTodos)} 项待处理<span aria-hidden="true"> ↗</span></button>;
   const stages = [
@@ -106,8 +107,9 @@ export function WorkOverview({ s, onPendingTodos, onPendingReplies }: { s: Snaps
       </> },
     { title: "用户确认", kind: "confirm", detail: `${number.format(p.pendingTodos)} 项待处理`, active: false,
       content: <>{pendingLink}<p className="pixel-popover-muted">核对项目归属、补充信息、处理失败结果或确认合入。</p></> },
-    { title: "项目执行", kind: "execute", detail: `${number.format(p.runningTodos)} 项执行中`, active: p.runningTodos > 0,
-      content: <><p>{number.format(p.runningTodos)} 项任务正在执行</p><p className="pixel-popover-muted">已交给项目的任务会持续回报处理结果。</p></> },
+    { title: "项目执行", kind: "execute", detail: `${number.format(p.runningTodos)} 项执行中`, active: s.todos.some(t => t.state === "running" || t.state === "tracking" &&
+        (activeMergeSession(t)?.sessionState === "running" || currentVerification(t)?.state === "running")),
+      content: <><p>{number.format(p.runningTodos)} 项任务正在推进</p><p className="pixel-popover-muted">包含已确认的合入排队、执行与验证；具体阶段在待办事项中查看。</p></> },
     { title: "反馈会话", kind: "feedback", detail: `${number.format(p.draftReplies)} 条待发送`, active: false,
       content: <><button className="text-button" onClick={onPendingReplies}>查看待回复对话 · {number.format(p.draftReplies)} 条草稿 ↗</button><p className="pixel-popover-muted">进入对话查看浅色草稿，按 Tab 采用后可编辑并发送。</p></> },
   ];

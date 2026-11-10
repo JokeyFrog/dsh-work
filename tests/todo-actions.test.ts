@@ -208,6 +208,8 @@ test('merge confirmation creates one native conversation in the opened DSH proje
   await projectRoute(w, 'todos/confirm-merge', false, request);
   await w.merges.tick();
   assert.equal(starts.length, 1, 'confirmation must start a DSH conversation instead of directly merging the repository');
+  assert.equal(workProgress(w.s).runningTodos, 1);
+  assert.equal(workProgress(w.s).pendingTodos, 0);
   assert.deepEqual(starts[0]![0], project.target);
   assert.deepEqual(starts[0]![1], project.assistant);
   assert.match(String(starts[0]![2]), /feature/);
@@ -222,12 +224,15 @@ test('merge confirmation creates one native conversation in the opened DSH proje
   const restored = w.s.todos[0]!;
   assert.equal(restored.mergeApprovals![0]!.sessionState, 'running');
   applyLinkedRequest(restored, {...mr, commit:'b'.repeat(40)});
+  assert.equal(workProgress(w.s).runningTodos, 1, 'the original merge session remains active across a changed head');
   await assert.rejects(projectRoute(w, 'todos/confirm-merge', false,
     {...request, requestId:randomUUID(), commit:'b'.repeat(40)}), /核对先前/);
   w.host.observe = async () => ({state:'done', result:'已完成'});
   await w.merges.tick();
   assert.equal(restored.state, 'tracking', 'conversation completion alone is not proof of a merge');
   assert.equal(restored.mergeApprovals![0]!.sessionState, 'done');
+  assert.equal(workProgress(w.s).runningTodos, 0);
+  assert.equal(workProgress(w.s).pendingTodos, 1);
 });
 
 test('closed projects and a changed review prevent the merge conversation from starting', async t => {

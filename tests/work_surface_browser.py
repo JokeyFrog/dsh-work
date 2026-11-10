@@ -640,19 +640,29 @@ with sync_playwright() as p:
             dialog.get_by_role('button',name='同意合入').click()
         assert saved.value.ok
         expect(dialog).to_have_count(0)
-        page.get_by_role('button',name='待处理',exact=True).click()
+        page.get_by_role('button',name='执行中',exact=True).click()
         saved_card=page.locator('[data-todo-id="'+todo_id+'"]')
-        expect(saved_card).to_contain_text('等待合入回执',timeout=12000)
+        expect(saved_card).to_contain_text('合入执行中',timeout=12000)
         assert len(item()['mergeApprovals'])==1 and item()['state']=='tracking'
         assert item()['mergeApprovals'][0]['sessionId']=='fixture-worker-session'
+        fits('merge execution mobile'); shot('merge-execution-mobile')
+        page.set_viewport_size({'width':1920,'height':1080})
+        fits('merge execution desktop'); shot('merge-execution-desktop')
+        page.get_by_role('button',name='待处理',exact=True).click()
+        expect(saved_card).to_have_count(0)
+        page.get_by_role('button',name='执行中',exact=True).click()
+        expect(saved_card).to_be_visible()
         page.reload()
+        page.get_by_role('button',name='执行中',exact=True).click()
+        expect(saved_card).to_contain_text('合入执行中')
         expect(saved_card.get_by_role('button',name='确认合入')).to_have_count(0)
         assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'merged'}).ok
         assert item()['state']=='done' and item()['mergeVerification']['commit']=='d' * 40
-        page.get_by_role('button',name='全部',exact=True).click()
+        expect(saved_card).to_have_count(0,timeout=12000)
+        page.get_by_role('button',name='本轮结束',exact=True).click()
         expect(saved_card).to_contain_text('合入验证通过',timeout=12000)
         assert not errors,errors
-        print('PASS: change summary, cancel, stale approval, native project conversation, persisted session and verified completion on original todo')
+        print('PASS: change summary, cancel, stale approval, native project conversation, execution category, reload, desktop/mobile and verified completion on original todo')
         browser.close()
         sys.exit(0)
 

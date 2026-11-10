@@ -1,4 +1,4 @@
-import { currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
+import { activeMergeSession, currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
 import type { Todo } from "../src/types.js";
 import type { Snapshot } from "./ui.js";
 
@@ -22,6 +22,10 @@ export function todoStatus(t: Todo, s: Snapshot) {
     delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
   const status = (label: string, reason: string, tone = "amber", needsOwnerAction = false) => ({ ...base, label, reason, tone, needsOwnerAction });
   if (t.state === "tracking") {
+    const session = activeMergeSession(t), verification = currentVerification(t);
+    if (session) return status(session.sessionState === "running" ? "合入执行中" : session.sessionState === "queued" ? "合入对话排队中" : "合入进展待核对",
+      t.autoAdvance === false ? "已启动的合入对话继续运行，后续跟进已暂停" : session.detail ?? "目标项目正在处理，等待执行与合入回执", "blue");
+    if (verification?.state === "running") return status("合入后验证中", "正在核对目标分支上的实际合入提交并运行本地检查", "blue");
     if (t.autoAdvance === false) return status("跟进已暂停", "恢复后核对合入和部署记录");
     if (!t.pullRequest) return status("跟踪关联修复","调查已完成，正在核对项目提交、MR 和部署记录","blue");
     if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求", "amber", true);
@@ -36,7 +40,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
     if (a) {
       if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试", "amber", true);
       if (a.state==="uncertain") return status("合入结果待核对",a.detail ?? "正在读取托管平台状态");
-      return status(a.state==="sent" ? "等待合入回执" : "合入对话待启动",a.detail ?? "目标项目正在处理此提交","blue");
+      return status(a.state==="sent" ? "等待合入回执" : a.state==="sending" ? "启动合入对话中" : "合入排队中",a.detail ?? "已确认合入，等待目标项目处理此提交","blue");
     }
     return status("待确认合入", "审查任务分支后，点击确认合入", "blue", true);
   }

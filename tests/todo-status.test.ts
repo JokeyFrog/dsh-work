@@ -103,3 +103,30 @@ test("owner action excludes autonomous work and source replies, and includes con
     assert.equal(todoStatus(t,s).needsOwnerAction,false);
   }
 });
+
+test("tracking cards distinguish merge queue, live session and verification even when followup is paused", () => {
+  const { t, s } = fixture();
+  const mr = { url: "https://fixture.test/mr/1", branch: "feature", targetBranch: "develop", commit: "a".repeat(40), state: "open" as const, deployments: [] };
+  t.state = "tracking"; t.pullRequest = mr; t.requestTracking = mr;
+  t.mergeApprovals = [{ ...mr, projectId: t.projectId!, id: "approval", owner: "fixture", approvedAt: 1, state: "queued" }];
+  assert.equal(todoStatus(t, s).label, "合入排队中");
+  const approval = t.mergeApprovals[0]!;
+  approval.state = "sending";
+  assert.equal(todoStatus(t, s).label, "启动合入对话中");
+  approval.state = "sent"; approval.sessionId = "session"; approval.sessionState = "running";
+  t.autoAdvance = false;
+  assert.equal(todoStatus(t, s).label, "合入执行中");
+  assert.match(todoStatus(t, s).reason, /后续跟进已暂停/);
+  approval.commit = "old-version";
+  assert.equal(todoStatus(t, s).label, "合入执行中");
+  approval.sessionState = "done"; approval.state = "uncertain";
+  assert.equal(todoStatus(t, s).label, "跟进已暂停");
+  t.autoAdvance = true; approval.commit = mr.commit;
+  assert.equal(todoStatus(t, s).label, "合入结果待核对");
+  t.requestTracking = { ...mr, state: "merged", mergeCommit: "b".repeat(40) };
+  t.mergeVerification = { projectId: t.projectId!, url: mr.url, targetBranch: mr.targetBranch, commit: "b".repeat(40), startedAt: 1, attempts: 1, checks: [], state: "running" };
+  t.autoAdvance = false;
+  assert.equal(todoStatus(t, s).label, "合入后验证中");
+  t.autoAdvance = true; t.mergeVerification.state = "failed";
+  assert.equal(todoStatus(t, s).needsOwnerAction, true);
+});

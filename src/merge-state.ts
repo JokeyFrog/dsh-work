@@ -55,9 +55,13 @@ export function currentApproval(t: Todo) {
   return approval && matchesMergeTarget(t, approval) ? approval : undefined;
 }
 
+export function activeMergeSession(t: Todo) {
+  return t.mergeApprovals?.find(a => a.sessionId && !["done", "failed"].includes(a.sessionState ?? "unknown"));
+}
+
 export function canConfirmAgain(t: Todo, project?: WorkProject) {
   const a = currentApproval(t);
-  if (t.mergeApprovals?.some(a => a.sessionId && !["done", "failed"].includes(a.sessionState ?? "unknown"))) return false;
+  if (activeMergeSession(t)) return false;
   if (!a || a.state === "rejected") return true;
   if (a.state !== "uncertain") return false;
   const activity = project?.activity,
