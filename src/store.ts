@@ -92,7 +92,7 @@ export class Store {
     for (const todo of this.state.todos) {
       if (todo.state === "done" && todo.pullRequest && !verifiedMerge(todo)) todo.state = "tracking";
       for (const a of todo.mergeApprovals ?? []) if (a.state === "sending") {
-        a.state = "uncertain"; a.detail = "工作台重启，正在只读核对已发出的合入命令";
+        a.state = "uncertain"; a.detail = "工作台重启，正在只读核对先前的合入处理与 DSH 对话";
       }
       if (todo.mergeVerification?.state === "running") todo.mergeVerification.state = "queued";
     }

@@ -44,6 +44,23 @@ test("previously linked requests are checked by number even after they leave the
   assert.equal(result.id!.state,"closed");assert.ok(requests.includes("/merge_requests/18"));
 });
 
+for (const github of [false, true]) test(`${github ? 'GitHub' : 'GitLab'} review shows a bounded change description from the current MR only`, async () => {
+  const url = github ? 'https://github.com/org/app/pull/4' : 'https://git.example.test/org/app/-/merge_requests/4';
+  const todo = {id:'summary', pullRequest:{url, branch:'feature', targetBranch:'develop', commit:'a'.repeat(40)}} as Todo;
+  const description = '## 修改内容\n- 导入 Excel 时保留草稿预览\n- 确认后统一提交修改';
+  const row = github ? {number:4, html_url:url, head:{ref:'feature',sha:'a'.repeat(40),repo:{full_name:'org/app'}},
+    base:{ref:'develop',repo:{full_name:'org/app'}}, state:'open', title:'优化导入', body:description} :
+    {iid:4, web_url:url, source_branch:'feature', target_branch:'develop',sha:'a'.repeat(40),
+      source_project_id:1,target_project_id:1,state:'opened',title:'优化导入',description};
+  const repo = {host:github ? 'github.com' : 'git.example.test',project:'org/app'};
+  const read = () => readLinkedRequests(repo,[todo],[],async () => [row]);
+  assert.equal((await read()).summary?.changeSummary, '优化导入\n修改内容\n导入 Excel 时保留草稿预览\n确认后统一提交修改');
+  row.title = 'x'.repeat(1000);
+  assert.equal((await read()).summary?.changeSummary?.length, 700);
+  row.title = ''; if (github) row.body = ''; else row.description = '';
+  assert.equal((await read()).summary?.changeSummary, undefined);
+});
+
 test("linked MR retargeting refreshes the review and missing merge SHA waits for provider evidence",async()=>{
   const todo={id:"todo",pullRequest:{url:"https://git.example.test/org/app/-/merge_requests/8",branch:"feature",targetBranch:"old",commit:"a".repeat(40)}} as Todo;
   const row={iid:8,web_url:todo.pullRequest!.url,source_branch:"feature",target_branch:"develop",source_project_id:1,target_project_id:1,

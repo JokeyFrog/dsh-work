@@ -35,11 +35,10 @@ async function command(
 }
 type Run = typeof command;
 
-// Dispatch only to the origin of the selected project; the UI cannot supply a shell command.
-export async function submitProjectMerge(
+// Read the selected origin and reviewed version before handing off to a native DSH conversation.
+export async function inspectProjectMerge(
   path: string,
   target: MergeTarget,
-  beforeWrite: () => Promise<void>,
   signal: AbortSignal,
   run: Run = command,
 ) {
@@ -69,24 +68,7 @@ export async function submitProjectMerge(
   if (row.merged_at || row.state === "merged") return "merged" as const;
   if (!["open", "opened"].includes(row.state) || row.draft || row.work_in_progress)
     throw new MergeRejected("MR 不是开放的可合入版本");
-  await beforeWrite();
-  signal.throwIfAborted();
-  try {
-    const result = JSON.parse(
-      await run(path, cli, [...args, "--method", "PUT", api + "/merge", "-f", "sha=" + target.commit], signal),
-    );
-    if (github && result.merged === false) throw new MergeRejected("托管平台尚未接受合入，请核对 MR 的合入条件");
-    return "submitted" as const;
-  } catch (err) {
-    // HTTP rejections are definitive. A lost reply is reconciled by reading MR state.
-    if (err instanceof MergeRejected) throw err;
-    const rejected = /\bHTTP (400|401|403|404|405|409|422)\b/i.exec(
-      String((err as { stderr?: string }).stderr ?? err),
-    );
-    if (rejected)
-      throw new MergeRejected("托管平台拒绝合入（HTTP " + rejected[1] + "），请核对版本、权限、冲突及审查条件");
-    throw err;
-  }
+  return "open" as const;
 }
 export class MergeRejected extends Error {}
 

@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, mkdtemp, writeFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { submitProjectMerge, verifyProjectMerge, MergeRejected } from "../src/merge-command.js";
+import { inspectProjectMerge, verifyProjectMerge, MergeRejected } from "../src/merge-command.js";
 import type { MergeTarget } from "../src/merge-state.js";
 
 const exec = promisify(execFile);
@@ -19,7 +19,7 @@ const target: MergeTarget = {
 
 for (const github of [false, true]) {
   test(
-    (github ? "GitHub" : "GitLab") + " merge requires a matching live MR and sends exactly the reviewed SHA",
+    (github ? "GitHub" : "GitLab") + " handoff checks the live MR and reviewed SHA using read-only commands",
     async () => {
       const host = github ? "github.com" : "git.example.test";
       const approved = { ...target, url: github ? "https://github.com/org/app/pull/4" : target.url };
@@ -39,45 +39,33 @@ for (const github of [false, true]) {
             source_project_id: 12,
             target_project_id: 12,
           };
-      const writes: string[][] = [];
-      let admitted = 0;
+      const reads: string[][] = [];
       const run = async (_: string, cmd: string, args: string[]) => {
         if (cmd === "git") return "git@" + host + ":org/app.git";
         assert.equal(cmd, github ? "gh" : "glab");
-        if (!args.includes("PUT")) return JSON.stringify(row);
-        assert.equal(admitted, 1);
-        writes.push(args);
-        return JSON.stringify({ merged: true });
-      };
-      const persist = async () => {
-        admitted++;
+        assert.ok(!args.includes("--method"), "handoff must never issue a merge API write");
+        reads.push(args);
+        return JSON.stringify(row);
       };
       await assert.rejects(
-        submitProjectMerge(".", { ...approved, commit: "b".repeat(40) }, persist, signal, run),
+        inspectProjectMerge(".", { ...approved, commit: "b".repeat(40) }, signal, run),
         MergeRejected,
       );
       await assert.rejects(
-        submitProjectMerge(".", { ...approved, targetBranch: "main" }, persist, signal, run),
+        inspectProjectMerge(".", { ...approved, targetBranch: "main" }, signal, run),
         MergeRejected,
       );
       await assert.rejects(
-        submitProjectMerge(".", { ...approved, url: approved.url + "?other" }, persist, signal, run),
+        inspectProjectMerge(".", { ...approved, url: approved.url + "?other" }, signal, run),
         MergeRejected,
       );
-      assert.equal(writes.length, 0);
-      assert.equal(admitted, 0);
-      await submitProjectMerge(".", approved, persist, signal, run);
-      assert.equal(writes.length, 1);
-      assert.deepEqual(writes[0]!.slice(-2), ["-f", "sha=" + approved.commit]);
-      assert.equal(
-        writes[0]!.at(-3),
-        github ? "repos/org/app/pulls/4/merge" : "projects/org%2Fapp/merge_requests/4/merge",
-      );
+      assert.equal(await inspectProjectMerge(".", approved, signal, run), "open");
+      assert.ok(reads.every(args => args.at(-1) === (github ? "repos/org/app/pulls/4" : "projects/org%2Fapp/merge_requests/4")));
     },
   );
 }
 
-test("a closed/draft MR, changed origin or protection rejects without bypassing the target", async () => {
+test("a closed/draft or foreign MR rejects before creating a conversation", async () => {
   const base = {
     web_url: target.url,
     source_branch: target.branch,
@@ -87,40 +75,21 @@ test("a closed/draft MR, changed origin or protection rejects without bypassing 
     target_project_id: 1,
     state: "opened",
   };
-  let calls = 0;
   for (const row of [
     { ...base, draft: true },
     { ...base, state: "closed" },
     { ...base, source_project_id: 2 },
   ]) {
     await assert.rejects(
-      submitProjectMerge(
+      inspectProjectMerge(
         ".",
         target,
-        async () => {
-          calls++;
-        },
         signal,
         async (_, cmd) => (cmd === "git" ? "git@git.example.test:org/app.git" : JSON.stringify(row)),
       ),
       MergeRejected,
     );
   }
-  assert.equal(calls, 0);
-  await assert.rejects(
-    submitProjectMerge(
-      ".",
-      target,
-      async () => {},
-      signal,
-      async (_, cmd, args) => {
-        if (cmd === "git") return "git@git.example.test:org/app.git";
-        if (args.includes("PUT")) throw Object.assign(Error(), { stderr: "glab: Conflict (HTTP 409)" });
-        return JSON.stringify(base);
-      },
-    ),
-    /HTTP 409/,
-  );
 });
 
 test("post-merge checks run on the exact revision in the target branch, including when the branch has advanced", async (t) => {

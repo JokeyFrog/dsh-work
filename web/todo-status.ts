@@ -36,7 +36,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
     if (a) {
       if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试", "amber", true);
       if (a.state==="uncertain") return status("合入结果待核对",a.detail ?? "正在读取托管平台状态");
-      return status(a.state==="sent" ? "等待合入回执" : "合入命令已确认",a.detail ?? "目标项目正在处理此提交","blue");
+      return status(a.state==="sent" ? "等待合入回执" : "合入对话待启动",a.detail ?? "目标项目正在处理此提交","blue");
     }
     return status("待确认合入", "审查任务分支后，点击确认合入", "blue", true);
   }

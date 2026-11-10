@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 # 项目源映射
+
+2026-11-10 人工确认合入以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)和[本地验收](../../../docs/verification/2026-11-10-native-merge-conversation.md)为准：在 DSH 已打开的目标项目创建原生合入对话，确认时展示当前 PR/MR 改动说明；移除直接合入 API 写路径，保留合入后独立验证。真实宿主未重载、真实业务 MR 未合入。
 
 2026-11-09 消息增量展示与阅读位置以[界面契约](../../../docs/ui-style.md#消息展示与单行分类2026-11-09)、[Work 当前能力](../current/work-surface.md#消息展示分类与像素动静2026-11-09)和[滚动验收](../../../docs/verification/2026-11-09-message-scroll.md)为 current 来源：后台只追加新消息，不替换已加载历史或强制滚动；桌面、窄窗口、延迟响应、主动发送及现有消息流程本地验证通过，真实宿主未重载。
 

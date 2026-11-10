@@ -191,6 +191,71 @@ test('restart recovers a queued answer from the old form onto its original todo 
   assert.deepEqual(copy.state.triaged,[m.id]);assert.equal(copy.state.todos[0]!.progression?.evidencePending,true);
 });
 
+test('merge confirmation creates one native conversation in the opened DSH project', async t => {
+  const {w, todo, project, controller} = await fixture(t);
+  controller.controller!.enabled = true; todo.controllerId = controller.id;
+  const mr = {url:'https://git.example.test/team/work/-/merge_requests/1', branch:'feature',
+    targetBranch:'develop', commit:'a'.repeat(40), state:'open' as const, deployments:[]};
+  applyLinkedRequest(todo, mr);
+  const starts: unknown[][] = [];
+  w.host.start = async (...args) => {
+    starts.push(args);
+    await args[4]('merge-session');
+    return 'merge-session';
+  };
+  w.merges = new ProjectMergeQueue(w, async () => {}, async () => 'open');
+  const request = {id:todo.id, requestId:randomUUID(), projectId:project.id, ...todo.pullRequest!};
+  await projectRoute(w, 'todos/confirm-merge', false, request);
+  await w.merges.tick();
+  assert.equal(starts.length, 1, 'confirmation must start a DSH conversation instead of directly merging the repository');
+  assert.deepEqual(starts[0]![0], project.target);
+  assert.deepEqual(starts[0]![1], project.assistant);
+  assert.match(String(starts[0]![2]), /feature/);
+  assert.match(String(starts[0]![2]), new RegExp(mr.commit));
+  assert.equal(todo.mergeApprovals![0]!.sessionId, 'merge-session');
+  await projectRoute(w, 'todos/confirm-merge', false, request);
+  await w.merges.tick();
+  assert.equal(starts.length, 1);
+  const copy = new Store(w.store.root); await copy.load(); w.store.state = copy.state;
+  await w.merges.tick();
+  assert.equal(starts.length, 1, 'restart must observe the saved conversation without recreating it');
+  const restored = w.s.todos[0]!;
+  assert.equal(restored.mergeApprovals![0]!.sessionState, 'running');
+  applyLinkedRequest(restored, {...mr, commit:'b'.repeat(40)});
+  await assert.rejects(projectRoute(w, 'todos/confirm-merge', false,
+    {...request, requestId:randomUUID(), commit:'b'.repeat(40)}), /核对先前/);
+  w.host.observe = async () => ({state:'done', result:'已完成'});
+  await w.merges.tick();
+  assert.equal(restored.state, 'tracking', 'conversation completion alone is not proof of a merge');
+  assert.equal(restored.mergeApprovals![0]!.sessionState, 'done');
+});
+
+test('closed projects and a changed review prevent the merge conversation from starting', async t => {
+  const {w, todo, project, controller} = await fixture(t);
+  controller.controller!.enabled = true; todo.controllerId = controller.id;
+  const mr = {url:'https://git.example.test/team/work/-/merge_requests/1', branch:'feature',
+    targetBranch:'develop', commit:'a'.repeat(40), state:'open' as const, deployments:[]};
+  applyLinkedRequest(todo, mr);
+  let inspected = 0;
+  w.merges = new ProjectMergeQueue(w, async () => {}, async () => {
+    inspected++;
+    applyLinkedRequest(todo, {...mr, commit:'b'.repeat(40)});
+    return 'open';
+  });
+  w.host.projects = async () => [];
+  await projectRoute(w, 'todos/confirm-merge', false,
+    {id:todo.id, requestId:randomUUID(), projectId:project.id, ...todo.pullRequest!});
+  await w.merges.tick();
+  assert.equal(inspected, 0);
+  assert.equal(todo.mergeApprovals![0]!.state, 'queued');
+  w.host.projects = async () => [{id:'workspace', path:'/fixture', name:'测试'}];
+  todo.mergeApprovals![0]!.retryAt = 0;
+  await w.merges.tick();
+  assert.equal(inspected, 1);
+  assert.equal(todo.mergeApprovals![0]!.state, 'rejected');
+  assert.equal(todo.mergeApprovals![0]!.sessionId, undefined);
+});
+
 test('merge stays on the original todo, waits for human approval, then requires actual post-merge checks', async t=>{
   const {w,todo,project,controller}=await fixture(t);
   const mr={url:"https://git.example.test/team/work/-/merge_requests/1",branch:"codex/work-fix",targetBranch:"develop",
@@ -200,19 +265,19 @@ test('merge stays on the original todo, waits for human approval, then requires 
   const target={projectId:project.id,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit};
   const request={id:todo.id,requestId:randomUUID(),...target};
   let sends=0,checks=0,fail=true;
-  w.merges=new ProjectMergeQueue(w,async(_,__,before)=>{
-    await before();sends++;return "submitted";
-  },async(_,__,sha,___,____,check)=>{
+  w.host.start=async(_,__,___,____,created)=>{sends++;await created("merge-session");return "merge-session";};
+  w.host.observe=async()=>({state:"done"});
+  w.merges=new ProjectMergeQueue(w,async(_,__,sha,___,____,check)=>{
     assert.equal(sha,merged.mergeCommit); checks++;
     await check("target tests",!fail);if(fail)throw Error("验证未通过：target tests");
-  });
+  },async()=>"open");
   await w.merges.tick();assert.equal(sends,0);assert.equal(checks,0);
   await assert.rejects(projectRoute(w,"todos/confirm-merge",false,{...request,commit:merged.mergeCommit}));
   assert.equal(todo.mergeApprovals,undefined);
   await Promise.all([1,2].map(()=>projectRoute(w,"todos/confirm-merge",false,request)));
   await w.merges.tick();assert.equal(sends,1);assert.equal(todo.mergeApprovals!.length,1);assert.equal(todo.mergeApprovals![0]!.state,"sent");
   assert.equal(todo.state,"tracking");assert.equal(checks,0);
-  applyLinkedRequest(todo,merged); await w.merges.tick();assert.equal(todo.state,"tracking");
+  applyLinkedRequest(todo,merged); await w.merges.tick(); await w.merges.tick();assert.equal(todo.state,"tracking");
   assert.equal(todo.mergeVerification?.state,"failed");assert.equal(checks,1);
   fail=false;
   await projectRoute(w,"todos/retry-merge-validation",false,{id:todo.id,commit:merged.mergeCommit});
@@ -226,8 +291,10 @@ test('a lost merge response never repeats automatically, externally merged work 
   const mr={url:"https://git.example.test/team/work/-/merge_requests/7",branch:"feature",targetBranch:"develop",commit:"a".repeat(40),state:"open" as const,deployments:[]};
   todo.controllerId=controller.id;controller.controller!.enabled=true;applyLinkedRequest(todo,mr);
   let calls=0,checks=0;
-  w.merges=new ProjectMergeQueue(w, async(_,__,before)=>{await before();calls++;throw Error("lost reply");},
-    async(_,__,___,____,_____,progress)=>{if(++checks===1)throw Error("fetch failed");await progress("tests",true);});
+  w.host.start=async(_,__,___,____,created)=>{calls++;await created("lost-session");throw Error("lost reply");};
+  w.host.observe=async()=>({state:"done"});
+  w.merges=new ProjectMergeQueue(w,
+    async(_,__,___,____,_____,progress)=>{if(++checks===1)throw Error("fetch failed");await progress("tests",true);},async()=>"open");
   const fields={id:todo.id,requestId:randomUUID(),projectId:project.id,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit};
   todo.autoAdvance=false;await assert.rejects(projectRoute(w,"todos/confirm-merge",false,fields));
   todo.autoAdvance=true;await projectRoute(w,"todos/confirm-merge",false,fields);await w.merges.tick();
