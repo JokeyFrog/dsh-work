@@ -32,6 +32,7 @@ import {
 } from "./controller-schema.js";
 
 import { assessCatalogBatch } from "./controller-project-catalog.js";
+import { UnansweredReplies } from "./unanswered-replies.js";
 
 interface ControllerChannel { projectId: string; appId: string; generation?: string; receivedAt?: number }
 
@@ -83,7 +84,14 @@ export class Controller {
     this.tail = next;
     return next;
   }
-  constructor(private w: Workbench) {}
+  readonly replyChats = new Map<string, number>();
+  readonly unanswered: UnansweredReplies;
+  constructor(private w: Workbench) { this.unanswered = new UnansweredReplies(w); }
+  private async withReplyChats<T>(chatIds: string[], action: () => Promise<T>) {
+    for(const id of chatIds){this.replyChats.set(id,(this.replyChats.get(id)??0)+1);this.unanswered.yieldChat(id);}
+    try { return await action(); }
+    finally { for(const id of chatIds){const count=this.replyChats.get(id)!-1;if(count)this.replyChats.set(id,count);else this.replyChats.delete(id);} }
+  }
   get project() {
     return this.w.s.projects.find((p) => p.controller);
   }
@@ -255,7 +263,7 @@ export class Controller {
         await this.sessions.maintain(signal, true);
       reconcileLifecycle(this.w.s,p,t=>this.w.isTodoBlocked(t));
       const focused=this.nextFocusedEvent();
-      if(focused)await this.eventTurn(focused,signal);
+      if(focused)await this.withReplyChats(this.w.s.todos.filter(t=>t.id===focused.todoId).map(t=>t.chatId),()=>this.eventTurn(focused,signal));
       // Accepted native user turns have durable source IDs; retry only inputs first seen by this version.
       const entries = await this.sessions.history();
       const state = contextState(p);
@@ -508,7 +516,7 @@ export class Controller {
               contextState(p).maintenanceError && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
           state.priorityTurns = event.closurePriority || event.investigationPriority ? (state.priorityTurns ?? 0) + 1 : 0;
           try {
-            const answer = await this.eventTurn(event, signal, publish);
+            const answer = await this.withReplyChats(this.w.s.todos.filter(t=>t.id===event.todoId).map(t=>t.chatId),()=>this.eventTurn(event, signal, publish));
             if (event === events[0]) firstAnswer = answer;
           } catch (error) { failure ??= error; }
         }
@@ -532,7 +540,7 @@ export class Controller {
     const run = () => this.enqueue(() => {
       signal.throwIfAborted();
       if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
-      return this.turn(signal, text, channel, sourceId, incoming);
+      return this.withReplyChats([...new Set(incoming?.map(m=>m.chatId)??[])],()=>this.turn(signal, text, channel, sourceId, incoming));
     });
     if (text) {
       if ((this.reviewBatch || this.messageBatch) && p?.controller?.pendingConfiguration)
@@ -549,7 +557,7 @@ export class Controller {
         try {
           signal.throwIfAborted();
           if (this.w.s.account?.username !== owner || this.project !== p) throw new Error("账号已变化，请重新发送");
-          return await this.turn(signal, undefined, undefined, undefined, incoming, commit => this.publish(signal, commit));
+          return await this.withReplyChats([...new Set(incoming.map(m=>m.chatId))],()=>this.turn(signal, undefined, undefined, undefined, incoming, commit => this.publish(signal, commit)));
         } catch (e) {
           if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
             const retries = contextState(p).messageRetries ??= {};

@@ -109,6 +109,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  replyReview?: { selection: number; checked: Record<string, { version: string; retryAt?: number; error?: string }> };
   savedSshInputs?: string[];
   maskedLegacySshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
@@ -249,6 +250,8 @@ export interface Run {
 }
 export interface Reply {
   recommendation?: {evidence?: import("./automatic-reply.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
+
+  unanswered?: { sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   suggestion?: {text:string; sourceText:string; styleKey:string; previousTexts?:string[]};
   generatedText?: string;
   userEdited?: boolean;

@@ -83,6 +83,13 @@ export const todoTransitionSchema = z.object({
 }).strict();
 export const controllerResultSchema = z
   .object({
+    replyReview: z.array(z.object({
+      messageIds: z.array(z.string().min(1)).min(1).max(8),
+      text: z.string().trim().min(1).max(2000).optional(),
+      reason: z.string().trim().min(1).max(1000),
+      confidence: z.number().min(0).max(1),
+      claims: automaticReplySchema.shape.claims.optional(),
+    }).strict()).max(8).optional(),
     answer: z.string().max(8000),
     ownerAttention: z.object({
       summary: z.string().trim().min(1).max(80),
