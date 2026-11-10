@@ -12,12 +12,54 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     def open_chat(name):
         page.locator('.inbox-item').filter(has=page.get_by_text(name, exact=True)).click()
 
+    # A slow model must not hide an already persisted draft on first open.
+    pending_preparations = []
+    def hold_preparation(route):
+        pending_preparations.append(route)
+    page.route('**/api/replies/prepare', hold_preparation)
+    page.goto(base + '/amr-test-work/?embedded=1&view=messages', wait_until='domcontentloaded')
+    field = page.get_by_role('textbox', name='消息内容', exact=True)
+    expect(field).to_have_attribute('placeholder', reply(0)['text'], timeout=1500)
+    expect(page.get_by_role('button', name='采用草稿', exact=True)).to_be_enabled()
+    expect(page.locator('.message-composer button.primary')).to_be_disabled()
+    page.get_by_role('button', name='采用草稿', exact=True).click()
+    expect(field).to_have_value(reply(0)['text'])
+    field.fill('模型仍在准备时输入的内容')
+    assert pending_preparations
+    for route in pending_preparations:
+        route.fulfill(json={'text':'后台完成的表达习惯建议'})
+    page.unroute('**/api/replies/prepare', hold_preparation)
+    expect(field).to_have_value('模型仍在准备时输入的内容')
+    checks.append('persisted draft appears immediately while model preparation is held; late suggestions preserve typing')
+
+    # Reopening uses a persisted prepared suggestion without waiting for the model.
+    cached = snapshot()
+    cached_reply = next(r for r in cached['replies'] if r['id'] == 'suggestion-0')
+    cached_reply['suggestion'] = {'sourceText':cached_reply['text'], 'text':'已经缓存的自然语言建议', 'styleKey':'fixture'}
+    def cached_snapshot(route):
+        route.fulfill(json=cached)
+    pending_preparations.clear()
+    page.route('**/api/state', cached_snapshot)
+    page.route('**/api/replies/prepare', hold_preparation)
+    page.goto(base + '/amr-test-work/?embedded=1&view=messages', wait_until='domcontentloaded')
+    expect(field).to_have_attribute('placeholder', '已经缓存的自然语言建议', timeout=1500)
+    page.get_by_role('button', name='采用草稿', exact=True).click()
+    expect(field).to_have_value('已经缓存的自然语言建议')
+    for route in pending_preparations:
+        route.fulfill(json={'text':'后台重新准备的建议'})
+    expect(field).to_have_value('已经缓存的自然语言建议')
+    page.unroute('**/api/replies/prepare', hold_preparation)
+    page.unroute('**/api/state', cached_snapshot)
+    checks.append('persisted prepared suggestion is immediately adoptable on reopen and remains stable after late refresh')
+
     def unavailable(route):
         route.fulfill(status=503, json={'error':'草稿服务暂时不可用'})
     page.route('**/api/replies/prepare', unavailable)
     goto('messages')
     field = page.get_by_role('textbox', name='消息内容', exact=True)
     expect(page.get_by_role('button', name='重新准备', exact=True)).to_be_visible()
+    expect(field).to_have_attribute('placeholder', reply(0)['text'])
+    expect(page.get_by_role('button', name='采用草稿', exact=True)).to_be_enabled()
     expect(page.locator('.message-composer button.primary')).to_be_disabled()
     field.fill('保留用户正在输入的回复')
     page.unroute('**/api/replies/prepare', unavailable)
@@ -46,8 +88,23 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     page.get_by_role('combobox', name='选择回复草稿').select_option('suggestion-1')
     expect(field).to_have_attribute('placeholder', reply(1)['text'])
     page.get_by_role('combobox', name='选择回复草稿').select_option('suggestion-0')
+    adopt = page.get_by_role('button', name='采用草稿', exact=True)
+    expect(adopt.locator('kbd')).to_have_text('Tab')
+    assert adopt.evaluate("e=>getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)'")
+    assert adopt.bounding_box()['height'] >= 36
+    adopt.focus()
+    assert adopt.evaluate("e=>getComputedStyle(e).outlineStyle !== 'none'")
     shot('reply-ghost-desktop')
+    page.locator('.message-composer').screenshot(path='.runtime/verification/work-surface/reply-composer-detail.png')
     page.emulate_media(color_scheme='dark')
+    assert adopt.evaluate("""e=>{
+        const luminance=color=>{
+            const rgb=color.match(/[\\d.]+/g).slice(0,3).map(v=>Number(v)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+            return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
+        };
+        const style=getComputedStyle(e), bg=luminance(style.backgroundColor), fg=luminance(style.color);
+        return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)>=4.5;
+    }""")
     shot('reply-ghost-dark')
     page.emulate_media(color_scheme='light')
     page.get_by_role('button', name='反馈会话提示', exact=True).hover()
@@ -81,6 +138,7 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
 
     open_chat('测试负责人')
     page.set_viewport_size({'width':390,'height':844})
+    shot('reply-ghost-mobile')
     page.get_by_role('button', name='采用草稿', exact=True).click()
     expect(field).to_have_value(reply(2)['text'])
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

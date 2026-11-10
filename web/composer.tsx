@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState} from "react";
-import {Paperclip, Send, X} from "lucide-react";
+import {CornerDownLeft, Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
 import type { Reply } from "../src/types.js";
 
@@ -34,6 +34,8 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   const previewKey=JSON.stringify([suggestion?.id,suggestion?.text,profileVersion,retry]);
   const prepared=preview?.key===previewKey ? preview : undefined;
   const preparing=!!suggestion && !prepared;
+  // Persisted text is ready to review; model polishing must not delay first paint.
+  const suggestedText=prepared?.text ?? (suggestion?.suggestion?.sourceText===suggestion?.text ? suggestion?.suggestion?.text : undefined) ?? suggestion?.text;
   const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
   useEffect(()=>{
     if(!suggestion)return;
@@ -47,8 +49,8 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   const ghost = !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
   const update = onChange;
   const adopt = () => {
-    if (!suggestion || !prepared?.text || busy || disabled || draft.uncertain) return;
-    update({...draft,text:prepared.text,reply:{id:suggestion.id,text:suggestion.text},dismissedReplyId:undefined,textId:undefined,status:undefined});
+    if (!suggestion || !suggestedText || busy || disabled || draft.uncertain) return;
+    update({...draft,text:suggestedText,reply:{id:suggestion.id,text:suggestion.text},dismissedReplyId:undefined,textId:undefined,status:undefined});
     editor.current?.focus();
   };
   const attach = (files:FileList|null) => {
@@ -93,22 +95,24 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
     {((suggestion && !dismissed) || draft.reply) && <div className="composer-reply-bar" id={hintId}>
-      <span>{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : preparing ? "正在按你的表达习惯准备草稿…" : prepared?.error ? "回复草稿准备失败" : ghost ? suggestion?.recommendation ? "推荐回复 · 待你确认，按 Tab 采用后可发送" : "回复草稿 · 按 Tab 采用后可发送" : "有回复草稿 · 当前输入已保留"}</span>
+      <span className="composer-reply-summary">{stale ? "草稿状态已变化，请核对后重新采用" : draft.reply ? "回复草稿已采用 · 可编辑后发送" : ghost ? "推荐回复 · 待你确认" : "有回复草稿 · 当前输入已保留"}
+        {!draft.reply && preparing && <small>正在优化表达</small>}</span>
       {replies.length > 1 && <select aria-label="选择回复草稿" value={suggestion?.id} disabled={busy || !!draft.text || !!draft.uncertain}
         onChange={e=>setChoice(e.target.value)}>{replies.map((r,i)=><option key={r.id} value={r.id}>草稿 {i+1} · {r.at.map(a=>"@"+a).join(" ")}</option>)}</select>}
-      {(!draft.reply || stale) && <button type="button" className="text-button" disabled={busy || disabled || draft.uncertain || !prepared?.text} onClick={adopt}>{stale ? "重新采用草稿" : "采用草稿"}</button>}
-      {prepared?.error && <><span role="status">{prepared.error}</span><button type="button" className="text-button" onClick={()=>setRetry(v=>v+1)}>重新准备</button></>}
+      {(!draft.reply || stale) && <button type="button" className="composer-adopt" aria-label={stale ? "重新采用草稿" : "采用草稿"} title="填入编辑框，编辑后再发送（Tab）" disabled={busy || disabled || draft.uncertain || !suggestedText} onClick={adopt}>
+        <CornerDownLeft size={14} aria-hidden="true"/><span>{stale ? "重新采用草稿" : "采用草稿"}</span><kbd aria-hidden="true">Tab</kbd></button>}
+      {prepared?.error && <><span className="composer-reply-fallback" role="status">表达优化暂不可用，已保留原草稿</span><button type="button" className="text-button" title={prepared.error} onClick={()=>setRetry(v=>v+1)}>重新准备</button></>}
       {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
     </div>}
     <div className="composer-surface">
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
-      data-suggesting={ghost || undefined} placeholder={ghost ? prepared?.text ?? (prepared?.error ? "可重新准备草稿，或直接输入回复。" : "正在按你的表达习惯准备草稿…") : `发送消息给 ${chatName}…`} rows={ghost ? 5 : 3} maxLength={8000}
+      data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={ghost ? 5 : 3} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
       onChange={e=>update({...draft,text:e.target.value,reply:draft.reply ?? (!dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined),textId:undefined,status:undefined})}
       onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return;
-        if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ghost && prepared?.text){e.preventDefault();adopt();}
+        if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ghost && suggestedText){e.preventDefault();adopt();}
         if(e.key==="Enter" && (e.metaKey || e.ctrlKey)){e.preventDefault();void send();}
       }}/>
     {!!draft.attachments?.length && <div className="composer-attachments">{draft.attachments.map(attachment=><AttachmentPreview key={attachment.id} file={attachment.file} disabled={busy || disabled || !!draft.uncertain}

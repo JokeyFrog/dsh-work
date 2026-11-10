@@ -4,6 +4,8 @@ import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
+import { currentUnansweredReply } from "./reply-feedback.js";
+import { replySnapshot } from "./automatic-reply.js";
 import { prepareDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, channelChunks, progressNotice } from "./controller-output.js";
@@ -168,6 +170,7 @@ export class Workbench {
     this.stopped = false;
     this.schedule(1000);
     this.scheduleSupervision(1000);
+    void this.controller.unanswered.run().catch(()=>{});
     void this.controller.initialize().catch(e => {
       this.event("triage", "主控初始化失败", e.message);
       void this.store.save();
@@ -204,6 +207,7 @@ export class Workbench {
   private scheduleSupervision(delay: number) {
     if (this.stopped) return;
     this.supervisionTimer = setTimeout(() => {
+      void this.controller.unanswered.run().catch(()=>{});
       void this.controller.supervise().catch(e => {
         if (!this.abort.signal.aborted) this.event("execute", "事项检查待重试", e instanceof Error ? e.message : "检查失败");
       }).finally(() => {
@@ -1810,7 +1814,8 @@ export class Workbench {
       const binding = "text" in content ? content.reply : undefined;
       const reply = binding ? this.s.replies.find(r => r.id === binding.id) : undefined;
       if (binding && (!reply || reply.chatId !== chatId || reply.state !== "draft" || reply.clarification ||
-          reply.text !== binding.text || this.s.blockedChatIds?.includes(chatId)))
+          reply.text !== binding.text || this.s.blockedChatIds?.includes(chatId) ||
+          !currentUnansweredReply(this.s,reply) || reply.unanswered && replySnapshot(this,chatId)!==reply.unanswered.snapshot))
         throw new Error("回复草稿或会话状态已变化，请刷新后重新采用草稿");
       const receipt: MessageReceipt = {
         id:requestId,chatId,fingerprint,state:"sending",createdAt:Date.now(),
@@ -1847,6 +1852,8 @@ export class Workbench {
     const r = this.s.replies.find((r) => r.id === id);
     if (!r || r.state !== "draft")
       throw new Error("草稿已发送或状态不确定，请核对原会话");
+    if (!currentUnansweredReply(this.s,r) || r.unanswered && replySnapshot(this,r.chatId)!==r.unanswered.snapshot)
+      throw new Error("来源会话已变化，请刷新后核对新的回复建议");
     if (r.clarification && !await currentSourceClarification(this, r)) throw new Error("澄清事项、自动推进开关或来源已变化");
     if (!r.at.length || r.at.some((a) => !a))
       throw new Error("缺少任务关联账号，无法发送");
