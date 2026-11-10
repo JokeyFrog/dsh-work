@@ -15,7 +15,9 @@ updated: 2026-11-10
 
 ## 本机 DSH 插件安装
 
-2026-11-10 安装应用和 SDK 已为 0.2.2-rc.1。当前 [DSH 边界](../../../src/dsh.ts) 使用 Agent.model.select/current，模型选择只作用于当前会话；[安装 SDK 回归](../../../tests/dsh-controller-contract.mjs) 使用真实 AgentModel 核对持久选择事件及原生上下文。独立回复保留宿主绑定，结果协议最多一次无工具格式纠正；事项后续校验失败保留原 review。499 项本地回归和四项安装 SDK 契约通过，真实桌面仍指向 `5f059bc`、本次未重载，见[小时复盘](../../../docs/analysis/2026-11-10-controller-hour-review.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)。以下旧版本安装事实保留原适用范围。
+2026-11-10 后续已按用户授权合入 develop 并加载 `4122430ccaec`，旧发布源 5f059bc 保留为回滚目标。539 项合并回归、45 个运行文件摘要、原生唯一组件、配置与原数据保留通过；原澄清事项已进入真实调查。见[发布验收](../../../docs/verification/2026-11-10-controller-reliability-develop.md)。
+
+2026-11-10 安装应用和 SDK 已为 0.2.2-rc.1。当前 [DSH 边界](../../../src/dsh.ts) 使用 Agent.model.select/current，模型选择只作用于当前会话；[安装 SDK 回归](../../../tests/dsh-controller-contract.mjs) 使用真实 AgentModel 核对持久选择事件及原生上下文。独立回复保留宿主绑定，结果协议最多一次无工具格式纠正；事项后续校验失败保留原 review。该次分支验证的 499 项本地回归和四项安装 SDK 契约通过；当时桌面仍指向 `5f059bc`，后续实际发布以上段验收为准。初次审计见[小时复盘](../../../docs/analysis/2026-11-10-controller-hour-review.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)。以下旧版本安装事实保留原适用范围。
 
 DeepSeek Harness 0.2.1-rc.5 的原生插件列表按 bundle 枚举；只有依赖链接和直接 Cordis 加载配置时，插件可以运行但不进入已安装列表。本项目通过 [包声明](../../../package.json) 的 `dsh.bundle.patch` 与 [bundle 补丁](../../../cordis.patch.yml) 接入；[安装脚本](../../../scripts/install.mjs) 迁移旧直接加载块并登记 profile bundle，避免重复加载。[卸载脚本](../../../scripts/uninstall.mjs) 同时移除该选择并保留数据。真实列表、配置组合、重复安装和保留边界由 [SDK 契约](../../../tests/dsh-plugin-contract.mjs) 与 [本机重启记录](../../../docs/verification/2026-11-04-plugin-list.md) 验证。
 

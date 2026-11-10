@@ -4,7 +4,7 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
-2026-11-10 本地主控小时复盘以[审计报告](../../../docs/analysis/2026-11-10-controller-hour-review.md)、[可靠性契约](../../../docs/controller.md#运行可靠性与证据强度2026-11-10)、[本机环境](../../../docs/environments/local-dsh.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)为准：当前安装 DSH 为0.2.2-rc.1；已修复独立回复宿主绑定、原生模型接口和失败复核覆盖旧摘要，增加有界格式纠正及证据强度指令。499项本地测试和安装SDK隔离契约通过；真实桌面仍为5f059bc，本次未部署/重载，未进行真实语义或发信验收。
+2026-11-10 本地主控小时复盘以[审计报告](../../../docs/analysis/2026-11-10-controller-hour-review.md)、[可靠性契约](../../../docs/controller.md#运行可靠性与证据强度2026-11-10)、[本机环境](../../../docs/environments/local-dsh.md)和[验收](../../../docs/verification/2026-11-10-controller-hour-review.md)为准：当前安装 DSH 为0.2.2-rc.1；已修复独立回复宿主绑定、原生模型接口和失败复核覆盖旧摘要，增加有界格式纠正及证据强度指令。修复现已合入develop的4122430ccaec并完成[真实重载与原澄清事项接续](../../../docs/verification/2026-11-10-controller-reliability-develop.md)：539项合并回归及四项安装SDK检查通过，原生插件唯一组件运行，原数据保留；指定事项进入真实只读调查。业务完成及全部语义质量仍未验收，未手动向联系人发验收消息。
 
 2026-11-10 合入对话的分支调整与同项目并行以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)、[本地验收](../../../docs/verification/2026-11-10-native-merge-parallel.md)及[本机生效验收](../../../docs/verification/2026-11-10-native-merge-activation.md)为 current 来源：用户授权本事项必要的分支更新、冲突解决、生成文件重建及提交推送；不同事项并行，原事项去重及实际合入后验证保留。已重载 develop 的 df7fa4d，原两项真实 MR 合入提交分别为 82908f4、ecd11e7；两个实际版本均通过独立前后端检查，原事项均为 done，真实卡片“合入验证通过”。
 
