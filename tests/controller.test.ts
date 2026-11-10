@@ -5692,3 +5692,30 @@ for(const change of ['linked-todo','communication-style'] as const)test(`weekly 
   release.resolve();await work;const {pendingReplies}=await import('../src/reply-feedback.js');
   assert.equal(pendingReplies(w.s).length,0);assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'failed');
 });
+
+test("startup focus and background drains share the configured review limit", {timeout:10000}, async t=>{
+  const {w,host,p}=await fixture(t);
+  p.controller!.reviewConcurrency=1;
+  const todo=addLifecycleTodo(w,p,"startup-focus"), other=addLifecycleTodo(w,p,"background-review");
+  other.chatId="other";
+  w.s.chats.push({...w.s.chats[0]!,id:other.chatId});
+  w.s.messages.find(m=>m.id===other.messageIds[0])!.chatId=other.chatId;
+  contextState(p).todoPriority=[todo.id];
+  const entered=deferred(), release=deferred();let active=0,peak=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);
+    if(!input.event)return empty();
+    active++;peak=Math.max(peak,active);
+    try{
+      if(input.event.todoId===todo.id){entered.resolve();await release.promise;}
+      return lifecycleResult(input);
+    }finally{active--;}
+  };
+  const startup=w.controller.initialize();
+  await entered.promise;
+  const background=w.controller.drain();
+  await new Promise(resolve=>setTimeout(resolve,60));
+  release.resolve();await Promise.all([startup,background]);
+  assert.equal(peak,1);
+  assert.ok(todo.review?.checkedAt);
+});

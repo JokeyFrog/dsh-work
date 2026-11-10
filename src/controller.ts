@@ -236,7 +236,7 @@ export class Controller {
     const p = this.project, owner = this.w.s.account?.username;
     if (!owner || !p?.controller) return;
     const signal = this.w.controllerSignal;
-    return this.enqueue(async () => {
+    await this.enqueue(async () => {
       signal.throwIfAborted();
       await this.w.serial(async () => {
         if (this.project !== p || this.w.s.account?.username !== owner) return;
@@ -263,9 +263,28 @@ export class Controller {
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) return;
       if (p.chatSessionId && this.w.host.needsLoginRotation?.(p.chatSessionId))
         await this.sessions.maintain(signal, true);
-      reconcileLifecycle(this.w.s,p,t=>this.w.isTodoBlocked(t));
+    });
+    const current = () => this.project === p && this.w.s.account?.username === owner && !this.w.s.paused;
+    if (!current()) return;
+    reconcileLifecycle(this.w.s,p,t=>this.w.isTodoBlocked(t));
+    if (this.nextFocusedEvent()) {
+      // Startup can overlap the supervisor. Use the review lane and leave the
+      // native queue free for publication while the focused model call runs.
+      if (this.reviewBatch) await this.reviewBatch.catch(() => {});
+      signal.throwIfAborted();
+      if (!current()) return;
       const focused=this.nextFocusedEvent();
-      if(focused)await this.withReplyChats(this.w.s.todos.filter(t=>t.id===focused.todoId).map(t=>t.chatId),()=>this.eventTurn(focused,signal));
+      if (focused) {
+        // Native inputs may still need replay before the first segment handoff.
+        await this.backgroundTurn(true, () => this.withReplyChats(
+          this.w.s.todos.filter(t=>t.id===focused.todoId).map(t=>t.chatId),
+          () => this.eventTurn(focused,signal,commit=>this.publish(signal,commit,true)),
+        ));
+      }
+    }
+    return this.enqueue(async () => {
+      signal.throwIfAborted();
+      if (!current()) return;
       // Accepted native user turns have durable source IDs; retry only inputs first seen by this version.
       const entries = await this.sessions.history();
       const state = contextState(p);
@@ -490,7 +509,7 @@ export class Controller {
     else this.messageBatch = task;
     return task;
   }
-  private publish(signal: AbortSignal, commit: () => Promise<void>) {
+  private publish(signal: AbortSignal, commit: () => Promise<void>, recoveringNativeInputs = false) {
     // Only publication shares the native segment. Model retrieval runs independently.
     const p = this.project, owner = this.w.s.account?.username;
     const next = this.publication.catch(() => {}).then(async () => {
@@ -498,7 +517,7 @@ export class Controller {
       if (this.project !== p || this.w.s.account?.username !== owner || this.w.s.paused) throw Error("主控提交已取消");
       if (this.maintenance) await this.maintenance;
       if (p && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) throw Error("主控会话交接等待重试");
-      await this.maintain(signal, "batch");
+      if (!recoveringNativeInputs || p && contextState(p).completedRound) await this.maintain(signal, "batch");
       await this.enqueue(commit);
     });
     this.publication = next;
