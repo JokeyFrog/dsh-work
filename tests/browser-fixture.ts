@@ -250,11 +250,11 @@ const seed = () => {
       todo.controllerId=controllerId;
       state.projects[1]!.controller!.enabled=true;
       const mr={url:"https://fixture.example/team/fixture/-/merge_requests/1",branch:"codex/work-fixture-excel",
-        targetBranch:"develop",commit:"a".repeat(40),state:"open" as const,deployments:[]};
+        targetBranch:"develop",commit:"a".repeat(40),state:"open" as const,deployments:[],
+        changeSummary:"优化 Excel 草稿导入：保留预览差异，统一提交确认后应用修改。"};
       applyLinkedRequest(todo,mr);
-      controllerWorkbench.merges=new ProjectMergeQueue(controllerWorkbench,async(_,__,before)=>{
-        await before(); return "submitted";
-      },async(_,__,___,____,_____,check)=>{await check("fixture project tests",true);});
+      controllerWorkbench.merges=new ProjectMergeQueue(controllerWorkbench,
+        async(_,__,___,____,_____,check)=>{await check("fixture project tests",true);},async()=>"open");
     }
     Object.assign(state.todos[0]!,{controllerId,projectId:controllerId,recommendedProjectId:workerId,steps:["读取报告","核对结果"],suggestion:"建议关联设备接入回归项目",needsClarification:false});
     if(process.env.FIXTURE_REVIEW_BLOCKERS === "1") {
@@ -413,6 +413,7 @@ const server = createServer(async (req, res) => {
       if(input.state==="merged") {
         if(todo.mergeApprovals?.at(-1)?.state!=="sent") throw Error("approval is missing");
         applyLinkedRequest(todo,{...mr,state:"merged",mergeCommit:"d".repeat(40)});
+        await controllerWorkbench.merges.tick();
         await controllerWorkbench.merges.tick();
       } else {
         applyLinkedRequest(todo,{...mr,commit:"c".repeat(40)});

@@ -31,7 +31,8 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
       <p>{t.pullRequest.branch} → {t.pullRequest.targetBranch} · {t.pullRequest.commit.slice(0,12)}</p>
       {t.requestTracking?.state === "merged" && <p>合入提交：{t.requestTracking.mergeCommit?.slice(0,12)} · {t.requestTracking.incompleteDeployments ? "部署来源待刷新" : t.requestTracking.productionReceipt ? "已取得生产部署成功回执" : t.requestTracking.deployments.length ? "关联部署记录" : "等待包含该提交的部署回执"}</p>}
       {!!t.mergeApprovals?.length && <details><summary>合入确认记录</summary>{t.mergeApprovals.map(a=><p key={a.id}>
-        {new Date(a.approvedAt).toLocaleString()} · {a.owner} · {a.commit.slice(0,12)} · {a.detail ?? "合入命令已进入项目队列"}</p>)}</details>}
+        {new Date(a.approvedAt).toLocaleString()} · {a.owner} · {a.commit.slice(0,12)} · {a.detail ?? "合入对话已进入项目队列"}
+        {a.sessionId && <><br/>DSH 对话：<code>{a.sessionId}</code></>}</p>)}</details>}
       {t.mergeVerification && <details><summary>合入后验证 · {{queued:"待验证",running:"执行中",failed:"未通过",passed:"通过"}[t.mergeVerification.state]}</summary>
         <p>验证提交 {t.mergeVerification.commit.slice(0,12)}</p>
         {t.mergeVerification.checks.map((c,i)=><p key={i}>{c.passed?"通过":"失败"} · {c.label}</p>)}

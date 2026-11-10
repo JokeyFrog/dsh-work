@@ -768,6 +768,9 @@ with sync_playwright() as p:
         card.get_by_role('button',name='确认合入',exact=True).click()
         expect(dialog).to_contain_text('codex/work-fixture-excel → develop')
         expect(dialog).to_contain_text('a' * 40)
+        expect(dialog.get_by_role('region',name='分支改动说明')).to_contain_text('优化 Excel 草稿导入')
+        expect(dialog).to_contain_text('项目下新建对话')
+        fits('merge dialog desktop'); shot('merge-confirmation-desktop')
         dialog.get_by_role('button',name='取消').click()
         def item():
             return next(t for t in page.request.get(base+'/amr-test-work/api/state').json()['todos'] if t['id']==todo_id)
@@ -784,9 +787,11 @@ with sync_playwright() as p:
             dialog.get_by_role('button',name='同意合入').click()
         assert saved.value.ok
         expect(dialog).to_have_count(0)
+        page.get_by_role('button',name='待处理',exact=True).click()
         saved_card=page.locator('[data-todo-id="'+todo_id+'"]')
         expect(saved_card).to_contain_text('等待合入回执',timeout=12000)
         assert len(item()['mergeApprovals'])==1 and item()['state']=='tracking'
+        assert item()['mergeApprovals'][0]['sessionId']=='fixture-worker-session'
         page.reload()
         expect(saved_card.get_by_role('button',name='确认合入')).to_have_count(0)
         assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'merged'}).ok
@@ -794,7 +799,7 @@ with sync_playwright() as p:
         page.get_by_role('button',name='全部',exact=True).click()
         expect(saved_card).to_contain_text('合入验证通过',timeout=12000)
         assert not errors,errors
-        print('PASS: cancel, stale approval, single matching project command, persisted receipt and verified completion on original todo')
+        print('PASS: change summary, cancel, stale approval, native project conversation, persisted session and verified completion on original todo')
         browser.close()
         sys.exit(0)
 

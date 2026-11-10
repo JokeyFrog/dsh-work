@@ -7,6 +7,7 @@ export interface TrackedRequest {
   branch: string;
   targetBranch: string;
   commit: string;
+  changeSummary?: string;
   state: "open" | "closed" | "merged";
   mergeCommit?: string;
   mergeError?: string;
@@ -98,6 +99,12 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
     const request: TrackedRequest = {url,branch,targetBranch:base,commit,state,deployments:[]};
     if (state === "open" && (github ? row.mergeable === false :
         row.has_conflicts === true || row.detailed_merge_status === "conflict")) request.hasConflicts = true;
+    const description = github ? row.body : row.description;
+    const summary = [row.title, ...(typeof description === "string" ? description.split(/\r?\n/) : [])]
+      .filter((line): line is string => typeof line === "string" && !!line.trim())
+      .map(line => line.replace(/^\s*(?:#{1,6}\s+|[-*]\s+)/, "").trim())
+      .slice(0, 5).join("\n").slice(0, 700);
+    if (summary) request.changeSummary = summary;
     if (!github && state === "open" && typeof row.merge_error === "string" && row.merge_error.trim())
       request.mergeError = row.merge_error.trim().slice(0,300);
     if (merged) {

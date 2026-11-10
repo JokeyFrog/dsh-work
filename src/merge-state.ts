@@ -16,6 +16,9 @@ export interface MergeApproval extends MergeTarget {
   attempts?: number;
   retryAt?: number;
   detail?: string;
+  sessionId?: string;
+  sessionState?: import("./types.js").Run["state"];
+  sessionFinishedAt?: number;
 }
 
 export interface MergeVerification {
@@ -59,6 +62,7 @@ export function awaitsMergeReview(t: Todo) {
 
 export function canConfirmAgain(t: Todo, project?: WorkProject) {
   const a = currentApproval(t);
+  if (t.mergeApprovals?.some(a => a.sessionId && !["done", "failed"].includes(a.sessionState ?? "unknown"))) return false;
   if (!a || a.state === "rejected") return true;
   if (a.state !== "uncertain") return false;
   const activity = project?.activity,
@@ -66,7 +70,7 @@ export function canConfirmAgain(t: Todo, project?: WorkProject) {
   return (
     !!project &&
     !!activity &&
-    activity.checkedAt > a.approvedAt &&
+    activity.checkedAt > (a.sessionFinishedAt ?? a.approvedAt) &&
     !activity.unavailable.includes("pullRequests") &&
     fresh?.state === "open" &&
     sameTarget({ ...fresh, projectId: project.id }, a)
