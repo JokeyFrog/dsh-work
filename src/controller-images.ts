@@ -10,7 +10,8 @@ export function imageRetryReady(m: Message) {
 // Read new evidence first, then recent same-chat history. Only summaries enter
 // workspace state; raw bytes use FileTransfers and the host attachment store.
 export async function readControllerImages(w: Workbench, assistant: Assistant, owner: string,
-  messages: Message[], history: Message[], signal: AbortSignal, budget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 }) {
+  messages: Message[], history: Message[], signal: AbortSignal,
+  budget: {remaining:number;bytesLeft:number;includeHistory?:boolean} = { remaining: 8, bytesLeft: 20 * 1024 * 1024 }) {
   const evidence = [...history, ...messages];
   const resumedAt = new Map(evidence.map(m => [m.chatId, w.s.chatResumedAt?.[m.chatId]]));
   const assertCurrent = (m: Message) => {
@@ -19,7 +20,8 @@ export async function readControllerImages(w: Workbench, assistant: Assistant, o
       w.s.blockedChatIds?.includes(m.chatId) || w.s.chatResumedAt?.[m.chatId] !== resumedAt.get(m.chatId))
       throw new Error("图片来源或主控状态已变化，本轮读取已取消");
   };
-  for (const m of [...messages, ...history.toReversed()]) {
+  const selected=budget.includeHistory===false ? messages : [...messages, ...history.toReversed()];
+  for (const m of selected) {
     const a = m.attachment;
     if (a?.kind !== "image" || a.reading?.state === "read") continue;
     assertCurrent(m);

@@ -164,6 +164,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   let remaining = 20 * 1024 * 1024;
   for (const id of ids) {
     const attachment = evidence.find(m => m.id === id)?.attachment;
+    if (attachment?.kind === "file") return { suppressed: false, reason: "引用的文件正文尚未读取" };
     if (attachment?.kind !== "image") continue;
     if (attachment.reading?.state !== "read" || images.length === 8) return { suppressed: false, reason: "原图证据不完整" };
     const image = await w.files.preview(owner, attachment.key, Math.min(remaining, 10 * 1024 * 1024));

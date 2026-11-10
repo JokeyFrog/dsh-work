@@ -4993,6 +4993,28 @@ test("a group request far behind the current tail reads the latest replies befor
   assert.equal(p.controller!.replyReview!.checked[request.id]!.outcome,"no_reply");
 });
 
+for(const citeFile of [false,true])
+test(`an unrelated unread historical file ${citeFile?"cannot support a claim":"does not block a text reply"}`,async t=>{
+  const {w,host}=await fixture(t);const source={...reviewMessage("current-request"),seq:701};
+  const oldFile={...imageMessage("old-review-file"),seq:600,time:source.time-3600000,senderId:"bob",mentions:[],attachment:{...imageMessage("old-review-file").attachment!,kind:"file" as const}};
+  w.s.messages.push(oldFile,source);w.history=async()=>[source];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.ok(input.conversation.some((m:Message)=>m.id===oldFile.id));const result=reviewResult(input);if(citeFile)result.replyReview![0]!.claims![0]!.sourceIds=[oldFile.id];return result;};
+  let verified=0;host.verifyReply=async()=>{verified++;return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,citeFile?0:1);assert.equal(verified,citeFile?0:1);
+});
+
+test("an image taking over one minute still reaches generation and independent verification",async t=>{
+  const {w,host}=await fixture(t);let now=Date.now();t.mock.method(Date,"now",()=>now);
+  const deadlines:{at:number;controller:AbortController}[]=[];
+  t.mock.method(AbortSignal,"timeout",(ms:number)=>{const controller=new AbortController();deadlines.push({at:now+ms,controller});return controller.signal;});
+  const source={...reviewMessage("slow-image-request"),seq:701},image={...imageMessage("slow-image"),seq:702,time:source.time+1000,mentions:[]};
+  w.s.messages.push(source);w.history=async()=>[source,image];w.files.download=async()=>{};w.files.preview=async()=>({bytes:png,mime:"image/png"});
+  host.readImage=async()=>{now+=61000;for(const deadline of deadlines)if(deadline.at<=now)deadline.controller.abort(new DOMException("deadline","TimeoutError"));return {state:"read",detail:"技能触发配置截图"};};
+  host.control=async(_a,json)=>{const input=JSON.parse(json);return {...empty(),replyReview:[{messageIds:input.newMessages.map((m:Message)=>m.id),text:"这个技能准备用什么事件触发？",reason:"核对事件入口",confidence:.95,claims:[{text:"待核对触发入口",sourceIds:[source.id,image.id]}]}]};};
+  let verified=0;host.verifyReply=async()=>{verified++;return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(verified,1);assert.equal(w.s.replies.length,1);
+});
+
 for(const decision of ["answered","unsupported"] as const)
 test(`group reply review persists the actual ${decision} reason instead of only marking it checked`,async t=>{
   const {w,host,p}=await fixture(t);const request={...reviewMessage("request-reason"),seq:701};
