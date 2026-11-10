@@ -154,8 +154,10 @@ export function controllerFormatFeedback(error: z.ZodError) {
   const schema = z.toJSONSchema(controllerResultSchema,{io:"input"});
   const properties = schema.properties ?? {};
   const keys = new Set(issues.map(issue => String(issue.path[0] ?? "")));
+  const noticeMisplaced = issues.some(issue => issue.code === "unrecognized_keys" && !issue.path.length && issue.keys.includes("deploymentNotice"));
   const fields = Object.fromEntries([...keys].filter(key => Object.hasOwn(properties,key)).map(key => [key,properties[key]]));
   return [...issues.map(issue => issue.path.join(".") + "：" + issue.message),
+    ...(noticeMisplaced ? ["不要在顶层输出 deploymentNotice。仅原发起人要求上线后通知自己时，在有来源的 items 项或当前 lifecycleReview 内填写 {messageId,quote}；与业务自动推送有关的需求写在事项正文。"] : []),
     Object.keys(fields).length ? "涉及字段的协议：" + JSON.stringify(fields) : "允许的顶层字段：" + Object.keys(properties).join("、")];
 }
 export type ControllerResult = z.infer<typeof controllerResultSchema>;
@@ -168,8 +170,24 @@ export const todoIdentityReviewSchema = z.object({
 // Repair only a unique field placement. Conflicting or ambiguous routing stays invalid.
 export function controllerResultCandidate(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const candidate = value as Record<string,unknown>;
-  if (!Object.hasOwn(candidate,"projectMatches") || candidate.lifecycleReview || !Array.isArray(candidate.items)) return value;
+  let candidate = value as Record<string,unknown>;
+  if (Object.hasOwn(candidate,"deploymentNotice") && !candidate.lifecycleReview && Array.isArray(candidate.items)) {
+    const notice = messageQuote.safeParse(candidate.deploymentNotice);
+    if (notice.success) {
+      const items = candidate.items;
+      const targets = items.filter(item => Array.isArray(item?.messageIds) && item.messageIds.includes(notice.data.messageId));
+      const target = targets[0];
+      if (targets.length === 1) {
+        const nested = messageQuote.safeParse(target.deploymentNotice);
+        if (target.deploymentNotice === undefined || nested.success &&
+            nested.data.messageId === notice.data.messageId && nested.data.quote === notice.data.quote) {
+          const {deploymentNotice, ...rest} = candidate;
+          candidate = {...rest,items:items.map(item => item === target ? {...item,deploymentNotice} : item)};
+        }
+      }
+    }
+  }
+  if (!Object.hasOwn(candidate,"projectMatches") || candidate.lifecycleReview || !Array.isArray(candidate.items)) return candidate;
   const matches = z.array(projectMatchSchema).max(10).safeParse(candidate.projectMatches);
   if (!matches.success) return value;
   const items = candidate.items;

@@ -37,3 +37,18 @@ for(const mode of ['empty','single','duplicate','ambiguous','conflict'] as const
   else {const result=await work;assert.ok(!Object.hasOwn(result,'projectMatches'));if(mode!=='empty')assert.deepEqual(result.items[0]!.projectMatches,[match]);}
   assert.equal(calls,1,'placement correction must preserve the same candidate without a new business decision');
 });
+
+import {controllerResultCandidate, controllerResultSchema} from "../src/controller-schema.js";
+
+test("misplaced deployment request needs one matching item and preserves the exact quote",()=>{
+  const notice={messageId:"request",quote:"上线后通知我"};
+  const item={topic:"change",title:"需求",detail:"处理原请求",action:"investigate",messageIds:["request"],steps:[],suggestion:"",needsClarification:false};
+  const candidate={answer:"已核对",items:[item],memories:[],deploymentNotice:notice};
+  const parse=(value:unknown)=>controllerResultSchema.safeParse(controllerResultCandidate(value));
+  assert.deepEqual(parse(candidate).data?.items[0]?.deploymentNotice,notice);
+  assert.ok(parse({...candidate,items:[{...item,deploymentNotice:notice}]}).success);
+  for(const items of [[],[item,item],[{...item,messageIds:["other"]}],[{...item,deploymentNotice:{...notice,quote:"不同请求"}}]]) {
+    assert.equal(parse({...candidate,items}).success,false);
+  }
+  assert.equal(parse({...candidate,deploymentNotice:false}).success,false);
+});

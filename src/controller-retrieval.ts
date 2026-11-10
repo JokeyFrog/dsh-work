@@ -259,7 +259,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       await request({kind:"project",id:todo.projectId});
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
     const latest=Math.max(0,...original.map(m=>m.seq));
-    const supplements=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest).sort((a,b)=>a.seq-b.seq).slice(0,15);
+    const later=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest && allowed(m)).sort((a,b)=>a.seq-b.seq);
+    // Preserve both the immediate exchange and the latest corrections within the same budget.
+    const supplements=later.length <= 15 ? later : [...later.slice(0,7),...later.slice(-8)];
     const noticeSource = w.s.messages.find(m => m.id === todo.deploymentNotice?.messageId && m.chatId === todo.chatId);
     await addMessages([...new Set([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements,...(noticeSource ? [noticeSource] : [])])]);
   }

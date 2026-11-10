@@ -471,7 +471,7 @@ export class DshHost implements Host {
     formatCorrection: "host" | "caller" = "host",
   ) {
     const instruction = instructions ?? await readFile(join(this.packageRoot, "agent/controller.md"), "utf8");
-    const full = instruction + "\n输出协议：顶层为 JSON 对象，answer 为字符串，items/memories 为数组。可选字段无内容时省略，不写 null；coverage 为八项具名对象，不是数组。projectMatches 只放 items 或 lifecycleReview 内。没有新的表达样本时 communicationStyles=[]，不要复制已有画像。无推荐时省略 replyReview.text，不写空字符串。\n业务数据 JSON：\n" + prompt;
+    const full = instruction + "\n输出协议：顶层为 JSON 对象，answer 为字符串，items/memories 为数组。可选字段无内容时省略，不写 null；coverage 为八项具名对象，不是数组。projectMatches 和 deploymentNotice 只放对应的 items 项或 lifecycleReview 内。仅在原发起人明确要求上线后通知自己时填写 deploymentNotice={messageId,quote}，业务系统之间的自动推送需求无需此字段。没有新的表达样本时 communicationStyles=[]，不要复制已有画像。无推荐时省略 replyReview.text，不写空字符串。\n业务数据 JSON：\n" + prompt;
     const value = await this.modelJson(assistant, [
       { type: "text", text: full },
     ], signal, onOutput);

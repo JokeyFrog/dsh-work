@@ -196,3 +196,16 @@ test("todo previews stay unread and project citations are reconsidered after a r
     else {const round=await retrieveControllerRound(w,controller,[message],w.controllerSignal);assert.equal(calls,2);assert.ok(round.input.projects.find(row=>row.id===project.id)?.description);}
   }
 });
+
+test("review reads the final decision beyond fifteen follow-ups with bounded context", async t => {
+  const {w,s,project,controller,todo,message}=await fixture(t);
+  s.chats[0]!.kind="group";
+  for(let seq=2;seq<=22;seq++) s.messages.push({...message,id:"reply-"+seq,seq});
+  retrieval(w,project,async(_a:any,json:string)=>{
+    const history=JSON.parse(json).history.map((m:any)=>m.id);
+    for(const id of ["source","reply-2","reply-21","reply-22"]) assert.ok(history.includes(id),id);
+    assert.equal(history.length,16);
+    return {...result(),lifecycleReview:{todoId:todo.id,summary:"已核对定稿",nextStep:"待实施",needsAttention:false}};
+  });
+  await retrieveControllerRound(w,controller,[],w.controllerSignal,event(todo));
+});
