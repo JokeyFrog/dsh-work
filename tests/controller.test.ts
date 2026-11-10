@@ -6091,3 +6091,18 @@ test('pending owner command can read its local controller anchor without a HikLi
   assert.equal(todo.closure?.actor, 'user');
   assert.ok(w.s.triaged.includes(input.id));
 });
+
+test('owner-anchored todo follow-up accepts its evidenced original counterpart', async t => {
+  const { w, p } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'owner-with-counterpart');
+  const original = w.s.messages.find(m => todo.messageIds.includes(m.id))!;
+  todo.senderId = 'owner';
+  todo.requestMessageIds = [original.id];
+  const progress = { ...original, id: 'counterpart-followup', seq: original.seq + 1, text: '收到，等待重新运行的结果' };
+  w.s.messages.push(progress);
+  const { applyFollowup } = await import('../src/controller-followup.js');
+  applyFollowup(w, todo, { kind: 'wait', messageIds: [progress.id], detail: '本人已重新配置，等待原对接人验证结果' }, [original, progress]);
+  assert.match(todo.detail, /等待原对接人验证/);
+  assert.ok(todo.messageIds.includes(progress.id));
+  assert.throws(() => applyFollowup(w, todo, { kind: 'wait', messageIds: ['outsider'] }, [{ ...progress, id: 'outsider', senderId: 'not-in-original-evidence' }]), /原事项参与者证据/);
+});

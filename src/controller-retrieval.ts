@@ -1,3 +1,4 @@
+import { applyFollowup } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { replyHistory } from "./reply-feedback.js";
@@ -469,6 +470,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
+          applyFollowup(w, structuredClone(todo!), followup, input.history, result.lifecycleReview?.nextStep);
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
         if (messages.length > 1) {
           const decisions = result.messageDecisions ?? [];
