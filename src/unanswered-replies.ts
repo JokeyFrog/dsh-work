@@ -172,6 +172,17 @@ export class UnansweredReplies {
           if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
           before=replySnapshot(w.s,seed.chatId);beforeContext=replyContextVersion(w.s,seed.chatId,sources.map(source=>source.id));
           assertCurrent();
+          const unsupported = sources.filter(m => m.attachment && m.attachment.kind !== "image");
+          if (unsupported.length) {
+            await w.serial(async () => {
+              assertCurrent();
+              const reason = "附件文档尚无可用正文，等待文档证据或新的文字说明：" +
+                unsupported.map(m => m.attachment!.name).join("、");
+              for (const m of sources) state.checked[m.id] = { version: this.version(m), checkedAt: Date.now(), outcome: "insufficient_evidence", reason };
+              await w.store.save();
+            });
+            continue;
+          }
           if (sources.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
             throw Error("推荐回复的附件证据尚未完整读取");
           if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");

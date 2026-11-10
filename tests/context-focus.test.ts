@@ -79,11 +79,18 @@ test("controller reads project document bodies only after selecting their index 
   await retrieveControllerRound(w,controller,[message],w.controllerSignal);assert.equal(calls,3);
 });
 
-test("an unread project index entry cannot resolve a lifecycle question",async t=>{
+test("a cited project index entry is read before resolving a lifecycle question",async t=>{
   const {w,project,controller,todo}=await fixture(t);
   project.activity={checkedAt:1,unavailable:[],sources:{remoteRecords:[{id:"doc",summary:"unread body",document:{path:"policy.md",commit:"a".repeat(40),excerpt:true,role:"policy"}}]}};
-  retrieval(w,project,async()=>({...result(),lifecycleReview:{todoId:todo.id,summary:"核对事项",nextStep:"等待证据",needsAttention:false,followup:{kind:"wait",projectEvidenceIds:["doc"],messageIds:["source"]}}}));
-  await assert.rejects(retrieveControllerRound(w,controller,[],w.controllerSignal,event(todo)),/未读取的项目记录/);
+  let calls = 0;
+  retrieval(w,project,async(_a:any,json:string)=>{
+    const input=JSON.parse(json);
+    if (++calls === 1) assert.equal(input.projectActivities[project.id].sources.remoteRecords,undefined);
+    else assert.equal(input.projectActivities[project.id].sources.remoteRecords[0].summary,"unread body");
+    return {...result(),lifecycleReview:{todoId:todo.id,summary:"核对事项",nextStep:"等待证据",needsAttention:false,followup:{kind:"wait",projectEvidenceIds:["doc"],messageIds:["source"]}}};
+  });
+  await retrieveControllerRound(w,controller,[],w.controllerSignal,event(todo));
+  assert.equal(calls,2);
 });
 
 test("current run is preloaded once; historical execution reports require an explicit read",async t=>{

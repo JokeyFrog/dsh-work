@@ -40,7 +40,7 @@ export interface ContextCheckpoint {
 export interface ControllerContextState {
   retrievalPlans?: Record<string, {at:number; requests:import("./controller-schema.js").ContextRequest[]}>;
   lifecycle?: import("./controller-lifecycle.js").LifecycleState;
-  messageRetries?: Record<string, { attempts: number; nextAttemptAt: number; error: string }>;
+  messageRetries?: Record<string, import("./controller-retries.js").EvidenceRetry>;
   selectionCount?: number;
   messageChatOrder?: string[];
   messagePriority?: string[];

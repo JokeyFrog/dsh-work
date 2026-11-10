@@ -18,6 +18,8 @@ import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
 
+class EvidenceLookupError extends Error {}
+
 // Resolve the same identity during evidence acquisition and again at publication.
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
   return todos.find(t => item.todoId ? t.id === item.todoId :
@@ -149,18 +151,19 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     }
     for (const row of added) resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]);
     input.history.push(...added);
+    input.history.sort((a, b) => a.time - b.time || a.seq - b.seq);
     checkBudget();
     // The aggregate history preserves the existing per-round image cap.
     await readControllerImages(w, p.assistant, owner, messages, input.history, signal, imageBudget);
     checkBudget();
     assertCurrent();
   };
-  const request = async (q: ContextRequest) => {
+  const readEvidence = async (q: ContextRequest) => {
     assertCurrent();
     let count = 0, nextOffset: number | undefined, issue: string | undefined, projectIds: string[] | undefined;
     if (q.kind === "around") {
-      const m = [...messages, ...input.history].find(m => m.id === q.messageId);
-      if (!m || !allowed(m)) throw new Error("前后文必须围绕本轮已读取且可访问的消息");
+      const m = [...messages, ...input.history].find(m => m.id === q.messageId) ?? w.s.messages.find(m => m.id === q.messageId && m.chatId === chatId && allowed(m));
+      if (!m || !allowed(m)) throw new EvidenceLookupError("前后文必须围绕本轮已读取且可访问的消息");
       const rows = await w.history(m.chatId, m.seq, { before: q.before, after: q.after });
       assertCurrent();
       const selected = [...new Map([...w.s.messages, ...rows].filter(r => r.chatId === m.chatId && r.seq >= m.seq - q.before && r.seq <= m.seq + q.after).map(r => [r.id, r])).values()].sort((a, b) => a.seq - b.seq).slice(-(q.before + q.after + 1));
@@ -168,7 +171,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       await addMessages(selected);
     } else if (q.kind === "todo") {
       const todo = w.s.todos.find(t => t.id === q.id && !w.isTodoBlocked(t));
-      if (!todo) throw new Error("待办不存在或不可访问");
+      if (!todo) throw new EvidenceLookupError("待办不存在或不可访问");
       resumes.set(todo.chatId, w.s.chatResumedAt?.[todo.chatId]);
       versions.set(todo.id, digest(todo));
       const {answers,...currentTodo}=structuredClone(todo);
@@ -194,7 +197,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       count = 1;
     } else if (q.kind === "project") {
       const project = (await availableProjects(w)).find(p => p.id === q.id);
-      if (!project) throw new Error("项目不存在或已关闭");
+      if (!project) throw new EvidenceLookupError("项目不存在或已关闭");
       includeProfile(project); count = 1;
       const activity=w.s.projects.find(p=>p.id===project.id)?.activity;
       if(activity){
@@ -208,11 +211,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     } else if(q.kind==="projectEvidence"){
       const project=w.s.projects.find(project=>project.id===q.projectId && !project.controller);
       if(!project?.activity || !input.projectActivities[project.id] || !input.projects.some(row=>row.id===project.id && row.description) || !(await availableProjects(w)).some(row=>row.id===project.id))
-        throw Error("需先读取当前可访问项目的资料与记录目录");
+        throw new EvidenceLookupError("需先读取当前可访问项目的资料与记录目录");
       addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId);count=1;
     } else if(q.kind==="run"){
       const run=w.s.runs.find(run=>run.id===q.id && input.existingTodos.some(todo=>run.todoIds.includes(todo.id)));
-      if(!run)throw Error("执行记录不存在或尚未读取关联事项");
+      if(!run)throw new EvidenceLookupError("执行记录不存在或尚未读取关联事项");
       input.workHistory=[...input.workHistory.filter(row=>row.id!==run.id),structuredClone(run)];runSnapshots.set(run.id,digest(run));count=1;
     } else if (q.kind === "mergeDiff") {
       const activity = input.projectActivities[q.projectId];
@@ -221,7 +224,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!candidate || !project ||
           !input.projects.some(p => p.id === project.id && p.description) || todo && todo.projectId !== project.id ||
           !(await availableProjects(w)).some(p => p.id === project.id))
-        throw Error("需先读取当前可访问项目的合入线索");
+        throw new EvidenceLookupError("需先读取当前可访问项目的合入线索");
       if (input.mergeDiffs.length >= 3) issue = "本轮差异片段已满";
       else {
         try { input.mergeDiffs.push(await readMergeDiff(project,candidate,signal)); count = 1; }
@@ -253,6 +256,16 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count, nextOffset, projectIds, issue });
     checkBudget();
   };
+  const request = async (q: ContextRequest, replay = false) => {
+    try { await readEvidence(q); }
+    catch (error) {
+      if (replay || !(error instanceof EvidenceLookupError)) throw error;
+      assertCurrent();
+      input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count: 0, issue: error.message });
+      input.validationFeedback = [error.message + "；请从本轮实际消息和目录选择有效来源，无法读取时保留具体缺口。"];
+      checkBudget();
+    }
+  };
   if (todo) {
     await request({ kind: "todo", id: todo.id });
     if(todo.projectId && catalog.some(project=>project.id===todo.projectId))
@@ -265,6 +278,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     const noticeSource = w.s.messages.find(m => m.id === todo.deploymentNotice?.messageId && m.chatId === todo.chatId);
     await addMessages([...new Set([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements,...(noticeSource ? [noticeSource] : [])])]);
   }
+  if (!todo) await addMessages(w.s.messages.filter(m => m.chatId === chatId && m.seq > Math.max(...messages.map(m => m.seq)) && m.time >= Math.max(...messages.map(m => m.time)) && allowed(m))
+    .sort((a, b) => b.seq - a.seq).slice(0, 15).reverse());
+  const latestMessages = () => digest(w.s.messages.filter(m => m.chatId === chatId)
+    .sort((a, b) => b.seq - a.seq).slice(0, 15).map(originalMessage));
+  const tailVersion = latestMessages();
   assertCurrent(); checkBudget();
   await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
   const requested = new Set<string>();
@@ -281,7 +299,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     try {
       for (const value of previous.requests.slice(0,selectorLimit)) {
         const q = contextRequestSchema.parse(value);
-        await request(q);
+        await request(q, true);
         selectors.push(q);
         requested.add(JSON.stringify(q));
       }
@@ -292,6 +310,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   }
   const identityDecisions = new Map<string, boolean>();
   const identityRejected = new Set<string>();
+  let correctedEvidence = false;
   let correctedFormat = false, correctedCoverage = false;
   for (let round = 0; round <= expansionLimit; round++) {
     assertCurrent(); checkBudget();
@@ -372,6 +391,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
+      const followupIds = result.lifecycleReview?.followup?.projectEvidenceIds ?? [];
+      const unreadRecords = followupIds.filter(id => !projectIds.includes(id)).flatMap(id => {
+        const project = w.s.projects.find(project => input.projectActivities[project.id] &&
+          availableEvidence(project.activity).some(row => row.id === id));
+        return project ? [{ kind: "projectEvidence" as const, projectId: project.id, evidenceId: id }] : [];
+      });
+      if (unreadRecords.length && round < expansionLimit) {
+        for (const lookup of unreadRecords.slice(0, 3)) await request(lookup);
+        input.retrieval.remainingRounds--;
+        continue;
+      }
       // A fresh group request can also name an existing candidate. Verify that
       // reassignment independently before it can replace another open request.
       let identityFeedback: string | undefined;
@@ -407,72 +437,84 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (Object.values(coverage).some(c => c.status === "needs_clarification") && !result.deferred &&
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
-      if (event) {
-        if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
-          throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
-        if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
-          throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
-        if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
-          throw new Error("事项复核只能提交当前事项的判断，不创建事项或改写授权");
-        if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
-        if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
-          throw new Error("项目评分前必须读取项目资料");
-        const followup=result.lifecycleReview?.followup;
-        let assessmentError: string | undefined;
-        if (input.assessmentDecisionRequired && !result.deferred && !result.todoTransitions?.length && !["implement","finish","wait","clarify"].includes(followup?.kind ?? ""))
-          assessmentError = "评估复核须说明接续实施、完成或等待的具体原因";
-        if (followup?.kind === "implement" && (!input.assessmentDecisionRequired ||
-            !todo!.answers?.some(a => a.id === followup.approvalId && a.questions.length) || !followup.implementationCriteria?.length ||
-            !followup.messageIds.some(id => (todo!.requestMessageIds ?? todo!.messageIds).includes(id) && input.history.some(m => m.id === id))))
-          assessmentError = "实施接续须引用原需求消息、用户的方案确认 ID 和代码测试验收条件";
-        if (assessmentError) {
-          if (round >= expansionLimit || input.validationFeedback.length) throw new Error(assessmentError);
-          input.validationFeedback = [assessmentError]; continue;
+      try {
+        if (event) {
+          if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
+            throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
+          if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
+            throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
+          if (result.items.length || result.memories.length || result.communicationStyles?.length || result.messageDecisions?.length)
+            throw new Error("事项复核只能提交当前事项的判断，不创建事项或改写授权");
+          if (!result.deferred && result.lifecycleReview?.todoId !== todo!.id) throw new Error("事项复核缺少当前事项结论");
+          if (result.lifecycleReview?.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description)))
+            throw new Error("项目评分前必须读取项目资料");
+          const followup=result.lifecycleReview?.followup;
+          let assessmentError: string | undefined;
+          if (input.assessmentDecisionRequired && !result.deferred && !result.todoTransitions?.length && !["implement","finish","wait","clarify"].includes(followup?.kind ?? ""))
+            assessmentError = "评估复核须说明接续实施、完成或等待的具体原因";
+          if (followup?.kind === "implement" && (!input.assessmentDecisionRequired ||
+              !todo!.answers?.some(a => a.id === followup.approvalId && a.questions.length) || !followup.implementationCriteria?.length ||
+              !followup.messageIds.some(id => (todo!.requestMessageIds ?? todo!.messageIds).includes(id) && input.history.some(m => m.id === id))))
+            assessmentError = "实施接续须引用原需求消息、用户的方案确认 ID 和代码测试验收条件";
+          if (assessmentError) {
+            if (round >= expansionLimit || input.validationFeedback.length) throw new Error(assessmentError);
+            input.validationFeedback = [assessmentError]; continue;
+          }
+          if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
+          const resolutionSources = new Set([controllerAuthority.id, ...input.history.map(m => m.id),
+            ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
+          if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
+          if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
+            throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
+          if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
+          if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
+        } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
+        if (messages.length > 1) {
+          const decisions = result.messageDecisions ?? [];
+          if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
+              decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
+          if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
+          if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
+            throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
         }
-        if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
-        const resolutionSources = new Set([controllerAuthority.id, ...input.history.map(m => m.id),
-          ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
-        if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
-        if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
-          throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权");
-        if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
-        if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
-      } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
-      if (messages.length > 1) {
-        const decisions = result.messageDecisions ?? [];
-        if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
-            decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
-        if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-        if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
-          throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
+        for (const item of result.items) {
+          if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
+          if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
+        }
+        if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
+        const summary = result.handoff ?? result.answer;
+        if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
+        return { result, input, history: input.history, versions, summary, clearRetrieval, assertCurrent: () => {
+          assertCurrent(commitSignal);
+          if (latestMessages() !== tailVersion) throw Error("提交前会话最新进展已变化，请重新核对");
+          if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
+            throw new Error("关闭或重开期间会话已变化，重新核对");
+        } };
+      } catch (error) {
+        if (round >= expansionLimit || correctedEvidence) throw error;
+        correctedEvidence = true;
+        input.validationFeedback = [error instanceof Error ? error.message : "当前输出未通过证据校验", "保留已读事实与未解决问题，引用本轮实际来源重新判断。"];
+        continue;
       }
-      for (const item of result.items) {
-        if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
-        if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
-      }
-      if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
-      const summary = result.handoff ?? result.answer;
-      if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
-      return { result, input, history: input.history, versions, summary, clearRetrieval, assertCurrent: () => {
-        assertCurrent(commitSignal);
-        if (result.todoTransitions?.length && snapshot !== digest(w.s.messages.filter(m => chats.has(m.chatId))))
-          throw new Error("关闭或重开期间会话已变化，重新核对");
-      } };
     }
     if (result.items.length || result.memories.length || result.communicationStyles?.length || result.lifecycleReview || result.todoTransitions?.length || result.automaticReply || result.deferred) throw new Error("取证请求不能同时提交工作结果");
-    if (round === expansionLimit) throw new Error("本回合取证次数已达上限，消息保留待处理");
+    if (round === expansionLimit) throw new Error("本回合取证次数已达上限，消息保留待处理；" + (input.retrieval.responses.find(row => row.issue)?.issue ?? "请补充新的有效证据"));
     input.retrieval.remainingRounds--;
     for (const q of result.contextRequests) {
       const key = JSON.stringify(q);
-      if (requested.has(key)) throw new Error("重复取证未增加证据，消息保留待处理");
+      if (requested.has(key)) {
+        input.retrieval.responses.push({ id: "lookup:" + input.retrieval.responses.length, request: q, count: 0, issue: "重复取证未增加证据；该查询已执行，请选择其他来源或记录缺口" });
+        continue;
+      }
       if (selectors.length >= selectorLimit) {
         clearRetrieval();
         throw new Error("取证记录已达上限，下轮重新选择证据");
       }
       requested.add(key);
       await request(q);
-      selectors.push(q);
-      plans[planKey] = {at:Date.now(), requests:selectors.slice()};
+      if (!input.retrieval.responses.at(-1)?.issue) selectors.push(q);
+      if (selectors.length) plans[planKey] = {at:Date.now(), requests:selectors.slice()};
+      else clearRetrieval();
       const keys = Object.keys(plans);
       if (keys.length > 16) delete plans[keys.sort((a,b)=>plans[a]!.at-plans[b]!.at)[0]!];
       await w.store.save();

@@ -13,6 +13,9 @@ export interface LifecycleEvent {
   attempts: number;
   nextAttemptAt: number;
   error?: string;
+  blocked?: boolean;
+  retryVersion?: string;
+  sameVersionAttempts?: number;
   investigationPriority?: boolean;
   closurePriority?: number;
   closureAttempts?: number;
@@ -78,7 +81,7 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
 }
 export function nextLifecycleEvent(p: WorkProject, now = Date.now(), eligible?: (event: LifecycleEvent) => boolean, priorityTurns = lifecycleState(p).priorityTurns ?? 0) {
   const state = lifecycleState(p);
-  const due = Object.values(state.pending).filter(e => e.nextAttemptAt <= now && (!eligible || eligible(e)))
+  const due = Object.values(state.pending).filter(e => !e.blocked && e.nextAttemptAt <= now && (!eligible || eligible(e)))
     .sort((a, b) => a.nextAttemptAt - b.nextAttemptAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   if (priorityTurns >= 3) {
     const ordinary = due.find(e => !e.closurePriority && !e.investigationPriority);

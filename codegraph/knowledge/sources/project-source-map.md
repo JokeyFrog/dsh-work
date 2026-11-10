@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-11 主控运行审查的五项修复以[消息回合](../../../docs/controller-message-turn.md)、[生命周期](../../../docs/controller-lifecycle.md)和[本地及发布验收](../../../docs/verification/2026-11-11-controller-audit-recovery.md)为准。
+
 2026-11-10 HikBot 本人确认合入遵循[主控通道确认规则](../../../docs/hikbot-platform-gateway.md#在-hikbot-确认合入)。实发故障、原事项接续及隔离回放见[验收记录](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md)。
 
 
