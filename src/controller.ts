@@ -1,3 +1,4 @@
+import { checkOwnerAttention } from "./controller-attention.js";
 import { evidenceRetry, messageRetryVersion } from "./controller-retries.js";
 import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
@@ -713,15 +714,6 @@ export class Controller {
           };
           if (review.needsAttention && !todo!.feedbackOnly) {
             let attention = round.result.ownerAttention;
-            const question = review.followup?.kind === "clarify" && review.followup.questions?.[0];
-            if (!attention && question) attention = {
-              summary: `“${todo!.title}”还有问题待确认。`,
-              counterpart: todo!.senderName || todo!.senderId || "待确认",
-              need: todo!.title,
-              recommendation: [review.nextStep],
-              action: review.followup!.questions!.join("\n"),
-              reason: review.summary,
-            };
             if (attention) {
               todo!.review!.ownerAttention = attention;
               w.queueControllerNotice(`attention:${todo!.id}:${event.version}`, attentionNotice(attention));
@@ -925,6 +917,9 @@ export class Controller {
         // add another notice when it changed work state or found missing evidence.
         if (result.contextRequests?.length || result.deferred) throw new Error("当前交互回合不支持后台取证请求");
       }
+      if (!round && result.ownerAttention) await checkOwnerAttention(w, p, result, {
+        existingTodos: w.s.todos.filter(t => nativeVersions.has(t.id)), messages: [...newMessages, ...history], proposedItems: result.items,
+      }, signal);
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       const proposal = result.automaticReply;
       if (proposal) {

@@ -61,6 +61,9 @@ export const replyVerificationSchema = z.object({
   confidence:z.number().min(0).max(1), supported:z.boolean(), lowRisk:z.boolean(),
   alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
 }).strict();
+export const ownerAttentionReviewSchema = z.object({
+  needed: z.boolean(), withinScope: z.boolean(), reason: z.string().trim().min(1).max(1000),
+}).strict();
 export const followupSchema = z.object({
   kind:z.enum(["investigate","wait","execute","clarify","finish","implement"]),
   approvalId: z.string().min(1).optional(),

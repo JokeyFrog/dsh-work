@@ -26,7 +26,7 @@ export function evidenceRetry(error: unknown, previous: EvidenceRetry | undefine
   const attempts = (previous?.attempts ?? 0) + 1;
   const sameVersionAttempts = previous?.version === version ? (previous.sameVersionAttempts ?? 0) + 1 : 1;
   const evidenceFailure = error instanceof ZodError || error instanceof SyntaxError ||
-    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|尚未完整读取|格式无效/.test(message);
+    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|尚未完整读取|格式无效|本人提醒超出原事项/.test(message);
   return { attempts, version, sameVersionAttempts, error: message,
     nextAttemptAt: Date.now() + Math.min(ceiling, 30000 * 2 ** Math.min((evidenceFailure ? sameVersionAttempts : attempts) - 1, 7)),
     blocked: evidenceFailure && sameVersionAttempts >= 3 };
