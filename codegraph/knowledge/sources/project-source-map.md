@@ -6,7 +6,7 @@ updated: 2026-11-10
 
 2026-11-10 合入对话的分支调整与同项目并行以[当前契约](../../../docs/controller-progression.md#人工确认合入与合入后验证)、[本地验收](../../../docs/verification/2026-11-10-native-merge-parallel.md)及[本机生效验收](../../../docs/verification/2026-11-10-native-merge-activation.md)为 current 来源：用户授权本事项必要的分支更新、冲突解决、生成文件重建及提交推送；不同事项并行，原事项去重及实际合入后验证保留。已重载 develop 的 df7fa4d，原两项真实 MR 合入提交分别为 82908f4、ecd11e7；两个实际版本均通过独立前后端检查，原事项均为 done，真实卡片“合入验证通过”。
 
-2026-11-10 最新事项推荐回复以[当前契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[Work摘要](../current/work-surface.md#未回复来源复核与即时草稿2026-11-10)和[最新验收](../../../docs/verification/2026-11-10-latest-reply-recommendations.md)为current来源：近七天、每会话只推荐最新事项，证据不足不展示；移除历史草稿选择及二次润色；并发数默认3、可设1–10，助理像素悬浮卡展示真实回复处理信息。此前广泛补扫历史来源与失败保留未核实推荐的约定已被替代。真实DSH未重载、真实联系人未发信、真实模型语义质量未验收。
+2026-11-10 最新事项推荐回复以[当前契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)、[Work摘要](../current/work-surface.md#未回复来源复核与即时草稿2026-11-10)和[最新验收](../../../docs/verification/2026-11-10-latest-reply-recommendations.md)为current来源：近七天、每会话只推荐最新事项，证据不足不展示；移除历史草稿选择及二次润色；并发数默认3、可设1–10，助理像素悬浮卡展示真实回复处理信息。此前广泛补扫历史来源与失败保留未核实推荐的约定已被替代。已以develop的5f059bc完成[本机重载和真实界面/数据保留验收](../../../docs/verification/2026-11-10-latest-reply-develop.md)；未手动发验收消息或派发worker，真实模型语义质量未验收。
 
 2026-11-10 事项执行中分类以[当前定义](../../../docs/controller.md#执行中事项2026-11-10)、[Work 当前能力](../current/work-surface.md#执行中事项与合入阶段2026-11-10)、[本地验收](../../../docs/verification/2026-11-10-todo-execution-status.md)和[本机生效](../../../docs/verification/2026-11-10-native-merge-activation.md)为 current 来源：合入确认后的排队、原生对话及合入后验证进入执行中，筛选与概览计数一致；内部 tracking 阶段不变，真实 DSH 已加载 df7fa4d 并同屏核实两个原事项“合入执行中”。
 
