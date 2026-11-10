@@ -35,25 +35,52 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     expect(page.get_by_role('combobox', name='选择回复草稿')).to_have_count(0)
     assert not preparation_requests
     checks.append('latest verified text is immediately adoptable without a history selector or a second model request')
-    adopt = page.get_by_role('button', name='采用草稿', exact=True)
-    expect(adopt.locator('kbd')).to_have_text('Tab')
-    assert adopt.evaluate("e=>getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)'")
-    assert adopt.bounding_box()['height'] >= 36
-    adopt.focus()
-    assert adopt.evaluate("e=>getComputedStyle(e).outlineStyle !== 'none'")
+    expect(page.get_by_role('button', name='采用草稿', exact=True)).to_have_count(0)
+    expect(page.locator('.composer-reply-bar')).to_have_count(0)
+    suggestion = page.locator('.composer-suggestion')
+    expect(suggestion.locator('kbd')).to_have_text('Tab')
+    expect(suggestion.locator('span').first).to_have_text(original)
+    assert page.locator('.message-composer').bounding_box()['height'] <= 130
+    field.focus()
+    assert page.locator('.composer-surface').evaluate("e=>getComputedStyle(e).outlineStyle !== 'none'")
     shot('reply-ghost-desktop')
     page.locator('.message-composer').screenshot(path='.runtime/verification/work-surface/reply-composer-detail.png')
     page.emulate_media(color_scheme='dark')
-    assert adopt.evaluate("""e=>{
+    assert suggestion.locator('.composer-suggestion-hint').evaluate("""e=>{
         const luminance=color=>{
             const rgb=color.match(/[\\d.]+/g).slice(0,3).map(v=>Number(v)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
             return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
         };
-        const style=getComputedStyle(e), bg=luminance(style.backgroundColor), fg=luminance(style.color);
+        const style=getComputedStyle(e), bg=luminance(getComputedStyle(e.closest('.composer-surface')).backgroundColor), fg=luminance(style.color);
         return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)>=4.5;
     }""")
     shot('reply-ghost-dark')
     page.emulate_media(color_scheme='light')
+    # Real touch input keeps adoption available without adding a separate toolbar/button.
+    touch = page.context.browser.new_page(viewport={'width':390, 'height':844}, has_touch=True, is_mobile=True)
+    touch_snapshot = snapshot()
+    touch.route('**/api/state', lambda route: route.fulfill(json=touch_snapshot))
+    touch.goto(base + '/amr-test-work/?view=messages')
+    touch.wait_for_load_state('networkidle')
+    touch_field = touch.get_by_role('textbox', name='消息内容', exact=True)
+    expect(touch.locator('.composer-touch-hint')).to_be_visible()
+    touch_field.tap()
+    expect(touch_field).to_have_value(original)
+    touch.screenshot(path='.runtime/verification/work-surface/reply-touch-adopted.png', full_page=True)
+    long_text = ('完整建议，保留换行和长路径：/workspace/' + 'device_' * 14 + '\n') * 6
+    next(r for r in touch_snapshot['replies'] if r['id'] == 'suggestion-0')['text'] = long_text
+    touch.reload(); touch.wait_for_load_state('networkidle')
+    expect(touch.locator('.composer-suggestion > span').first).to_have_text(long_text)
+    assert touch.locator('.composer-editor').bounding_box()['height'] <= 148
+    assert touch.locator('.composer-editor').evaluate('e => e.scrollHeight > e.clientHeight')
+    touch.locator('.composer-suggestion-hint').scroll_into_view_if_needed()
+    hint = touch.locator('.composer-suggestion-hint').bounding_box()
+    touch.touchscreen.tap(hint['x'] + hint['width'] / 2, hint['y'] + hint['height'] / 2)
+    expect(touch_field).to_have_value(long_text)
+    touch_field.fill('')
+    expect(touch.locator('.composer-suggestion')).to_be_visible()
+    touch.close()
+    checks.append('inline Tab hint replaces the draft toolbar; real touch adopts suggestions; long text scrolls within a bounded editor and clearing restores the suggestion')
     page.get_by_role('button', name='反馈会话提示', exact=True).hover()
     page.get_by_role('button', name='查看待回复对话 · 3 条草稿 ↗', exact=True).click()
     expect(page.get_by_role('button', name='待回复', exact=True)).to_have_attribute('aria-pressed', 'true')
@@ -88,18 +115,20 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     open_chat('测试负责人')
     page.set_viewport_size({'width':390,'height':844})
     shot('reply-ghost-mobile')
-    page.get_by_role('button', name='采用草稿', exact=True).click()
+    field.press('Tab')
     expect(field).to_have_value(reply(2)['text'])
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     shot('reply-adopted-mobile')
     # New content never overwrites the user's adopted edit; unknown sends never revive old drafts.
     field.fill('用户尚未发送的修改')
     page.request.post(base + '/amr-test-work/api/fixture/reply-update', data={'id':'suggestion-2','text':'后台已更新的最新草稿'})
-    expect(page.get_by_role('button', name='重新采用草稿', exact=True)).to_be_visible(timeout=10000)
+    expect(page.locator('.composer-stale')).to_be_visible(timeout=10000)
     expect(field).to_have_value('用户尚未发送的修改')
     expect(send).to_be_disabled()
     shot('reply-stale-draft')
-    page.get_by_role('button', name='重新采用草稿', exact=True).click()
+    field.press('Shift+Tab')
+    expect(field).to_have_value('用户尚未发送的修改')
+    field.press('Tab')
     expect(field).to_have_value('后台已更新的最新草稿')
     page.request.post(base + '/amr-test-work/api/fixture/reply-update', data={'failNext':True})
     send.click()
@@ -113,7 +142,7 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     checks.append('narrow layout, stale edits and ambiguous delivery preserve input and never resurrect older feedback')
 
     open_chat('问题排查讨论组')
-    expect(page.get_by_role('button', name='采用草稿', exact=True)).to_be_enabled()
+    expect(page.locator('.composer-suggestion')).to_be_visible()
     field.press('Tab')
     send.click()
     expect(page.get_by_role('heading', name='暂无待回复对话', exact=True)).to_be_visible()
@@ -127,8 +156,9 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     concurrency = page.get_by_role('spinbutton', name='推荐回复并发数', exact=True)
     expect(concurrency).to_have_value('3')
     concurrency.fill('5')
-    page.get_by_role('button', name='保存配置', exact=True).click()
-    expect(page.get_by_text('配置已保存，后续任务使用新配置。', exact=True)).to_be_visible()
+    with page.expect_response('**/api/controller/configure') as saved:
+        page.get_by_role('button', name='保存配置', exact=True).click()
+    assert saved.value.ok
     configured = next(p['controller'] for p in snapshot()['projects'] if p.get('controller'))
     assert (configured.get('pendingConfiguration') or configured)['replyConcurrency'] == 5
     shot('reply-concurrency-settings')
