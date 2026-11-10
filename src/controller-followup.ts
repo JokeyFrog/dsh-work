@@ -113,6 +113,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
 }
 
 export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSignal) {
+  if (t.state !== "failed" || t.pullRequest) return;
   const run=w.s.runs.find(r=>r.id===t.runId);
   // Recover explicit questions locally; transport failure of the one model repair must not hide them.
   if(run?.state==="done" && run.progression && t.state==="failed" && t.progression &&
@@ -126,6 +127,8 @@ export async function repairProgressionReport(w:Workbench,t:Todo,signal:AbortSig
   if(!run || run.state!=="done" || !run.progression || run.reportRepair || t.progression?.phase!=="review" || t.progression.evidencePending ||
     t.progression.errorKind && t.progression.errorKind!=="report" || !w.host.repairReport) return;
   const original=run.result??"", version=digest(t), owner=w.s.account?.username;
+  // A formatting pass cannot recover facts that the implementation worker never returned.
+  if (run.delivery && !original.includes("AMR_RESULT\n")) return;
   run.reportRepair={state:"attempted"};await w.store.save();
   try {
     const target=w.s.projects.find(p=>p.id===run.projectId);if(!target)throw new Error("原项目不存在");

@@ -1,6 +1,6 @@
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
-import { canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
+import { incompleteDelivery, canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
 import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence } from "./project-activity.js";
@@ -417,7 +417,7 @@ export class Controller {
         const path = project.target.path;
         const watched = this.w.s.todos.filter(t => t.projectId === project.id && t.controllerId === p.id && t.autoAdvance !== false &&
           !["dismissed","closed"].includes(t.state) && !this.w.isTodoBlocked(t) &&
-          (t.pullRequest || t.implementation || t.state === "tracking" || settledInvestigation(t) || awaitsAssessmentDecision(t,this.w.s.runs)));
+          (t.pullRequest || t.implementation || incompleteDelivery(t,this.w.s.runs) || t.state === "tracking" || settledInvestigation(t) || awaitsAssessmentDecision(t,this.w.s.runs)));
         const activity = await readProjectActivity(path, project.activity, signal, watched);
         if (!signal.aborted && this.project === p && this.w.s.account?.username === owner && !this.w.s.paused &&
           p.controller?.enabled && this.w.s.projects.includes(project) && project.target.path === path) {
@@ -1174,7 +1174,7 @@ export class Controller {
     const p = this.project;
     if (!p?.controller?.enabled || p.controller.autoProgress === "off" || this.w.s.paused) return;
     for (const todo of this.w.s.todos.filter(
-      (t) => t.autoAdvance !== false && t.controllerId === p.id && t.state === "pending" && !this.w.isTodoBlocked(t),
+      (t) => t.autoAdvance !== false && t.controllerId === p.id && (t.state === "pending" || !!incompleteDelivery(t,this.w.s.runs)) && !this.w.isTodoBlocked(t),
     )) {
       const active = this.w.s.runs.filter((r) =>
         ["running", "queued", "unknown"].includes(r.state),

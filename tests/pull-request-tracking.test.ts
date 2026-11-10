@@ -90,3 +90,14 @@ test("tracking and notices agree on tied deployment receipts and ignore unrelate
     assert.equal(noticeDeployment(activity,todo,prod.id)?.id, expected);
   }
 });
+
+test("recovery distinguishes a confirmed absence from ambiguous MR evidence",async()=>{
+  const todo={id:"item-1",state:"failed"} as Todo;
+  const repo={host:"git.example.test",project:"org/app"};
+  const candidate={source_branch:"codex/work-item-1-fix",description:"item-1"};
+  const absent:string[]=[];
+  await readLinkedRequests(repo,[todo],[],async()=>[],false,[candidate,candidate],absent);
+  assert.deepEqual(absent,[]);
+  await readLinkedRequests(repo,[todo],[],async()=>[],false,[],absent);
+  assert.deepEqual(absent,[todo.id]);
+});

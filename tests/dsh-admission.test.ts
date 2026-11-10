@@ -66,3 +66,35 @@ test("fast completion during admission is not overwritten with running", async t
   }
   assert.fail("completed receipt was not persisted");
 });
+
+test("a reasoning-only final step clears intermediate tool narration from the receipt", async t => {
+  const f = await fixture(t, async () => {});
+  await f.start();
+  f.event("assistant/message", {message:{content:[{type:"text",text:"Read rest."},{type:"tool-call"}]}});
+  f.event("assistant/message", {message:{content:[{type:"reasoning",text:"private"}]}});
+  f.event("turn/end", {reason:{kind:"completed"}});
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await f.restart().observe("worker")).state === "done") break;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  const receipt = await f.restart().observe("worker");
+  assert.equal(receipt.state,"done");
+  assert.equal(receipt.result,undefined);
+});
+
+test("delivery starts a fresh session under its project with an isolated working directory", async t => {
+  const root=await mkdtemp(join(tmpdir(),"project-delivery-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const agent={model:{select(){}},ctx:{tools:{restrict(){},guard(){}}}};
+  let workingPath="",submitted=false;
+  const ctx={on(){},agents:{get:()=>agent},llm:{resolveCallConfig:async()=>({provider:"test",model:"test"})},
+    workingDirectory:{set:async(actual:unknown,path:string)=>{assert.equal(actual,agent);workingPath=path;}},
+    sessionController:{create:async(request:{workspaceId:string;sessionId:string})=>{
+      assert.equal(request.workspaceId,"original-project");assert.match(request.sessionId,/^session-/);return {sessionId:request.sessionId};
+    },prompt:async()=>{assert.equal(workingPath,root);submitted=true;}}};
+  const host=new DshHost(ctx,root,root);
+  await host.start({kind:"local",workspaceId:"original-project",path:"/project",name:"Project"},
+    {provider:"test",model:"test",name:"Project",workspaceId:"original-project",path:"/project"},
+    "implement","delivery-request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-example"},"amr-result");
+  assert.equal(submitted,true);
+});

@@ -38,6 +38,18 @@ export async function prepareDelivery(root:string, target:Target, todo:Todo, run
   const checks = await validationChecks(path);
   return {path,branch,targetBranch,remote,state:"prepared",checks};
 }
+export async function resumeDelivery(root:string, target:Target, todo:Todo, runId:string, delivery:Delivery, run=command):Promise<Delivery> {
+  const path = join(root,".runtime","code-delivery",runId);
+  if (target.kind !== "local" || delivery.state !== "prepared" || delivery.path !== path ||
+      await realpath(path) !== join(await realpath(root),".runtime","code-delivery",runId) ||
+      delivery.branch !== "codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8) ||
+      await run(path,"git",["branch","--show-current"]) !== delivery.branch ||
+      await run(target.path,"git",["remote","get-url","origin"]) !== delivery.remote)
+    throw new Error("原任务副本、分支或目标仓库已变化，需要核对后接续");
+  const copy = structuredClone(delivery);
+  delete copy.workspaceId;
+  return copy;
+}
 export async function validationChecks(path: string, postMerge = false): Promise<Delivery["checks"]> {
   const checks:Delivery["checks"]=[];
   for(const folder of ["","frontend","backend"]) {

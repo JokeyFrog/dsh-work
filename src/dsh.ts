@@ -4,7 +4,7 @@ import { transcriptEntries, type TranscriptEntry } from "./controller-transcript
 import { type NativeEntry } from "./controller-context.js";
 import { inputBudget, allocateTokens, DEFAULT_OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, realpath } from "node:fs/promises";
 import { join, dirname, sep, resolve } from "node:path";
 import { createRequire } from "node:module";
 import type { Assistant, Host, Message, Model, Run, Target, WorkerImage } from "./types.js";
@@ -26,7 +26,7 @@ const workerReportInstructions = [
   "未解决问题同时提供 questionItems: [{id,text,sourceText?}]。id 在后续报告保持稳定，text 为 questions 原文，sourceText 为可发送给原发起人的礼貌问句。",
 ].join("\n");
 const investigationContextSchema = z.object({
-  delivery:z.object({branch:z.string(),path:z.string(),evidenceFiles:z.array(z.string()).optional()}).strict().optional(),
+  delivery:z.object({branch:z.string(),path:z.string(),evidenceFiles:z.array(z.string()).optional()}).optional(),
   reportRequestId: z.string().min(1).optional(),
   version: z.literal(1), complexity: z.enum(["simple", "standard", "deep"]),
   budget: z.object({ unit: z.literal("tokens"), ceiling: z.number(), limit: z.number(), complexity: z.enum(["simple", "standard", "deep"]), estimated: z.number(), capacity: z.number(), model: z.string(), updatedAt: z.number() }).optional(),
@@ -70,8 +70,12 @@ export class DshHost implements Host {
       if (!provider && !investigation) return decision;
       try {
         if (investigation) {
-          if(investigation.delivery) this.guardDelivery(agent,investigation.delivery);
-          else agent.ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+          if (investigation.delivery) {
+            this.guardDelivery(agent,investigation.delivery);
+            const cwd = await this.ctx.workingDirectory.ensure(agent, signal);
+            if (await realpath(cwd) !== await realpath(investigation.delivery.path))
+              throw Error("任务工作目录已变化，暂停执行以保留原副本");
+          } else agent.ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
           const selection = agent.model.current();
           const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
           const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
@@ -166,8 +170,8 @@ export class DshHost implements Host {
           .filter((b: any) => b.type === "text")
           .map((b: any) => b.text)
           .join("\n");
-        if (text)
-          this.results.set(session.id, { state: "running", result: text });
+        // Each assistant step replaces the prior step, including a silent final response.
+        this.results.set(session.id, { state: "running", result: text || undefined });
       }
       if (event.type === "turn/end") {
         const reason = data.reason?.kind;
@@ -267,10 +271,12 @@ export class DshHost implements Host {
     workspaceId: string,
     assistant: Assistant,
     textOnly: boolean,
+    fresh = false,
   ): Promise<string> {
     const model = await this.sessionModel(assistant);
     const { sessionId } = await this.ctx.sessionController.create({
       workspaceId,
+      ...(fresh ? { sessionId: "session-" + randomUUID() } : {}),
     });
     const agent = this.ctx.agents.get(sessionId);
     if (!agent) throw new Error("DSH 未创建执行 Agent");
@@ -344,12 +350,16 @@ export class DshHost implements Host {
     }
     // Validate before creating a session; the public prompt API still needs wire-form uploads.
     for (const image of images) await this.saveImage(image);
-    const id = await this.create(target.workspaceId, assistant, textOnly);
+    const id = await this.create(target.workspaceId, assistant, textOnly, !!delivery);
     try {
       await onCreated(id);
       if (readOnly || delivery) {
         await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });
-        if(delivery)this.guardDelivery(this.ctx.agents.get(id),delivery);
+        if (delivery) {
+          const agent = this.ctx.agents.get(id);
+          this.guardDelivery(agent,delivery);
+          await this.ctx.workingDirectory.set(agent, delivery.path, AbortSignal.timeout(30000));
+        }
         else this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
       }
       await this.prompt(id, prompt, requestId, images);

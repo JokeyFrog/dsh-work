@@ -23,6 +23,7 @@ export type ActivitySource = "local" | "remote" | "deployments" | "records" | "r
 export interface ProjectActivity {
   requests?: Record<string, TrackedRequest>;
   checkedRequestIds?: string[];
+  absentRequestIds?: string[];
   checkedAt: number;
   sources: Partial<Record<ActivitySource, ProjectEvidence[]>>;
   unavailable: ActivitySource[];

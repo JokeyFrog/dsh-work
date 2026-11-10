@@ -11,6 +11,7 @@ export const name = "amr-test-work";
 export const inject = [
   "webServer",
   "workspaceRegistry",
+  "workingDirectory",
   "sessionController",
   "sessionQuery",
   "sessions",

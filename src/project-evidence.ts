@@ -233,8 +233,10 @@ export async function readProjectActivity(path: string, previous: ProjectActivit
     if (!repo) throw Error("无法读取目标仓库");
     const records = (["deployments","records","remoteRecords"] as const).flatMap(source => availableEvidence(activity, source));
     if (!github && !observed) throw Error("合并请求列表不可用");
-    const requests = await readLinkedRequests(repo,watched,records,api,activity.unavailable.includes("records") || activity.unavailable.includes("remoteRecords") || activity.unavailable.includes("deployments"), observed);
+    const absent: string[] = [];
+    const requests = await readLinkedRequests(repo,watched,records,api,activity.unavailable.includes("records") || activity.unavailable.includes("remoteRecords") || activity.unavailable.includes("deployments"), observed, absent);
     activity.requests = requests;
+    activity.absentRequestIds = absent;
     activity.checkedRequestIds = watched.map(t => t.id);
     return Object.values(requests).map(r => ({id:r.url, summary:r.branch + " → " + r.targetBranch + " · " + r.state}));
   });

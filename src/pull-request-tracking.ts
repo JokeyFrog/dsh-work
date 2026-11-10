@@ -54,7 +54,7 @@ export function mergedGitLabCandidates(repo: {host:string; project:string}, rows
 }
 
 // Discover cross-host work only when both the originating repo/branch and full todo ID agree.
-export async function readLinkedRequests(repo: {host:string;project:string}, todos: Todo[], deployments: ProjectEvidence[], api: Api, incompleteDeployments = false, observed?: any[]) {
+export async function readLinkedRequests(repo: {host:string;project:string}, todos: Todo[], deployments: ProjectEvidence[], api: Api, incompleteDeployments = false, observed?: any[], absent?: string[]) {
   const github = repo.host === "github.com";
   const root = "https://" + repo.host + "/" + repo.project + (github ? "/pull/" : "/-/merge_requests/");
   const endpoint = github ? "/pulls" : "/merge_requests";
@@ -80,6 +80,7 @@ export async function readLinkedRequests(repo: {host:string;project:string}, tod
       const id = prior.url.slice(root.length);
       if (/^\d+$/.test(id)) rows.push(await api(endpoint + "/" + id));
     }
+    if (!rows.length && !prior) absent?.push(todo.id);
     if (rows.length !== 1) continue;
     let row = rows[0];
     const id = github ? row.number : row.iid;
