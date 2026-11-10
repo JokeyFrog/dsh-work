@@ -436,6 +436,7 @@ export interface Host {
     onOutput?: (text: string) => void,
     formatCorrection?: "host" | "caller",
   ): Promise<ControllerResult>;
+  reviewTodoIdentity?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").todoIdentityReviewSchema>>;
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;

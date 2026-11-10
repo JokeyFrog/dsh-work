@@ -160,3 +160,7 @@ export function controllerFormatFeedback(error: z.ZodError) {
 }
 export type ControllerResult = z.infer<typeof controllerResultSchema>;
 export type DispatchRule = z.infer<typeof dispatchRuleSchema>;
+
+export const todoIdentityReviewSchema = z.object({
+  sameTodo: z.boolean(), reason: z.string().min(1).max(1200),
+}).strict();

@@ -112,6 +112,11 @@ try {
   assert.equal(extraction.countTokens(evidence),meter.estimateMessage(createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]})));
   await extraction.control({provider:'fixture',model:'fixture'},JSON.stringify({evidence}),new AbortController().signal);
   assert.equal(called,1);
+  const identityHost=new DshHost({tokenMeter:meter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}}),stream:async function*(){
+    yield {type:'text-delta',text:'{"sameTodo":false,"reason":"原规则问题与新技能接线目标独立"}'};yield {type:'finish',reason:{kind:'stop'}};
+  }}},root,resolve('.'));
+  const identity=await identityHost.reviewTodoIdentity({provider:'fixture',model:'fixture'},JSON.stringify({currentTodo:{title:'CLAUDE.md 禁止项'},proposedItem:{title:'技能触发接线'}}),new AbortController().signal);
+  assert.equal(identity.sameTodo,false);assert.match(identity.reason,/目标独立/);
   const {Config:ModelConfig,apply:applyModels}=await load('dsh-llm-pi-ai');
   const {default:SessionController}=await load('dsh-api-session-controller');
   let adapter;

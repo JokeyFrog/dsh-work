@@ -9,7 +9,7 @@ import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
-import { matchingTodo, retrieveControllerRound } from "./controller-retrieval.js";
+import { controllerItemSource, matchingTodo, retrieveControllerRound } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles } from "./controller-progression.js";
 import { attentionNotice, newTodoNotice } from "./controller-output.js";
 import { ControllerSessions } from "./controller-sessions.js";
@@ -901,8 +901,7 @@ export class Controller {
             sources.some((m) => !m) ||
             new Set(d.messageIds).size !== d.messageIds.length ||
             !sources.some((m) => newMessages.some((n) => n.id === m!.id)) ||
-            new Set(sources.map((m) => m!.chatId)).size !== 1 ||
-            (!d.todoId && new Set(sources.map((m) => m!.senderId)).size !== 1)
+            new Set(sources.map((m) => m!.chatId)).size !== 1
           )
             throw new Error("主控待办来源无效");
           if (d.recommendedProjectId && !w.s.projects.some(project => project.id === d.recommendedProjectId && !project.controller))
@@ -910,7 +909,7 @@ export class Controller {
           if (new Set(d.projectMatches?.map(m => m.projectId)).size !== (d.projectMatches?.length ?? 0) ||
             d.projectMatches?.some(m => !projects.some(p => p.id === m.projectId) || m.messageIds.some(id => !d.messageIds.includes(id))))
             throw new Error("项目匹配证据或候选无效");
-          const first = sources[0]!;
+          const first = controllerItemSource(w.s,p.id,newMessages,d,evidence)!;
           if (incompleteChats.has(first.chatId)) {
             d.needsClarification = true;
             d.suggestion = ("同会话仍有未读取的图片，请补充清晰图片或确认其内容。\n" + d.suggestion).slice(0, 2000);

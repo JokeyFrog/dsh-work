@@ -8,8 +8,8 @@ import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workbench } from "./workbench.js";
-import type { Message, Run, Todo, WorkProject } from "./types.js";
-import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema, evidenceCoverageSchema, type ContextRequest, type ControllerResult } from "./controller-schema.js";
+import type { Message, Run, State, Todo, WorkProject } from "./types.js";
+import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema, evidenceCoverageSchema, todoIdentityReviewSchema, type ContextRequest, type ControllerResult } from "./controller-schema.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
@@ -22,6 +22,11 @@ import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
   return todos.find(t => item.todoId ? t.id === item.todoId :
     source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
+}
+
+export function controllerItemSource(s: State, controllerId: string, incoming: Message[], item: ControllerResult["items"][number], evidence: Map<string,Message>) {
+  return (!item.todoId ? incoming.find(message => item.messageIds.includes(message.id) && controllerMessagePolicy(s,message,controllerId).canCreate) : undefined)
+    ?? evidence.get(item.messageIds[0]!);
 }
 
 // This is an evidence reader, not a topic classifier. Only the model decides
@@ -66,6 +71,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     projectEvidenceCandidates: [] as {projectId:string;total:number;nextOffset?:number;items:ReturnType<typeof projectEvidenceIndex>["items"]}[],
     runCandidates: [] as {id:string;todoIds:string[];state:Run["state"];createdAt:number;hasResult:boolean}[],
     mergeDiffs: [] as MergeDiff[],
+    todoIdentityReviews: [] as {todoId:string;key:string;sameTodo:boolean;reason:string}[],
     deploymentNoticeDelivery: todo?.deploymentNotice?.replyId ? w.s.replies.find(r => r.id === todo.deploymentNotice!.replyId)?.state : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
@@ -282,6 +288,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw error;
     }
   }
+  const identityDecisions = new Map<string, boolean>();
+  const identityRejected = new Set<string>();
   for (let round = 0; round <= expansionLimit; round++) {
     assertCurrent(); checkBudget();
     const chats = new Set([chatId, ...input.existingTodos.map(t => t.chatId)]);
@@ -317,7 +325,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const missing = new Set<string>();
       for (const item of result.items) {
         if (item.todoId) continue;
-        const match = matchingTodo(w.s.todos, item, evidence.get(item.messageIds[0]!));
+        const match = matchingTodo(w.s.todos, item, controllerItemSource(w.s,p.id,messages,item,evidence));
         if (match && !versions.has(match.id)) missing.add(match.id);
       }
       if (missing.size) result = {answer:"", items:[], memories:[],
@@ -354,6 +362,38 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
+      // A fresh group request can also name an existing candidate. Verify that
+      // reassignment independently before it can replace another open request.
+      let identityFeedback: string | undefined;
+      for (const item of !event ? result.items : []) {
+        const evidence = new Map([...w.s.messages,...input.history,...messages].map(message=>[message.id,message]));
+        const matched = matchingTodo(w.s.todos,item,controllerItemSource(w.s,p.id,messages,item,evidence));
+        const current = input.existingTodos.find(todo => todo.id === matched?.id);
+        const anchor = messages.find(message => item.messageIds.includes(message.id) &&
+          w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group") &&
+          controllerMessagePolicy(w.s,message,p.id).canCreate && !current?.messageIds.includes(message.id));
+        if (!current || !anchor) continue;
+        const key = digest([current,item]);
+        let sameTodo = identityDecisions.get(key);
+        let reason = "此前已独立核对为其他事项";
+        if (sameTodo === undefined) {
+          if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
+          const sourceIds = new Set([...current.messageIds,...item.messageIds]);
+          const sources = [...evidence.values()].filter(message=>sourceIds.has(message.id));
+          const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(p.assistant,
+            JSON.stringify({currentTodo:current,proposedItem:item,messages:sources}),signal));
+          assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
+          identityDecisions.set(key,sameTodo);
+          input.todoIdentityReviews.push({todoId:current.id,key,sameTodo,reason}); checkBudget();
+        }
+        if (!sameTodo) {
+          if (identityRejected.has(current.id) || round >= expansionLimit) throw Error("独立事项关联复核拒绝覆盖原待办："+reason);
+          identityRejected.add(current.id);
+          identityFeedback = `独立事项关联复核：${current.id} 原目标为“${current.title}”。${reason}。保留该原事项；为新独立事项省略 todoId 并使用新的 topic，不沿用原 topic。`;
+          break;
+        }
+      }
+      if (identityFeedback) { input.validationFeedback.push(identityFeedback); continue; }
       if (Object.values(coverage).some(c => c.status === "needs_clarification") && !result.deferred &&
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");

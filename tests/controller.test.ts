@@ -95,6 +95,7 @@ async function fixture(t: any) {
     openWorkspace: async () => "controller-workspace",
     triage: async () => [],
     control: async () => empty(),
+    reviewTodoIdentity: async () => ({sameTodo:true,reason:"合成场景明确为同一请求的后续"}),
     start: async (_t, _a, p, _r, created, textOnly) => {
       starts.push({ textOnly, prompt: p });
       const id = randomUUID();
@@ -5611,4 +5612,57 @@ test("failed history archiving leaves a new todo and its source uncommitted acro
   assert.equal(disk.state.todos.length,0);assert.ok(!disk.state.triaged.includes(source.id));
   await rm(rounds);contextState(p).messageRetries![source.id]!.nextAttemptAt=0;
   await w.controller.run();assert.equal(w.s.todos.length,1);assert.ok(w.s.triaged.includes(source.id));
+});
+
+test('a new group request keeps its own identity with other participants as context', async t => {
+  const {w,host,p}=await fixture(t);
+  const original={...message('old-rule'),text:'CLAUDE.md 禁止项怎么写',time:Date.now()-10000};
+  w.s.messages.push(original);host.control=async()=>({...empty(),items:[{...draft(original,'rules'),title:'核对 CLAUDE.md 禁止项'}]});
+  await w.controller.run();const old=structuredClone(w.s.todos[0]!);
+  const anchor={...message('new-skill'),seq:20,senderId:'bob',senderName:'Bob',text:'@owner 技能怎么自动触发'};
+  const context={...message('skill-context'),seq:21,mentions:[],text:'建议升级事件触发，周巡检兜底'};
+  w.s.messages.push(anchor,context);p.controller!.lastFinishedAt=0;
+  host.control=async()=>({...empty(),items:[{...draft(anchor,'skill-trigger'),title:'接入技能自动触发',messageIds:[context.id,anchor.id]}]});
+  askFor(host,around);await w.controller.run();
+  assert.equal(w.s.todos.length,2);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos.find(t=>t.id===old.id))),old);
+  const created=w.s.todos.find(t=>t.id!==old.id)!;assert.equal(created.senderId,anchor.senderId);assert.equal(created.messageIds.length,2);
+});
+
+test('independent identity review preserves an unrelated group todo and requests a separate item', async t => {
+  const {w,host,p}=await fixture(t);const original={...message('old-identity'),text:'CLAUDE.md 禁止项怎么写',time:Date.now()-10000};
+  w.s.messages.push(original);host.control=async()=>({...empty(),items:[{...draft(original,'rules'),title:'核对 CLAUDE.md 禁止项'}]});
+  await w.controller.run();const old=structuredClone(w.s.todos[0]!);
+  const anchor={...message('different-request'),seq:20,senderId:'bob',senderName:'Bob',text:'@owner 技能怎么自动触发'};
+  w.s.messages.push(anchor);p.controller!.lastFinishedAt=0;let reviews=0;
+  (host as any).reviewTodoIdentity=async(_a:any,prompt:string)=>{reviews++;const input=JSON.parse(prompt);assert.equal(input.currentTodo.id,old.id);return {sameTodo:false,reason:'原问题是规则文本，新请求是技能自动触发，目标与验收不同'};};
+  host.control=async(_a,prompt)=>{const input=JSON.parse(prompt);return {...empty(),items:[{...draft(anchor,input.validationFeedback.some((x:string)=>x.includes('独立事项'))?'skill-trigger':old.topic),title:'接入技能自动触发',...(input.validationFeedback.some((x:string)=>x.includes('独立事项'))?{}:{todoId:old.id})}]};};
+  askFor(host,()=>[{kind:'todo',id:old.id}]);await w.controller.run();
+  assert.equal(reviews,1);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos.find(t=>t.id===old.id))),old);assert.equal(w.s.todos.length,2);
+});
+
+test('repeated unrelated identity updates fail without changing the original or consuming the request', async t => {
+  const {w,host,p}=await fixture(t);const original={...message('keep-old'),time:Date.now()-10000};
+  w.s.messages.push(original);host.control=async()=>({...empty(),items:[draft(original,'old')]});await w.controller.run();const old=structuredClone(w.s.todos[0]!);
+  const anchor={...message('reject-new'),seq:20};w.s.messages.push(anchor);p.controller!.lastFinishedAt=0;
+  host.reviewTodoIdentity=async()=>({sameTodo:false,reason:'独立的新工作'});
+  host.control=async()=>({...empty(),items:[{...draft(anchor,'old'),todoId:old.id,title:'另一工作'}]});askFor(host,()=>[{kind:'todo',id:old.id}]);
+  await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);assert.ok(!w.s.triaged.includes(anchor.id));
+});
+
+test('identity review is required for a new group mention replacing existing work', async t => {
+  const {w,host,p}=await fixture(t);const original={...message('missing-review-old'),time:Date.now()-10000};
+  w.s.messages.push(original);host.control=async()=>({...empty(),items:[draft(original,'old')]});await w.controller.run();const old=structuredClone(w.s.todos[0]!);
+  const anchor={...message('missing-review-new'),seq:20};w.s.messages.push(anchor);p.controller!.lastFinishedAt=0;delete host.reviewTodoIdentity;
+  host.control=async()=>({...empty(),items:[{...draft(anchor,'old'),todoId:old.id}]});askFor(host,()=>[{kind:'todo',id:old.id}]);
+  await assert.rejects(w.controller.run(),/缺少独立事项关联复核/);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);assert.ok(!w.s.triaged.includes(anchor.id));
+});
+
+test('implicit same-topic matches also require identity review for a fresh group request', async t => {
+  const {w,host,p}=await fixture(t);const original={...message('implicit-old'),time:Date.now()-10000};
+  w.s.messages.push(original);host.control=async()=>({...empty(),items:[draft(original,'old')]});await w.controller.run();const old=structuredClone(w.s.todos[0]!);
+  const anchor={...message('implicit-new'),seq:20};w.s.messages.push(anchor);p.controller!.lastFinishedAt=0;let reviews=0;
+  host.reviewTodoIdentity=async()=>{reviews++;return {sameTodo:false,reason:'同发起人同 topic 不能证明新目标与旧请求相同'};};
+  host.control=async()=>({...empty(),items:[{...draft(anchor,'old'),title:'新独立目标'}]});askFor(host,()=>[{kind:'todo',id:old.id}]);
+  await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);assert.equal(reviews,1);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);assert.ok(!w.s.triaged.includes(anchor.id));
 });
