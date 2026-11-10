@@ -5057,6 +5057,19 @@ test("an unresolved project scope performs discovery before saving a clarificati
   await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,1);assert.equal(w.s.todos[0]!.needsClarification,true);assert.ok(w.s.triaged.includes(source.id));
 });
 
+test("project discovery reads matching responsibilities before accepting an ownership gap",async t=>{
+  const {w,host,local,root}=await fixture(t);const source={...message("ambiguous-ddl-project"),text:"IWMS DDL 自动通知"};
+  const target=local.target;if(target.kind!=="local")throw Error("local fixture required");
+  target.path=root;host.projects=async()=>[{id:target.workspaceId,name:local.name,path:root}];
+  await writeFile(join(root,"README.md"),"另一个平台的 DDL 自动通知工具，不负责 IWMS 的库结构抽取");w.s.messages.push(source);let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    if(calls>1){assert.ok(input.retrieval.responses.some((r:any)=>r.request.scope==="projects" && r.projectIds.includes(local.id)));assert.ok(input.projects.find((p:any)=>p.id===local.id)?.description);}
+    return {...empty(),coverage:{...empty().coverage!,projects:{status:"needs_clarification",reason:"已查相似项目，当前请求的技能仓库仍需确认",sourceIds:[]}},items:[{...draft(source),needsClarification:true,questions:["IWMS 技能在哪个仓库维护？"]}]};
+  };
+  await w.controller.run();assert.equal(calls,2);assert.equal(w.s.todos.length,1);assert.equal(w.s.todos[0]!.needsClarification,true);
+});
+
 test("ready failures in newer chats do not starve an unprocessed group request",async t=>{
   const {w,host,p}=await fixture(t);let now=Date.now();t.mock.method(Date,"now",()=>now);
   const sources=["newest","second","target","oldest"].map((id,i)=>({...message(id,id),time:now-(i+1)*60000}));

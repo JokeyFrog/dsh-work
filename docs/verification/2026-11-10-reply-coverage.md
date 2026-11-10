@@ -18,6 +18,8 @@ updated: 2026-11-10
 
 第一次发布 ddf5e45 后，实际群请求已进入推荐管线，但在读图完成前命中 60 秒总截止。下载缓存已有图片，说明这一轮阻塞位于后续图片取证。七天上下文中还有较早的 MR 文本附件；原附件完整性校验要求整周历史附件全部读完，也会阻止只依赖当前技能文字/图片的回复。补充回归复现了逻辑耗时 61 秒的图片被提前取消，以及无关历史文件阻塞文字答复。
 
+随后真实 701 回合已经读出图片并形成新待办草案，但项目搜索只返回候选 ID，搜索有词汇命中时未加载任何职责正文，最终仍触发归属校验拒绝。新增回归使用真实 README 职责复现这一情况。项目搜索命中页现返回实际职责正文，使模型能在读过相似项目后保留具体归属问题。
+
 ## 修复
 
 - 群推荐选择最新有效提及，读取后文判断当前请求是否仍需回应。普通成员发言不会自动取消该请求。请求附近背景与较远群尾分别按原有有界接口补读。私聊继续按最新消息判断，群推荐每会话最多一条。
@@ -31,7 +33,7 @@ updated: 2026-11-10
 
 - 三项初始定向回放失败，分别复现群后文导致零模型调用、完整表达习惯 ID 被拒绝，以及目录引用未触发真实正文补读。另一个调度回放确认连续三轮均选择同一失败的最新会话。项目发现回放确认原流程没有执行搜索。
 - 修复后的回归覆盖多人后文、远处最新回复、已回答与证据不足原因保存、同批与跨批会话轮转、合法风格引用、项目补读及未命中归属问题。
-- `pnpm test` 588 项通过。`pnpm build` 通过类型检查、宿主和界面构建。
+- `pnpm test` 589 项通过。`pnpm build` 通过类型检查、宿主和界面构建。
 - 现有浏览器推荐流程通过八组检查，页面异常为零。命令使用 with_server.py、FIXTURE_REPLY_SUGGESTIONS=1 和 tests/work_surface_browser.py --reply-suggestions-only，端口为 4488。
 - 安装 DSH 的 Electron Node 入口执行 tests/dsh-controller-contract.mjs、tests/dsh-image-contract.mjs，隔离模型及附件契约通过。
 - 知识收尾执行 `node scripts/codegraph/knowledge.mjs audit --strict-all`、`node scripts/codegraph/knowledge.mjs export`、`node scripts/codegraph/bootstrap.mjs` 和 `git diff --check`。

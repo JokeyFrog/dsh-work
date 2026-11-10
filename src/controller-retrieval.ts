@@ -235,7 +235,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       } else if (q.scope === "projects") {
         const rows = page(rank(await availableProjects(w)));
         projectIds = rows.map(row => row.id);
-        for (const row of rows) if (!input.projects.some(p => p.id === row.id)) input.projects.push({ id: row.id, name: row.name });
+        for (const row of rows) includeProfile(row);
       } else if (q.scope === "rounds") {
         const rows = (await archive.searchRounds(q.query)).filter(r => (w.s.triaged.includes(r.sourceId) || contextState(p).lifecycle?.completed.includes(r.sourceId)) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
         for (const row of page(rows)) { resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]); input.roundSummaries.push(row); }
