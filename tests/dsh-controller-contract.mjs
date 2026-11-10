@@ -117,6 +117,15 @@ try {
   }}},root,resolve('.'));
   const identity=await identityHost.reviewTodoIdentity({provider:'fixture',model:'fixture'},JSON.stringify({currentTodo:{title:'CLAUDE.md 禁止项'},proposedItem:{title:'技能触发接线'}}),new AbortController().signal);
   assert.equal(identity.sameTodo,false);assert.match(identity.reason,/目标独立/);
+  const syntaxHost = text => new DshHost({tokenMeter:meter,on(){},llm:{resolveModelInfo:async()=>({context:{contextWindow:500000}}),stream:async function*(){
+    yield {type:'text-delta',text};yield {type:'finish',reason:{kind:'stop'}};
+  }}},root,resolve('.'));
+  const recovered = await syntaxHost('{"sameTodo":false,"reason":"原目标已核对"').reviewTodoIdentity({provider:'fixture',model:'fixture'},'{}',new AbortController().signal);
+  assert.equal(recovered.sameTodo,false);
+  assert.equal(JSON.parse(await readFile(resolve('.runtime/model-responses/latest.json'),'utf8')).formatRecovery,'missing-final-object-end');
+  for (const incomplete of ['{"sameTodo":false,"reason":"unfinished', '{"sameTodo":false,"reason":', '{"sameTodo":false,"reason":["x"', '{"sameTodo":false,"reason":"x",'])
+    await assert.rejects(syntaxHost(incomplete).reviewTodoIdentity({provider:'fixture',model:'fixture'},'{}',new AbortController().signal),SyntaxError);
+  await assert.rejects(syntaxHost('{"sameTodo":false').reviewTodoIdentity({provider:'fixture',model:'fixture'},'{}',new AbortController().signal),/reason/);
   const {Config:ModelConfig,apply:applyModels}=await load('dsh-llm-pi-ai');
   const {default:SessionController}=await load('dsh-api-session-controller');
   let adapter;

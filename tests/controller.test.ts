@@ -6196,3 +6196,29 @@ for (const sameTodo of [true, false]) test(`backfilled requests read overlapping
   assert.equal(result.result.items[0]!.todoId, sameTodo ? old.id : undefined);
   assert.equal(controls, sameTodo ? 2 : 1); assert.equal(reviews, 1);
 });
+
+for (const ownAnswer of [true, false]) test(`the current owner clarification can resolve its own todo questions without project confirmation: own=${ownAnswer}`, async t => {
+  const { w, p, host } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'scope-answer-evidence');
+  todo.questions = ['其他截图是否另立事项？', '原环境清理的验证证据是什么？'];
+  todo.needsClarification = true;
+  todo.answers = [{ id: 'owner-scope-correction', at: Date.now(), text: '其他截图不属于本事项，只保留原清理证据缺口', questions: [...todo.questions] }];
+  const other = addLifecycleTodo(w, p, 'other-answer-evidence');
+  other.answers = [{ id: 'unrelated-answer', at: Date.now(), text: '另一事项的补充', questions: [] }];
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json), result = lifecycleResult(input);
+    return { ...result, lifecycleReview: { ...result.lifecycleReview!, needsAttention: false,
+      followup: { kind: 'wait', messageIds: todo.messageIds, questions: [todo.questions![1]!],
+        resolvedQuestions: [{ text: todo.questions![0]!, reason: '本人已明确纠正范围', sourceIds: [ownAnswer ? 'owner-scope-correction' : 'unrelated-answer'] }] } } };
+  };
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  if (!ownAnswer) {
+    await assert.rejects(w.controller.run(undefined, undefined, undefined, event), /问题消解必须引用/);
+    assert.equal(todo.questions.length, 2); return;
+  }
+  await w.controller.run(undefined, undefined, undefined, event);
+  assert.deepEqual(todo.questions, ['原环境清理的验证证据是什么？']);
+  assert.equal(todo.needsClarification, true);
+  assert.equal(todo.state, 'pending');
+  assert.equal(todo.questionResolutions![0]!.sourceIds[0], 'owner-scope-correction');
+});
