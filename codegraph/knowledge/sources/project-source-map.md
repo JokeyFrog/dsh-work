@@ -76,3 +76,5 @@ updated: 2026-11-10
 
 
 2026-11-10 主控上下文聚焦以[上下文契约](../../../docs/controller-context.md#当前事项与按需正文2026-11-10)、[消息取证](../../../docs/controller-message-turn.md)、[当前摘要](../current/controller-context.md#当前事项优先与资料目录2026-11-10)和[本地验收](../../../docs/verification/2026-11-10-context-focus.md)为 current 来源：最新澄清优先，必需关联事项完整保留，其他长资料按目录显式读取；部署冲突和状态校验保留。553 项本地回归与安装 SDK 通过；已合入 develop 的 1fa6c179831e 并完成[真实重载及原数据保留](../../../docs/verification/2026-11-10-context-focus-deployment.md)，真实模型按需阅读效果待验收。
+
+2026-11-10 群覆盖修复的当前运行源为 develop 的 c12929ecdca8，真实重载、组件摘要、数据保留与原群入口产出以[发布验收](../../../docs/verification/2026-11-10-reply-coverage-deployment.md)为 evidence；实现契约仍为[消息回合](../../../docs/controller-message-turn.md)及[推荐复核](../../../docs/controller.md#未回复消息独立复核2026-11-10)。
