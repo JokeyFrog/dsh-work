@@ -290,7 +290,9 @@ export class Workbench {
     this.queueControllerNotice("merge-review:" + digest(target), attentionNotice({
       summary: `“${todo.title}”已提交合并请求，等待审查。`,
       counterpart: todo.senderName || todo.senderId || "待确认",
-      action: `请审查「${todo.title}」的合并请求，决定是否合入。`,
+      need: `审查提交到 ${target.targetBranch} 的改动。`,
+      recommendation: ["打开合并请求，先核对改动范围和验证结果，再决定是否合入目标分支。"],
+      action: "请确认可以合入，或指出需要修改的部分。",
       reason: `${project.name} 的任务分支已提交合并请求，目标为 ${target.targetBranch}。${target.url}`,
     }), false, target);
   }
@@ -1601,7 +1603,8 @@ export class Workbench {
         if (run.state !== "running") this.queueControllerNotice(`attention:${run.id}:start`,
           attentionNotice({summary: `“${group[0]!.title}”未取得启动回执。`,
             counterpart: [...new Set(group.map(t => t.senderName || t.senderId || "待确认"))].join("、"),
-            action: "请在工作台核对任务是否启动，再决定是否重试。", reason: "本批任务已尝试派发，尚未确认成功启动；核对执行对话后再决定下一步。" }));
+            need: "确认本批任务的启动状态。", reason: "已尝试派发，尚未确认成功启动。",
+            recommendation: ["先在工作台逐项核对启动记录，只对确认未启动的任务考虑重试。"], action: "哪些任务需要重试？" }));
         this.recordControllerProgress(`run:${run.id}:start`, progressNotice(group.map(t => t.title).join("；"), run.state === "running" ? "已派发执行" : "启动未完成", project?.name ?? run.target.name, run.error));
       }
       await this.store.save();
@@ -1670,7 +1673,9 @@ export class Workbench {
       if (result.state !== "done") this.queueControllerNotice(`attention:${run.id}:${result.state}`,
         attentionNotice({summary: `“${controllerTodo.title}”${result.state === "unknown" ? "的执行结果待核对" : "执行失败"}。`,
           counterpart: [...new Set(runTodos.map(t => t.senderName || t.senderId || "待确认"))].join("、"),
-          action: "请在工作台查看执行回执，确认是否需要重试。", reason: result.state === "unknown" ? "任务已派发，本轮未取得确定结果，需要先核对执行对话。" : "任务已派发，但本轮执行未完成，具体错误见工作台的执行回执。" }));
+          need: "确定本次任务是否需要重新执行。",
+          recommendation: ["先查看工作台执行对话，核对最后成功的步骤和错误回执，再确定重试范围。"],
+          action: "请确认需要重试的范围，或说明可以结束本次处理。", reason: result.state === "unknown" ? "任务已派发，本轮未取得确定结果，需要先核对执行对话。" : "任务已派发，但本轮执行未完成，具体错误见工作台的执行回执。" }));
       this.recordControllerProgress(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
       await this.store.save();
     }

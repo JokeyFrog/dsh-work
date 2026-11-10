@@ -197,7 +197,7 @@ export interface Todo {
   requestTracking?: import("./pull-request-tracking.js").TrackedRequest;
   pullRequest?: {url:string; branch:string; commit:string; targetBranch:string};
   projectFindings?: { projectId: string; evidence: import("./project-activity.js").ProjectEvidence[] };
-  review?: { ownerAttention?: ControllerResult["ownerAttention"]; projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
+  review?: { ownerAttention?: ControllerResult["ownerAttention"] | Pick<NonNullable<ControllerResult["ownerAttention"]>, "summary" | "counterpart" | "reason" | "action">; projectActivityVersion?: string; summary: string; nextStep: string; needsAttention: boolean; checkedAt: number; nextCheckAt: number; eventId: string };
   contextComplexity?: import("./context-budget.js").ContextComplexity;
   feedbackOnly?: boolean; // Owner requested passive tracking of incoming evidence on this item.
   autoAdvance?: boolean; // undefined: follow original request; true: delegated; false: paused

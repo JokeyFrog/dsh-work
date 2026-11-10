@@ -96,6 +96,8 @@ export const controllerResultSchema = z
     ownerAttention: z.object({
       summary: z.string().trim().min(1).max(80),
       counterpart: z.string().trim().min(1).max(100),
+      need: z.string().trim().min(1).max(160),
+      recommendation: z.array(z.string().trim().min(1).max(160)).min(1).max(3),
       action: z.string().trim().min(1).max(200),
       reason: z.string().trim().min(1).max(240),
     }).strict().optional(),
