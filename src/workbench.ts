@@ -5,7 +5,7 @@ import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
 import { currentUnansweredReply } from "./reply-feedback.js";
-import { prepareDelivery, publishDelivery } from "./code-delivery.js";
+import { prepareDelivery, resumeDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, channelChunks, progressNotice } from "./controller-output.js";
 import { currentSourceClarification } from "./source-clarification.js";
@@ -75,7 +75,7 @@ export function matchingPolicy(
 }
 export class Workbench {
   merges = new ProjectMergeQueue(this);
-  delivery = {prepare:prepareDelivery, publish:publishDelivery};
+  delivery = {prepare:prepareDelivery, resume:resumeDelivery, publish:publishDelivery};
   private busy = false;
   private triaging = false;
   private processing = new Map<string, number>();

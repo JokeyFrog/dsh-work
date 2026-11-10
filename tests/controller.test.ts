@@ -124,7 +124,7 @@ async function fixture(t: any) {
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
-  w.delivery={prepare:async(_root,_target,todo,runId)=>({path:root,branch:"codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8),targetBranch:"develop",remote:"git@example.test:team/repo.git",state:"prepared",checks:[{cwd:"",command:"test",args:[]}]}),
+  w.delivery={resume:async(_root,_target,_todo,_id,d)=>structuredClone(d),prepare:async(_root,_target,todo,runId)=>({path:root,branch:"codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8),targetBranch:"develop",remote:"git@example.test:team/repo.git",state:"prepared",checks:[{cwd:"",command:"test",args:[]}]}),
     publish:async(d)=>{d.state="submitted";d.url="https://example.test/team/repo/merge_requests/1";return {url:d.url,branch:d.branch,targetBranch:d.targetBranch,commit:"verified-commit"};}};
   await w.init();
   // Most fixtures exercise extraction with local context; remote expansion has a dedicated test.
@@ -3126,7 +3126,7 @@ test("investigation handoff delivers original images with a readable brief inste
     review: {summary:"internal-review-marker",nextStep:"retry",needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:"internal-event"} };
   w.s.todos.push(todo);
   let submitted: any;
-  const ctx = {on:()=>{}, agents:{get:()=>({model:{select(){}},ctx:{tools:{restrict:()=>{},guard:()=>{}}}})},
+  const ctx = {on:()=>{}, workingDirectory:{set:async()=>root}, agents:{get:()=>({model:{select(){}},ctx:{tools:{restrict:()=>{},guard:()=>{}}}})},
     attachments:{saveImages:async (images:any[])=>images.map(image=>{assert.deepEqual(image.data,png);return {attachmentId:"sha256:fixture",mediaType:image.mediaType};})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test-model"}),resolveModelInfo:async()=>({inputModalities:["text","image"]})},
     sessionController:{create:async()=>({sessionId:"handoff-session"}),agents:{},prompt:async (request:any)=>{submitted=request;}}};
@@ -3273,7 +3273,7 @@ test("lifecycle consumes replies received before source questions are sent and c
 test("worker delivery guard persists and refuses Git publishing or writes outside its work copy",async t=>{
   const {root,local}=await fixture(t);const handlers=new Map<string,any>();let guard:any;let allowed:string[]=[];
   const agent={model:{select(){},current:()=>({provider:"test",model:"test"})},id:"delivery-worker",session:{},ctx:{tools:{restrict:({allow}:any)=>{allowed=allow;},guard:(fn:any)=>{guard=fn;}}}};
-  const ctx={on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},tokenMeter:{...tokenMeter,measure:()=>({totalTokens:10})},
+  const ctx={workingDirectory:{set:async()=>root,ensure:async()=>root},on:(name:string,fn:any)=>handlers.set(name,fn),agents:{get:()=>agent},tokenMeter:{...tokenMeter,measure:()=>({totalTokens:10})},
     llm:{resolveCallConfig:async()=>({provider:"test",model:"test"}),resolveModelInfo:async()=>({context:{contextWindow:100000}})},
     sessionController:{create:async()=>({sessionId:agent.id}),prompt:async()=>{},agents:{}}};
   const evidence=resolve(root,"../private-evidence.json");
@@ -5753,4 +5753,67 @@ for(const loaded of [true,false])test("qualified preference cites only a style a
   if(loaded)await w.controller.run();else await assert.rejects(w.controller.run(),/未读取的来源/);
   assert.equal(calls,loaded?2:3);
   assert.equal(w.s.triaged.includes(source.id),loaded);
+});
+
+for (const succeeds of [true,false]) test("an incomplete implementation reuses its delivery in one new project conversation: "+succeeds, async t => {
+  const {w,host,local,starts}=await fixture(t);
+  const m=message("recover-implementation"); w.s.messages.push(m);
+  host.control=async()=>({...empty(),items:[{...draft(m),action:"change",acceptance:["逐成员复制"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});
+  askFor(host,()=>[{kind:"project",id:local.id}]);
+  await w.controller.run();
+  const todo=w.s.todos[0]!;
+  const report=(status:string,checks:unknown[]=[])=>"AMR_RESULT\n"+JSON.stringify({status,summary:"核对完成",questions:[],nextStep:"验证",evidence:["test output"],checks});
+  host.observe=async()=>({state:"done",result:report("ready")});
+  await w.observeRuns(); await w.controller.advance();
+  const old=w.s.runs[0]!;
+  assert.ok(old.delivery);
+  host.observe=async()=>({state:"done",result:"Read rest."});
+  await w.observeRuns();
+  old.reportRepair={state:"failed",error:"修复无法证明保留原报告结论"};
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id,"wait until the hosting service has checked this item");
+  local.activity={checkedAt:Date.now(),sources:{},unavailable:[],requests:{},checkedRequestIds:[todo.id],absentRequestIds:[todo.id]};
+  local.activity.unavailable=["pullRequests"];
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id);
+  local.activity.unavailable=[];
+  local.activity.requests={[todo.id]:{state:"open",url:"https://example.test/team/repo/merge_requests/1",
+    branch:old.delivery.branch,targetBranch:"develop",commit:"a".repeat(40),deployments:[]}};
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id,"remote MR already exists");
+  local.activity.requests={};
+  old.state="unknown";
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id,"unknown executions must never be restarted");
+  old.state="done";
+  const previousDetail=todo.detail;
+  todo.detail+="范围已变化";
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id);
+  todo.detail=previousDetail;
+  w.s.paused=true;
+  await w.controller.advance();
+  assert.equal(todo.runId,old.id);
+  w.s.paused=false;
+  const count=starts.length;
+  await Promise.all([w.controller.advance(),w.controller.advance()]);
+  const next=w.s.runs[0]!;
+  assert.notEqual(next.id,old.id);
+  assert.equal(next.target.kind==="local" && next.target.workspaceId,"local");
+  assert.equal(next.delivery?.path,old.delivery.path);
+  assert.equal(next.delivery?.branch,old.delivery.branch);
+  assert.equal(starts.length,count+1);
+  assert.match(starts.at(-1)!.prompt,/接续/);
+  assert.equal(todo.pullRequest,undefined);
+  if (!succeeds) {
+    await w.observeRuns(); await w.controller.advance();
+    assert.equal(todo.state,"failed");
+    assert.equal(todo.runId,next.id,"a second incomplete report cannot loop");
+    assert.match(todo.progression!.nextStep!,/接续对话仍缺验收结果/);
+    return;
+  }
+  host.observe=async()=>({state:"done",result:report("completed",[{criterion:"逐成员复制",passed:true,evidence:"test passed"}])});
+  await w.observeRuns(); await w.completeDeliveries();
+  assert.equal(todo.state,"tracking");
+  assert.equal(todo.pullRequest!.branch,old.delivery.branch);
 });

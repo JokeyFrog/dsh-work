@@ -1,5 +1,5 @@
 import { sshEndpoint } from "./controller-credentials.js";
-import { awaitsAssessmentDecision } from "./todo-tracking.js";
+import { awaitsAssessmentDecision, incompleteDelivery } from "./todo-tracking.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, realpath, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
@@ -161,11 +161,23 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   if (!target || !(await availableProjects(w)).some(p => p.id === target.id)) return true;
   if (t.implementation && (!target.activity?.checkedRequestIds?.includes(t.id) || target.activity.unavailable.includes("pullRequests"))) return true;
   const contentKey = todoInputKey(t);
+  const previous = incompleteDelivery(t,w.s.runs);
+  const canResume = () => {
+    const activity = target.activity;
+    return previous && !previous.resumedFromRunId && incompleteDelivery(t,w.s.runs) === previous &&
+      previous.progression?.contentKey === todoInputKey(t) && !t.progression?.evidencePending &&
+      !t.needsClarification && !t.questions?.length && t.projectId === target.id &&
+      (previous.reportRepair?.state === "failed" || !previous.result?.includes("AMR_RESULT\n")) &&
+      activity?.absentRequestIds?.includes(t.id) && !activity.unavailable.includes("pullRequests") &&
+      !activity.requests?.[t.id] && activity.checkedAt >= previous.createdAt && Date.now() - activity.checkedAt < 60000;
+  };
+  if (t.state === "failed" && !canResume()) return true;
   if(t.progression?.waitKey===contentKey)return true;
   const inputKey = projectInputKey(contentKey,target);
   const sameInput = t.progression?.inputKey === inputKey;
-  if (sameInput && t.progression?.phase !== "ready") return true;
-  const phase = sameInput && t.progression?.phase === "ready" ? "execute" : "investigate";
+  if (!previous && sameInput && t.progression?.phase !== "ready") return true;
+  const execute = !!previous || (sameInput && t.progression?.phase === "ready");
+  const phase = execute ? "execute" : "investigate";
   const delegated = t.autoAdvance === undefined && (!t.requestAction || t.requestAction===t.action) || t.followupAction === t.action;
   const rule = c.rules.find(r => r.targetProjectId === target.id && r.allowTools && matchesRule(r, t, w.s.messages));
   if (phase === "execute" && !t.acceptance?.length) {
@@ -181,16 +193,17 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   if (active.some(r => r.projectId === target.id) || active.filter(r => r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return true;
   // Serialize and recheck after all asynchronous catalog reads.
   await w.serial(async () => {
-    if (w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
-      t.feedbackOnly || t.autoAdvance === false || t.state !== "pending" || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
-      !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
     await w.validateTarget(target.target);
+    if (w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
+      t.feedbackOnly || t.pullRequest || t.autoAdvance === false || (previous ? !canResume() : t.state !== "pending") || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
+      !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
     if (w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state) && r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return;
     if (w.s.runs.some(r => ["queued", "running", "unknown"].includes(r.state) && r.projectId === target.id)) return;
     if (phase === "execute" && t.autoAdvance === true && t.followupAction !== t.action && !(rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
     const run: Run = { id: randomUUID(), todoIds: [t.id], target: structuredClone(target.target), projectId: target.id,
       state: "queued", createdAt: Date.now(), requestId: randomUUID(),
       progression: { phase, inputKey, contentKey, score: match.score, reason: match.reason },
+      ...(previous ? { resumedFromRunId:previous.id } : {}),
       ...(rule ? { dispatch: { controllerId: p!.id, rule: structuredClone(rule) } } : {}) };
     t.projectId = target.id; t.target = structuredClone(target.target); t.recommendedProjectId = target.id;
     t.state = "running"; t.runId = run.id;
@@ -200,25 +213,25 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     try {
       const owner = w.s.account?.username, signal = w.controllerSignal;
       const handoff = await workerHandoff(w, t, target,phase);
-      let executionTarget=run.target;
+
       if(phase==="execute" && ["change","test"].includes(t.action)) {
-        run.delivery=await w.delivery.prepare(w.store.root,run.target,t,run.id);await w.store.save();
-        const workspaceId=await w.host.openWorkspace(run.delivery.path,"工作台任务 · "+t.title);
-        run.delivery.workspaceId=workspaceId;
-        executionTarget={kind:"local",workspaceId,path:run.delivery.path,name:t.title};
+        run.delivery = previous?.delivery
+          ? await w.delivery.resume(w.store.root,run.target,t,previous.id,previous.delivery)
+          : await w.delivery.prepare(w.store.root,run.target,t,run.id);
+        await w.store.save();
       }
       if (todoInputKey(t) !== contentKey || w.controller.project !== p || !c.enabled || ["off"].includes(c.autoProgress ?? "") ||
         !w.s.projects.includes(target)) throw new Error("事项或项目状态已变化，调查输入准备已取消");
-      const prompt = handoff.prompt + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
+      const prompt = handoff.prompt + (previous ? "\n\n接续同一任务分支。请核对已有改动、补齐实现与测试，并依据本次实测交回验收结果。" : "") + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
         "\n事实答复与上线通知交回主控，无需向用户再索取代发授权。";
       t.progression.evidencePending=false;
-      run.sessionId = await w.host.start(executionTarget, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及 PR 创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
+      run.sessionId = await w.host.start(run.target, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及 PR 创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
         run.sessionId = id; await w.store.save();
         signal.throwIfAborted();
         if (w.s.account?.username !== owner || w.s.paused || !c.enabled || w.isTodoBlocked(t) || t.autoAdvance === false ||
           todoInputKey(t) !== contentKey || !w.s.projects.includes(target)) throw new Error("事项或账号状态已变化，调查启动已取消");
       }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images,
-        run.delivery?{...run.delivery,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result");
+        run.delivery?{path:run.delivery.path,branch:run.delivery.branch,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result");
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";
@@ -268,6 +281,16 @@ export function finishProgression(w: Workbench, run: Run) {
     t.state = "failed"; t.progression.phase = "review";
     t.progression.errorKind=run.state==="done"?"report":run.state==="unknown"?"uncertain":"execution";
     t.progression.nextStep = e instanceof Error ? e.message : "结果需要核对";
+    if (run.state === "done" && run.delivery?.state === "prepared") {
+      t.progression.nextStep += run.resumedFromRunId
+        ? "。接续对话仍缺验收结果，请在原任务分支核对剩余实现与测试并提交关联 MR。"
+        : "。主控将核对关联 MR，符合原交办范围时复用工作副本接续实现。";
+      if (run.resumedFromRunId) w.queueControllerNotice(`attention:${run.id}:report`,
+        attentionNotice({summary:`“${t.title}”的接续对话仍缺验收结果。`,counterpart:t.senderName || t.senderId,
+          need:"取得可核对的实现和本地测试结果。",reason:"接续会话已结束，平台尚未获得完整验收报告。",
+          recommendation:[`打开任务分支 ${run.delivery.branch}，检查保留的改动和测试结果。`],
+          action:"请核对剩余验收项并在该分支完成关联 MR。"}));
+    }
   }
   if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:unknown`,
     attentionNotice({summary: `“${t.title}”的执行结果待核对。`, counterpart: t.senderName || t.senderId || "待确认",

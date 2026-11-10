@@ -79,3 +79,16 @@ test("verification directory cannot escape through a symbolic link",async t=>{
   await assert.rejects(publishDelivery(d,f.todo,async()=>{},f.run),/验证目录超出/);
   assert.equal(f.calls.filter(c=>c.cmd==="node" || c.args[0]==="push").length,0);
 });
+
+test("resuming a prepared copy retains local edits and rejects a switched branch",async t=>{
+  const {resumeDelivery}=await import("../src/code-delivery.js");
+  const f=await fixture(t), id="12345678-resume";
+  const d=await prepareDelivery(f.root,f.target,f.todo,id,f.run);
+  await writeFile(join(d.path,"value.txt"),"unfinished");
+  const resumed=await resumeDelivery(f.root,f.target,f.todo,id,d,f.run);
+  assert.equal(resumed.path,d.path);
+  assert.deepEqual(resumed.checks,d.checks);
+  assert.equal(await readFile(join(d.path,"value.txt"),"utf8"),"unfinished");
+  await f.real(d.path,"git",["switch","-c","another-task"]);
+  await assert.rejects(resumeDelivery(f.root,f.target,f.todo,id,d,f.run),/任务副本/);
+});

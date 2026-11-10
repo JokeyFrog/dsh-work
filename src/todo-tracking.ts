@@ -26,6 +26,14 @@ export function canClarifyTodo(todo: Todo, runs: Run[]) {
     (["queued", "running", "unknown"].includes(r.state) || r.id === todo.runId && r.delivery && r.delivery.state !== "prepared"));
 }
 
+// Retain the exact completed execution and its unpublished working copy for MR discovery.
+export function incompleteDelivery(todo: Todo, runs: Run[]) {
+  if (todo.state !== "failed" || todo.progression?.errorKind !== "report" || todo.pullRequest ||
+      !["change","test"].includes(todo.action)) return;
+  return runs.find(r => r.id === todo.runId && r.projectId === todo.projectId && r.todoIds.includes(todo.id) &&
+    r.state === "done" && r.progression?.phase === "execute" && r.delivery?.state === "prepared");
+}
+
 // Resume with a new read-only investigation, including a rejected execution without a delivery.
 export function canResumeInvestigation(todo: Todo, runs: Run[]) {
   const previous = runs.find(r => r.id === todo.runId);

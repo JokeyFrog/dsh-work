@@ -236,6 +236,7 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
+  resumedFromRunId?: string;
   delivery?: import("./code-delivery.js").Delivery;
   reportRepair?: {state:"attempted"|"done"|"failed"; result?:string; error?:string};
   progression?: { phase: "investigate" | "execute"; contentKey?: string; inputKey: string; score: number; reason: string };
