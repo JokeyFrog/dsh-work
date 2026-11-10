@@ -7,6 +7,7 @@ def verify_message_polish(page, base, out, checks):
     snapshot = page.request.get(base + '/amr-test-work/api/state').json()
     snapshot.update(syncStatus='idle', paused=False, controllerActivities=[], backgroundActivity={}, outgoingMessages=[])
     snapshot['runs'] = [dict(id='queued-work', state='queued', todoIds=[snapshot['todos'][0]['id']])]
+    snapshot['bindings'] = [b for b in snapshot['bindings'] if b['chatId'] != 'qa']
     controller = next(p['controller'] for p in snapshot['projects'] if p.get('controller'))
     controller.update(enabled=True, phase='idle')
     progress = snapshot['workProgress']
@@ -37,7 +38,9 @@ def verify_message_polish(page, base, out, checks):
         page.set_viewport_size({'width':width, 'height':height})
         filters = page.get_by_role('group', name='相关消息筛选')
         buttons = filters.get_by_role('button')
-        assert buttons.all_text_contents() == ['全部', '@我/所有人', '私聊', '待回复']
+        assert buttons.all_text_contents() == ['全部', '', '私聊', '待回复']
+        mention = filters.get_by_role('button', name='@我/所有人', exact=True)
+        expect(mention.locator('svg')).to_have_count(1)
         boxes = [button.bounding_box() for button in buttons.all()]
         assert max(box['y'] for box in boxes) - min(box['y'] for box in boxes) < 1, boxes
         assert round(filters.bounding_box()['height']) <= 34
@@ -46,10 +49,15 @@ def verify_message_polish(page, base, out, checks):
         if width >= 1280 or width <= 620:
             assert filters.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
         for label in ['@我/所有人', '私聊', '待回复', '全部']:
-            buttons.filter(has_text=label).click()
+            filters.get_by_role('button', name=label, exact=True).click()
             expect(filters.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.locator('.chat-header h2').bounding_box()['height'] < 30, 'Conversation title should fit without being squeezed by actions'
+        expect(page.locator('.chat-header p')).to_have_count(0)
+        if width >= 1280:
+            assert page.locator('.chat-header').bounding_box()['height'] <= 54
+        bubble = page.locator('.message-text').first
+        assert bubble.evaluate("e => parseFloat(getComputedStyle(e).paddingTop) + parseFloat(getComputedStyle(e).paddingBottom)") <= 12
         field = page.get_by_role('textbox', name='消息内容', exact=True)
         field.fill('核对后回复。\n补充一行说明。')
         field.focus()
@@ -59,7 +67,7 @@ def verify_message_polish(page, base, out, checks):
         page.locator('.message-composer').scroll_into_view_if_needed()
         page.locator('.message-history').evaluate('e => e.scrollTop = e.scrollHeight')
         page.screenshot(path=str(out / f'chat-{width}.png'), full_page=True)
-    checks.append('four single-line filters, date separators, multiline messages, long unbroken names and contained composer at 1920, 1280, 900, 620 and 390px; waiting work stays still')
+    checks.append('compact header without unbound placeholder, icon-only mention filter, tight bubbles, complete multiline messages and contained composer at 1920, 1280, 900, 620 and 390px')
 
     page.set_viewport_size({'width':1920, 'height':1080})
     visit()

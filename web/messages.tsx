@@ -214,9 +214,11 @@ export function Messages({
                   key={k}
                   className={filter === k ? "active" : ""}
                   aria-pressed={filter === k}
+                  aria-label={n}
+                  title={k === "mention" ? "提及我或所有人" : undefined}
                   onClick={() => setFilter(k!)}
                 >
-                  {n}
+                  {k === "mention" ? <AtSign size={16} aria-hidden="true" /> : n}
                 </button>
               ))}
             </div>
@@ -285,13 +287,9 @@ export function Messages({
               <div className="chat-header">
                 <div>
                   <h2>{displayName(chat)}{!!replyCount(chat.id) && <small className="reply-pending-badge">待回复 {replyCount(chat.id)}</small>}</h2>
-                  <p>
-                    {project?.name ??
-                      binding?.target.name ??
-                      (chat.kind === "file-helper"
-                        ? "文件传输助手"
-                        : "未关联项目")}
-                  </p>
+                  {(project || binding || chat.kind === "file-helper") && <p>
+                    {project?.name ?? binding?.target.name ?? "文件传输助手"}
+                  </p>}
                 </div>
                 <div className="button-row">
                   {chat.kind === "group" && <button onClick={() => run(async () => {
