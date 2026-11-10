@@ -412,6 +412,34 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       for (const item of !event ? result.items : []) {
         const evidence = new Map([...w.s.messages,...input.history,...messages].map(message=>[message.id,message]));
         const matched = matchingTodo(w.s.todos,item,controllerItemSource(w.s,p.id,messages,item,evidence));
+        if (!matched) {
+          // Backfill may name the same work from a different participant or topic.
+          // Shared source IDs select candidates, never decide their identity.
+          const overlaps = w.s.todos.filter(t => t.controllerId === p.id && t.chatId === chatId &&
+            !w.isTodoBlocked(t) && !['closed','dismissed'].includes(t.state) &&
+            (t.requestMessageIds ?? t.messageIds).some(id => item.messageIds.includes(id)));
+          for (const candidate of overlaps) {
+            if (!versions.has(candidate.id)) await request({ kind: 'todo', id: candidate.id });
+            const current = input.existingTodos.find(t => t.id === candidate.id)!;
+            const key = digest(['new-item', current, item]);
+            let sameTodo = identityDecisions.get(key);
+            if (sameTodo === undefined) {
+              if (!w.host.reviewTodoIdentity) throw Error('缺少独立事项关联复核，保留原待办与消息入口');
+              const sourceIds = new Set([...current.messageIds,...item.messageIds]);
+              const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(p.assistant,
+                JSON.stringify({currentTodo:current,proposedItem:item,messages:[...evidence.values()].filter(m=>sourceIds.has(m.id))}),signal));
+              assertCurrent(); sameTodo=review.sameTodo;
+              identityDecisions.set(key,sameTodo);
+              input.todoIdentityReviews.push({todoId:current.id,key,...review}); checkBudget();
+            }
+            if (sameTodo) {
+              if (round >= expansionLimit) throw Error('新建事项与原待办重复，保留原事项等待正确接续');
+              identityFeedback = `新建事项与原待办重复：${current.id}（${current.title}）。已补读完整原事项，请使用该 todoId 接续，保留原请求、验收条件和授权，不创建另一张卡片。`;
+              break;
+            }
+          }
+          if (identityFeedback) break;
+        }
         const current = input.existingTodos.find(todo => todo.id === matched?.id);
         const anchor = messages.find(message => item.messageIds.includes(message.id) &&
           w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group") &&
