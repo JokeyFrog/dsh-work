@@ -105,6 +105,20 @@ const controllerWorkbench = new Workbench(
 );
 await controllerWorkbench.init();
 controllerWorkbench.cli.call=async args=>{
+  if (args[0] === "im" && ["messages","reply"].includes(args[1]!)) {
+    const chatId = args[args.indexOf("--chat-no") + 1]!;
+    const seq = Number(args[args.indexOf(args[1] === "reply" ? "--seq-id" : "--begin-seq") + 1]);
+    const source = state.messages.find(m => m.chatId === chatId && m.seq === seq);
+    if (!source) return {data:[]};
+    const target = {chatNo:chatId, seqId:seq, msgType:source.quote ? "quote_message" : source.attachment?.kind ?? "text",
+      status:"ENABLE", senderName:source.senderName, senderUid:source.senderId,
+      content:source.quote || !source.attachment ? {text:source.text} : {name:source.attachment.name,fileId:source.attachment.fileId}};
+    if (args[1] === "messages") return {data:[target]};
+    const next = Math.max(...state.messages.filter(m => m.chatId === chatId).map(m => m.seq)) + 1;
+    state.messages.push(...normalizeMessages([{seqId:next, msgType:"quote_message", senderUid:state.account!.username, gmtCreated:Date.now(),
+      content:{text:args[args.indexOf("--content")+1], quoteMessage:target}}],chatId,state.account!.username));
+    return {errcode:0};
+  }
   if(args[0]==="im" && args[1]==="send") {
     if (args.includes("--content") && failNextText) {failNextText=false;throw Error("fixture text timeout");}
     const chatId=args[args.indexOf("--chat-no")+1]!;

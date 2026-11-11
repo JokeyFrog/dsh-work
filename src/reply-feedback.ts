@@ -3,7 +3,7 @@ import { digest } from "./digest.js";
 import { isTodoBlocked, isGroupMention, isBotMessage } from "./message-context.js";
 
 export const replySnapshot = (s: State, chatId: string) => digest([
-  s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading]),
+  s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading,...(m.quote ? [m.quote] : [])]),
   s.replies.filter(r => r.chatId === chatId && r.state !== "draft").map(r => [r.id,r.state,r.text,r.sentAt]),
   s.outgoingMessages?.filter(r => r.chatId === chatId) ?? [],
 ]);

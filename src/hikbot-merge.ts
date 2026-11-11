@@ -1,3 +1,4 @@
+import { quotedEvidence } from "./hiklink.js";
 import type { Workbench } from "./workbench.js";
 import type { BotInbound } from "./gateway.js";
 import type { ChannelNotice, WorkProject } from "./types.js";
@@ -18,13 +19,19 @@ export function confirmNotifiedMerge(w: Workbench, p: WorkProject, msg: BotInbou
   if (!bot?.generation || bot.mode !== "local") return "通道关联已变化，请核对当前审查提醒。";
 
   type Review = NonNullable<ChannelNotice["mergeReview"]>;
+  const quote = msg.quoteMessage === undefined ? undefined : quotedEvidence(msg.quoteMessage, "").quote;
+  if (quote && (quote.kind !== "text" || quote.senderId !== bot.appId))
+    return "请引用本通道发出的合入提醒，或用“确认合入 MR链接”指定事项。";
   const reviews = new Map<string, { target: Review; at: number }>();
   for (const n of w.s.channelNotices ?? []) {
     const at = n.queuedAt ?? n.createdAt, target = n.mergeReview;
     if (!target || n.native || n.state !== "queued" || n.projectId !== p.id || n.appId !== bot.appId ||
         n.generation !== bot.generation || at > receivedAt || at < receivedAt - 7 * 86400000 ||
-        (url && target.url !== url)) continue;
+        (quote && quote.text?.trim() !== n.text.trim()) || (url && target.url !== url)) continue;
     const previous = reviews.get(target.todoId);
+    if (quote && previous && (previous.target.commit !== target.commit || previous.target.url !== target.url ||
+        previous.target.branch !== target.branch || previous.target.targetBranch !== target.targetBranch))
+      return "多次审查提醒正文相同，请在原事项核对并确认当前版本。";
     if (!previous || previous.at <= at) reviews.set(target.todoId, { target, at });
   }
   const ordered = [...reviews.values()].sort((a, b) => b.at - a.at);

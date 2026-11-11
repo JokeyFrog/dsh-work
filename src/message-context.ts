@@ -63,7 +63,9 @@ export function controllerMessagePolicy(s: State, m: Message, controllerId: stri
     (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
     !isTodoBlocked(s, t))
     .map(t => t.id);
-  return { messageId: m.id, canCreate, updateTodoIds };
+  const quotedSource = m.quote?.sourceId;
+  const quotedTodoIds = quotedSource ? s.todos.filter(t => t.messageIds.includes(quotedSource) && !isTodoBlocked(s, t)).map(t => t.id) : [];
+  return { messageId: m.id, canCreate, updateTodoIds, ...(quotedSource && {quotedTodoIds}) };
 }
 
 // Context is supporting evidence only; the caller still validates new-message sources.

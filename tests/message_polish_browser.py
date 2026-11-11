@@ -17,7 +17,19 @@ def verify_message_polish(page, base, out, checks):
     prior = dict(messages[0], id='previous-day', time=messages[0]['time'] - 86400000, seq=1, text='昨天已收到回归要求。')
     text = '本轮回归结果已核对：8 项通过，2 项等待补充日志后复测。\n\n下一步：请确认设备 D42 的固件版本，再安排重连场景。\n日志文件：' + 'device_reconnect_' * 12 + '.log'
     latest = dict(messages[0], id='long-peer', seq=100, own=False, text=text)
-    page.route('**/amr-test-work/api/history', lambda route: route.fulfill(json=[prior, *messages, latest]))
+    quoted_text = '设备 A 的断线重连需要保留日志。' * 10
+    latest['quote'] = dict(kind='text', senderName='周工', seq=12, text=quoted_text)
+    image = dict(prior, id='quote-image', seq=96, time=latest['time'], own=True, text='按这张图复测',
+                 quote=dict(kind='image', senderName='张工', seq=4),
+                 attachment=dict(kind='image', source='im', name='重连截图.png', fileId='quoted.png', key='quote-fixture', size=68))
+    page.route('**/amr-test-work/api/history', lambda route: route.fulfill(json=[prior, *messages, image, latest]))
+    page.route('**/amr-test-work/api/files/download', lambda route: route.fulfill(json={'ok':True}))
+    # The attachment is a screenshot of a synthetic log with a realistic wide aspect ratio.
+    log = page.context.browser.new_page()
+    log.set_content('<pre style="width:480px;padding:18px;background:#182636;color:#e6ebf0">D42 · 设备重连测试<br>10:54:46   reconnect   E42 timeout<br>10:54:51   retry       connected</pre>')
+    preview = log.locator('pre').screenshot()
+    log.close()
+    page.route('**/amr-test-work/api/files/preview?*', lambda route: route.fulfill(content_type='image/png',body=preview))
 
     def visit():
         page.goto(base + '/amr-test-work/?view=messages')
@@ -32,6 +44,21 @@ def verify_message_polish(page, base, out, checks):
     visit()
     expect(page.locator('.message-day')).to_have_count(2)
     expect(page.locator('.message-text').last).to_have_text(text)
+    quote = page.locator('.quoted-bubble').last
+    expect(quote.locator('blockquote')).to_contain_text('周工')
+    quote.get_by_role('button', name='展开引用').click()
+    expect(quote.locator('.quote-excerpt')).to_have_text(quoted_text)
+    quote.get_by_role('button', name='收起引用').click()
+    thumb = page.get_by_role('button', name='查看引用原图')
+    expect(thumb.locator('img')).to_be_visible()
+    assert thumb.bounding_box()['width'] > 100
+    page.locator('.quoted-bubble').first.screenshot(path=str(out / 'quoted-image.png'))
+    thumb.click()
+    expect(page.locator('.image-preview-large')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('.image-preview-large')).to_have_count(0)
+    assert quote.locator('blockquote').bounding_box()['y'] < quote.locator('.message-text').bounding_box()['y']
+    checks.append('text quote above the reply with expansion and image quote with original preview')
     assert animated_stages() == [], 'Waiting work must not animate idle characters'
     expect(page.locator('.work-stages svg').first).to_have_attribute('viewBox', '0 0 96 104')
     for width, height in [(1920, 1080), (1280, 900), (900, 900), (620, 900), (390, 844)]:
@@ -52,6 +79,12 @@ def verify_message_polish(page, base, out, checks):
             filters.get_by_role('button', name=label, exact=True).click()
             expect(filters.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        if width == 390:
+            thumb.scroll_into_view_if_needed()
+            expect(thumb.locator('img')).to_be_visible()
+            assert thumb.bounding_box()['width'] <= 222
+            page.locator('.quoted-bubble').first.screenshot(path=str(out / 'quoted-image-mobile.png'))
+            quote.screenshot(path=str(out / 'quoted-text-mobile.png'))
         assert page.locator('.chat-header h2').bounding_box()['height'] < 30, 'Conversation title should fit without being squeezed by actions'
         expect(page.locator('.chat-header p')).to_have_count(0)
         if width >= 1280:
@@ -122,3 +155,13 @@ def verify_message_polish(page, base, out, checks):
     page.keyboard.press('Escape')
     expect(page.get_by_role('dialog', name='反馈会话详情')).to_have_count(0)
     checks.append('detailed sprites keep accessible keyboard popovers and Escape dismissal')
+
+    page.route('**/amr-test-work/api/files/preview?*', lambda route: route.fulfill(status=503, json={'error': '暂时无法读取图片'}), times=1)
+    visit()
+    page.locator('.quote-image').scroll_into_view_if_needed()
+    retry = page.get_by_role('button', name='重新加载引用图片')
+    expect(retry).to_be_visible()
+    expect(page.locator('.quoted-bubble').first.locator('.message-text')).to_have_text(image['text'])
+    retry.click()
+    expect(thumb.locator('img')).to_be_visible()
+    checks.append('quoted image can be retried after a failed preview while its reply text stays visible')

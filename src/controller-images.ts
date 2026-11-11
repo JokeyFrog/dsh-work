@@ -52,7 +52,7 @@ export async function readControllerImages(w: Workbench, assistant: Assistant, o
         chat: w.s.chats.filter(c => c.id === m.chatId).map(({ id, name, kind }) => ({ id, name, kind })),
         messages: evidence.filter(x => x.chatId === m.chatId).map(x => ({
           id: x.id, senderId: x.senderId, senderName: x.senderName, time: x.time,
-          text: x.text, mentions: x.mentions, attachment: x.attachment,
+          text: x.text, quote: x.quote, mentions: x.mentions, attachment: x.attachment,
         })),
       });
       const result = await w.host.readImage(assistant, { ...image, name: a.name }, context, signal);

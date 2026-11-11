@@ -197,6 +197,7 @@ export class ControllerCredentials {
       const mask = (text: string) => text.replace(pair, (_,label: string) => label + hidden);
       for (const msg of state.messages) {
         msg.text = mask(msg.text);
+        if (msg.quote?.text) msg.quote.text = mask(msg.quote.text);
         if (msg.attachment?.reading) msg.attachment.reading.detail = mask(msg.attachment.reading.detail);
       }
       for (const todo of state.todos) {

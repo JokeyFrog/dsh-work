@@ -1040,3 +1040,29 @@ test("restart resumes the saved message range and retries a failed page without 
     await restart.stop();
   }
 });
+
+test('manual quotes validate the original, bind receipt identity and keep unknown delivery from being resent', async t => {
+  const {w}=await fixture(t);
+  const {randomUUID}=await import('node:crypto');
+  const issued:string[][]=[];
+  let type="text",status="ENABLE",timeout=false;
+  w.cli.call=async args=>{
+    if(args[1]==="messages") return {data:[{chatNo:"chat-1",seqId:4,msgType:type,status}]};
+    issued.push(args);
+    if(timeout)throw Error("timeout");
+    return {errcode:0};
+  };
+  const target={chatId:"chat-1",seq:4}, content={text:"请核实",quote:target};
+  const send=(id:string,body=content)=>w.sendMessage("owner","chat-1",id,body);
+  const first=randomUUID();
+  assert.equal((await send(first)).state,"sent"); assert.equal((await send(first)).state,"sent");
+  assert.equal(issued.length,1);
+  assert.deepEqual(issued[0],["im","reply","--chat-no","chat-1","--seq-id","4","--content","请核实"]);
+  await assert.rejects(send(first,{...content,quote:{...target,seq:5}}),/其他内容/);
+  await assert.rejects(send(randomUUID(),{...content,quote:{...target,chatId:"other"}}),/当前会话/);
+  await assert.rejects(w.sendMessage("owner","chat-1",randomUUID(),{...content,reply:{id:"another",text:"草稿"}}),/请选择引用回复/);
+  status="REVOKED"; assert.equal((await send(randomUUID())).state,"quote_unavailable");assert.equal(issued.length,1);
+  status="ENABLE";type="image";timeout=true;const uncertain=randomUUID();
+  assert.equal((await send(uncertain)).state,"unknown");
+  await w.store.load();assert.equal((await send(uncertain)).state,"unknown");assert.equal(issued.length,2);
+});

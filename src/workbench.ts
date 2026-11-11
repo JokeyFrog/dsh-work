@@ -21,6 +21,7 @@ import { mkdir, copyFile, writeFile, readFile, rm } from "node:fs/promises";
 import { join, relative, isAbsolute, basename } from "node:path";
 import { Store, emptyState, migrateState } from "./store.js";
 import {
+  quotedEvidence, rows,
   normalizeChats,
   normalizeMessages,
   IntegrationError,
@@ -42,7 +43,7 @@ import { draftSchema } from "./validation.js";
 import { InboxScanner } from "./inbox.js";
 import { FileTransfers } from "./files.js";
 import { BotClient } from "./bots.js";
-import { BotGateway, type BotInbound } from "./gateway.js";
+import { BotGateway, resolveBotQuote, type BotInbound } from "./gateway.js";
 import type { WorkProject } from "./types.js";
 
 import { WonderCastDriver } from "./wondercast.js";
@@ -862,6 +863,11 @@ export class Workbench {
     if (!gateway || p.bot?.mode !== "local") return;
     const binding = p.bot,
       owner = this.s.account!.username;
+    if (p.controller && !this.s.paused && message.sender === owner && message.session === owner) {
+      message = await resolveBotQuote(this.cli, binding.appId, owner, message);
+      if (this.s.account?.username !== owner || p.bot !== binding || this.gateways.get(projectId) !== gateway)
+        throw Error("通道关联已变化");
+    }
     const confirmation = p.controller && mergeConfirmation(message);
     const legacyId = binding.appId + ":" + message.id;
     if (confirmation && !p.botMessages.some(m => m.id === legacyId)) {
@@ -931,6 +937,7 @@ export class Workbench {
     const owner = this.s.account!.username,
       binding = p.bot;
     if (this.s.paused) return "工作台已暂停处理，请在客户端恢复同步。";
+    if (message.unsupported && message.quoteSeq !== undefined) return "未能定位这条引用的原消息，请重新引用或补充原文。";
     if (message.unsupported)
       return "请使用文字管理项目；文件可在 amr-test-work 消息页下载后使用。";
     if (p.controller && (message.sender !== owner || message.session !== owner))
@@ -939,7 +946,9 @@ export class Workbench {
       return (
         (await this.controller.run(
           text,
-          binding ? { projectId: p.id, appId: binding.appId, generation: binding.generation, receivedAt } : undefined,
+          binding ? { projectId: p.id, appId: binding.appId, generation: binding.generation, receivedAt,
+            evidence: message.quoteMessage === undefined ? undefined :
+              quotedEvidence(message.quoteMessage, `hikbot:${p.id}:${binding.generation}:${message.id}:quote`) } : undefined,
         )) ?? "暂无新增事项"
       );
     const todos = this.s.todos.filter((t) => t.projectId === p.id);
@@ -1831,19 +1840,31 @@ export class Workbench {
     await Promise.race([Promise.allSettled([...this.deliveries.values()]),new Promise<void>(r=>{const timer=setTimeout(r,1000);timer.unref?.();})]);
   }
   async sendMessage(owner: string, chatId: string, requestId: string,
-    content: {text: string; reply?: {id:string; text:string}} | {path: string; digest: string; kind?: "file" | "image"}) {
+    content: {text: string; reply?: {id:string; text:string}; quote?: {chatId:string; seq:number}} | {path: string; digest: string; kind?: "file" | "image"}) {
     return this.serial(async () => {
       this.requireLogin();
       if (this.s.account!.username !== owner) throw new Error("账号已变化，请重新发送");
       const chat = this.s.chats.find(c => c.id === chatId);
-      if (!chat || !["direct", "group"].includes(chat.kind)) throw new Error("请选择当前账号的私聊或群聊");
+      const quote = "text" in content ? content.quote : undefined;
+      if (!chat || (!["direct", "group"].includes(chat.kind) && !(quote && chat.kind === "file-helper")))
+        throw new Error("请选择当前账号的私聊或群聊，文件传输助手可发送引用回复");
+      if (quote && (quote.chatId !== chatId || !Number.isSafeInteger(quote.seq) || quote.seq < 1))
+        throw new Error("引用必须来自当前会话");
+      if (quote && "text" in content && content.reply) throw new Error("请选择引用回复或采用建议草稿");
       const fingerprint = createHash("sha256").update(JSON.stringify([chatId,
-        "text" in content ? ["text",content.text,...(content.reply ? [content.reply] : [])] : [content.kind ?? "file",basename(content.path),content.digest]])).digest("hex");
+        "text" in content ? ["text",content.text,...(content.reply ? [content.reply] : []),...(quote ? [{quoteSeq:quote.seq}] : [])] : [content.kind ?? "file",basename(content.path),content.digest]])).digest("hex");
       const receipts = this.s.outgoingMessages ??= [];
       const old = receipts.find(r => r.id === requestId);
       if (old) {
         if (old.fingerprint !== fingerprint) throw new Error("发送标识已用于其他内容");
         return {state:old.state};
+      }
+      if (quote) {
+        const seq = String(quote.seq);
+        const target = rows(await this.cli.call(["im","messages","--chat-no",chatId,"--begin-seq",seq,"--end-seq",seq]));
+        if (!target.some(r => String(r.chatNo) === chatId && Number(r.seqId) === quote.seq &&
+            ["text","image","quote_message"].includes(r.msgType) && r.status === "ENABLE" && ![true,"Y"].includes(r.removeStatus)))
+          return {state:"quote_unavailable"};
       }
       const binding = "text" in content ? content.reply : undefined;
       const reply = binding ? this.s.replies.find(r => r.id === binding.id) : undefined;
@@ -1864,7 +1885,8 @@ export class Workbench {
       }
       await this.store.save();
       try {
-        const result = await this.cli.call(["im","send","--chat-no",chatId,
+        const result = await this.cli.call(["im",quote ? "reply" : "send","--chat-no",chatId,
+          ...(quote ? ["--seq-id",String(quote.seq)] : []),
           ...("text" in content ? ["--content",content.text,...(reply?.at.length ? ["--at",reply.at.join(",")] : [])] : [content.kind === "image" ? "--image" : "--file",content.path])]);
         if (!result || ![0,"0"].includes(result.errcode)) throw new Error("发送回执不完整");
         receipt.state = "sent";

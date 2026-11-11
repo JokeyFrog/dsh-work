@@ -5904,6 +5904,15 @@ async function hikbotMergeFixture(t: any) {
   return { w, p, now, review, msg, sent, gateway };
 }
 
+test("quoted merge confirmation selects only the cited reminder", async t => {
+  const {w,p,now,review,msg,sent} = await hikbotMergeFixture(t);
+  const a=review("1"), b=review("2");
+  a.notice.text="项目 A 的审查提醒"; b.notice.text="项目 B 的审查提醒";
+  await w.onBotMessage(p.id,{...msg,unsupported:true,quoteMessage:{msgType:"text",senderUid:"bot",content:{text:a.notice.text}}},now);
+  assert.match(sent[0]!,/已确认合入/);
+  assert.equal(a.todo.mergeApprovals?.length,1); assert.ok(!b.todo.mergeApprovals?.length);
+});
+
 test("HikBot owner confirmation records the exact merge and recovers its answer after transport failure", async t => {
   const { w, p, now, review, msg, sent, gateway } = await hikbotMergeFixture(t);
   const { todo, notice } = review("3");
@@ -6645,4 +6654,65 @@ for (const ownAnswer of [true, false]) for (const emptyWait of [true, false]) te
   assert.equal(todo.needsClarification, true);
   assert.equal(todo.state, 'pending');
   assert.equal(todo.questionResolutions![0]!.sourceIds[0], 'owner-scope-correction');
+});
+
+test("analysis follows an explicit quote to the older todo and retains the new speaker's request", async t => {
+  const {w, host, p, local} = await fixture(t);
+  const original = {...message("group:3"), seq:3, text:"请核对设备 A 重连"};
+  const other = {...message("group:12"), seq:12, text:"另一个事项是设备 B"};
+  w.s.messages = [original, other]; w.s.triaged = [original.id,other.id];
+  const [target, distractor] = [original,other].map(m => ({...draft(m,m.text),id:randomUUID(),chatId:m.chatId,
+    controllerId:p.id,senderId:m.senderId,senderName:m.senderName,state:"pending" as const,target:local.target,createdAt:m.time}));
+  w.s.todos.push(target!,distractor!);
+  const {normalizeMessages} = await import("../src/hiklink.js");
+  const [reply] = normalizeMessages({data:[{seqId:34,msgType:"quote_message",senderUid:"alice",atWho:"owner",gmtCreated:Date.now(),
+    content:JSON.stringify({text:"按这一项继续",quoteMessage:{chatNo:"group",seqId:3,messageId:"wire-original",msgType:"text",
+      senderName:"张工",content:JSON.stringify({text:original.text})}})}]}, "group","owner");
+  // Exercise previously persisted, flattened messages as well as current decoding.
+  w.s.messages.push({...reply!, imType:undefined, quote:undefined});
+  w.s.cursors.group = 34;
+  w.history = async () => [reply!];
+  p.controller!.lastFinishedAt = 0;
+  let seen = false;
+  host.control = async (_a, prompt, _signal, instructions) => {
+    const input = JSON.parse(prompt), row = input.newMessages[0];
+    assert.equal(row.text, "按这一项继续");
+    assert.deepEqual([row.quote.sourceId,row.quote.senderName,row.quote.text], [original.id,"张工",original.text]);
+    assert.deepEqual(input.messagePolicies[0].quotedTodoIds,[target!.id]);
+    assert.ok(input.existingTodos.some((t:any) => t.id === target!.id));
+    assert.match(instructions!, /逐条检查消息上的 quote/);
+    seen = true;
+    return {...empty(),items:[{...draft(row,target!.topic),todoId:target!.id}]};
+  };
+  await w.controller.run();
+  assert.ok(seen);
+  assert.ok(w.s.todos.find(t => t.id === target!.id)?.messageIds.includes(reply!.id));
+});
+
+test("HikBot quoted image is read before both native chat and structured analysis", async t => {
+  const {w,host,cli,p} = await fixture(t);
+  p.bot = {channelId:"channel",appId:"bot",mode:"local",state:"online",generation:"binding-1"};
+  p.chatSessionId = "quoted-native-session";
+  const {assembleContext} = await import("../src/controller-context.js");
+  cli.call = async args => { await writeFile(args[args.indexOf("--output")+1]!, png); return {}; };
+  host.readImage = async (_a,image,context) => {
+    assert.deepEqual(image.bytes,png);
+    assert.equal(JSON.parse(context).messages[0].quote.seq,42);
+    return {state:"read",detail:"图中设备 A 出现 E42"};
+  };
+  let native=false, analyzed=false;
+  host.controllerChat = async (_a,_id,text,_signal,_generation,scope) => {
+    const input=assembleContext(w.s,p,[],[],[],{limit:20000,ceiling:20000,complexity:"standard",count:countTokens},text,undefined,[],scope);
+    assert.equal(text,"这个怎么处理");
+    assert.equal(input.hikbotQuote?.attachment?.reading?.detail,"图中设备 A 出现 E42");
+    native=true;
+  };
+  host.control = async (_a,prompt) => {
+    const m=JSON.parse(prompt).newMessages[0];
+    assert.equal(m.quote.seq,42); assert.equal(m.attachment.reading.state,"read");
+    analyzed=true; return empty();
+  };
+  await w.botCommand(p,{id:"receipt",sender:"owner",session:"owner",unsupported:false,text:"这个怎么处理",
+    quoteMessage:{msgType:"image",seqId:42,senderName:"张工",content:JSON.stringify({fileId:"f.png",imageSize:png.length,flag:"BLUE"})}});
+  assert.ok(native && analyzed);
 });

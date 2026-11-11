@@ -2987,3 +2987,32 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
 .message-copy-error { color: var(--warning); }
 .work-metric-link { font: inherit; min-height: 0; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+.quoted-bubble {
+  box-sizing: border-box; width: fit-content; max-width: 100%; min-width: 0;
+  background: var(--surface-card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 11px 7px;
+}
+.message.own .quoted-bubble { background: var(--selected); }
+.message.focused .quoted-bubble { border-color: color-mix(in srgb, var(--link) 35%, var(--line)); }
+.message-quote {
+  margin: 0; background: transparent; padding: 2px 0 2px 9px; border-inline-start: 2px solid color-mix(in srgb, var(--link) 50%, var(--line));
+  max-width: 44ch; color: var(--text-secondary); font-size: var(--work-font-caption);
+}
+.quote-by, .quote-image { display: flex; align-items: center; gap: 5px; }
+.quote-by { margin-bottom: 3px; font-weight: 600; overflow-wrap: anywhere; }
+.quote-by svg { flex: none; }
+.quote-excerpt { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.quote-toggle { color: var(--link); padding: 2px 0; font: inherit; background: transparent; border: 0; }
+.quote-image { background: var(--surface-muted); color: var(--text-secondary); font: inherit; padding: 4px; border: 1px solid var(--line); border-radius: 5px; max-width: 100%; }
+.quote-image:has(img) { cursor: zoom-in; padding: 0; width: fit-content; max-width: min(220px, 100%); overflow: hidden; }
+.quote-image img { display: block; max-width: min(220px, 100%); max-height: 96px; object-fit: contain; }
+.inbox-panel .message .quoted-bubble .message-text { margin-top: 6px; padding: 0; background: transparent; border: 0; }
+
+.quote-excerpt.collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+
+.composer-quote { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; margin: 6px 8px 0; border-inline-start: 2px solid var(--link); background: var(--surface-muted); color: var(--text-secondary); }
+.composer-quote > div { flex: 1; min-width: 0; }
+.composer-quote strong, .composer-quote span { display: block; font-size: var(--work-font-caption); }
+.composer-quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer-quote .quote-image img { max-height: 48px; }
