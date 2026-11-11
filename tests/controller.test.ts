@@ -6925,24 +6925,41 @@ test('historical direct coordination retains every source, records a receipt onl
   await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,{...data,title:'不同请求'}),/编号/);assert.equal(w.s.runs.length,0);assert.equal(w.s.replies.length,0);
 });
 
-test('a disputed conclusion requires its exact current timestamp and independently readable fixed-version source before acceptance',async t=>{
+for(const branch of ['contains','different','unavailable'] as const) test(`a disputed conclusion verifies an exact source and the current proposed state: ${branch}`,async t=>{
   const {w,p,host,local,root}=await fixture(t),todo=addLifecycleTodo(w,p,'flagged-resolution');
   const sha='c'.repeat(40),id='origin:'+sha,file='src/dashboard.py',query='interval',bin=join(root,'bin');
   await mkdir(bin);const oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});process.env.PATH=bin+':'+oldPath;
   await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');",{mode:0o700});
-  await writeFile(join(bin,'glab'),`#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({file_path:'${file}',commit_id:'${sha}',encoding:'base64',size:15,content:Buffer.from('interval = 0.5').toString('base64')}));`,{mode:0o700});
+  await writeFile(join(bin,'glab'),`#!/usr/bin/env node
+const endpoint=process.argv.at(-1);
+if(endpoint.includes('/repository/files/')) console.log(JSON.stringify({file_path:'${file}',commit_id:'${sha}',encoding:'base64',size:15,content:Buffer.from('interval = 0.5').toString('base64')}));
+else if ('${branch}' === 'unavailable') process.exit(1);
+else if(endpoint.includes('/repository/branches/')) console.log(JSON.stringify({name:'develop',commit:{id:'d'.repeat(40)}}));
+else if(endpoint.includes('/repository/merge_base?')) console.log(JSON.stringify({id:'${branch}'==='contains' ? '${sha}' : 'e'.repeat(40)}));
+else console.log(JSON.stringify({default_branch:'develop'}));`,{mode:0o700});
   local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
   local.activity={checkedAt:Date.now(),sources:{remote:[{id,summary:'新版控制台'}]},unavailable:[]};todo.projectId=local.id;
+  todo.progression={phase:"waiting",inputKey:"original",summary:"已排除该看板"};
   todo.questionResolutions=[{text:'是否另一工具？',reason:'仅整数秒',sourceIds:[todo.messageIds[0]!],at:100}];
   const v={id:todo.id,text:todo.questionResolutions[0]!.text,correctsAt:100,projectId:local.id,evidenceId:id,file,query};
   await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,correctsAt:99}));await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,query:'missing'}));assert.equal(todo.resolutionCheck,undefined);
   await projectRoute(w,'todos/check-resolution',false,v);let calls=0;
+  host.reviewOwnerAttention=async(_a,json)=>{
+    const {context}=JSON.parse(json);
+    assert.equal(context.existingTodos,undefined);
+    assert.equal(context.correctionTarget.correctsAt,100);
+    assert.equal(context.currentTodo.progression.summary,'已排除该看板');
+    assert.equal(context.proposedTodo.progression.summary,context.review.summary);
+    return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'原结论已核对，现场版本另行确认'};
+  };
   host.control=async(_a,json)=>{
-    const x=JSON.parse(json);assert.match(x.resolutionEvidence.summary,/interval = 0.5/);calls++;
+    const x=JSON.parse(json);assert.match(x.resolutionEvidence.summary,/interval = 0.5/);
+    assert.equal(x.resolutionEvidence.summary.includes("远端默认分支 develop"),branch==="contains");calls++;
     const result=lifecycleResult(x);if(calls>1)result.lifecycleReview!.followup={kind:'wait',messageIds:todo.messageIds,detail:'来源未知',resolvedQuestions:[{text:v.text,correctsAt:100,sourceIds:[id],reason:'可取0.5；截图归属未知'}]};
     return result;
   };
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(todo.progression.summary,todo.review!.summary);
   assert.equal(calls,2);assert.equal(todo.resolutionCheck,undefined);assert.equal(todo.questionResolutions![0]!.previous?.[0]?.reason,'仅整数秒');assert.equal(todo.questionResolutions![0]!.reason,'可取0.5；截图归属未知');
 });
 

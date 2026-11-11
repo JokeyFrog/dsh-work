@@ -72,7 +72,7 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
       !!old && old.runVersion !== current.runVersion || pending?.kind === "run_result" && pending.version === current.version ||
       !!activity?.version && t.review?.projectActivityVersion !== activity.version;
     if (!changed && pending) {
-      resumeRecoverableRetry(pending, now, true);
+      resumeRecoverableRetry(pending, now, true, !!t.resolutionCheck);
       pending.investigationPriority = investigationPriority || readerChanged;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;

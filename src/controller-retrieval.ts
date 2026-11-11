@@ -253,12 +253,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const candidate = availableEvidence(project.activity).find(row=>row.id===q.evidenceId);
       if (!candidate) throw new EvidenceLookupError('项目记录不存在或来源当前不可用');
       if((q.offset!==undefined || q.query!==undefined) && !q.file || q.file && !candidate.id.startsWith('origin:'))throw new EvidenceLookupError('文件片段需指定完整 origin 提交和文件路径');
+      const check = todo?.resolutionCheck;
+      const fixedWindow = !!check && q.evidenceId===check.evidenceId && q.file===check.file && q.query===check.query;
       let read = candidate;
       if (candidate.id.startsWith('origin:')) {
-        try { read = await readRemoteCommitEvidence(project,candidate,signal,q.file?{file:q.file,offset:q.offset,query:q.query}:undefined); }
+        try { read = await readRemoteCommitEvidence(project,candidate,signal,q.file?{file:q.file,offset:q.offset,query:q.query,checkDefaultBranch: fixedWindow}:undefined); }
         catch { signal.throwIfAborted(); throw new EvidenceLookupError('提交证据暂不可读：' + candidate.id + '；未取得的片段不能视为已核对代码，请保留具体缺口或选择其他来源'); }
       }
-      if(todo?.resolutionCheck && q.evidenceId===todo.resolutionCheck.evidenceId && q.file===todo.resolutionCheck.file && q.query===todo.resolutionCheck.query)
+      if(fixedWindow)
         input.resolutionEvidence={id:read.id,summary:read.summary};
       const previous=availableEvidence(input.projectActivities[project.id]).find(row=>row.id===q.evidenceId);
       if(q.file && previous && previous.summary!==candidate.summary)read.summary=previous.summary+'\n'+read.summary;
@@ -610,7 +612,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
           reviewedTodo=structuredClone(todo!);
-          applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep);
+          applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep, result.lifecycleReview?.summary);
           if(todo!.resolutionCheck && reviewedTodo.resolutionCheck)throw Error("待核对的原结论尚未按固定版本来源完成复核");
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
         if (messages.length > 1) {
@@ -632,7 +634,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           proposedTodo: reviewedTodo && result.lifecycleReview ? {...reviewedTodo, review: {
             summary: result.lifecycleReview.summary, nextStep: result.lifecycleReview.nextStep, needsAttention: result.lifecycleReview.needsAttention,
           }} : undefined,
-          existingTodos: input.existingTodos, proposedItems: result.items,
+          existingTodos: event ? undefined : input.existingTodos, proposedItems: result.items,
+          correctionTarget: todo?.resolutionCheck,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
           projectActivities:input.projectActivities,workHistory:input.workHistory,resolutionEvidence:input.resolutionEvidence,
