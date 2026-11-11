@@ -133,11 +133,25 @@ updated: 2026-11-11
 
 增加独立 questionsSupported 结论，输入为原 followup 校验通过的候选事项及其全部剩余问题，涵盖 wait 保留的问题；事实依据不足时反馈明确补读方向，主控继续取证并逐项有来源消解。needed 保持独立的通知判断，真实未答业务问题不会因去重而消失，可选提醒无问题时也不撤回有效复核。新增 clarify/wait 两条正向接续、无效消解拒绝、真实问题去重保留、无问题可选提醒抑制五项回归，正向在旧实现失败；最终 702 项本地测试、构建、四项安装 Electron SDK 契约 PASS。
 
+## 第八次发布
+
+问题依据修正 dbda0216f9b8c3f5f9515fd4d71f80720652c2ff 经 [MR !22](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/22) 合入 develop 的 5cd2839a5fbc870c82392c025a53453bcec3df46。选定合并版的 702 项本地测试、构建及四项安装 Electron SDK 全部 PASS，CodeGraph 本地 bootstrap 完成且文档完整性通过。
+
+15:16 完成正常停机、完整备份及状态字节/profile/patch/旧链接和构建核验后加载 5cd2839a5fbc。退出期间观察到宿主再次启动，重新核对当前进程和界面后正常退出，确认真正停止才取停机基线和切换，没有按名称强制结束桌面进程。45 项文件、原 6 项目、177 事项、5066 消息、43 执行、36 回复及 1338 份原会话日志前缀保留通过，真实宿主资源/指令一致、profile 唯一组件、HikBot 在线。原业务 MR !3 保持 done / merged / passed，原合并提交和全部验收检查不变；私有证据为 .runtime/environment-operations/controller-history-recovery-v8-20261111/。
+
+前版真实取证期间新增 875b67a6 引起仓库观察变化，旧回合撤回后已自行读取该提交；15:02 模型返回空响应（0 text blocks、0 字符），被记录为 Unexpected end of JSON input，按 format 退避而非冻结。新进程自动以原事项入口继续复核，累计尝试和五条读取选择器保留，正文重新获取；最终保存结果在下方记录。
+
+## 有效复核还被附带答复超时撤回
+
+!22 在 15:23:51 的真实候选已经逐项消解两条旧问题，区分代码与实际部署，保持等待现场版本和复测回执；15:26:51 附带进展答复的独立复核达到 180 秒超时，整轮仍被撤回，累计 attempts=2。!20 只处理了低评分等正常负向结果，尚未覆盖复核服务技术故障。
+
+以 ReplyVerificationFailure 仅封装独立答复复核阶段的超时、连接异常及无效协议，原来源检查和父级取消继续原规则。事项复核记录未生成/未发送原因后独立提交有效结果，范围变化、取消和所有原事务校验保持；仅答复消息入口的原重试语义保持。新增超时/连接/无效协议接续、取消/变化拒绝、旧退避单次唤醒六项回归，三个正向及旧退避在旧实现失败。最终 708 项本地测试、构建、四项安装 Electron SDK 全部 PASS。
+
 ## 最终验证入口
 
 | 实际命令 / 核对 | 结果与边界 |
 |---|---|
-| `npm test` | 前版实现及发布版各 697/697 PASS；澄清依据修正后 702/702 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
+| `npm test` | 前版实现及发布版各 702/702 PASS；附带复核故障修正后 708/708 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
 | `npm run build` | 类型检查与宿主、客户端、Work 构建 PASS |
 | `ELECTRON_RUN_AS_NODE=1 '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' tests/dsh-controller-contract.mjs` | 安装 SDK 主控契约 PASS；模型响应为合成数据，不能替代真实语义验收 |
 | 同上 Electron 依次运行 `tests/dsh-channel-contract.mjs`、`tests/dsh-image-contract.mjs`、`tests/dsh-plugin-contract.mjs` | 通道、图片、插件契约 PASS；图片测试的模型流模拟；未由测试向真实联系人发信 |
@@ -148,7 +162,7 @@ updated: 2026-11-11
 
 ## 修改文件
 
-- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller.ts、src/message-context.ts、src/automatic-reply.ts、src/types.ts。
+- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller-attention.ts、src/controller.ts、src/message-context.ts、src/automatic-reply.ts、src/types.ts。
 - 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-activity.ts、src/project-evidence.ts、src/dsh.ts。
 - 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。

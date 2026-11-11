@@ -6370,6 +6370,43 @@ for(const mode of ['confidence','unsupported','invalid-followup','stale'] as con
   assert.equal(sends,0);assert.equal(w.s.replies.length,0);
 });
 
+for(const mode of ['timeout','transport','invalid-verdict','aborted','stale'] as const)test(`optional verifier failure preserves only a current uncancelled lifecycle review: ${mode}`,async t=>{
+  const {w,p,host,local,cli,root}=await fixture(t),todo=addLifecycleTodo(w,p,'optional-verifier');todo.projectId=local.id;todo.target=local.target;
+  todo.questions=['字段是否实现'];todo.needsClarification=true;
+  w.s.runs.push({id:'verifier-evidence',requestId:'read',todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:1,result:'字段实现已核对，部署仍未核实'});
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:'已自行核对代码',nextStep:'等待现场回执',needsAttention:false,
+    followup:{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:'字段是否实现',reason:'已读原执行确认',sourceIds:['verifier-evidence']}]}},
+    automaticReply:{messageIds:todo.messageIds,text:'字段已核对，部署未证',confidence:.96,claims:[{text:'字段已核对',sourceIds:['verifier-evidence']}]}});
+  const timeout=new AbortController(),original=AbortSignal.timeout;if(mode==='timeout')AbortSignal.timeout=ms=>ms===180000?timeout.signal:original(ms);
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async()=>{
+    if(mode==='timeout')timeout.abort(new DOMException('timeout','TimeoutError'));
+    if(mode==='aborted')(w as any).abort.abort();
+    if(mode==='stale')todo.detail+=' changed by owner';
+    if(mode==='invalid-verdict')return {confidence:.9} as any;
+    throw Error('connection unavailable');
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  try{
+    if(mode==='aborted'||mode==='stale'){
+      await assert.rejects(w.controller.run(undefined,undefined,undefined,event));assert.equal(todo.review,undefined);assert.deepEqual(todo.questions,['字段是否实现']);
+    }else{
+      await w.controller.run(undefined,undefined,undefined,event);assert.equal(todo.review!.summary,'已自行核对代码');assert.match(todo.review!.replyRejection!,/独立复核/);
+      assert.deepEqual(todo.questions,[]);assert.ok(lifecycleState(p).completed.includes(event.id));assert.equal(lifecycleState(p).pending[todo.id],undefined);
+      const disk=new Store(root);await disk.load();assert.equal(disk.state.todos[0]!.review!.replyRejection,todo.review!.replyRejection);
+    }
+    assert.equal(sends,0);assert.equal(w.s.replies.length,0);
+  }finally{AbortSignal.timeout=original;}
+});
+
+test('a repaired optional verifier wakes its old backoff once without discarding history',async t=>{
+  const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'verifier-backoff');const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!,id=event.id;
+  Object.assign(event,{blocked:false,attempts:2,sameVersionAttempts:2,recoveryVersion:'clarification-evidence-v6',nextAttemptAt:Date.now()+3600000,error:'回复独立复核超时，未生成或发送该回复'});
+  reconcileLifecycle(w.s,p,()=>false);assert.ok(event.nextAttemptAt<=Date.now());assert.equal(event.id,id);assert.equal(event.attempts,2);
+  assert.equal(event.failureKind,'transient');
+  const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
+});
+
 test('upgrading separated reply verification resumes its old backoff only once',async t=>{
   const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'optional-reply-backoff');
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!,id=event.id;

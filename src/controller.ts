@@ -4,7 +4,7 @@ import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { incompleteDelivery, canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
-import { ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
+import { ReplyVerificationFailure, ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
 import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence, EVIDENCE_READ_VERSION } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
@@ -674,7 +674,17 @@ export class Controller {
       const review = round.result.lifecycleReview!;
       const notice = reviewedNotice(todo!, review, round.history, owner!, w.s.replies);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
-      const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
+      let automatic:Awaited<ReturnType<typeof prepareAutomaticReply>>|undefined;
+      if(round.result.automaticReply){
+        try{
+          automatic=await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined);
+        }catch(error){
+          // Only the independent verifier can fail optionally. Source checks and
+          // cancellation remain fatal, and publication still validates the round.
+          if(!(error instanceof ReplyVerificationFailure))throw error;
+          automatic={suppressed:false,reason:error.message};
+        }
+      }
       // A rejected optional reply must not discard an independently valid review.
       // Source errors still throw in preparation; every work-state check remains below.
       const replyRejection=automatic && !automatic.reply && !automatic.suppressed ? automatic.reason : undefined;
