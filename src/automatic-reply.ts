@@ -9,6 +9,7 @@ import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory,
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
+export class InvalidReplyProposal extends Error {}
 export class ReplyVerificationFailure extends Error {}
 export class ReplyVerificationTimeout extends ReplyVerificationFailure {}
 export interface AutomaticReplySources {
@@ -102,7 +103,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
     bind("project", projectId);
   }
   if (todo) {
-    if (!claimIds.some(id => known.has(id) && !history.some(m => m.id === id))) throw Error("进展答复缺少已读取的项目或执行证据");
+    if (!claimIds.some(id => known.has(id) && !history.some(m => m.id === id))) throw new InvalidReplyProposal("进展答复缺少已读取的项目或执行证据");
     bind("todo", todo.id);
   }
   return { known, bindings };
@@ -113,21 +114,21 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const p = w.controller.project!, owner = w.s.account!.username;
   const sources = proposal.messageIds.map(id => {
     const message = messages.find(m => m.id === id);
-    if (!message || message.own || isBotMessage(w.s, message)) throw Error("自动答复来源无效");
+    if (!message || message.own || isBotMessage(w.s, message)) throw new InvalidReplyProposal("自动答复来源无效");
     return message;
   });
   const source = sources[0]!;
-  if (sources.some(m => m.chatId !== source.chatId || m.senderId !== source.senderId)) throw Error("自动答复来源无效");
+  if (sources.some(m => m.chatId !== source.chatId || m.senderId !== source.senderId)) throw new InvalidReplyProposal("自动答复来源无效");
   const chat = w.s.chats.find(c => c.id === source.chatId);
-  if (!chat || !["direct", "group"].includes(chat.kind)) throw Error("自动答复会话无效");
+  if (!chat || !["direct", "group"].includes(chat.kind)) throw new InvalidReplyProposal("自动答复会话无效");
   const todo = context?.existingTodos.find(t => t.id === context.followupTodoId);
   if (context?.followupTodoId && (!todo || todo.controllerId !== p.id || todo.chatId !== source.chatId || todoReplyCounterpart(w.s,todo) !== source.senderId ||
       !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
-    throw Error("进展答复必须关联原事项和有效对话对方");
+    throw new InvalidReplyProposal("进展答复必须关联原事项和有效对话对方");
   const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
   const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context);
   const ids = [...new Set([...proposal.messageIds, ...claimIds])];
-  if (ids.some(id => !known.has(id))) throw Error("自动答复引用了未读取的证据");
+  if (ids.some(id => !known.has(id))) throw new InvalidReplyProposal("自动答复引用了未读取的证据");
   const notice = context?.deploymentNotice ?? todo?.deploymentNotice;
   const evidenceId = proposal.deploymentEvidenceId;
   const activity = todo?.projectId ? context?.projectActivities[todo.projectId] : undefined;

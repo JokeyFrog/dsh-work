@@ -3878,7 +3878,10 @@ for (const mode of ["unavailable","unread","failed-run","paused","project-race",
     return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:mode==="answered",waitRequested:mode==="wait",recipientClear:true,reason:"独立复核"};
   };
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
-  if(["unavailable","unread","failed-run","paused","project-race","run-race","todo-race"].includes(mode)) {
+  if(["unavailable","unread","failed-run"].includes(mode)) {
+    await w.controller.run(undefined,undefined,undefined,event);
+    assert.ok(w.s.todos[0]?.review?.replyRejection);assert.equal(sends,0);assert.equal(w.s.replies.length,0);
+  } else if(["paused","project-race","run-race","todo-race"].includes(mode)) {
     await assert.rejects(w.controller.run(undefined,undefined,undefined,event));assert.equal(sends,0);
   }else{
     if(mode==="post-verify-race")w.flushAutomaticReplies=async()=>{};
@@ -6438,8 +6441,13 @@ for(const scenario of ['direct','group','outsider','ambiguous'] as const)test(`o
     ...(scenario==='direct'?{followup:{kind:'wait' as const,messageIds:[source.id],questions:[],resolvedQuestions:[{text:'字段实现是否已核对',reason:'原执行已核对',sourceIds:['reply-run']}]}}:{})},
     automaticReply:{messageIds:[source.id],text:'字段实现已核对，目标环境部署仍未核实。',confidence:1,claims:[{text:'实现已核对，部署未证',sourceIds:['reply-run']}]}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
-  if(scenario!=='direct'){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/关联原事项/);assert.equal(sends,0);return;}
-  await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.deepEqual(w.s.replies[0]!.at,['alice']);assert.ok(todo.review);assert.deepEqual(todo.questions,[]);
+  await w.controller.run(undefined,undefined,undefined,event);
+  if(scenario!=='direct'){
+    assert.match(todo.review!.replyRejection!,/关联原事项/);
+    assert.equal(todo.review!.nextStep,'等待业务复测');
+    assert.equal(sends,0);assert.deepEqual(w.s.replies,[]);return;
+  }
+  assert.equal(sends,1);assert.deepEqual(w.s.replies[0]!.at,['alice']);assert.ok(todo.review);assert.deepEqual(todo.questions,[]);
 });
 
 for(const changed of [false,true])test(`progress reply accepts a hydrated immutable commit only while its raw observation remains current: changed=${changed}`,async t=>{
@@ -6468,6 +6476,41 @@ test('a repaired reply capability wakes an old pending backoff once while preser
   Object.assign(event,{blocked:false,attempts:5,sameVersionAttempts:2,nextAttemptAt:Date.now()+3600000,recoveryVersion:'linked-direct-peer-v3',error:'进展答复必须关联原事项和原发起人'});
   reconcileLifecycle(w.s,p,()=>false);assert.ok(event.nextAttemptAt<=Date.now());assert.equal(event.attempts,5);assert.equal(event.id,id);
   const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
+});
+
+test('a separately accepted review survives a reply that cites the owner among its recipients', async t => {
+  const {w, p, host, local, cli, root} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'read-only-correction');
+  todo.projectId = local.id;
+  const request = w.s.messages.find(m => m.id === todo.messageIds[0])!;
+  const answer = {...request, id:'own-answer', seq:request.seq+1, time:request.time+1, own:true, senderId:w.s.account!.username};
+  w.s.messages.push(answer);
+  todo.questions = ['当时是否属于该版本'];
+  todo.needsClarification = true;
+  let sends = 0, reviews = 0;
+  cli.call = async () => {sends++;throw Error('unexpected delivery');};
+  host.verifyReply = async () => {throw Error('bad target reached verifier');};
+  host.control = async (_a, json) => ({...lifecycleResult(JSON.parse(json)),
+    lifecycleReview:{todoId:todo.id, summary:'代码存在，部署版本待证', nextStep:'等待实例回执', needsAttention:false,
+      followup:{kind:'wait',messageIds:[request.id,answer.id],questions:[],resolvedQuestions:[
+        {text:todo.questions![0]!,reason:'原会话只确认版本未知',sourceIds:[answer.id]}]}},
+    automaticReply:{messageIds:[request.id,answer.id],text:'重复回复',confidence:1,claims:[{text:'已有答复',sourceIds:[answer.id]}]}});
+  host.reviewOwnerAttention = async () => {reviews++;return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'等待实例证据'};};
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,sameVersionAttempts:3,attempts:3,recoveryVersion:'decision-evidence-v9',error:'自动答复来源无效'});
+  const {resumeRecoverableRetry} = await import('../src/controller-retries.js');
+  assert.equal(resumeRecoverableRetry({...event}), false, 'message intake keeps its own failure boundary');
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.blocked,false);assert.equal(event.attempts,3);
+  assert.equal(resumeRecoverableRetry({...event,blocked:true},Date.now(),true),false);
+  await w.controller.run(undefined,undefined,undefined,event);
+  const disk = new Store(root);await disk.load();
+  const saved = disk.state.todos.find(t=>t.id===todo.id)!;
+  assert.deepEqual(saved.questions,[]);
+  assert.equal(saved.review?.nextStep,'等待实例回执');
+  assert.match(saved.review!.replyRejection!,/自动答复来源无效/);
+  assert.equal(reviews,1);assert.equal(sends,0);assert.equal(disk.state.replies.length,0);
+  assert.equal(lifecycleState(p).pending[todo.id],undefined);
 });
 
 for(const mode of ['confidence','unsupported','invalid-followup','stale'] as const)test(`rejected optional progress reply preserves only a valid current lifecycle review: ${mode}`,async t=>{

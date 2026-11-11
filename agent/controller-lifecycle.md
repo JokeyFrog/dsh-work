@@ -104,3 +104,4 @@ resolutionCheck 表示当前结论有具体固定版本正文需要核实。该�
 
 followup.projectEvidenceIds 只引用当前事项项目已读的仓库、部署或文档记录。已读执行回执放入 coverage.execution；引用其消解问题时可同时列入该问题的 sourceIds。
 遇到历史图片或报文与后来版本页面相似，结合原消息时间与版本时间核对。源码可以证明功能存在；判定当时实际部署的版本需要该实例当时的证据。
+automaticReply.messageIds 是准备答复的对方原话，只选同一会话、同一对方的来信。本人已发的答复属于判断上下文，可作为 claims 的事实来源。问题已有充分答复且没有新的必要通知时省略 automaticReply，在原卡记录实际回告即可。
