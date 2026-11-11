@@ -268,7 +268,9 @@ export class Workbench {
         // Every new association starts here; only reconnects replay unseen events.
         for (const record of initial ? [] : result.records) {
           if (record.role !== "assistant") continue;
-          this.queueControllerNotice(`conversation:${id}:${record.seq}`, `**主控**\n\n${record.text.trim()}`);
+          const body = record.text.trim().replace(/^(?:(?:主控|\*\*主控\*\*)[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*|$))+/u, "");
+          // Body-only replies use their own key so legacy envelope migration cannot discard a reply.
+          this.queueControllerNotice(`assistant-reply:${id}:${record.seq}`, body);
         }
         cursors[id] = result.afterSeq;
       }

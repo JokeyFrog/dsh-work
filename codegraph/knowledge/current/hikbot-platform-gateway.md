@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-09
+updated: 2026-11-11
 ---
 # HikBot 集中网关
 
@@ -22,3 +22,5 @@ HikBot 原生答复与待办整理按同一入站时间读取该绑定已提交�
 本机 DSH 已加载插件 develop 的 `656a6602781b`，HikBot 原绑定恢复在线，真实待办已显示两个 MR 的冲突。原指令回放在原生对话与待办整理中均还原了两个分支。[本机部署验收](../../../docs/verification/2026-11-09-hikbot-reply-context.md#合入-develop-与本机生效)
 
 2026-11-09 通知措辞更新覆盖消息整理、周期复核、澄清回退及执行回执。本地结构校验、451 项测试和安装 SDK 隔离契约通过；真实模型措辞与 HikBot 实发尚未验收。见[通知措辞与默认页验收](../../../docs/verification/2026-11-09-notice-todo-default.md)。
+
+2026-11-11 起，新同步的直接回复只发送正文，开头重复的“主控”身份标题在分段前清理。见[本地验收](../../../docs/verification/2026-11-11-hikbot-reply-body.md)。

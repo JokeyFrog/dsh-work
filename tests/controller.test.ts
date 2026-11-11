@@ -1490,7 +1490,7 @@ test('controller replies retain Markdown and complete content across restart and
   await w.syncControllerConversation();
   records.push(
     {seq:2,role:'record',text:'**事项复核**\n\n等待原发起人试跑。'},
-    {seq:3,role:'assistant',text:'**完整回答**\n\n'+'long reply '.repeat(4000)},
+    {seq:3,role:'assistant',text:'**进展**\n\n'+'long reply '.repeat(4000)},
   );
   const sent:{text:string;key:string}[]=[];
   let online=false;
@@ -1504,11 +1504,11 @@ test('controller replies retain Markdown and complete content across restart and
   online=true;
   await w.syncControllerConversation();await w.flushControllerNotices();await w.flushControllerNotices();
   assert.ok(sent.length>1 && sent.every(s=>s.text.length<=3000));
-  assert.equal(sent.map(s=>s.text).join(''), '**主控**\n\n'+records[1]!.text.trim());
+  assert.equal(sent.map(s=>s.text).join(''), records[1]!.text.trim());
   assert.equal(new Set(sent.map(s=>s.key)).size,sent.length);
   records.push({seq:4,role:'assistant',text:'重启之后的新回复'});
   await w.syncControllerConversation();await w.flushControllerNotices();
-  assert.equal(sent.at(-1)!.text,'**主控**\n\n重启之后的新回复');
+  assert.equal(sent.at(-1)!.text,'重启之后的新回复');
   const rebound=w.controller.project!;
   online=false;records.push({seq:5,role:'assistant',text:'转移前尚未发送'});
   await w.syncControllerConversation();
@@ -1545,7 +1545,7 @@ test('HikLink controller replies use the same native transcript without a second
   const {w,host,p}=await fixture(t);
   p.chatSessionId='native';p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:randomUUID()};
   const records:{seq:number;role:'assistant'|'record';text:string}[]=[];
-  host.controllerChat=async(_a,_id,text)=>{records.push({seq:records.length,role:'assistant',text:'实际回答：'+text});};
+  host.controllerChat=async(_a,_id,text)=>{records.push({seq:records.length,role:'assistant',text:'**主控**\n\n主控\n**收到，** '+text+'\n主控已记录。'});};
   host.controllerNotice=async(_a,_id,text)=>{records.push({seq:records.length,role:'record',text});};
   host.controllerRecords=async(_id,afterSeq)=>({afterSeq:records.at(-1)?.seq ?? afterSeq,records:records.filter(r=>r.seq>afterSeq)});
   const sent:string[]=[];
@@ -1553,7 +1553,7 @@ test('HikLink controller replies use the same native transcript without a second
   const msg={id:'stable-id',session:'owner',sender:'owner',text:'早上好',unsupported:false};
   await w.syncControllerConversation();
   await w.onBotMessage(p.id,msg);await w.onBotMessage(p.id,msg);await w.monitor();
-  assert.deepEqual(sent,['**主控**\n\n实际回答：早上好']);
+  assert.deepEqual(sent,['**收到，** 早上好\n主控已记录。']);
 });
 
 test('native extraction keeps changes locally, only new work reaches HikBot', async t => {
@@ -1912,7 +1912,7 @@ test('each new channel association skips existing segments but reconnects retain
   w.s.paused = false;
   records.get('current')!.push({seq:4,role:'assistant',text:'new while offline'});
   await w.syncControllerConversation();
-  assert.deepEqual(w.s.channelNotices!.map(n=>n.text), ['**主控**\n\nnew while offline']);
+  assert.deepEqual(w.s.channelNotices!.map(n=>n.text), ['new while offline']);
   await w.syncControllerConversation();
   assert.equal(w.s.channelNotices!.length,1);
   p.bot.generation = randomUUID();
@@ -1921,7 +1921,7 @@ test('each new channel association skips existing segments but reconnects retain
   records.get('current')!.push({seq:5,role:'assistant',text:'new after transfer'});
   await w.syncControllerConversation();
   assert.equal(w.s.channelNotices!.length,2);
-  assert.equal(w.s.channelNotices![1]!.text,'**主控**\n\nnew after transfer');
+  assert.equal(w.s.channelNotices![1]!.text,'new after transfer');
 });
 
 
