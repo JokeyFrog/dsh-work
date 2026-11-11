@@ -87,7 +87,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     omittedProjectCandidates: 0,
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
-    ownerAttentionChecks: [] as { needed: boolean; withinScope: boolean; reason: string }[],
+    ownerAttentionChecks: [] as { needed: boolean; withinScope: boolean; questionsSupported: boolean; reason: string }[],
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
@@ -484,6 +484,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           (!event ? !result.items.length || result.items.some(item => !item.needsClarification || !item.questions?.length) : !result.lifecycleReview?.needsAttention))
         throw new Error("取证缺口必须记录为待澄清事项或保留入口待处理");
       try {
+        let reviewedTodo:Todo|undefined;
         if (event) {
           if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
             throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
@@ -523,7 +524,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权；已读本人补充可引用 answers.id：" + JSON.stringify((todo!.answers ?? []).map(a=>a.id)));
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
-          applyFollowup(w, structuredClone(todo!), followup, input.history, result.lifecycleReview?.nextStep);
+          reviewedTodo=structuredClone(todo!);
+          applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep);
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
         if (messages.length > 1) {
           const decisions = result.messageDecisions ?? [];
@@ -540,11 +542,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const attentionTodos = todo ? [todo] : input.existingTodos.filter(t => result.items.some(item => item.todoId === t.id));
         const originalIds = new Set(attentionTodos.flatMap(t => t.requestMessageIds ?? t.messageIds));
         const attentionCheck = await checkOwnerAttention(w, p, result, {
-          currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), existingTodos: input.existingTodos, proposedItems: result.items,
+          currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), proposedTodo:reviewedTodo, existingTodos: input.existingTodos, proposedItems: result.items,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
           projectActivities:input.projectActivities,workHistory:input.workHistory,
-        }, signal);
+        }, signal, reviewedTodo?.questions);
         assertCurrent();
         if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
         if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");

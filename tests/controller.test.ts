@@ -95,7 +95,7 @@ async function fixture(t: any) {
     openWorkspace: async () => "controller-workspace",
     triage: async () => [],
     control: async () => empty(),
-    reviewOwnerAttention: async () => ({ needed: true, withinScope: true, reason: '合成场景的原事项确实需要本人决定' }),
+    reviewOwnerAttention: async () => ({ needed: true, withinScope: true, questionsSupported: true, reason: '合成场景的原事项确实需要本人决定' }),
     reviewTodoIdentity: async () => ({sameTodo:true,reason:"合成场景明确为同一请求的后续"}),
     start: async (_t, _a, p, _r, created, textOnly) => {
       starts.push({ textOnly, prompt: p });
@@ -6201,6 +6201,48 @@ for (const readable of [true,false]) test(`question resolution lookup references
   assert.deepEqual(todo.questions,[]);assert.deepEqual(todo.questionResolutions![0]!.sourceIds,[record.id]);
 });
 
+for(const mode of ['clarify','wait','invalid-resolution'] as const)test(`independent question review feeds unsupported gaps back into actual work state: ${mode}`,async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'unsupported-gap');todo.projectId=local.id;todo.target=local.target;
+  todo.questions=['请提供另一工具的仓库'];todo.needsClarification=true;
+  w.s.runs.push({id:'current-code-read',requestId:'read',todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:1,result:'当前版本已经包含该控制台，可自行读取'});
+  let calls=0,checks=0;
+  host.reviewOwnerAttention=async(_a,json)=>{
+    checks++;const input=JSON.parse(json);assert.deepEqual(input.questions,todo.questions);
+    return {needed:false,withinScope:true,questionsSupported:false,reason:'已登记源码可继续读取，旧报告不足以要求本人提供另一仓库'};
+  };
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);calls++;
+    if(calls===1)return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:'旧问题仍待确认',nextStep:'等待本人提供仓库',needsAttention:true,
+      followup:{kind:mode==='wait'?'wait':'clarify',messageIds:todo.messageIds,questions:mode==='wait'?[]:todo.questions}}};
+    assert.match(input.validationFeedback.join('\n'),/旧报告不足以要求本人/);
+    if(calls===2 && mode!=='invalid-resolution')return {...empty(),contextRequests:[{kind:'run',id:'current-code-read'}]};
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:'已自行核对当前版本',nextStep:'等待真实环境回执',needsAttention:false,
+      followup:{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:todo.questions![0]!,reason:'已读执行确认当前版本控制台',sourceIds:[mode==='invalid-resolution'?'foreign-unread-run':'current-code-read']}]}}};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(mode==='invalid-resolution'){
+    await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/问题消解/);assert.equal(todo.review,undefined);assert.equal(todo.questions!.length,1);
+  }else{
+    await w.controller.run(undefined,undefined,undefined,event);assert.equal(calls,3);assert.deepEqual(todo.questions,[]);assert.equal(todo.needsClarification,false);assert.equal(todo.questionResolutions![0]!.sourceIds[0],'current-code-read');
+  }
+  assert.equal(checks,1);assert.equal(w.s.channelNotices?.length??0,0);
+});
+
+test('valid unanswered questions survive duplicate-notice suppression',async t=>{
+  const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'valid-gap');todo.questions=['目标环境的运行版本是什么'];todo.needsClarification=true;
+  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:true,reason:'业务事实仍缺，但相同提醒已发，无需再次通知'});
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),lifecycleReview:{todoId:todo.id,summary:'保持真实环境缺口',nextStep:'等待来源回执',needsAttention:true,followup:{kind:'wait',messageIds:todo.messageIds,questions:[]}}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
+  assert.deepEqual(todo.questions,['目标环境的运行版本是什么']);assert.ok(todo.review);assert.equal(todo.review.ownerAttention,undefined);assert.equal(w.s.channelNotices?.length??0,0);
+});
+
+test('a rejected optional notice without unresolved questions does not discard a valid review',async t=>{
+  const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'optional-notice-only');
+  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:false,reason:'仅为不必要的提示，没有待本人回答的事实问题'});
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:{summary:'重复状态',counterpart:'本人',need:'查看状态',reason:'仅展示',recommendation:['保持'],action:'是否确认'}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);assert.ok(todo.review);assert.equal(todo.review.ownerAttention,undefined);
+});
+
 test('owner attention is checked against the newly read project evidence and the version-bound execution report',async t=>{
   const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'versioned-attention');
   todo.projectId=local.id;todo.target=local.target;todo.runId='old-checkout-report';
@@ -6211,7 +6253,7 @@ test('owner attention is checked against the newly read project evidence and the
     const input=JSON.parse(json);checked=true;
     assert.match(input.context.projectActivities[local.id].sources.remote[0].summary,/adds Web controller/);
     assert.match(input.context.workHistory[0].result,/old checkout/);
-    return {needed:false,withinScope:true,reason:'已有新版本证据，应先自行核对'};
+    return {needed:false,withinScope:true,questionsSupported:true,reason:'已有新版本证据，应先自行核对'};
   };
   host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:{summary:'看板版本待核对',counterpart:'同事',need:'核对代码版本',reason:'旧报告与新提交不同',recommendation:['先读新版本文件'],action:'请提供另一套工具的仓库'}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
@@ -6464,7 +6506,7 @@ test('independent owner notice review rejects mixed topics and corrects the curr
     assert.equal(input.context.currentTodo.id, todo.id);
     assert.match(input.attention.action, /DataAgent/);
     checks++;
-    return { needed: true, withinScope: false, reason: '环境清理与 DataAgent 新事项无关，不能混入同一提醒' };
+    return { needed: true, withinScope: false, questionsSupported: true, reason: '环境清理与 DataAgent 新事项无关，不能混入同一提醒' };
   };
   host.control = async (_a, json) => {
     const input = JSON.parse(json), result = lifecycleResult(input);
@@ -6483,7 +6525,7 @@ test('independent owner notice review rejects mixed topics and corrects the curr
 test('independent owner notice review suppresses information that requires no owner decision', async t => {
   const { w, p, host } = await fixture(t);
   const { checkOwnerAttention } = await import('../src/controller-attention.js');
-  host.reviewOwnerAttention = async () => ({ needed: false, withinScope: true, reason: '原会话已经回答，仅为界面展示' });
+  host.reviewOwnerAttention = async () => ({ needed: false, withinScope: true, questionsSupported: true, reason: '原会话已经回答，仅为界面展示' });
   const result = { ...empty(), ownerAttention: { summary: '展示页', counterpart: '本人', need: '确认页面', recommendation: ['保持现状'], action: '是否要处理某条？', reason: '仅展示截图' } };
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
   assert.equal(result.ownerAttention, undefined);
@@ -6506,7 +6548,7 @@ test('owner notice review includes existing queued and unknown reminders across 
     const input = JSON.parse(json);
     assert.deepEqual(input.previousNotices.map((n: { text: string }) => n.text), ['已问重启后的任务状态与具体 IP', '同一 IP 问题发送结果不明']);
     assert.deepEqual(input.previousNotices.map((n: { state: string }) => n.state), ['queued', 'unknown']);
-    return { needed: false, withinScope: true, reason: '本人已收到同一问题，历史消息回补没有新增需要本人决定的事实' };
+    return { needed: false, withinScope: true, questionsSupported: true, reason: '本人已收到同一问题，历史消息回补没有新增需要本人决定的事实' };
   };
   const result = { ...empty(), ownerAttention: { summary: '自动部署结果待确认', counterpart: '对接人', need: '核对重启结果', recommendation: ['核对实际 IP'], action: '重启后的任务状态和 IP 是什么？', reason: '等待本人确认' } };
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
