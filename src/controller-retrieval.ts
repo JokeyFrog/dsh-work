@@ -396,8 +396,24 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const cited=new Set(Object.values(result.coverage).flatMap(check=>check.sourceIds));
       const unread=input.projects.filter(project=>cited.has(project.id) && !project.description);
       const unreadRuns=input.runCandidates.filter(run=>cited.has(run.id) && !input.workHistory.some(read=>read.id===run.id));
+      // A cited record may be visible only in the index. Use the normal read
+      // path so its selector is replayable after interruption.
+      const projectReads: ContextRequest[] = [];
+      const followup = result.lifecycleReview?.followup;
+      if (todo?.projectId && followup?.projectEvidenceIds?.length) {
+        const activity = input.projectActivities[todo.projectId];
+        const available = availableEvidence(w.s.projects.find(project => project.id === todo.projectId)?.activity);
+        const readIds = new Set(availableEvidence(activity).map(row => row.id));
+        for (const id of new Set(followup.projectEvidenceIds)) {
+          const lookup: ContextRequest = {kind: "projectEvidence", projectId: todo.projectId, evidenceId: id};
+          if (activity && !readIds.has(id) && available.some(row => row.id === id) && !requested.has(JSON.stringify(lookup)))
+            projectReads.push(lookup);
+        }
+      }
       if(unread.length)result={answer:"",items:[],memories:[],contextRequests:unread.slice(0,3).map(project=>({kind:"project",id:project.id}))};
       else if(unreadRuns.length)result={answer:"",items:[],memories:[],contextRequests:unreadRuns.slice(0,3).map(run=>({kind:"run",id:run.id}))};
+      else if(projectReads.length && round < expansionLimit)
+        result = {answer: "", items: [], memories: [], contextRequests: projectReads.slice(0, 3)};
       else if(catalog.length && result.coverage.projects.status!=="not_needed" &&
         (result.coverage.projects.status==="needs_clarification" || result.items.some(item=>item.needsClarification) || result.lifecycleReview?.needsAttention) &&
         !input.projects.some(project=>project.description) && !input.retrieval.responses.some(r=>r.request.kind==="search" && r.request.scope==="projects")) {
@@ -453,17 +469,6 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           continue;
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
-      }
-      const followupIds = result.lifecycleReview?.followup?.projectEvidenceIds ?? [];
-      const unreadRecords = followupIds.filter(id => !projectIds.includes(id)).flatMap(id => {
-        const project = w.s.projects.find(project => input.projectActivities[project.id] &&
-          availableEvidence(project.activity).some(row => row.id === id));
-        return project ? [{ kind: "projectEvidence" as const, projectId: project.id, evidenceId: id }] : [];
-      });
-      if (unreadRecords.length && round < expansionLimit) {
-        for (const lookup of unreadRecords.slice(0, 3)) await request(lookup);
-        input.retrieval.remainingRounds--;
-        continue;
       }
       // A fresh group request can also name an existing candidate. Verify that
       // reassignment independently before it can replace another open request.
@@ -573,7 +578,18 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             if (round >= expansionLimit || input.validationFeedback.length) throw new Error(assessmentError);
             input.validationFeedback = [assessmentError]; continue;
           }
-          if (followup?.projectEvidenceIds?.some(id => !projectIds.includes(id))) throw new Error("推进引用了未读取的项目记录");
+          if (followup?.projectEvidenceIds?.length) {
+            const records = new Set(availableEvidence(input.projectActivities[todo!.projectId ?? ""]).map(row => row.id));
+            // A completed execution already cited in its proper field remains in
+            // the archive and verifier input. It cannot become a repository finding.
+            const executionIds = new Set(input.workHistory.filter(run =>
+              run.state === "done" && run.projectId === todo!.projectId && run.todoIds.includes(todo!.id) &&
+              coverage.execution.status === "checked" && coverage.execution.sourceIds.includes(run.id)
+            ).map(run => run.id));
+            followup.projectEvidenceIds = followup.projectEvidenceIds.filter(id => records.has(id) || !executionIds.has(id));
+            const missing = followup.projectEvidenceIds.filter(id => !records.has(id));
+            if (missing.length) throw new Error("推进引用了未读取的项目记录：" + JSON.stringify(missing) + "。请引用本事项项目本轮已读记录；执行回执放在 coverage.execution。");
+          }
           const resolutionSources = new Set([controllerAuthority.id, ...(todo!.answers ?? []).map(a=>a.id), ...input.history.map(m => m.id),
             ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
           if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
@@ -612,7 +628,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const attentionTodos = todo ? [todo] : input.existingTodos.filter(t => result.items.some(item => item.todoId === t.id));
         const originalIds = new Set(attentionTodos.flatMap(t => t.requestMessageIds ?? t.messageIds));
         const attentionCheck = await checkOwnerAttention(w, p, result, {
-          currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), proposedTodo:reviewedTodo, existingTodos: input.existingTodos, proposedItems: result.items,
+          currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined),
+          proposedTodo: reviewedTodo && result.lifecycleReview ? {...reviewedTodo, review: {
+            summary: result.lifecycleReview.summary, nextStep: result.lifecycleReview.nextStep, needsAttention: result.lifecycleReview.needsAttention,
+          }} : undefined,
+          existingTodos: input.existingTodos, proposedItems: result.items,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
           projectActivities:input.projectActivities,workHistory:input.workHistory,resolutionEvidence:input.resolutionEvidence,
