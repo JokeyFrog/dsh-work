@@ -302,7 +302,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const requested = new Set<string>();
   // Store only read selectors. Re-resolve them through current access, token and image checks after interruption.
   const state = contextState(p);
-  const planKey = digest([owner,p.id,chatId,w.s.chatResumedAt?.[chatId],event?.id,messages.map(m=>[m.id,m.text,m.attachment?.key])]);
+  // A source outage can recreate an event after the original version returns.
+  // Reuse only its selectors, then reread every body under current access checks.
+  const planKey = digest([owner,p.id,chatId,w.s.chatResumedAt?.[chatId],event && [event.todoId,event.version],messages.map(m=>[m.id,m.text,m.attachment?.key])]);
   const plans = state.retrievalPlans ??= {};
   for (const [key,plan] of Object.entries(plans)) if (Date.now()-plan.at > 86400000) delete plans[key];
   const clearRetrieval = () => { delete plans[planKey]; };
