@@ -6088,6 +6088,16 @@ test('the new project reader resumes an old unread-record suspension once withou
   assert.equal(event.blocked,true);
 });
 
+test('a reader upgrade preserves live cooldowns and only reopens the suspensions it can repair', async () => {
+  const {resumeRecoverableRetry} = await import('../src/controller-retries.js');
+  const old = {blocked:true,nextAttemptAt:200,recoveryVersion:'decision-evidence-v8',error:'推进引用了未读取的项目记录',sameVersionAttempts:3};
+  assert.equal(resumeRecoverableRetry({...old,blocked:false}, 300), false);
+  assert.equal(resumeRecoverableRetry({...old,error:'后续推进缺少原事项参与者证据'}, 300), false);
+  assert.equal(resumeRecoverableRetry(old, 300), true);
+  assert.equal(old.nextAttemptAt, 300);
+  assert.equal(resumeRecoverableRetry({...old,blocked:true}, 400), false);
+});
+
 test('the upgraded evidence reader resumes an old unread-execution freeze only once',async t=>{
   const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'legacy-execution-reader');
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
@@ -6261,6 +6271,10 @@ for(const mode of ['correct','unread','stale-target'] as const)test(`full decisi
   for(const [id,result] of [['old-code-read','旧检出无 Web'],['new-code-read','新固定版本有 Web、浮点间隔和 SOP；不能据此证明截图实际部署']])w.s.runs.push({id:id!,requestId:id!,todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:id==='old-code-read'?1:2,result});
   todo.runId='old-code-read';let calls=0,checks=0;
   host.reviewOwnerAttention=async(_a,json)=>{checks++;const input=JSON.parse(json);assert.equal(input.questions.length,0);
+    assert.equal(input.context.currentTodo.review.nextStep,'不再核对');
+    assert.equal(input.context.proposedTodo.review.nextStep,input.context.review.nextStep);
+    assert.equal(input.context.proposedTodo.review.summary,input.context.review.summary);
+    assert.equal(input.context.proposedTodo.review.checkedAt,undefined);
     return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:input.context.proposedTodo.questionResolutions[0].reason.includes('新版本'),reason:'当前新版本已有 Web；旧报告不能证明是外部工具，请引用当前事实并更正 at=100 的结论'};
   };
   host.control=async(_a,json)=>{const input=JSON.parse(json);calls++;
@@ -6278,6 +6292,75 @@ for(const mode of ['correct','unread','stale-target'] as const)test(`full decisi
   const {applyFollowup}=await import('../src/controller-followup.js');const before=structuredClone(todo.questionResolutions);
   applyFollowup(w,todo,{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:current.text,correctsAt:current.at,reason:current.reason,sourceIds:current.sourceIds}]},w.s.messages);
   assert.deepEqual(todo.questionResolutions,before);
+});
+
+for (const mode of ['duplicate', 'not-cited', 'failed', 'unrelated', 'unknown'] as const) {
+  test(`project followup preserves execution evidence in its own field: ${mode}`, async t => {
+    const {w, p, host, local} = await fixture(t);
+    const todo = addLifecycleTodo(w, p, 'typed-citations');
+    todo.projectId = local.id;
+    todo.target = local.target;
+    const record = {id: 'record:contract', summary: '已读项目记录。'.repeat(160)};
+    local.activity = {checkedAt: Date.now(), sources: {records: [record]}, unavailable: []};
+    const runId = 'execution-receipt';
+    w.s.runs.push({id: runId, requestId: runId, todoIds: [mode === 'unrelated' ? 'other-todo' : todo.id],
+      projectId: local.id, target: local.target, state: mode === 'failed' ? 'failed' : 'done', createdAt: 1, result: '执行报告',
+      progression: {phase:'investigate',inputKey:'original',score:1,reason:'核对项目情况'}});
+    if (mode !== 'unrelated') todo.runId = runId;
+    const duplicatedId = mode === 'unknown' ? 'unknown-record' : runId;
+    host.control = async (_a, json) => {
+      const input = JSON.parse(json), result = lifecycleResult(input);
+      result.coverage!.projects = {status:'checked', reason:'本事项项目正文', sourceIds:[record.id]};
+      if (mode !== 'not-cited' && mode !== 'unrelated') result.coverage!.execution = {status:'checked', reason:'已读执行', sourceIds:[runId]};
+      return {...result, lifecycleReview:{todoId:todo.id,summary:'记录与执行回执分别核对',nextStep:'等待部署反馈',needsAttention:false,
+        followup:{kind:'wait',messageIds:todo.messageIds,projectEvidenceIds:[record.id,duplicatedId]}}};
+    };
+    const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+    if (mode !== 'duplicate') {
+      await assert.rejects(w.controller.run(undefined,undefined,undefined,event), /推进引用了未读取的项目记录/);
+      assert.equal(todo.review, undefined);
+      return;
+    }
+    host.reviewOwnerAttention = async (_a, json) => {
+      const {context} = JSON.parse(json);
+      assert.deepEqual(context.review.followup.projectEvidenceIds, [record.id]);
+      assert.ok(context.workHistory.some((r:{id:string})=>r.id === runId));
+      assert.equal(context.projectActivities[local.id].sources.records[0].summary, record.summary);
+      return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'两类证据均已读'};
+    };
+    await w.controller.run(undefined,undefined,undefined,event);
+    assert.equal(todo.review?.nextStep, '等待部署反馈');
+    assert.deepEqual(todo.projectFindings?.evidence.map(row=>row.id), [record.id]);
+  });
+}
+
+test('implicitly read project evidence survives interruption as a selector and is re-read before adjudication', async t => {
+  const {w, p, host, local, root} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'implicit-record-retry');
+  todo.projectId = local.id;
+  const record = {id: 'record:contract', summary: '项目版本正文。'.repeat(150)};
+  local.activity = {checkedAt:1, sources:{records:[record]}, unavailable:[]};
+  let calls = 0;
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    if (++calls === 2) throw Error('model offline');
+    const result = lifecycleResult(input);
+    result.coverage!.projects = {status:'checked',reason:'需核对记录正文',sourceIds:[record.id]};
+    if (calls === 3) assert.equal(input.projectActivities[local.id].sources.records[0].summary, record.summary);
+    return {...result, lifecycleReview:{todoId:todo.id, summary:'有来源的核对',nextStep:'等待实际环境反馈',needsAttention:false,
+      followup:{kind:'wait',messageIds:todo.messageIds,projectEvidenceIds:[record.id]}}};
+  };
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,event), /model offline/);
+  const disk = new Store(root);
+  await disk.load();
+  const plans = contextState(disk.state.projects.find(row => row.id === p.id)!).retrievalPlans!;
+  assert.equal(Object.keys(plans).length, 1);
+  assert.deepEqual(Object.values(plans)[0]!.requests, [{kind:'projectEvidence',projectId:local.id,evidenceId:record.id}]);
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(calls, 3);
+  assert.ok(todo.review);
+  assert.deepEqual(contextState(p).retrievalPlans, {});
 });
 
 test('a lifecycle review without an independent verifier cannot publish unverified facts',async t=>{

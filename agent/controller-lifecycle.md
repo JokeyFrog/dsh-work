@@ -101,3 +101,6 @@ automaticReply 和 ownerAttention 仅放在结果顶层，不放入 lifecycleRev
 若版本证据只能撤回一个绝对判断，可以立即更正为已证范围并列出仍未知的实例/版本。更正“证据不足以判断归属”只需引用揭示原判断局限的已读来源，无需先查明实际部署或重做无变化的历史验收。
 
 resolutionCheck 表示当前结论有具体固定版本正文需要核实。该窗口已自动通过 projectEvidence 读取。比较之前结论与窗口证据，用原 text 和 correctsAt、具体 evidenceId 更正或有依据地重申，并同步纠正详情、下一步和摘要。保留证据上限；不要求提供已能读取的资料。
+
+followup.projectEvidenceIds 只引用当前事项项目已读的仓库、部署或文档记录。已读执行回执放入 coverage.execution；引用其消解问题时可同时列入该问题的 sourceIds。
+遇到历史图片或报文与后来版本页面相似，结合原消息时间与版本时间核对。源码可以证明功能存在；判定当时实际部署的版本需要该实例当时的证据。
