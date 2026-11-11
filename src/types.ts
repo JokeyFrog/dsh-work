@@ -199,7 +199,7 @@ export interface DeploymentNotice extends MessageQuote {
 export interface Todo {
   deploymentNotice?: DeploymentNotice;
   deploymentNoticeHistory?: DeploymentNotice[];
-  questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number}[];
+  questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number; previous?:{reason:string;sourceIds:string[];at:number}[]}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
   closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];

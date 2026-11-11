@@ -14,7 +14,7 @@ export interface EvidenceRetry {
 }
 
 // Identifies the repair capability for earlier controller failures.
-const RECOVERY_VERSION = 'reply-verifier-v7';
+const RECOVERY_VERSION = 'decision-evidence-v8';
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -32,7 +32,7 @@ function formatFailure(error: unknown) {
 export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now()) {
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
   const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION &&
-    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化|进展答复未通过复核|澄清问题缺少当前事实依据|回复独立复核超时|回复独立复核未完成/.test(retry.error ?? '');
+    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化|进展答复未通过复核|澄清问题缺少当前事实依据|回复独立复核超时|回复独立复核未完成|事项复核缺少当前事实依据|事项复核超出原范围/.test(retry.error ?? '');
   if (!retry.blocked && !upgradedRead) return false;
   if (!format && !upgradedRead) return false;
   retry.blocked = false;
@@ -58,7 +58,7 @@ export function evidenceRetry(error: unknown, previous: EvidenceRetry | undefine
   const attempts = (previous?.attempts ?? 0) + 1;
   const sameVersionAttempts = previous?.version === version ? (previous.sameVersionAttempts ?? 0) + 1 : 1;
   const failureKind = formatFailure(error) ? 'format' :
-    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|进展答复必须关联原事项|尚未完整读取|格式无效|本人提醒超出原事项/.test(message) ? 'evidence' : 'transient';
+    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|进展答复必须关联原事项|尚未完整读取|格式无效|本人提醒超出原事项|事项复核超出原范围/.test(message) ? 'evidence' : 'transient';
   const delay = failureKind === 'format' && sameVersionAttempts >= 3
     ? 30 * 60000 * 2 ** Math.min(sameVersionAttempts - 3, 6)
     : 30000 * 2 ** Math.min((failureKind !== 'transient' ? sameVersionAttempts : attempts) - 1, 7);

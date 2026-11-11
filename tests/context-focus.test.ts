@@ -56,7 +56,7 @@ import {evidenceAspects} from "../src/controller-schema.js";
 const result=()=>({answer:"已核对",handoff:"当前事项的证据已核对",items:[],memories:[],coverage:Object.fromEntries(evidenceAspects.map(key=>[key,{status:"not_needed",reason:"合成场景不涉及该方面",sourceIds:[]}]))});
 function retrieval(w:any,project:any,control:any){
   w.packageRoot=process.cwd();
-  w.host={control,countTokens:(value:any)=>Math.ceil(JSON.stringify(value).length/4),controllerBudget:async()=>100000};
+  w.host={control,reviewOwnerAttention:async()=>({needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'合成场景核对当前已读证据'}),countTokens:(value:any)=>Math.ceil(JSON.stringify(value).length/4),controllerBudget:async()=>100000};
   w.localProjects=async()=>[{id:"local",name:project.name,path:project.target.path}];
   w.history=async()=>[];w.processMessages=async(_messages:any,action:any)=>action();w.controller.reportOutputFor=()=>()=>{};
 }
