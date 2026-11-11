@@ -215,14 +215,14 @@ small, .small-text { font-size: var(--work-font-caption); }
 /* Todo controls share a compact scale, including the detached batch dialog. */
 .todo-page, .todo-batch-dialog { --todo-control-height: 28px; }
 .todo-page :is(.todo-filters, .todo-row-actions, .todo-batch-actions, .modal-actions) button,
-.todo-more > summary, .todo-batch-dialog .modal-actions button, .todo-age-filter select {
+.todo-more > summary, .todo-batch-dialog .modal-actions button, .todo-age-filter {
   min-height: var(--todo-control-height);
   padding: 0 8px;
   border-radius: var(--dsw-radius-sm, 8px);
   font-size: var(--work-font-label);
   line-height: 20px;
 }
-.todo-age-filter select { padding-inline-end: 4px; }
+.todo-age-filter { padding-inline-end: 4px; }
 .todo-filters .segmented { padding: 2px; border-radius: var(--work-control-radius); }
 .todo-row-actions > button:not(.primary), .todo-more > summary { color: var(--text-secondary); }
 .todo-more > summary { display: grid; place-items: center; width: var(--todo-control-height); padding: 0; border-color: transparent; }

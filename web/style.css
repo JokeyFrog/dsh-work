@@ -2852,7 +2852,6 @@ dialog::backdrop {
 .target-path { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--muted); }
 
 .project-page-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 20px; }
-.project-context-name { font-weight: 600; overflow-wrap: anywhere; }
 .project-tabs { display: flex; flex-wrap: wrap; }
 
 .settings-grid + .settings-grid { margin-top: 24px; }
@@ -2862,8 +2861,7 @@ dialog::backdrop {
 .todo-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 8px; }
 .todo-filters .segmented { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
 .todo-filters .segmented button { flex: 0 0 auto; }
-.todo-age-filter { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
-.todo-age-filter select { width: auto; }
+.todo-age-filter { width: auto; }
 
 .todo-batch-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 38px; padding: 4px 12px; }
 .todo-select-all { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
