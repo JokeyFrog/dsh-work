@@ -6025,7 +6025,7 @@ test('the upgraded evidence reader resumes an old unread-execution freeze only o
   Object.assign(event,{blocked:true,attempts:7,sameVersionAttempts:3,recoveryVersion:'remote-commit-body-v1',
     error:'取证覆盖检查缺少本轮有效来源：coverage.execution 引用了未读取的来源：["previous-execution"]'});
   reconcileLifecycle(w.s,p,()=>false);
-  assert.equal(event.blocked,false);assert.equal(event.attempts,7);assert.equal(event.recoveryVersion,'readable-evidence-v2');
+  assert.equal(event.blocked,false);assert.equal(event.attempts,7);assert.notEqual(event.recoveryVersion,'remote-commit-body-v1');
   Object.assign(event,{blocked:true,sameVersionAttempts:3});
   reconcileLifecycle(w.s,p,()=>false);assert.equal(event.blocked,true);
 });
@@ -6174,6 +6174,25 @@ test('new source reading capability automatically rechecks an old accepted proje
   await w.controller.run(undefined,undefined,undefined,upgraded);
   assert.ok(todo.review.evidenceReadVersion);
   assert.equal(reconcileLifecycle(w.s,p,()=>false).pending[todo.id],undefined);
+});
+
+for(const scenario of ['direct','group','outsider','ambiguous'] as const)test(`owner-origin follow-up uses only the unambiguous already-linked direct counterpart: ${scenario}`,async t=>{
+  const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'owned-chat-'+scenario);
+  const original=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;
+  original.senderId='owner';original.own=true;todo.senderId='owner';todo.requestMessageIds=[original.id];
+  w.s.chats.find(c=>c.id===todo.chatId)!.kind=scenario==='group'?'group':'direct';
+  const linked={...message('linked-peer'),seq:2},reply={...message('peer-progress'),seq:3};
+  w.s.messages.push(linked,reply);todo.messageIds.push(linked.id);
+  if(scenario==='outsider')reply.senderId='outsider';
+  if(scenario==='ambiguous'){const other={...message('linked-other'),senderId:'other-peer',seq:4};w.s.messages.push(other);todo.messageIds.push(other.id);reply.seq=5;}
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:'原私聊对方已补充',nextStep:'按原范围接续核对',needsAttention:false,
+    followup:{kind:'clarify',messageIds:[reply.id],questions:['请补充该环境的运行回执']}}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(scenario!=='direct'){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/原事项参与者/);assert.equal(todo.questions,undefined);return;}
+  Object.assign(event,{blocked:true,attempts:3,sameVersionAttempts:3,recoveryVersion:'readable-evidence-v2',error:'后续推进缺少原事项参与者证据'});
+  reconcileLifecycle(w.s,p,()=>false);assert.equal(event.blocked,false);assert.equal(event.attempts,3);
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.deepEqual(todo.questions,['请补充该环境的运行回执']);assert.equal(todo.requestMessageIds[0],original.id);
 });
 
 test('another sender cannot close an original item through owner command provenance', async t => {
