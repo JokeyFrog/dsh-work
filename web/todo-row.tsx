@@ -84,7 +84,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
           {t.transitions.map((entry, i) => <p key={i}>{entry.kind === "close" ? "已关闭" : "已重开"} · {entry.actor === "controller" ? "主控" : "本人"} · {new Date(entry.at).toLocaleString()}<br/>{entry.reason}</p>)}
         </details>}
         {t.controllerId && t.state !== "closed" && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
-        <details className="todo-guidance"><summary>处理建议与步骤</summary>
+        <details className="todo-guidance"><summary>{t.coordinationReceipt ? "归并前的建议与步骤" : "处理建议与步骤"}</summary>
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
         <details className="todo-evidence"><summary>来源与执行记录</summary>
