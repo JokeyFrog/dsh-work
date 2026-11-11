@@ -4,7 +4,7 @@ import type { Snapshot } from "./ui.js";
 
 export function ownerAction(t: Todo) {
   if (awaitsMergeReview(t)) return "请审查合并请求，决定是否合入。";
-  if (!["failed", "pending"].includes(t.state) || t.autoAdvance === false || t.feedbackOnly || !t.review?.ownerAttention) return;
+  if (!["failed", "pending"].includes(t.state) || t.autoAdvance === false || t.feedbackOnly || t.coordinationReceipt || !t.review?.ownerAttention) return;
   if (t.answers?.some(answer => answer.at >= t.review!.checkedAt)) return;
   return t.review.ownerAttention.action;
 }
@@ -56,6 +56,8 @@ export function todoStatus(t: Todo, s: Snapshot) {
     return status("合入验证通过","已在实际合入版本完成本地验证","green");
   if (t.state === "done") return status("本轮结束", (t.feedbackOnly ? t.progression?.nextStep : undefined) ?? t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
+  if(t.coordinationReceipt && t.state==="pending" && !t.needsClarification) return status("已答复，观察中",t.coordinationReceipt.reason,"green");
+  if (t.consolidatedInto) return status("已归并", "协调记录已归入原需求", "");
   if (t.state === "dismissed") return status("已忽略", "本事项不再推进", "");
   if (["pending","failed"].includes(t.state) && t.progression?.evidencePending && t.answers?.length && t.autoAdvance !== false)
     return status("已收到补充", "回答已保存，等待主控继续调查", "blue");

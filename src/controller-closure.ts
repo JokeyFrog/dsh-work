@@ -23,15 +23,17 @@ export function closurePriority(s: State, t: Todo, now: number) {
   if (!["pending", "failed"].includes(t.state) || hasUnfinishedRun(s, t) || noticePending(s,t)) return 0;
   const ids = new Set(t.messageIds);
   const originals = s.messages.filter(m => ids.has(m.id));
-  if (!ids.size || originals.length !== ids.size || originals.some(m => m.chatId !== t.chatId)) return 0;
+  if (!ids.size || originals.length !== ids.size) return 0;
+  if (originals.some(m=>m.chatId!==t.chatId) && !t.coordinationMerges?.length && !t.coordinationUpdates?.length) return 0;
   const latest = Math.max(...originals.map(m => m.time));
   if (now - latest < CLOSURE_QUIET_MS) return 0;
-  const lastSeq = Math.max(...originals.map(m => m.seq));
+  const lastSeq = Math.max(...originals.filter(m=>m.chatId===t.chatId).map(m => m.seq));
   const near = s.messages.filter(m => m.chatId === t.chatId && m.time <= now - CLOSURE_QUIET_MS &&
     (ids.has(m.id) || m.seq > lastSeq && m.seq <= lastSeq + 15 && m.time <= latest + 86400000));
   const owner = near.filter(m => m.own && m.senderId === s.account?.username && m.text.trim());
   const acknowledgments = near.filter(m => !m.own && m.senderId === t.senderId && /可以了|解决了|收到了|拿到了|下载好了|能用了|恢复正常|已收到|确认好了/iu.test(m.text) &&
     owner.some(reply => reply.seq < m.seq));
+  if(t.coordinationReceipt && near.some(m=>m.id===t.coordinationReceipt!.confirmationId))return 3;
   if (acknowledgments.some(m => ids.has(m.id))) return 3;
   if (acknowledgments.length || owner.some(m => /已经好了|已修复|修好了|修复了|已解决|已经解决|已经拿到|已完成|已经处理完|已经都干掉了|问题已恢复/u.test(m.text))) return 2;
   if (originals.some(m => !m.own && m.senderId === t.senderId && /^(?:ok|收到|明白了|了解了)[。！! ]*$/iu.test(m.text.trim()) &&

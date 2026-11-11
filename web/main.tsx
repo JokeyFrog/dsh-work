@@ -638,6 +638,7 @@ function Todos({
   const needsOwner = new Set(scoped.filter(t => isPendingTodo(t) && todoStatus(t, s).needsOwnerAction).map(t => t.id));
   const filter = chosenFilter === "auto" ? (needsOwner.size ? "owner" : "pending") : chosenFilter;
   const items = scoped
+    .filter(t => !t.consolidatedInto || filter === "dismissed")
     .filter(t => filter === "all" || (filter === "owner" ? needsOwner.has(t.id) : filter === "pending" ? isPendingTodo(t) : filter === "running" ? isRunningTodo(t) : t.state === filter))
     .filter(t => ageFilter === "all" || todoAge(times.get(t.id), now) === ageFilter)
     .sort((a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0));

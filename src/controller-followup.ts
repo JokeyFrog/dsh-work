@@ -85,6 +85,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
       return {text:q.text,reason:q.reason,sourceIds:q.sourceIds,at:Date.now(),...(previous.length?{previous}: {})};
     });
     t.questionResolutions=[...(t.questionResolutions ?? []).filter(old=>!updated.some(q=>q.text===old.text)),...updated].slice(-32);
+    if(t.resolutionCheck && resolutions.some(q=>q.text===t.resolutionCheck!.text && q.correctsAt===t.resolutionCheck!.correctsAt && q.sourceIds.includes(t.resolutionCheck!.evidenceId))) t.resolutionCheck=undefined;
     t.questions=(questions ?? t.questions ?? []).filter(q=>!resolved.has(q));
     t.needsClarification=!!t.questions.length;
     t.sourceQuestions=t.sourceQuestions?.filter(q=>!resolved.has(q));
