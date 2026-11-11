@@ -14,7 +14,7 @@ export function currentQuestionTarget(t:Todo,q:{text:string;correctsAt?:number})
     !!t.questionResolutions?.some(old=>old.text===q.text && old.at===q.correctsAt);
 }
 
-export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string) {
+export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string, reviewSummary?:string) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
   if (t.feedbackOnly && decision.kind !== "wait") return;
   if (decision.kind === "implement" || decision.kind === "finish" && awaitsAssessmentDecision(t,w.s.runs)) {
@@ -91,6 +91,8 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     t.sourceQuestions=t.sourceQuestions?.filter(q=>!resolved.has(q));
     t.questionItems=t.questionItems?.filter(q=>!resolved.has(q.text));
     if (decision.detail) t.detail=decision.detail;
+    if (t.progression && reviewSummary && resolutions.some(q=>q.correctsAt!==undefined))
+      t.progression.summary=reviewSummary;
   }
   const resolvedUpdate=newResolutions.length>0 && !t.needsClarification && !run?.delivery && t.state!=="running" &&
     !w.s.runs.some(r=>r.todoIds.includes(t.id) && ["queued","running","unknown"].includes(r.state));

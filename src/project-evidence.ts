@@ -56,7 +56,7 @@ export async function readMergeDiff(project: WorkProject, candidate: ProjectEvid
   return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
 }
 
-export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal, selection?:{file:string;offset?:number;query?:string}): Promise<ProjectEvidence> {
+export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal, selection?:{file:string;offset?:number;query?:string;checkDefaultBranch?:boolean}): Promise<ProjectEvidence> {
   const revision = candidate.id.startsWith('origin:') ? candidate.id.slice(7) : '';
   if (project.target.kind !== 'local' || !fullRevision(revision)) throw Error('提交记录缺少本地项目或完整版本');
   const run = projectCommand(project.target.path, signal);
@@ -78,7 +78,19 @@ export async function readRemoteCommitEvidence(project: WorkProject, candidate: 
     const start=hit<0?offset:Math.max(0,hit-20);
     if(start>=lines.length)throw Error('提交文件范围超出正文');
     const excerpt=lines.slice(start,start+80).map((line,i)=>(start+i+1)+': '+line).join('\n').slice(0,6000);
-    return {...structuredClone(candidate),summary:candidate.summary+'\n\n固定提交文件片段（仅该版本代码证据）：'+file+' · '+(start+1)+'–'+Math.min(start+80,lines.length)+' / '+lines.length+' 行\n'+excerpt};
+    let branchEvidence = '';
+    if (selection.checkDefaultBranch) {
+      try {
+        const name = (await api(''))?.default_branch;
+        if (typeof name === 'string' && name && name.length <= 255 && !/[\x00-\x1f\x7f]/.test(name)) {
+          const branch = await api((github ? '/branches/' : '/repository/branches/') + encodeURIComponent(name));
+          const head = github ? branch?.commit?.sha : branch?.commit?.id;
+          if (branch?.name === name && fullRevision(head) && await includesRevision(api,github,revision,head))
+            branchEvidence = '\n远端默认分支 ' + name + ' 在所读分支头 ' + head + ' 已包含此提交。本机检出与目标环境部署需分别核对。';
+        }
+      } catch { signal.throwIfAborted(); } // A missing branch observation does not invalidate the immutable file.
+    }
+    return {...structuredClone(candidate),summary:candidate.summary+'\n\n固定提交文件片段（仅该版本代码证据）：'+file+' · '+(start+1)+'–'+Math.min(start+80,lines.length)+' / '+lines.length+' 行\n'+excerpt+branchEvidence};
   }
   const excerpt = await readCommitExcerpt(api, revision, signal, github);
   return {...structuredClone(candidate), summary: candidate.summary + '\n\n提交差异片段（最多 12 个文件、每文件前 2000 字符、总计 6000 字符，仅代码证据；未展示部分需按文件读取，不能推断功能不存在）：\n' + excerpt};

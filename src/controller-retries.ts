@@ -14,7 +14,7 @@ export interface EvidenceRetry {
 }
 
 // Identifies the repair capability for earlier controller failures.
-const RECOVERY_VERSION = 'decision-evidence-v10';
+const RECOVERY_VERSION = 'decision-evidence-v11';
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -29,15 +29,17 @@ function formatFailure(error: unknown) {
 
 // Resume old formatting suspensions and failures that the new reader can repair.
 // Start one bounded window while preserving the cumulative attempt history.
-export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now(), lifecycle = false) {
+export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now(), lifecycle = false, correctingResolution = false) {
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
   const previousReaderCanRetry = retry.recoveryVersion !== 'decision-evidence-v8' ||
     !!retry.blocked && /推进引用了未读取的项目记录|事项复核缺少当前事实依据|事项复核超出原范围/.test(retry.error ?? '');
   const optionalReply = lifecycle && retry.blocked &&
     /自动答复来源无效|自动答复会话无效|进展答复必须关联原事项和有效对话对方|进展答复缺少已读取的项目或执行证据|自动答复引用了未读取的证据/.test(retry.error ?? '');
-  const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION && (optionalReply ||
+  const snapshotCorrection = correctingResolution && retry.blocked && /事项复核超出原范围|事项复核缺少当前事实依据/.test(retry.error ?? '');
+  const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION && (snapshotCorrection ||
+    retry.recoveryVersion !== 'decision-evidence-v10' && (optionalReply ||
     retry.recoveryVersion !== 'decision-evidence-v9' && previousReaderCanRetry &&
-    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化|进展答复未通过复核|澄清问题缺少当前事实依据|回复独立复核超时|回复独立复核未完成|事项复核缺少当前事实依据|事项复核超出原范围/.test(retry.error ?? ''));
+    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化|进展答复未通过复核|澄清问题缺少当前事实依据|回复独立复核超时|回复独立复核未完成|事项复核缺少当前事实依据|事项复核超出原范围/.test(retry.error ?? '')));
   if (!retry.blocked && !upgradedRead) return false;
   if (!format && !upgradedRead) return false;
   retry.blocked = false;
