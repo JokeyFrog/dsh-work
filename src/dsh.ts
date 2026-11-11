@@ -500,9 +500,10 @@ export class DshHost implements Host {
       "逐项比较当前事项的工作对象、原始来源 originalMessages、原请求、验收条件、已读后续和当前提醒。原始来源优先于可能混入新话题的当前正文。所有推荐、问题与决定都必须属于该事项。" +
       "混入新截图、其他系统或其他话题的分类、是否另立事项等问题时 withinScope=false，即使提醒的主标题仍是原事项。" +
       "仅在确实缺少本人业务选择或只有本人能提供的必要事实时 needed=true。已回答、仅展示、闲聊、例行状态或可由已有证据解决的问题，needed=false。" +
+      "questions 是本轮拟保存后仍未解决的问题，context.proposedTodo 是通过原来源和逐项消解校验的候选事项。独立判断 questionsSupported：只有所有问题确需本人业务选择或只有本人/现场能提供的必要事实时为 true；无问题时为 true。旧报告已过时、已读证据可回答或可以继续读取登记源码解决的问题为 false，reason 指出应补读的来源或版本冲突，让主控继续取证。不要因通知重复而判问题无效：真实缺口仍保留 questionsSupported=true，同时 needed=false。" +
       "projectActivities 与 workHistory 是本轮实际读取的版本证据。旧检出或旧执行报告的未实现、无命中、参数限制不能否定后来提交新增的实现；差异片段未展示也不证明功能不存在。可继续读取已登记固定版本源码的问题，不转交本人代取仓库或差异；工具归属与实际环境版本分开核对。" +
       "previousNotices 为本通道已排队、已发送或发送结果不明的提醒，逐项比较其中已问的问题。同一事项已提醒且没有改变本人所需决定的实质新证据时 needed=false；旧消息回补、换个说法、时间流逝、复核入口不同不算新进展。不要因同一个问题仍未回答而再次提醒。真正新增且必要的本人决定可提醒，但不得重复已经问过的问题。" +
-      '只输出 JSON {"needed":true或false,"withinScope":true或false,"reason":"逐项核对的具体理由"}。';
+      '只输出 JSON {"needed":true或false,"withinScope":true或false,"questionsSupported":true或false,"reason":"逐项核对问题依据、补读方向和提醒必要性的具体理由"}。';
     return ownerAttentionReviewSchema.parse(await this.modelJson(assistant, [{ type: "text", text: instructions + "\n" + input }], signal));
   }
   async reviewTodoIdentity(assistant: Assistant, input: string, signal: AbortSignal) {

@@ -62,7 +62,7 @@ export const replyVerificationSchema = z.object({
   alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
 }).strict();
 export const ownerAttentionReviewSchema = z.object({
-  needed: z.boolean(), withinScope: z.boolean(), reason: z.string().trim().min(1).max(1000),
+  needed: z.boolean(), withinScope: z.boolean(), questionsSupported: z.boolean(), reason: z.string().trim().min(1).max(1000),
 }).strict();
 export const followupSchema = z.object({
   kind:z.enum(["investigate","wait","execute","clarify","finish","implement"]),
