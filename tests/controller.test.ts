@@ -5979,9 +5979,9 @@ test('same-version evidence failures stop scheduling and new business evidence r
   const { w, p, host } = await fixture(t);
   const todo = addLifecycleTodo(w, p, 'blocked-review');
   const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
-  host.control = async () => { throw new SyntaxError('invalid JSON'); };
+  host.control = async () => { throw new Error('推进引用了未读取的项目记录'); };
   for (let attempt = 0; attempt < 3; attempt++)
-    await assert.rejects(w.controller.run(undefined, undefined, undefined, event), /invalid JSON/);
+    await assert.rejects(w.controller.run(undefined, undefined, undefined, event), /未读取的项目记录/);
   assert.equal(event.blocked, true);
   assert.equal(nextLifecycleEvent(p, Date.now() + 86400000), undefined);
   assert.ok(w.s.events.some(e => e.title === '事项复核等待新证据'));
@@ -5989,6 +5989,107 @@ test('same-version evidence failures stop scheduling and new business evidence r
   const replacement = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
   assert.equal(replacement.blocked, undefined);
   assert.equal(nextLifecycleEvent(p), replacement);
+});
+
+test('legacy JSON suspension resumes automatically without new business evidence or manual priority', async t => {
+  const { w, p } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'legacy-json-suspension');
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  const before = structuredClone(todo);
+  Object.assign(event, { blocked: true, attempts: 4, sameVersionAttempts: 3,
+    retryVersion: event.version, error: "Expected ',' or '}' after property value in JSON at position 4032 (line 1 column 4033)" });
+  reconcileLifecycle(w.s, p, () => false);
+  assert.equal(event.blocked, false);
+  assert.equal(event.attempts, 4);
+  assert.equal(nextLifecycleEvent(p), event);
+  assert.deepEqual(todo, before);
+  const resumedAt=event.nextAttemptAt;
+  reconcileLifecycle(w.s,p,()=>false,resumedAt+5000);
+  assert.equal(event.nextAttemptAt,resumedAt);
+});
+
+test('the new project reader resumes an old unread-record suspension once without resetting attempt history', async t => {
+  const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'legacy-record-reader');
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,attempts:5,sameVersionAttempts:3,error:'推进引用了未读取的项目记录'});
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.blocked,false);assert.equal(event.attempts,5);assert.equal(event.sameVersionAttempts,0);
+  Object.assign(event,{blocked:true,sameVersionAttempts:3});
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.blocked,true);
+});
+
+test('JSON failures use a bounded automatic cooldown instead of waiting for a user business answer', async t => {
+  const { w, p, host } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'json-cooldown');
+  const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
+  host.control = async () => { throw new SyntaxError('invalid JSON'); };
+  const started = Date.now();
+  for (let attempt = 0; attempt < 3; attempt++)
+    await assert.rejects(w.controller.run(undefined, undefined, undefined, event), /invalid JSON/);
+  assert.equal(event.blocked, false);
+  assert.ok(event.nextAttemptAt >= started + 30 * 60000);
+  const retryAt=event.nextAttemptAt;
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.nextAttemptAt,retryAt);
+  assert.equal(nextLifecycleEvent(p), undefined);
+  assert.equal(nextLifecycleEvent(p, event.nextAttemptAt), event);
+  assert.ok(w.s.events.some(e => e.title === '事项复核等待自动恢复'));
+});
+
+for (const stop of ['paused','disabled','blocked-source'] as const) test(`automatic JSON recovery respects ${stop}`, async t => {
+  const {w,p,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,'json-stop-'+stop);
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,error:'Unexpected end of JSON input',attempts:3});
+  let calls=0;host.control=async()=>{calls++;return empty();};
+  if(stop==='paused')w.s.paused=true;
+  if(stop==='disabled')p.controller!.enabled=false;
+  if(stop==='blocked-source')w.s.blockedChatIds=[todo.chatId];
+  await w.controller.drain();
+  assert.equal(calls,0);assert.equal(todo.state,'pending');
+});
+
+test('legacy message JSON suspension also resumes without changing the source or creating a second input', async t => {
+  const { w, p, host } = await fixture(t);
+  const source = message('legacy-json-message'); w.s.messages.push(source);
+  const { messageRetryVersion } = await import('../src/controller-retries.js');
+  contextState(p).messageRetries = { [source.id]: { blocked: true, attempts: 3, sameVersionAttempts: 3,
+    error: 'Unexpected end of JSON input', nextAttemptAt: Date.now() + 86400000, version: messageRetryVersion(w.s, source) } };
+  host.control = async () => empty();
+  await w.controller.run();
+  assert.ok(w.s.triaged.includes(source.id));
+  assert.equal(contextState(p).messageRetries?.[source.id], undefined);
+  assert.equal(w.s.messages.filter(m => m.id === source.id).length, 1);
+});
+
+test('the controller reads the remote commit body through projectEvidence instead of asking the owner for a diff', async t => {
+  const { w, p, host, local, root } = await fixture(t);
+  const bin = join(root,'bin'); await mkdir(bin);
+  const sha = 'c'.repeat(40), candidate = {id:'origin:'+sha,summary:'enforce dispatch contract'};
+  const oldPath = process.env.PATH;
+  t.after(()=>{process.env.PATH=oldPath;});
+  await writeFile(join(bin,'git'), "#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n", {mode:0o700});
+  await writeFile(join(bin,'glab'), `#!/usr/bin/env node
+if(!process.argv.join(' ').includes('/repository/commits/${sha}/diff?per_page=12'))process.exit(1);
+process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));
+`, {mode:0o700});
+  process.env.PATH=bin+':'+oldPath;
+  local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};
+  host.projects=async()=>[{id:'local',name:'Replay',path:root}];
+  local.activity={checkedAt:Date.now(),sources:{remote:[candidate]},unavailable:[]};
+  const source=message('read-commit-body');w.s.messages.push(source);
+  let calls=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);calls++;
+    if(calls===1)return {...empty(),contextRequests:[{kind:'project',id:local.id}]};
+    if(calls===2)return {...empty(),contextRequests:[{kind:'projectEvidence',projectId:local.id,evidenceId:candidate.id}]};
+    assert.match(input.projectActivities[local.id].sources.remote[0].summary,/testCarrierType = 21/);
+    return empty();
+  };
+  const {retrieveControllerRound}=await import('../src/controller-retrieval.js');
+  await retrieveControllerRound(w,p,[source],w.controllerSignal);
+  assert.equal(calls,3);assert.equal(candidate.summary,'enforce dispatch contract');
 });
 
 test('another sender cannot close an original item through owner command provenance', async t => {

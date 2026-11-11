@@ -33,8 +33,9 @@ export function addProjectEvidence(context:ProjectActivity,activity:ProjectActiv
     const row=rows?.find(row=>row.id===id);
     if(!row)continue;
     const key=source as keyof typeof context.sources;
-    context.sources[key]=[...(context.sources[key]??[]).filter(old=>old.id!==id),structuredClone(row)];
-    return row;
+    const read = structuredClone(row);
+    context.sources[key]=[...(context.sources[key]??[]).filter(old=>old.id!==id),read];
+    return read;
   }
   throw Error("项目记录不存在或来源当前不可用");
 }

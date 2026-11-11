@@ -1,5 +1,5 @@
 import { checkOwnerAttention } from "./controller-attention.js";
-import { evidenceRetry, messageRetryVersion } from "./controller-retries.js";
+import { evidenceRetry, messageRetryVersion, resumeRecoverableRetry } from "./controller-retries.js";
 import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
@@ -363,6 +363,7 @@ export class Controller {
       .filter(m => {
         if (excludedChats.has(m.chatId) || activeInputs.has(m.id) || !imageRetryReady(m)) return false;
         const retry = state.messageRetries?.[m.id];
+        if (retry) resumeRecoverableRetry(retry);
         const changed = retry?.version && retry.version !== messageRetryVersion(this.w.s, m);
         return changed || !retry?.blocked && Date.now() >= (retry?.nextAttemptAt ?? 0);
       })
@@ -616,6 +617,8 @@ export class Controller {
               const retry = evidenceRetry(e, previous, messageRetryVersion(this.w.s, message), 300000);
               retries[message.id] = retry;
               if (retry.blocked && !previous?.blocked) this.w.event("triage", "消息处理等待新证据", `${message.id} · ${retry.error}`, p.id);
+              if (retry.failureKind === 'format' && retry.sameVersionAttempts! >= 3)
+                this.w.event('triage', '消息处理等待自动恢复', `${message.id} · 输出格式校验失败，${new Date(retry.nextAttemptAt).toLocaleString()} 自动重试；${retry.error}`, p.id);
             }
             await this.w.store.save();
           }
@@ -736,6 +739,11 @@ export class Controller {
         if (retry.blocked && !previous.blocked) {
           w.event("triage", "事项复核等待新证据", `${todo!.title} · ${retry.error}`, p.id);
           w.recordControllerProgress("review-wait:" + event.id, `**事项复核等待新证据**\n\n${todo!.title}\n${retry.error}`);
+        }
+        if (retry.failureKind === 'format' && retry.sameVersionAttempts! >= 3) {
+          const detail = `${todo!.title} · 输出格式校验失败，${new Date(retry.nextAttemptAt).toLocaleString()} 自动重试；${retry.error}`;
+          w.event('triage', '事项复核等待自动恢复', detail, p.id);
+          w.recordControllerProgress(`review-cooldown:${event.id}:${retry.attempts}`, detail);
         }
       }
       throw e;

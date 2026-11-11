@@ -3,6 +3,7 @@ import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-trackin
 import { activityForTodo } from "./project-activity.js";
 import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
+import { resumeRecoverableRetry, type EvidenceRetry } from './controller-retries.js';
 
 export interface LifecycleEvent {
   id: string;
@@ -16,6 +17,8 @@ export interface LifecycleEvent {
   blocked?: boolean;
   retryVersion?: string;
   sameVersionAttempts?: number;
+  failureKind?: EvidenceRetry['failureKind'];
+  recoveryVersion?: string;
   investigationPriority?: boolean;
   closurePriority?: number;
   closureAttempts?: number;
@@ -67,6 +70,7 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
       !!old && old.runVersion !== current.runVersion || pending?.kind === "run_result" && pending.version === current.version ||
       !!activity?.version && t.review?.projectActivityVersion !== activity.version;
     if (!changed && pending) {
+      resumeRecoverableRetry(pending, now);
       pending.investigationPriority = investigationPriority;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;

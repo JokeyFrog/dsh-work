@@ -4,7 +4,7 @@ import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { replyHistory } from "./reply-feedback.js";
 import { ZodError } from "zod";
-import { readMergeDiff } from "./project-evidence.js";
+import { readMergeDiff, readRemoteCommitEvidence } from "./project-evidence.js";
 import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
@@ -216,7 +216,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const project=w.s.projects.find(project=>project.id===q.projectId && !project.controller);
       if(!project?.activity || !input.projectActivities[project.id] || !input.projects.some(row=>row.id===project.id && row.description) || !(await availableProjects(w)).some(row=>row.id===project.id))
         throw new EvidenceLookupError("需先读取当前可访问项目的资料与记录目录");
-      addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId);count=1;
+      const candidate = availableEvidence(project.activity).find(row=>row.id===q.evidenceId);
+      if (!candidate) throw new EvidenceLookupError('项目记录不存在或来源当前不可用');
+      let read = candidate;
+      if (candidate.id.startsWith('origin:')) {
+        try { read = await readRemoteCommitEvidence(project,candidate,signal); }
+        catch { signal.throwIfAborted(); throw new EvidenceLookupError('提交差异暂不可读：' + candidate.id + '；索引只有标题摘要，不能视为已核对代码，请保留具体缺口或选择其他来源'); }
+      }
+      Object.assign(addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId),read);count=1;
     } else if(q.kind==="run"){
       const run=w.s.runs.find(run=>run.id===q.id && input.existingTodos.some(todo=>run.todoIds.includes(todo.id)));
       if(!run)throw new EvidenceLookupError("执行记录不存在或尚未读取关联事项");
