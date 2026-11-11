@@ -14,7 +14,7 @@ export interface EvidenceRetry {
 }
 
 // Identifies the retrieval capability that can repair old unread-record failures.
-const RECOVERY_VERSION = 'readable-evidence-v2';
+const RECOVERY_VERSION = 'linked-direct-peer-v3';
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -33,7 +33,7 @@ export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: strin
   if (!retry.blocked) return false;
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
   const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION &&
-    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取/.test(retry.error ?? '');
+    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据/.test(retry.error ?? '');
   if (!format && !upgradedRead) return false;
   retry.blocked = false;
   retry.failureKind = format ? 'format' : 'evidence';

@@ -49,7 +49,7 @@ updated: 2026-11-11
 
 两个正向回归在修复前失败，两个无关执行/读取失败的拒绝回归原本通过；修复后五个新增场景及完整 668 项测试、npm run build、四项安装 Electron SDK 契约全部 PASS。原始输出在补充任务工作树 .runtime/evidence/。提交正文中的开发记录与运行报告仍是可溯源报告，不作为本轮直接执行、部署或业务验收证明。
 
-## 最终补充发布
+## 第二次发布与数据保留
 
 补充实现 ba96f46d7ec3706b5558174bacfce4f80432f797，合并当时 develop 的 HikBot 回复标题修正后为 3990e45；仅文档图快照有冲突，重新导出解决。合并后的 668 项本地测试、构建、四项安装 SDK 与严格文档图核对再次全部通过。[MR !16](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/16) 已合入 develop 的 a9d67c14962489717db4464bd0fd9f1310c2d15a，并从该完整提交重新构建、复测、安装。
 
@@ -67,9 +67,21 @@ updated: 2026-11-11
 
 旧能力下的已保存复核也按 evidenceReadVersion 自动再核对一次，避免错误结论被 24 小时等待周期继续保留；仅活动且有远端记录的项目事项适用，原业务和现存待复核入口保持，已完成事项不重开。该回归先失败，补齐后最终 673 项本地测试、构建、四项安装 SDK PASS。
 
+## 第三次发布与实际接续
+
+文件窗口实现 f78e24e、旧复核升级接续 c5f33b0a2006522d87d427ad9bcde11dbfd11c0f 已推送，经 [MR !17](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/17) 合入 develop 的 7154294c7b7faa70521f9cd5408c417ad5e45f80。从该完整合并提交重新构建，673 项测试与四项安装 Electron SDK 全部 PASS。
+
+12:10 完成第三次正常停机备份、校验后切换安装并重启。DSH / SDK 仍为 0.2.2-rc.1，真实新进程、Work 资源和主控指令一致，45 个制品摘要、原 6 项目、174 事项、4996 消息、43 执行、36 回复及 1295 份会话日志前缀保留 PASS；HikBot 在线、安装 profile 唯一组件。私有证据为 .runtime/environment-operations/controller-history-recovery-v3-20261111/。原已合入业务 MR !3 的状态和验证保持；没有手改原事项的复核结论、问题或成功状态。
+
+## 本人发起私聊的参与者修正
+
+12:26 的真实候选已通过源码窗口识别本项目控制台的 float 间隔与 SOP 看板，消解两条旧问题，并保留实际环境版本和探测任务回执等业务缺口。但 followup 引用原私聊对方的新消息时被“后续推进缺少原事项参与者证据”拒绝。原 requestMessageIds 只有本人 2673，参与者集合因此仅有本人；原卡 messageIds 已长期关联 2674/2675 等李鹏118 的消息，旧校验没有利用这份已经接纳的私聊对方证据。
+
+现在仅对本人原发起、普通私聊、原卡已关联消息中唯一可识别的非本人对方扩展事实参与者；群聊、无关发言人、多身份歧义继续拒绝，执行授权保持。旧同类冻结按新恢复标记仅核对一次；新保存复核标记更新，旧已保存结论也可再核对。原卡不手动修改。四项专门回归验证接纳唯一对方和三类拒绝边界，677 项本地测试、构建、四项安装 SDK PASS。
+
 ## 修改文件
 
-- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller.ts、src/types.ts。
+- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller.ts、src/types.ts。
 - 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-activity.ts、src/project-evidence.ts、src/dsh.ts。
 - 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。

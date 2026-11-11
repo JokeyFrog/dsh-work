@@ -2,7 +2,7 @@ import type { State, Todo } from "./types.js";
 import { noticePending } from "./todo-tracking.js";
 import type { TrackedRequest } from "./pull-request-tracking.js";
 
-export const EVIDENCE_READ_VERSION='source-windows-v1';
+export const EVIDENCE_READ_VERSION='linked-direct-peer-v2';
 
 export interface MergeDiff {
   id: string;
