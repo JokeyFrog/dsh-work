@@ -11,6 +11,22 @@ export const messageCutoff = (now = Date.now()) => now - MESSAGE_WINDOW_DAYS * 8
 export const originalMessage = (m: Message): Message => ({...m,
   attachment: m.attachment && {...m.attachment, size: 0, reading: undefined}});
 
+export function todoReplyCounterpart(s:State,t:Todo):string|undefined {
+  const owner=s.account?.username;
+  if(t.senderId!==owner)return t.senderId;
+  const original=new Set(t.requestMessageIds ?? t.messageIds);
+  if(!owner || !s.chats.some(c=>c.id===t.chatId && c.kind==='direct') ||
+    !s.messages.some(m=>original.has(m.id) && m.chatId===t.chatId && m.senderId===owner))return;
+  const linked=new Set(t.messageIds);
+  const peers=new Set(s.messages.filter(m=>linked.has(m.id) && m.chatId===t.chatId && !m.own && m.senderId && m.senderId!==owner).map(m=>m.senderId));
+  return peers.size===1?[...peers][0]:undefined;
+}
+
+export function todoEvidenceParticipants(s:State,t:Todo):Set<string> {
+  const original=new Set(t.requestMessageIds ?? t.messageIds),owner=s.account?.username,counterpart=todoReplyCounterpart(s,t);
+  return new Set([t.senderId,...(owner?[owner]:[]),...s.messages.filter(m=>original.has(m.id) && m.chatId===t.chatId).map(m=>m.senderId),...(counterpart?[counterpart]:[])]);
+}
+
 // A transport turn is consecutive speech, never a classification of its topics.
 export function messageTurn(s: State, anchor: Message, eligible: Set<string>, count: (value: unknown) => number, now = Date.now()) {
   if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct") || anchor.own || anchor.senderId === s.account?.username) return [anchor];

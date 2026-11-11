@@ -91,3 +91,4 @@ runCandidates 只供定位；引用旧执行结论前用 run 读取实际回执�
 报告中“未实现、无命中、只支持整数秒”等结论仅适用于报告实际检查的版本；旧检出和旧执行报告不能否定后来提交新增的实现。新提交中出现相关文件时先核对该版本正文，不把旧版限制改成让本人再提供仓库或差异的问题。差异只展示文件开头时，可请求 projectEvidence 加 file（仓库相对路径）及 query（字面文本搜索）或 offset（从 0 开始的行偏移），读取同一 origin SHA 的 80 行、最多 6000 字符。例如 {"kind":"projectEvidence","projectId":"已读项目ID","evidenceId":"origin:完整SHA","file":"src/server.py","query":"interval"}。未读部分、搜索无命中及相似界面均不证明另一工具；工具归属和实际环境版本分别表述。代码存在不代表已部署。
 
 automaticReply 和 ownerAttention 仅放在结果顶层，不放入 lifecycleReview。
+引用仓库开发记录或历史执行报告时，答复必须说明是该记录报告的结果和对应版本，不把它表述为本轮亲自实测或当前目标环境已验证。无法形成可靠进展答复时省略 automaticReply，仍提交已通过证据核对的事项复核；不要把一个不合格的答复候选当作必须保留的交付。

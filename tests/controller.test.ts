@@ -6195,6 +6195,54 @@ for(const scenario of ['direct','group','outsider','ambiguous'] as const)test(`o
   assert.deepEqual(todo.questions,['请补充该环境的运行回执']);assert.equal(todo.requestMessageIds[0],original.id);
 });
 
+for(const scenario of ['direct','group','outsider','ambiguous'] as const)test(`owner-origin progress replies use the same linked-counterpart boundary: ${scenario}`,async t=>{
+  const {w,p,host,local,cli}=await fixture(t),todo=addLifecycleTodo(w,p,'owned-reply-'+scenario);
+  const original=w.s.messages.find(m=>todo.messageIds.includes(m.id))!;original.senderId='owner';original.own=true;
+  todo.senderId='owner';todo.requestMessageIds=[original.id];todo.projectId=local.id;todo.target=local.target;
+  w.s.chats.find(c=>c.id===todo.chatId)!.kind=scenario==='group'?'group':'direct';
+  const linked={...message('linked-reply-peer'),seq:2},source={...message('reply-peer-request'),seq:5};w.s.messages.push(linked,source);todo.messageIds.push(linked.id);
+  if(scenario==='outsider')source.senderId='outsider';
+  if(scenario==='ambiguous'){const other={...message('other-linked-reply-peer'),senderId:'other',seq:3};w.s.messages.push(other);todo.messageIds.push(other.id);}
+  w.s.runs.push({id:'reply-run',requestId:'reply-run',todoIds:[todo.id],projectId:local.id,target:local.target,createdAt:1,state:'done',result:'已核对字段实现，部署未证'});
+  if(scenario==='direct'){todo.questions=['字段实现是否已核对'];todo.needsClarification=true;}
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:'有对应执行证据'});
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:'核对原事项进展',nextStep:'等待业务复测',needsAttention:false,
+    ...(scenario==='direct'?{followup:{kind:'wait' as const,messageIds:[source.id],questions:[],resolvedQuestions:[{text:'字段实现是否已核对',reason:'原执行已核对',sourceIds:['reply-run']}]}}:{})},
+    automaticReply:{messageIds:[source.id],text:'字段实现已核对，目标环境部署仍未核实。',confidence:1,claims:[{text:'实现已核对，部署未证',sourceIds:['reply-run']}]}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(scenario!=='direct'){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/关联原事项/);assert.equal(sends,0);return;}
+  await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.deepEqual(w.s.replies[0]!.at,['alice']);assert.ok(todo.review);assert.deepEqual(todo.questions,[]);
+});
+
+for(const changed of [false,true])test(`progress reply accepts a hydrated immutable commit only while its raw observation remains current: changed=${changed}`,async t=>{
+  const {w,p,host,local,cli,root}=await fixture(t),todo=addLifecycleTodo(w,p,'hydrated-reply');
+  todo.projectId=local.id;todo.target=local.target;
+  const bin=join(root,'bin');await mkdir(bin);const sha='c'.repeat(40),id='origin:'+sha,oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});
+  await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n",{mode:0o700});
+  await writeFile(join(bin,'glab'),"#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));\n",{mode:0o700});process.env.PATH=bin+':'+oldPath;
+  local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
+  local.profile={available:true,summary:'Replay source',sources:['README.md'],fingerprint:'source-fixture',updatedAt:Date.now()};
+  local.activity={version:'observed',checkedAt:Date.now(),sources:{remote:[{id,summary:'new immutable commit'}]},unavailable:[]};
+  let calls=0,sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.verifyReply=async(_a,prompt)=>{assert.match(prompt,/testCarrierType = 21/);if(changed)local.activity!.sources.remote![0]!.summary='changed observation';return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:'固定提交正文支持'};};
+  host.control=async()=>{
+    if(++calls===1)return {...empty(),contextRequests:[{kind:'projectEvidence',projectId:local.id,evidenceId:id}]};
+    return {...empty(),lifecycleReview:{todoId:todo.id,summary:'已核对提交正文',nextStep:'等待业务复测',needsAttention:false},automaticReply:{messageIds:todo.messageIds,text:'提交中的字段契约已核对，实际部署尚未核实。',confidence:1,claims:[{text:'字段契约',sourceIds:[id]}]}};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(changed){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/证据.*变化|项目记录已变化/);assert.equal(sends,0);return;}
+  await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.equal(local.activity.sources.remote![0]!.summary,'new immutable commit');
+});
+
+test('a repaired reply capability wakes an old pending backoff once while preserving the event and attempts',async t=>{
+  const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'pending-reply-backoff');
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!,id=event.id;
+  Object.assign(event,{blocked:false,attempts:5,sameVersionAttempts:2,nextAttemptAt:Date.now()+3600000,recoveryVersion:'linked-direct-peer-v3',error:'进展答复必须关联原事项和原发起人'});
+  reconcileLifecycle(w.s,p,()=>false);assert.ok(event.nextAttemptAt<=Date.now());assert.equal(event.attempts,5);assert.equal(event.id,id);
+  const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
+});
+
 test('another sender cannot close an original item through owner command provenance', async t => {
   const { w, p } = await fixture(t);
   const todo = addLifecycleTodo(w, p, 'not-owner-close');
