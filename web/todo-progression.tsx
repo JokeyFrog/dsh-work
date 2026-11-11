@@ -11,7 +11,8 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
   const notice = noticeStatus(t,replies);
   const noticeLabels = {waiting:"等待部署证据", draft:"待发送", sending:"发送中", sent:"已发送", unknown:"发送结果待核对", manual:"本人已通知", withdrawn:"发起人已撤回"};
   const match = [...(t.projectMatches ?? [])].sort((a,b) => b.score-a.score)[0];
-  const labels = { investigating: "项目调查中", waiting: "需要你回答", ready: "调查完成，等待执行", executing: "执行与验证中", verified: "已验证完成", review: "需要核对结果" };
+  const previousReview=!!t.coordinationReceipt && (t.coordinationMerges?.at(-1)?.at ?? 0) > (t.review?.checkedAt ?? 0);
+  const labels = { investigating: "项目调查中", waiting: t.needsClarification || t.questions?.length ? "需要你回答" : "等待后续反馈", ready: "调查完成，等待执行", executing: "执行与验证中", verified: "已验证完成", review: "需要核对结果" };
   return <section className="todo-guidance" aria-label="自动推进">
     {notice && t.deploymentNotice && <details><summary>上线通知 · {noticeLabels[notice]}</summary>
       <p>{t.deploymentNotice.quote}</p>
@@ -46,7 +47,7 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
       {activity.unavailable.length > 0 && <small>部分来源暂时不可读取，已保留上次读到的记录。</small>}</details>}
     {t.projectFindings?.projectId === t.projectId && !!t.projectFindings?.evidence.length && <details><summary>关联的提交与部署记录</summary>
       <ul>{t.projectFindings.evidence.map(row => <li key={row.id}>{row.id} · {row.summary}</li>)}</ul></details>}
-    {t.review && <details><summary>{t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 下次计划复核 {new Date(t.review.nextCheckAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
+    {t.review && <details><summary>{previousReview ? "归并前的主控复核" : t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 下次计划复核 {new Date(t.review.nextCheckAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
     {replies.filter(r=>r.clarification?.todoId===t.id).map(r=><details key={r.id}><summary>HikLink 澄清 · {r.state === "sent" ? "已发送，等待回复" : r.state === "unknown" || r.state === "sending" ? "发送结果待核对，不自动重发" : t.autoAdvance !== false ? "等待发送或事项已更新" : "跟进已暂停"}</summary><p style={{whiteSpace:"pre-wrap"}}>{r.text}</p></details>)}
     {!!t.questions?.length && <><b>待回答的问题</b><ul>{t.questions.map((q,i)=><li key={i}>{q}</li>)}</ul></>}
     {!!t.acceptance?.length && <details><summary>完成条件</summary><ul>{t.acceptance.map((a,i)=><li key={i}>{a}</li>)}</ul></details>}

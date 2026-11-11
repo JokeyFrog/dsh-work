@@ -62,7 +62,7 @@ export const replyVerificationSchema = z.object({
   alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
 }).strict();
 export const ownerAttentionReviewSchema = z.object({
-  needed: z.boolean(), withinScope: z.boolean(), questionsSupported: z.boolean(), reason: z.string().trim().min(1).max(1000),
+  needed: z.boolean(), withinScope: z.boolean(), questionsSupported: z.boolean(), reviewSupported:z.boolean(), reason: z.string().trim().min(1).max(1000),
 }).strict();
 export const followupSchema = z.object({
   kind:z.enum(["investigate","wait","execute","clarify","finish","implement"]),
@@ -71,7 +71,7 @@ export const followupSchema = z.object({
   projectEvidenceIds: z.array(z.string().min(1).max(180)).max(8).optional(),
   messageIds:z.array(z.string()).max(30), detail:z.string().min(1).max(6000).optional(),
   questions:z.array(z.string().min(1).max(500)).max(8).optional(),
-  resolvedQuestions:z.array(z.object({text:z.string().min(1).max(500),reason:z.string().min(1).max(1000),sourceIds:z.array(z.string().min(1)).min(1).max(8)}).strict()).max(8).optional(),
+  resolvedQuestions:z.array(z.object({text:z.string().min(1).max(500),reason:z.string().min(1).max(1000),sourceIds:z.array(z.string().min(1)).min(1).max(8),correctsAt:z.number().int().positive().optional()}).strict()).max(8).optional(),
 }).strict();
 export const closureReviewSchema = z.object({
   decision: z.enum(["close", "continue"]),

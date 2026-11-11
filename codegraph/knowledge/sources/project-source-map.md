@@ -6,6 +6,10 @@ updated: 2026-11-11
 
 2026-11-11 Work 聚焦与选中以[样式契约](../../../docs/ui-style.md#聚焦与选中2026-11-11)、[当前能力](../current/work-surface.md#中性聚焦2026-11-11)及[本地验收](../../../docs/verification/2026-11-11-neutral-focus.md)为准：移除蓝色聚焦外框、宿主 Work 聚焦阴影和消息定位蓝边，保留轻微中性键盘提示；运行环境未重载。
 
+跨私聊协作、保留归并来源及原会话答复以[消息入口契约](../../../docs/controller-message-turn.md#跨私聊协调归入原需求)及[协调验收](../../../docs/verification/2026-11-11-cross-chat-coordination.md)为准。
+
+事项完整结论、独立证据复核及历史更正以[生命周期契约](../../../docs/controller-lifecycle.md#当前复核结论与更正历史2026-11-11)及[历史事项验收](../../../docs/verification/2026-11-11-controller-history-recovery.md)为准。
+
 2026-11-11，历史 JSON 技术失败自动接续及远端提交正文读取以[当前生命周期规则](../../../docs/controller-lifecycle.md#格式失败自动恢复2026-11-11)、[接续验收](../../../docs/verification/2026-11-11-controller-history-recovery.md)为准；格式失败与业务取证缺口分别调度，附带答复拒绝不撤回有效复核，空位检查已恢复优先事项；同版本恢复时重新执行读取计划，具体本机发布和实际语义结果以环境契约及验收为准。
 
 2026-11-11 主控运行审查的五项修复以[消息回合](../../../docs/controller-message-turn.md)、[生命周期](../../../docs/controller-lifecycle.md)和[本地及发布验收](../../../docs/verification/2026-11-11-controller-audit-recovery.md)为准。

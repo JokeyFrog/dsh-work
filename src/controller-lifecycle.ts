@@ -68,11 +68,11 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     const readerChanged=!!t.review && t.review.evidenceReadVersion!==EVIDENCE_READ_VERSION &&
       ['pending','failed','tracking'].includes(t.state) && !!activity?.sources.remote?.length;
     const pending = state.pending[t.id];
-    const investigationPriority = awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) ||
+    const investigationPriority = !!t.resolutionCheck || awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) ||
       !!old && old.runVersion !== current.runVersion || pending?.kind === "run_result" && pending.version === current.version ||
       !!activity?.version && t.review?.projectActivityVersion !== activity.version;
     if (!changed && pending) {
-      resumeRecoverableRetry(pending, now);
+      resumeRecoverableRetry(pending, now, true, !!t.resolutionCheck);
       pending.investigationPriority = investigationPriority || readerChanged;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;

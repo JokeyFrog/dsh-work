@@ -4,7 +4,7 @@ import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
 import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { incompleteDelivery, canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
-import { ReplyVerificationFailure, ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
+import { InvalidReplyProposal, ReplyVerificationFailure, ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
 import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence, EVIDENCE_READ_VERSION } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
@@ -679,14 +679,14 @@ export class Controller {
         try{
           automatic=await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined);
         }catch(error){
-          // Only the independent verifier can fail optionally. Source checks and
-          // cancellation remain fatal, and publication still validates the round.
-          if(!(error instanceof ReplyVerificationFailure))throw error;
+          // Reject an invalid optional message without cancelling the adjudicated
+          // case. Changed evidence, cancellation and publication races still abort.
+          signal.throwIfAborted();
+          if (!(error instanceof InvalidReplyProposal || error instanceof ReplyVerificationFailure)) throw error;
           automatic={suppressed:false,reason:error.message};
         }
       }
-      // A rejected optional reply must not discard an independently valid review.
-      // Source errors still throw in preparation; every work-state check remains below.
+      // The review archive records why a proposed message was not prepared.
       const replyRejection=automatic && !automatic.reply && !automatic.suppressed ? automatic.reason : undefined;
       await publish(async () => {
         await w.serial(async () => {
@@ -699,7 +699,7 @@ export class Controller {
             throw new Error("事项项目推荐缺少已读取的原始来源");
           // Rejected follow-up evidence cannot replace the last accepted review or routing.
           const nextTodo = structuredClone(todo!);
-          applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep);
+          applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep, review.summary);
           const checkedAt = Date.now(), nextCheckAt = checkedAt + reviewDelay(nextTodo);
           nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version,evidenceReadVersion:EVIDENCE_READ_VERSION, summary:review.summary,
             nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id,
@@ -1035,6 +1035,11 @@ export class Controller {
           const old = matchingTodo(w.s.todos, d, first);
           if (old && (round?.versions ?? nativeVersions).get(old.id) !== digest(old))
             throw new Error("取证后待办状态已变化，重新读取后再处理");
+          const crossCoordination=!!old && first.chatId!==old.chatId && [old.chatId,first.chatId].every(id=>w.s.chats.some(chat=>chat.id===id && chat.kind==="direct"));
+          const knownCoordination=!!old?.coordinationMerges?.length && d.messageIds.every(id=>old.messageIds.includes(id));
+          if(crossCoordination && !knownCoordination && (!round || !("todoIdentityReviews" in round.input) ||
+            !round.input.todoIdentityReviews.some(review=>review.todoId===old!.id && review.sameTodo && review.key===digest([digest(old),d]))))
+            throw Error("跨会话协调缺少当前原事项的独立关联依据");
           if (old?.feedbackOnly && sources.some(m => m!.chatId !== old.chatId || ![old.senderId,owner].includes(m!.senderId)))
             throw new Error("反馈必须来自原事项会话和参与者");
           if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
@@ -1051,7 +1056,7 @@ export class Controller {
           const titleKey = JSON.stringify([first.chatId,first.senderId,d.title]);
           const id = old?.id ?? plannedTitles.get(titleKey) ?? digest([first.chatId,first.senderId,d.topic]).slice(0,24);
           if (!old) plannedTitles.set(titleKey,id);
-          return {d, first, old, notice, id};
+          return {d, first, old, notice, id, crossCoordination};
         });
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateCommunicationStyle(
@@ -1081,7 +1086,18 @@ export class Controller {
           applyTodoTransition(todo, decision, actor);
           changes.push(`- ${decision.kind === "close" ? "关闭" : "重开"}事项：${todo.title} · ${decision.reason}`);
         }
-        for (const { d, first, old, notice, id } of validated) {
+        for (const { d, first, old, notice, id, crossCoordination } of validated) {
+          if(old && crossCoordination){
+            const fresh=d.messageIds.filter(id=>!old.messageIds.includes(id));
+            if(fresh.length){
+              delete old.coordinationReceipt;
+              old.requestMessageIds??=[...old.messageIds];
+              old.messageIds=[...new Set([...old.messageIds,...d.messageIds])];
+              (old.coordinationUpdates??=[]).push({chatId:first.chatId,messageIds:[...d.messageIds],summary:d.detail});
+              changes.push(`- 归入原事项的跨会话协调：${old.title}`);
+            }
+            continue;
+          }
           if (old?.feedbackOnly) {
             const latestKnown = Math.max(0,...w.s.messages.filter(m=>old.messageIds.includes(m.id)).map(m=>m.time));
             const latestIncoming = Math.max(...d.messageIds.map(id=>evidence.get(id)!.time));
@@ -1111,6 +1127,7 @@ export class Controller {
                 if (before !== JSON.stringify(old)) changes.push(`补充历史来源 ${old.id.slice(0, 8)} · ${old.title}`);
                 continue;
               }
+              if(d.messageIds.some(id=>!old.messageIds.includes(id)))delete old.coordinationReceipt;
               const running=old.state==="running";
               if (old.state === "failed") {
                 if (!d.messageIds.some(id => !old.messageIds.includes(id))) continue;

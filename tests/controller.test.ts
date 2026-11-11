@@ -95,7 +95,7 @@ async function fixture(t: any) {
     openWorkspace: async () => "controller-workspace",
     triage: async () => [],
     control: async () => empty(),
-    reviewOwnerAttention: async () => ({ needed: true, withinScope: true, questionsSupported: true, reason: '合成场景的原事项确实需要本人决定' }),
+    reviewOwnerAttention: async () => ({ needed: true, withinScope: true, questionsSupported: true, reviewSupported:true, reason: '合成场景的原事项确实需要本人决定' }),
     reviewTodoIdentity: async () => ({sameTodo:true,reason:"合成场景明确为同一请求的后续"}),
     start: async (_t, _a, p, _r, created, textOnly) => {
       starts.push({ textOnly, prompt: p });
@@ -3878,7 +3878,10 @@ for (const mode of ["unavailable","unread","failed-run","paused","project-race",
     return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:mode==="answered",waitRequested:mode==="wait",recipientClear:true,reason:"独立复核"};
   };
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
-  if(["unavailable","unread","failed-run","paused","project-race","run-race","todo-race"].includes(mode)) {
+  if(["unavailable","unread","failed-run"].includes(mode)) {
+    await w.controller.run(undefined,undefined,undefined,event);
+    assert.ok(w.s.todos[0]?.review?.replyRejection);assert.equal(sends,0);assert.equal(w.s.replies.length,0);
+  } else if(["paused","project-race","run-race","todo-race"].includes(mode)) {
     await assert.rejects(w.controller.run(undefined,undefined,undefined,event));assert.equal(sends,0);
   }else{
     if(mode==="post-verify-race")w.flushAutomaticReplies=async()=>{};
@@ -4910,8 +4913,9 @@ test('ordinary, focused and closure evidence readers all receive thirty-minute d
   host.reviewClosure=async()=>({decision:'continue',reason:'继续跟踪'});
   const {readClosureReview}=await import('../src/controller-closure-review.js');
   await readClosureReview(w,p,todo,event,new AbortController().signal);
-  assert.equal(deadlines.length,5);
-  assert.ok(deadlines.every(ms=>ms===30*60000));
+  assert.equal(deadlines.filter(ms=>ms===30*60000).length,5);
+  assert.equal(deadlines.filter(ms=>ms===10*60000).length,2);
+  assert.equal(deadlines.length,7);
 });
 
 
@@ -6087,6 +6091,16 @@ test('the new project reader resumes an old unread-record suspension once withou
   assert.equal(event.blocked,true);
 });
 
+test('a reader upgrade preserves live cooldowns and only reopens the suspensions it can repair', async () => {
+  const {resumeRecoverableRetry} = await import('../src/controller-retries.js');
+  const old = {blocked:true,nextAttemptAt:200,recoveryVersion:'decision-evidence-v8',error:'推进引用了未读取的项目记录',sameVersionAttempts:3};
+  assert.equal(resumeRecoverableRetry({...old,blocked:false}, 300), false);
+  assert.equal(resumeRecoverableRetry({...old,error:'后续推进缺少原事项参与者证据'}, 300), false);
+  assert.equal(resumeRecoverableRetry(old, 300), true);
+  assert.equal(old.nextAttemptAt, 300);
+  assert.equal(resumeRecoverableRetry({...old,blocked:true}, 400), false);
+});
+
 test('the upgraded evidence reader resumes an old unread-execution freeze only once',async t=>{
   const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'legacy-execution-reader');
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
@@ -6216,8 +6230,9 @@ for(const mode of ['clarify','wait','invalid-resolution'] as const)test(`indepen
   w.s.runs.push({id:'current-code-read',requestId:'read',todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:1,result:'当前版本已经包含该控制台，可自行读取'});
   let calls=0,checks=0;
   host.reviewOwnerAttention=async(_a,json)=>{
-    checks++;const input=JSON.parse(json);assert.deepEqual(input.questions,todo.questions);
-    return {needed:false,withinScope:true,questionsSupported:false,reason:'已登记源码可继续读取，旧报告不足以要求本人提供另一仓库'};
+    checks++;const input=JSON.parse(json);if(!input.questions.length)return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'已补读并核对消解后的当前事实'};
+    assert.deepEqual(input.questions,todo.questions);
+    return {needed:false,withinScope:true,questionsSupported:false,reviewSupported:true,reason:'已登记源码可继续读取，旧报告不足以要求本人提供另一仓库'};
   };
   host.control=async(_a,json)=>{
     const input=JSON.parse(json);calls++;
@@ -6234,12 +6249,12 @@ for(const mode of ['clarify','wait','invalid-resolution'] as const)test(`indepen
   }else{
     await w.controller.run(undefined,undefined,undefined,event);assert.equal(calls,3);assert.deepEqual(todo.questions,[]);assert.equal(todo.needsClarification,false);assert.equal(todo.questionResolutions![0]!.sourceIds[0],'current-code-read');
   }
-  assert.equal(checks,1);assert.equal(w.s.channelNotices?.length??0,0);
+  assert.equal(checks,mode==='invalid-resolution'?1:2);assert.equal(w.s.channelNotices?.length??0,0);
 });
 
 test('valid unanswered questions survive duplicate-notice suppression',async t=>{
   const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'valid-gap');todo.questions=['目标环境的运行版本是什么'];todo.needsClarification=true;
-  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:true,reason:'业务事实仍缺，但相同提醒已发，无需再次通知'});
+  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'业务事实仍缺，但相同提醒已发，无需再次通知'});
   host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),lifecycleReview:{todoId:todo.id,summary:'保持真实环境缺口',nextStep:'等待来源回执',needsAttention:true,followup:{kind:'wait',messageIds:todo.messageIds,questions:[]}}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
   assert.deepEqual(todo.questions,['目标环境的运行版本是什么']);assert.ok(todo.review);assert.equal(todo.review.ownerAttention,undefined);assert.equal(w.s.channelNotices?.length??0,0);
@@ -6247,9 +6262,114 @@ test('valid unanswered questions survive duplicate-notice suppression',async t=>
 
 test('a rejected optional notice without unresolved questions does not discard a valid review',async t=>{
   const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'optional-notice-only');
-  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:false,reason:'仅为不必要的提示，没有待本人回答的事实问题'});
+  host.reviewOwnerAttention=async()=>({needed:false,withinScope:true,questionsSupported:false,reviewSupported:true,reason:'仅为不必要的提示，没有待本人回答的事实问题'});
   host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:{summary:'重复状态',counterpart:'本人',need:'查看状态',reason:'仅展示',recommendation:['保持'],action:'是否确认'}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);assert.ok(todo.review);assert.equal(todo.review.ownerAttention,undefined);
+});
+
+for(const mode of ['correct','unread','stale-target'] as const)test(`full decision verification can correct a saved false resolution with durable history: ${mode}`,async t=>{
+  const {w,p,host,local,starts,root}=await fixture(t),todo=addLifecycleTodo(w,p,'correct-saved-resolution');todo.projectId=local.id;todo.target=local.target;
+  todo.questions=[];todo.needsClarification=false;todo.review={summary:'旧版无 Web，排除看板',nextStep:'不再核对',needsAttention:false,checkedAt:1,nextCheckAt:2,eventId:'old',evidenceReadVersion:'clarification-evidence-v4'};
+  const old={text:'看板是否属于另一工具',reason:'旧报告无 Web，因此是外部工具',sourceIds:['old-code-read'],at:100};todo.questionResolutions=[structuredClone(old)];
+  for(const [id,result] of [['old-code-read','旧检出无 Web'],['new-code-read','新固定版本有 Web、浮点间隔和 SOP；不能据此证明截图实际部署']])w.s.runs.push({id:id!,requestId:id!,todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:id==='old-code-read'?1:2,result});
+  todo.runId='old-code-read';let calls=0,checks=0;
+  host.reviewOwnerAttention=async(_a,json)=>{checks++;const input=JSON.parse(json);assert.equal(input.questions.length,0);
+    assert.equal(input.context.currentTodo.review.nextStep,'不再核对');
+    assert.equal(input.context.proposedTodo.review.nextStep,input.context.review.nextStep);
+    assert.equal(input.context.proposedTodo.review.summary,input.context.review.summary);
+    assert.equal(input.context.proposedTodo.review.checkedAt,undefined);
+    return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:input.context.proposedTodo.questionResolutions[0].reason.includes('新版本'),reason:'当前新版本已有 Web；旧报告不能证明是外部工具，请引用当前事实并更正 at=100 的结论'};
+  };
+  host.control=async(_a,json)=>{const input=JSON.parse(json);calls++;
+    if(calls===1)return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:'仍按旧报告排除看板',nextStep:'等待新批次',needsAttention:false,followup:{kind:'wait',messageIds:todo.messageIds,questions:[]}}};
+    assert.match(input.validationFeedback.join('\n'),/旧报告不能证明/);
+    if(calls===2&&mode==='correct')return {...empty(),contextRequests:[{kind:'run',id:'new-code-read'}]};
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:'新版本已有相关功能，截图实际版本仍未知',nextStep:'等待实际部署版本回执',needsAttention:false,
+      followup:{kind:'wait',messageIds:todo.messageIds,questions:[],detail:'原需求保持；新版本已有 Web，实际实例版本待证',resolvedQuestions:[{text:old.text,correctsAt:mode==='stale-target'?99:100,reason:'新版本已有 Web，旧报告不能排除看板；实际环境仍待证',sourceIds:[mode==='unread'?'foreign-unread-run':'new-code-read']}]}}};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(mode!=='correct'){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/问题消解|问题更正/);assert.deepEqual(todo.questionResolutions,[old]);assert.equal(todo.review.summary,'旧版无 Web，排除看板');return;}
+  await w.controller.run(undefined,undefined,undefined,event);assert.equal(calls,3);assert.equal(checks,2);assert.equal(starts.length,0);assert.deepEqual(todo.questions,[]);
+  const current=todo.questionResolutions![0]!;assert.equal(todo.questionResolutions!.length,1);assert.match(current.reason,/新版本/);assert.deepEqual(current.previous,[{reason:old.reason,sourceIds:old.sourceIds,at:old.at}]);
+  const disk=new Store(root);await disk.load();assert.deepEqual(disk.state.todos[0]!.questionResolutions,todo.questionResolutions);
+  const {applyFollowup}=await import('../src/controller-followup.js');const before=structuredClone(todo.questionResolutions);
+  applyFollowup(w,todo,{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:current.text,correctsAt:current.at,reason:current.reason,sourceIds:current.sourceIds}]},w.s.messages);
+  assert.deepEqual(todo.questionResolutions,before);
+});
+
+for (const mode of ['duplicate', 'not-cited', 'failed', 'unrelated', 'unknown'] as const) {
+  test(`project followup preserves execution evidence in its own field: ${mode}`, async t => {
+    const {w, p, host, local} = await fixture(t);
+    const todo = addLifecycleTodo(w, p, 'typed-citations');
+    todo.projectId = local.id;
+    todo.target = local.target;
+    const record = {id: 'record:contract', summary: '已读项目记录。'.repeat(160)};
+    local.activity = {checkedAt: Date.now(), sources: {records: [record]}, unavailable: []};
+    const runId = 'execution-receipt';
+    w.s.runs.push({id: runId, requestId: runId, todoIds: [mode === 'unrelated' ? 'other-todo' : todo.id],
+      projectId: local.id, target: local.target, state: mode === 'failed' ? 'failed' : 'done', createdAt: 1, result: '执行报告',
+      progression: {phase:'investigate',inputKey:'original',score:1,reason:'核对项目情况'}});
+    if (mode !== 'unrelated') todo.runId = runId;
+    const duplicatedId = mode === 'unknown' ? 'unknown-record' : runId;
+    host.control = async (_a, json) => {
+      const input = JSON.parse(json), result = lifecycleResult(input);
+      result.coverage!.projects = {status:'checked', reason:'本事项项目正文', sourceIds:[record.id]};
+      if (mode !== 'not-cited' && mode !== 'unrelated') result.coverage!.execution = {status:'checked', reason:'已读执行', sourceIds:[runId]};
+      return {...result, lifecycleReview:{todoId:todo.id,summary:'记录与执行回执分别核对',nextStep:'等待部署反馈',needsAttention:false,
+        followup:{kind:'wait',messageIds:todo.messageIds,projectEvidenceIds:[record.id,duplicatedId]}}};
+    };
+    const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+    if (mode !== 'duplicate') {
+      await assert.rejects(w.controller.run(undefined,undefined,undefined,event), /推进引用了未读取的项目记录/);
+      assert.equal(todo.review, undefined);
+      return;
+    }
+    host.reviewOwnerAttention = async (_a, json) => {
+      const {context} = JSON.parse(json);
+      assert.deepEqual(context.review.followup.projectEvidenceIds, [record.id]);
+      assert.ok(context.workHistory.some((r:{id:string})=>r.id === runId));
+      assert.equal(context.projectActivities[local.id].sources.records[0].summary, record.summary);
+      return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'两类证据均已读'};
+    };
+    await w.controller.run(undefined,undefined,undefined,event);
+    assert.equal(todo.review?.nextStep, '等待部署反馈');
+    assert.deepEqual(todo.projectFindings?.evidence.map(row=>row.id), [record.id]);
+  });
+}
+
+test('implicitly read project evidence survives interruption as a selector and is re-read before adjudication', async t => {
+  const {w, p, host, local, root} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'implicit-record-retry');
+  todo.projectId = local.id;
+  const record = {id: 'record:contract', summary: '项目版本正文。'.repeat(150)};
+  local.activity = {checkedAt:1, sources:{records:[record]}, unavailable:[]};
+  let calls = 0;
+  host.control = async (_a, json) => {
+    const input = JSON.parse(json);
+    if (++calls === 2) throw Error('model offline');
+    const result = lifecycleResult(input);
+    result.coverage!.projects = {status:'checked',reason:'需核对记录正文',sourceIds:[record.id]};
+    if (calls === 3) assert.equal(input.projectActivities[local.id].sources.records[0].summary, record.summary);
+    return {...result, lifecycleReview:{todoId:todo.id, summary:'有来源的核对',nextStep:'等待实际环境反馈',needsAttention:false,
+      followup:{kind:'wait',messageIds:todo.messageIds,projectEvidenceIds:[record.id]}}};
+  };
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,event), /model offline/);
+  const disk = new Store(root);
+  await disk.load();
+  const plans = contextState(disk.state.projects.find(row => row.id === p.id)!).retrievalPlans!;
+  assert.equal(Object.keys(plans).length, 1);
+  assert.deepEqual(Object.values(plans)[0]!.requests, [{kind:'projectEvidence',projectId:local.id,evidenceId:record.id}]);
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(calls, 3);
+  assert.ok(todo.review);
+  assert.deepEqual(contextState(p).retrievalPlans, {});
+});
+
+test('a lifecycle review without an independent verifier cannot publish unverified facts',async t=>{
+  const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'missing-decision-verifier');delete host.reviewOwnerAttention;
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),lifecycleReview:{todoId:todo.id,summary:'未经独立核对的结论',nextStep:'等待',needsAttention:false}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/缺少事项独立复核/);assert.equal(todo.review,undefined);
 });
 
 test('owner attention is checked against the newly read project evidence and the version-bound execution report',async t=>{
@@ -6262,7 +6382,7 @@ test('owner attention is checked against the newly read project evidence and the
     const input=JSON.parse(json);checked=true;
     assert.match(input.context.projectActivities[local.id].sources.remote[0].summary,/adds Web controller/);
     assert.match(input.context.workHistory[0].result,/old checkout/);
-    return {needed:false,withinScope:true,questionsSupported:true,reason:'已有新版本证据，应先自行核对'};
+    return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'已有新版本证据，应先自行核对'};
   };
   host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:{summary:'看板版本待核对',counterpart:'同事',need:'核对代码版本',reason:'旧报告与新提交不同',recommendation:['先读新版本文件'],action:'请提供另一套工具的仓库'}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
@@ -6321,8 +6441,13 @@ for(const scenario of ['direct','group','outsider','ambiguous'] as const)test(`o
     ...(scenario==='direct'?{followup:{kind:'wait' as const,messageIds:[source.id],questions:[],resolvedQuestions:[{text:'字段实现是否已核对',reason:'原执行已核对',sourceIds:['reply-run']}]}}:{})},
     automaticReply:{messageIds:[source.id],text:'字段实现已核对，目标环境部署仍未核实。',confidence:1,claims:[{text:'实现已核对，部署未证',sourceIds:['reply-run']}]}});
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
-  if(scenario!=='direct'){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/关联原事项/);assert.equal(sends,0);return;}
-  await w.controller.run(undefined,undefined,undefined,event);assert.equal(sends,1);assert.deepEqual(w.s.replies[0]!.at,['alice']);assert.ok(todo.review);assert.deepEqual(todo.questions,[]);
+  await w.controller.run(undefined,undefined,undefined,event);
+  if(scenario!=='direct'){
+    assert.match(todo.review!.replyRejection!,/关联原事项/);
+    assert.equal(todo.review!.nextStep,'等待业务复测');
+    assert.equal(sends,0);assert.deepEqual(w.s.replies,[]);return;
+  }
+  assert.equal(sends,1);assert.deepEqual(w.s.replies[0]!.at,['alice']);assert.ok(todo.review);assert.deepEqual(todo.questions,[]);
 });
 
 for(const changed of [false,true])test(`progress reply accepts a hydrated immutable commit only while its raw observation remains current: changed=${changed}`,async t=>{
@@ -6351,6 +6476,41 @@ test('a repaired reply capability wakes an old pending backoff once while preser
   Object.assign(event,{blocked:false,attempts:5,sameVersionAttempts:2,nextAttemptAt:Date.now()+3600000,recoveryVersion:'linked-direct-peer-v3',error:'进展答复必须关联原事项和原发起人'});
   reconcileLifecycle(w.s,p,()=>false);assert.ok(event.nextAttemptAt<=Date.now());assert.equal(event.attempts,5);assert.equal(event.id,id);
   const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
+});
+
+test('a separately accepted review survives a reply that cites the owner among its recipients', async t => {
+  const {w, p, host, local, cli, root} = await fixture(t);
+  const todo = addLifecycleTodo(w, p, 'read-only-correction');
+  todo.projectId = local.id;
+  const request = w.s.messages.find(m => m.id === todo.messageIds[0])!;
+  const answer = {...request, id:'own-answer', seq:request.seq+1, time:request.time+1, own:true, senderId:w.s.account!.username};
+  w.s.messages.push(answer);
+  todo.questions = ['当时是否属于该版本'];
+  todo.needsClarification = true;
+  let sends = 0, reviews = 0;
+  cli.call = async () => {sends++;throw Error('unexpected delivery');};
+  host.verifyReply = async () => {throw Error('bad target reached verifier');};
+  host.control = async (_a, json) => ({...lifecycleResult(JSON.parse(json)),
+    lifecycleReview:{todoId:todo.id, summary:'代码存在，部署版本待证', nextStep:'等待实例回执', needsAttention:false,
+      followup:{kind:'wait',messageIds:[request.id,answer.id],questions:[],resolvedQuestions:[
+        {text:todo.questions![0]!,reason:'原会话只确认版本未知',sourceIds:[answer.id]}]}},
+    automaticReply:{messageIds:[request.id,answer.id],text:'重复回复',confidence:1,claims:[{text:'已有答复',sourceIds:[answer.id]}]}});
+  host.reviewOwnerAttention = async () => {reviews++;return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'等待实例证据'};};
+  const event = reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,sameVersionAttempts:3,attempts:3,recoveryVersion:'decision-evidence-v9',error:'自动答复来源无效'});
+  const {resumeRecoverableRetry} = await import('../src/controller-retries.js');
+  assert.equal(resumeRecoverableRetry({...event}), false, 'message intake keeps its own failure boundary');
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.blocked,false);assert.equal(event.attempts,3);
+  assert.equal(resumeRecoverableRetry({...event,blocked:true},Date.now(),true),false);
+  await w.controller.run(undefined,undefined,undefined,event);
+  const disk = new Store(root);await disk.load();
+  const saved = disk.state.todos.find(t=>t.id===todo.id)!;
+  assert.deepEqual(saved.questions,[]);
+  assert.equal(saved.review?.nextStep,'等待实例回执');
+  assert.match(saved.review!.replyRejection!,/自动答复来源无效/);
+  assert.equal(reviews,1);assert.equal(sends,0);assert.equal(disk.state.replies.length,0);
+  assert.equal(lifecycleState(p).pending[todo.id],undefined);
 });
 
 for(const mode of ['confidence','unsupported','invalid-followup','stale'] as const)test(`rejected optional progress reply preserves only a valid current lifecycle review: ${mode}`,async t=>{
@@ -6550,19 +6710,20 @@ test('independent owner notice review rejects mixed topics and corrects the curr
   host.reviewOwnerAttention = async (_a, json) => {
     const input = JSON.parse(json);
     assert.equal(input.context.currentTodo.id, todo.id);
-    assert.match(input.attention.action, /DataAgent/);
     checks++;
-    return { needed: true, withinScope: false, questionsSupported: true, reason: '环境清理与 DataAgent 新事项无关，不能混入同一提醒' };
+    if(!input.attention)return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'已按原范围纠正并重新核对'};
+    assert.match(input.attention.action, /DataAgent/);
+    return { needed: true, withinScope: false, questionsSupported: true, reviewSupported:true, reason: '环境清理与 DataAgent 新事项无关，不能混入同一提醒' };
   };
   host.control = async (_a, json) => {
     const input = JSON.parse(json), result = lifecycleResult(input);
     if (++calls === 1) return { ...result, ownerAttention: { summary: '环境清理待确认', counterpart: '同事', need: todo.title, recommendation: ['核对环境清理证据'], reason: '需要清理后的验证证据', action: '清理是否完成？DataAgent 截图是否另立事项？' } };
-    assert.ok(input.validationFeedback.some((text: string) => text.includes('本人提醒超出原事项')));
+    assert.ok(input.validationFeedback.some((text: string) => text.includes('事项复核超出原范围')));
     return { ...result, lifecycleReview: { ...result.lifecycleReview!, summary: '保留原环境清理范围，等待相关验证证据', needsAttention: false } };
   };
   const event = reconcileLifecycle(w.s, p, () => false).pending[todo.id]!;
   await w.controller.run(undefined, undefined, undefined, event);
-  assert.equal(checks, 1);
+  assert.equal(checks, 2);
   assert.equal(calls, 2);
   assert.equal(w.s.channelNotices?.filter(n => !n.native).length ?? 0, 0);
   assert.doesNotMatch(todo.review!.summary, /DataAgent/);
@@ -6571,7 +6732,7 @@ test('independent owner notice review rejects mixed topics and corrects the curr
 test('independent owner notice review suppresses information that requires no owner decision', async t => {
   const { w, p, host } = await fixture(t);
   const { checkOwnerAttention } = await import('../src/controller-attention.js');
-  host.reviewOwnerAttention = async () => ({ needed: false, withinScope: true, questionsSupported: true, reason: '原会话已经回答，仅为界面展示' });
+  host.reviewOwnerAttention = async () => ({ needed: false, withinScope: true, questionsSupported: true, reviewSupported:true, reason: '原会话已经回答，仅为界面展示' });
   const result = { ...empty(), ownerAttention: { summary: '展示页', counterpart: '本人', need: '确认页面', recommendation: ['保持现状'], action: '是否要处理某条？', reason: '仅展示截图' } };
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
   assert.equal(result.ownerAttention, undefined);
@@ -6594,7 +6755,7 @@ test('owner notice review includes existing queued and unknown reminders across 
     const input = JSON.parse(json);
     assert.deepEqual(input.previousNotices.map((n: { text: string }) => n.text), ['已问重启后的任务状态与具体 IP', '同一 IP 问题发送结果不明']);
     assert.deepEqual(input.previousNotices.map((n: { state: string }) => n.state), ['queued', 'unknown']);
-    return { needed: false, withinScope: true, questionsSupported: true, reason: '本人已收到同一问题，历史消息回补没有新增需要本人决定的事实' };
+    return { needed: false, withinScope: true, questionsSupported: true, reviewSupported:true, reason: '本人已收到同一问题，历史消息回补没有新增需要本人决定的事实' };
   };
   const result = { ...empty(), ownerAttention: { summary: '自动部署结果待确认', counterpart: '对接人', need: '核对重启结果', recommendation: ['核对实际 IP'], action: '重启后的任务状态和 IP 是什么？', reason: '等待本人确认' } };
   await checkOwnerAttention(w, p, result, {}, w.controllerSignal);
@@ -6715,4 +6876,104 @@ test("HikBot quoted image is read before both native chat and structured analysi
   await w.botCommand(p,{id:"receipt",sender:"owner",session:"owner",unsupported:false,text:"这个怎么处理",
     quoteMessage:{msgType:"image",seqId:42,senderName:"张工",content:JSON.stringify({fileId:"f.png",imageSize:png.length,flag:"BLUE"})}});
   assert.ok(native && analyzed);
+});
+
+test('cross-chat coordination attaches a verified staffing reply to the original requester without changing its scope',async t=>{
+  const {w,host,p}=await fixture(t);
+  const original=addLifecycleTodo(w,p,'staffing-root');
+  original.chatId='request';original.action='answer';original.title='下周项目测试支援';original.acceptance=['回告原发起人'];
+  original.requestMessageIds=[...original.messageIds];original.answers=[{id:'previous',text:'本周不需要',at:1,questions:[]}];
+  const request=w.s.messages.find(m=>m.id===original.messageIds[0])!;request.chatId='request';request.text='下周能协调测试人力吗';
+  w.s.chats.push(...['request','staff'].map(id=>({...w.s.chats[0]!,id,kind:'direct' as const})));
+  const bridge={...message('bridge','staff'),text:'帮 Alice 的下周需求协调两天支援',senderId:'owner',own:true,seq:2,time:Date.now()-10000};
+  const reply={...message('available','staff'),text:'可以两天',senderId:'staffer',seq:3,time:Date.now()-9000};
+  w.s.messages.push(bridge,reply);w.s.triaged.push(bridge.id);
+  let reviews=0;
+  host.reviewTodoIdentity=async(_a,json)=>{
+    const x=JSON.parse(json);reviews++;assert.ok(x.messages.some((m:Message)=>m.id===request.id));assert.ok(x.messages.some((m:Message)=>m.id===bridge.id));
+    return {sameTodo:true,reason:'本人明确提到同一发起人和下周支援，协调方确认两天'};
+  };
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);assert.ok(x.todoCandidates.some((c:TodoRef)=>c.id===original.id));
+    if(!x.history.some((m:Message)=>m.id===bridge.id))return {...empty(),contextRequests:[{kind:'around',messageId:reply.id,before:2,after:0}]};
+    const item={...draft(reply,'派人测试'),action:'summarize' as const,messageIds:[bridge.id,reply.id],detail:'协调方确认两天'};
+    if(!x.existingTodos.some((row:TodoRef)=>row.id===original.id))return {...empty(),items:[item]};
+    return {...empty(),items:[{...item,todoId:original.id}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos.length,1);assert.ok(reviews>=1);assert.equal(original.coordinationUpdates?.[0]?.summary,'协调方确认两天');
+  assert.deepEqual(original.requestMessageIds,[request.id]);assert.deepEqual(original.acceptance,['回告原发起人']);assert.equal(original.action,'answer');assert.equal(original.chatId,'request');
+  assert.deepEqual(new Set(original.messageIds),new Set([request.id,bridge.id,reply.id]));assert.equal(w.s.replies.length,0);
+});
+type TodoRef={id:string};
+
+test('historical direct coordination retains every source, records a receipt only from the requester exchange and is retry-safe',async t=>{
+  const {w,p}=await fixture(t);
+  const cards=['request','first','second','third'].map(id=>{
+    const card=addLifecycleTodo(w,p,id);card.action='answer';card.chatId=id;card.questions=['几天？'];card.requestMessageIds=[...card.messageIds];
+    w.s.chats.push({...w.s.chats[0]!,id,kind:'direct'});w.s.messages.find(m=>m.id===card.messageIds[0])!.chatId=id;return card;
+  });
+  const root=cards[0]!,final={...message('final','request'),senderId:'owner',own:true,seq:3,text:'一人整周，另一人两天'},ack={...message('ack','request'),seq:4,text:'好的'};
+  w.s.messages.push(final,ack);
+  const data={requestId:randomUUID(),todoId:root.id,relatedTodoIds:cards.slice(1).map(t=>t.id),messageIds:[...cards.flatMap(t=>t.messageIds),final.id,ack.id],title:'下周支援',detail:'协调已回告',resolution:{messageId:final.id,confirmationId:ack.id,reason:'发起人已收到安排'}};
+  await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,{...data,resolution:{...data.resolution,confirmationId:cards[1]!.messageIds[0]}}),/原发起人/);
+  w.s.blockedChatIds=['second'];await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,data),/归并/);w.s.blockedChatIds=[];
+  assert.ok(cards.every(t=>t.state==='pending'));
+  await projectRoute(w,'todos/consolidate-coordination',false,data);await projectRoute(w,'todos/consolidate-coordination',false,data);
+  assert.equal(root.state,'pending');assert.equal(root.coordinationMerges!.length,1);assert.equal(root.coordinationReceipt!.confirmationId,ack.id);
+  assert.deepEqual(root.requestMessageIds,['source-request']);assert.equal(root.messageIds.length,6);assert.ok(cards.slice(1).every(t=>t.consolidatedInto===root.id && t.state==='dismissed'));
+  await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,{...data,title:'不同请求'}),/编号/);assert.equal(w.s.runs.length,0);assert.equal(w.s.replies.length,0);
+});
+
+for(const branch of ['contains','different','unavailable'] as const) test(`a disputed conclusion verifies an exact source and the current proposed state: ${branch}`,async t=>{
+  const {w,p,host,local,root}=await fixture(t),todo=addLifecycleTodo(w,p,'flagged-resolution');
+  const sha='c'.repeat(40),id='origin:'+sha,file='src/dashboard.py',query='interval',bin=join(root,'bin');
+  await mkdir(bin);const oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});process.env.PATH=bin+':'+oldPath;
+  await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');",{mode:0o700});
+  await writeFile(join(bin,'glab'),`#!/usr/bin/env node
+const endpoint=process.argv.at(-1);
+if(endpoint.includes('/repository/files/')) console.log(JSON.stringify({file_path:'${file}',commit_id:'${sha}',encoding:'base64',size:15,content:Buffer.from('interval = 0.5').toString('base64')}));
+else if ('${branch}' === 'unavailable') process.exit(1);
+else if(endpoint.includes('/repository/branches/')) console.log(JSON.stringify({name:'develop',commit:{id:'d'.repeat(40)}}));
+else if(endpoint.includes('/repository/merge_base?')) console.log(JSON.stringify({id:'${branch}'==='contains' ? '${sha}' : 'e'.repeat(40)}));
+else console.log(JSON.stringify({default_branch:'develop'}));`,{mode:0o700});
+  local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
+  local.activity={checkedAt:Date.now(),sources:{remote:[{id,summary:'新版控制台'}]},unavailable:[]};todo.projectId=local.id;
+  todo.progression={phase:"waiting",inputKey:"original",summary:"已排除该看板"};
+  todo.questionResolutions=[{text:'是否另一工具？',reason:'仅整数秒',sourceIds:[todo.messageIds[0]!],at:100}];
+  const v={id:todo.id,text:todo.questionResolutions[0]!.text,correctsAt:100,projectId:local.id,evidenceId:id,file,query};
+  await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,correctsAt:99}));await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,query:'missing'}));assert.equal(todo.resolutionCheck,undefined);
+  await projectRoute(w,'todos/check-resolution',false,v);let calls=0;
+  host.reviewOwnerAttention=async(_a,json)=>{
+    const {context}=JSON.parse(json);
+    assert.equal(context.existingTodos,undefined);
+    assert.equal(context.correctionTarget.correctsAt,100);
+    assert.equal(context.currentTodo.progression.summary,'已排除该看板');
+    assert.equal(context.proposedTodo.progression.summary,context.review.summary);
+    return {needed:false,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'原结论已核对，现场版本另行确认'};
+  };
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);assert.match(x.resolutionEvidence.summary,/interval = 0.5/);
+    assert.equal(x.resolutionEvidence.summary.includes("远端默认分支 develop"),branch==="contains");calls++;
+    const result=lifecycleResult(x);if(calls>1)result.lifecycleReview!.followup={kind:'wait',messageIds:todo.messageIds,detail:'来源未知',resolvedQuestions:[{text:v.text,correctsAt:100,sourceIds:[id],reason:'可取0.5；截图归属未知'}]};
+    return result;
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(todo.progression.summary,todo.review!.summary);
+  assert.equal(calls,2);assert.equal(todo.resolutionCheck,undefined);assert.equal(todo.questionResolutions![0]!.previous?.[0]?.reason,'仅整数秒');assert.equal(todo.questionResolutions![0]!.reason,'可取0.5；截图归属未知');
+});
+
+test('similar requests for the same week in different chats stay separate when the independent sources do not match',async t=>{
+  const {w,p,host}=await fixture(t),root=addLifecycleTodo(w,p,'original-schedule');
+  root.chatId='requester';root.action='answer';
+  const origin=w.s.messages.find(m=>root.messageIds.includes(m.id))!;origin.chatId=root.chatId;
+  w.s.chats.push(...['requester','second'].map(id=>({...w.s.chats[0]!,id,kind:'direct' as const})));
+  const source={...message('another-project','second'),time:Date.now()-10000,senderId:'other',text:'另一个项目也要安排下周测试'};
+  const bridge={...source,id:'owner-context',senderId:'owner',own:true,text:'下周的新项目排期',seq:2};w.s.messages.push(source,bridge);w.s.triaged.push(bridge.id);
+  let checks=0;host.reviewTodoIdentity=async()=>{checks++;return {sameTodo:false,reason:'原目标的资源安排和这次新项目分属两项交付'};};
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);const item={...draft(source,'other-schedule'),action:'summarize' as const,messageIds:[source.id,bridge.id]};
+    return {...empty(),items:[x.validationFeedback.length?item:{...item,todoId:root.id}]};
+  };
+  await w.controller.run();assert.equal(checks,1);assert.equal(w.s.todos.length,2);assert.deepEqual(root.messageIds,[origin.id]);assert.equal(root.coordinationUpdates,undefined);
 });

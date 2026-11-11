@@ -1,5 +1,8 @@
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
+import { readRemoteCommitEvidence } from "./project-evidence.js";
+import { availableEvidence } from "./project-activity.js";
+import { consolidateCoordination } from "./todo-coordination.js";
 import { recordTodoAnswer } from "./todo-answers.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,6 +25,28 @@ export async function projectRoute(
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),
   }).strict().parse(input));
   if (read) return;
+  if (route === "todos/consolidate-coordination") return consolidateCoordination(w,input);
+  if (route === "todos/check-resolution") {
+    const {id,...check}=z.object({id:text,text:text.max(1000),correctsAt:z.number().int().positive(),projectId:text,
+      evidenceId:z.string().regex(/^origin:[0-9a-f]{40}$/),file:text.max(500),query:text.max(80)}).strict().parse(input);
+    const current=()=>{
+      w.requireLogin();
+      const todo=w.s.todos.find(t=>t.id===id);const project=w.s.projects.find(p=>p.id===check.projectId);
+      const row=availableEvidence(project?.activity,"remote").find(row=>row.id===check.evidenceId);
+      if(!todo || !project || !row || todo.projectId!==project.id || todo.controllerId!==w.controller.project?.id || !w.controller.project?.controller?.enabled ||
+        todo.autoAdvance===false || w.s.paused || w.isTodoBlocked(todo) || !canClarifyTodo(todo,w.s.runs) ||
+        !todo.questionResolutions?.some(q=>q.text===check.text && q.at===check.correctsAt)) throw Error("原结论、活动事项或登记项目证据已变化");
+      return {todo,project,row};
+    };
+    const {project,row}=current();
+    await readRemoteCommitEvidence(project,row,w.controllerSignal,{file:check.file,query:check.query});
+    return w.serial(async()=>{
+      const {todo}=current();
+      todo.resolutionCheck=check;
+      await w.store.save();
+      return {ok:true};
+    });
+  }
   if (route === "todos/track-resolution") {
     const {id} = z.object({id:text}).strict().parse(input);
     return w.serial(async () => {
