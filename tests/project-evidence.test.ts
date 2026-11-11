@@ -240,3 +240,43 @@ process.stdout.write(${JSON.stringify(JSON.stringify(body))});
   const row=await readRemoteCommitEvidence(project,{id:'origin:'+sha,summary:'commit'},new AbortController().signal);
   assert.match(row.summary,/testCarrierType = 21/);assert.doesNotMatch(row.summary,/PRIVATE_VALUE/);
 });
+
+test('commit evidence can read a later source window at the exact registered revision without trusting an old checkout',async t=>{
+  const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js');
+  const file='src/replay_server.py',text=Array.from({length:700},(_,i)=>i===618?'interval = float(payload.get("interval", 0.5))':'# source '+i).join('\n');
+  const endpoint='/repository/files/'+encodeURIComponent(file)+'?ref='+f.snapshot;
+  f.rows[endpoint]={encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64'),commit_id:f.snapshot,file_path:file};await f.poll();
+  const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject;
+  const candidate={id:'origin:'+f.snapshot,summary:'new controller'},before=f.git('status','--porcelain');
+  const row=await readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'interval'});
+  assert.match(row.summary,/619: interval = float/);assert.equal(row.id,candidate.id);
+  assert.equal(f.git('status','--porcelain'),before);
+  for(const file of ['../outside.py','.env','src/secrets.py'])await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file}),/文件路径/);
+  f.rows[endpoint].commit_id='b'.repeat(40);await f.poll();
+  await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file}),/文件版本/);
+});
+
+test('source windows reject private content and unavailable literal searches without publishing partial evidence',async t=>{
+  const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js'),file='src/server.py';
+  const endpoint='/repository/files/'+encodeURIComponent(file)+'?ref='+f.snapshot;
+  const set=async(text:string)=>{f.rows[endpoint]={encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64'),commit_id:f.snapshot,file_path:file};await f.poll();};
+  const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject,candidate={id:'origin:'+f.snapshot,summary:'source'};
+  await set('password=PRIVATE_VALUE');await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file}),/不可读取/);
+  await set('ordinary source');await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'missing feature'}),/未找到/);
+  await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,offset:-1}),/文件范围/);
+});
+
+test('GitHub source windows bind the registered repository and SHA and reject symlink responses',async t=>{
+  const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js'),sha='f'.repeat(40),file='src/server.py';
+  f.git('remote','set-url','origin','git@github.com:team/algo.git');
+  const body={type:'file',path:file,encoding:'base64',size:20,content:Buffer.from('interval = float(0.5)').toString('base64')};
+  const cli=join(f.repo,'../bin/gh');
+  const set=async()=>writeFile(cli,`#!/usr/bin/env node
+if(!process.argv.join(' ').includes('repos/team/algo/contents/src/server.py?ref=${sha}'))process.exit(1);
+process.stdout.write(${JSON.stringify(JSON.stringify(body))});
+`,{mode:0o700});
+  await set();
+  const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject,candidate={id:'origin:'+sha,summary:'source'};
+  assert.match((await readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'interval'})).summary,/float\(0.5\)/);
+  body.type='symlink';await set();await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file}),/版本或路径/);
+});

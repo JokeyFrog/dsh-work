@@ -48,3 +48,27 @@ updated: 2026-11-11
 补充修复仅自动读取当前已读事项执行目录中被实际引用的回执，沿用 run 的访问、快照和预算检查；问题消解中的成功读取编号归一为原授权集合内的具体证据 ID，失败读取、未知编号、无权执行仍拒绝。readable-evidence-v2 对升级前相应冻结提供一次有界窗口，累计尝试保留。
 
 两个正向回归在修复前失败，两个无关执行/读取失败的拒绝回归原本通过；修复后五个新增场景及完整 668 项测试、npm run build、四项安装 Electron SDK 契约全部 PASS。原始输出在补充任务工作树 .runtime/evidence/。提交正文中的开发记录与运行报告仍是可溯源报告，不作为本轮直接执行、部署或业务验收证明。
+
+## 最终补充发布
+
+补充实现 ba96f46d7ec3706b5558174bacfce4f80432f797，合并当时 develop 的 HikBot 回复标题修正后为 3990e45；仅文档图快照有冲突，重新导出解决。合并后的 668 项本地测试、构建、四项安装 SDK 与严格文档图核对再次全部通过。[MR !16](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/16) 已合入 develop 的 a9d67c14962489717db4464bd0fd9f1310c2d15a，并从该完整提交重新构建、复测、安装。
+
+11:16 正常重载 a9d67c149624。停机全量备份及状态/profile/patch/旧链接核对完成后才切换。真实新进程、Work 资源、主控指令、原生插件唯一组件和 HikBot 在线均通过核对；45 项文件、第二次停机时的 6 项目、172 事项、4981 消息、43 执行、35 回复及 1285 份原会话日志前缀保留 PASS。两次停机间的回复数变化是原会话五条过期推荐草稿被正常复核替换为一条新草稿；所有原非草稿记录保留，未把推荐更新误判为重载丢失。原已完成业务 MR !3 的状态与验证记录保持。
+
+本次私有证据在 .runtime/environment-operations/controller-history-recovery-v2-20261111/。该目录与第一次发布证据都不进入 Git；没有手改原卡片的失败标记、问题、业务成功状态或冻结记录。
+
+11:32 的跨重载核对确认原项目、事项、执行和非草稿回复全部保留；21 条到期消息逐条在归档中找到与停机基线相同的内容摘要。回复草稿更新与消息到期归档均是原处理规则，不作为部署数据丢失。
+
+## 新旧版本判断的进一步修正
+
+!16 后真实主控已自动补读先前被遗漏的 3f1bd94b 回执，但随后候选用旧 87d1cfaa 检出的“无看板、只支持整数秒”否定 11-09 新提交。只读核对固定 c439a0db 文件确认该判断不成立：replay_server.py 第 293 行含 SOP 解绑统计，第 312/346/347 行含批次条数及开始/停止控制，第 619 行以 float 读取 interval、默认 0.5。默认差异只显示文件前 2000 字符，无法供主控直接核对这些后续行；提醒复核原来还未携带本轮项目正文与旧执行报告。
+
+补齐固定提交文件的按需窗口读取、明确差异截断与版本约束，提醒复核同时接收两类已读证据。旧报告仍保留为对应版本的观察，不能据此否定新实现；源码窗口不表示实际环境已部署。三个新回归先失败，补充 GitHub 普通文件校验及主控“原差异与文件窗口并存”的整合回归后，672 项本地测试、构建、四项安装 SDK 全部通过。真实只读文件探测已取得 interval 与看板窗口（3388 / 4940 字符），不修改业务检出；私有证据为 source-window-interval.json 与 source-window-dashboard.json。
+
+## 修改文件
+
+- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller.ts。
+- 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-evidence.ts、src/dsh.ts。
+- 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
+- 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。
+- 本验收文档、codegraph/knowledge/current/controller-context.md、codegraph/knowledge/history/20261111-controller-history-recovery.md、codegraph/knowledge/sources/project-source-map.md 与生成的 codegraph/snapshots/documents.jsonl。

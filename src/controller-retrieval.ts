@@ -218,11 +218,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         throw new EvidenceLookupError("需先读取当前可访问项目的资料与记录目录");
       const candidate = availableEvidence(project.activity).find(row=>row.id===q.evidenceId);
       if (!candidate) throw new EvidenceLookupError('项目记录不存在或来源当前不可用');
+      if((q.offset!==undefined || q.query!==undefined) && !q.file || q.file && !candidate.id.startsWith('origin:'))throw new EvidenceLookupError('文件片段需指定完整 origin 提交和文件路径');
       let read = candidate;
       if (candidate.id.startsWith('origin:')) {
-        try { read = await readRemoteCommitEvidence(project,candidate,signal); }
-        catch { signal.throwIfAborted(); throw new EvidenceLookupError('提交差异暂不可读：' + candidate.id + '；索引只有标题摘要，不能视为已核对代码，请保留具体缺口或选择其他来源'); }
+        try { read = await readRemoteCommitEvidence(project,candidate,signal,q.file?{file:q.file,offset:q.offset,query:q.query}:undefined); }
+        catch { signal.throwIfAborted(); throw new EvidenceLookupError('提交证据暂不可读：' + candidate.id + '；未取得的片段不能视为已核对代码，请保留具体缺口或选择其他来源'); }
       }
+      const previous=availableEvidence(input.projectActivities[project.id]).find(row=>row.id===q.evidenceId);
+      if(q.file && previous && previous.summary!==candidate.summary)read.summary=previous.summary+'\n'+read.summary;
       Object.assign(addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId),read);count=1;
     } else if(q.kind==="run"){
       const run=w.s.runs.find(run=>run.id===q.id && input.existingTodos.some(todo=>run.todoIds.includes(todo.id)));
@@ -538,6 +541,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), existingTodos: input.existingTodos, proposedItems: result.items,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
+          projectActivities:input.projectActivities,workHistory:input.workHistory,
         }, signal);
         assertCurrent();
         if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
