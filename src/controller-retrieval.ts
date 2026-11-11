@@ -1,5 +1,5 @@
 import { checkOwnerAttention } from "./controller-attention.js";
-import { applyFollowup } from "./controller-followup.js";
+import { applyFollowup, currentQuestionTarget } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { replyHistory } from "./reply-feedback.js";
@@ -108,7 +108,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     omittedProjectCandidates: 0,
     memories: [] as object[], workHistory: [] as Run[], roundSummaries: [] as object[], styleSamples: [] as Message[],
     chats: w.s.chats.filter(c => c.id === chatId).map(({ id, name, kind }) => ({ id, name, kind })),
-    ownerAttentionChecks: [] as { needed: boolean; withinScope: boolean; questionsSupported: boolean; reason: string }[],
+    ownerAttentionChecks: [] as { needed: boolean; withinScope: boolean; questionsSupported: boolean; reviewSupported:boolean; reason: string }[],
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
@@ -545,7 +545,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           }));
           for(const question of followup?.resolvedQuestions ?? [])
             question.sourceIds=[...new Set(question.sourceIds.map(id=>lookupSources.get(id)??id))];
-          if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
+          if (followup?.resolvedQuestions?.some(q => !currentQuestionTarget(todo!,q) || q.sourceIds.some(id => !resolutionSources.has(id))))
             throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权；已读本人补充可引用 answers.id：" + JSON.stringify((todo!.answers ?? []).map(a=>a.id)));
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");

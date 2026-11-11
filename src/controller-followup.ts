@@ -9,6 +9,11 @@ import { digest } from "./controller-context.js";
 import { todoEvidenceParticipants } from './message-context.js';
 import { finishProgression, readProgressionReport, projectInputKey, todoInputKey } from "./controller-progression.js";
 
+export function currentQuestionTarget(t:Todo,q:{text:string;correctsAt?:number}) {
+  return q.correctsAt===undefined ? !!t.questions?.includes(q.text) :
+    !!t.questionResolutions?.some(old=>old.text===q.text && old.at===q.correctsAt);
+}
+
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
   if (t.feedbackOnly && decision.kind !== "wait") return;
@@ -63,9 +68,9 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
   if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>
-    !t.questions?.includes(q.text) || q.sourceIds.some(id=>!known.has(id)))) throw Error("问题消解缺少当前问题及有效事实或平台授权");
+    !currentQuestionTarget(t,q) || q.sourceIds.some(id=>!known.has(id)))) throw Error("问题消解或问题更正缺少当前问题结论及有效事实或平台授权");
   const newResolutions=resolutions.filter(q=>!t.questionResolutions?.some(old=>old.text===q.text &&
-    digest([...old.sourceIds].sort())===digest([...q.sourceIds].sort())));
+    (q.correctsAt===undefined || old.reason===q.reason) && digest([...old.sourceIds].sort())===digest([...q.sourceIds].sort())));
   // Retain the evidence instead of asking the owner to repeat a fact. Identical
   // resolutions cannot restart the same investigation after a worker repeats it.
   if (resolutions.length && t.state!=="running" && !run?.delivery &&
@@ -74,7 +79,12 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     if (questions?.some(q=>resolved.has(q))) throw Error("已消解的问题不能同时保留为阻塞");
     if (questions && t.questions?.some(q=>!questions.includes(q) && !resolved.has(q)))
       throw Error("剩余问题缺少逐项消解依据");
-    t.questionResolutions=[...(t.questionResolutions ?? []),...newResolutions.map(q=>({...q,at:Date.now()}))].slice(-32);
+    const updated=newResolutions.map(q=>{
+      const older=(t.questionResolutions ?? []).filter(old=>old.text===q.text);
+      const previous=older.flatMap(old=>[...(old.previous ?? []),{reason:old.reason,sourceIds:old.sourceIds,at:old.at}]);
+      return {text:q.text,reason:q.reason,sourceIds:q.sourceIds,at:Date.now(),...(previous.length?{previous}: {})};
+    });
+    t.questionResolutions=[...(t.questionResolutions ?? []).filter(old=>!updated.some(q=>q.text===old.text)),...updated].slice(-32);
     t.questions=(questions ?? t.questions ?? []).filter(q=>!resolved.has(q));
     t.needsClarification=!!t.questions.length;
     t.sourceQuestions=t.sourceQuestions?.filter(q=>!resolved.has(q));

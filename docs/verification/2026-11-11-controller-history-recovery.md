@@ -147,11 +147,19 @@ updated: 2026-11-11
 
 以 ReplyVerificationFailure 仅封装独立答复复核阶段的超时、连接异常及无效协议，原来源检查和父级取消继续原规则。事项复核记录未生成/未发送原因后独立提交有效结果，范围变化、取消和所有原事务校验保持；仅答复消息入口的原重试语义保持。新增超时/连接/无效协议接续、取消/变化拒绝、旧退避单次唤醒六项回归，三个正向及旧退避在旧实现失败。最终 708 项本地测试、构建、四项安装 Electron SDK 全部 PASS。
 
+## 已清空问题的错误结论（2026-11-11）
+
+!23 合并版本 dbf9ce137d4c 于 15:45 重载。15:51 原卡完成复核并消解两条问题，主控却把 10 月 28 日检出报告当作当前代码依据，认定 2693 看板属于其他工具，且从原事项排除了这部分。旧独立核对只在有问题或提醒时运行。当前保存的错误结论时间为 1794383497822；旧协议只能消解未回答问题，无法带来源更正这条结论。
+
+只读核对 7c01aa6e 的 projects/rcs-task-monitor/src/replay_analyzer/replay_server.py，第 213、725 行接受浮点间隔 0.5，第 391、478、578 行展示 SOP 重试。c439a0db 的旧路径也有浮点间隔。两处证据能否定“只支持整数秒、全仓库无 SOP”的概括。截图实例归属、实际部署和业务验收仍需现场版本或原始回执。
+
+新回归覆盖空问题无提醒时的错误结论、同源更正及历史保留、过期更正、未读来源、缺少独立复核能力。先复现再修改，712 项本地测试、构建及四项安装 SDK 契约通过。实际工作台运行以发布后记录为准。
+
 ## 最终验证入口
 
 | 实际命令 / 核对 | 结果与边界 |
 |---|---|
-| `npm test` | 前版实现及发布版各 702/702 PASS；附带复核故障修正后 708/708 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
+| `npm test` | 前版实现及发布版各 702/702 PASS；附带复核故障修正后 708/708 PASS；完整结论修正后 712/712 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
 | `npm run build` | 类型检查与宿主、客户端、Work 构建 PASS |
 | `ELECTRON_RUN_AS_NODE=1 '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' tests/dsh-controller-contract.mjs` | 安装 SDK 主控契约 PASS；模型响应为合成数据，不能替代真实语义验收 |
 | 同上 Electron 依次运行 `tests/dsh-channel-contract.mjs`、`tests/dsh-image-contract.mjs`、`tests/dsh-plugin-contract.mjs` | 通道、图片、插件契约 PASS；图片测试的模型流模拟；未由测试向真实联系人发信 |
@@ -164,6 +172,6 @@ updated: 2026-11-11
 
 - 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller-attention.ts、src/controller.ts、src/message-context.ts、src/automatic-reply.ts、src/types.ts。
 - 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-activity.ts、src/project-evidence.ts、src/dsh.ts。
-- 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
+- 回归：tests/controller.test.ts、tests/context-focus.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。
 - 本验收文档、codegraph/knowledge/current/controller-context.md、codegraph/knowledge/history/20261111-controller-history-recovery.md、codegraph/knowledge/sources/project-source-map.md 与生成的 codegraph/snapshots/documents.jsonl。
