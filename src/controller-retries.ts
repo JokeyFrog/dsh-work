@@ -14,7 +14,7 @@ export interface EvidenceRetry {
 }
 
 // Identifies the retrieval capability that can repair old unread-record failures.
-const RECOVERY_VERSION = 'remote-commit-body-v1';
+const RECOVERY_VERSION = 'readable-evidence-v2';
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -32,7 +32,8 @@ function formatFailure(error: unknown) {
 export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now()) {
   if (!retry.blocked) return false;
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
-  const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION && /推进引用了未读取的项目记录/.test(retry.error ?? '');
+  const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION &&
+    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取/.test(retry.error ?? '');
   if (!format && !upgradedRead) return false;
   retry.blocked = false;
   retry.failureKind = format ? 'format' : 'evidence';
