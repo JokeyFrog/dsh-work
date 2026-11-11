@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { quotedEvidence, rows, type HiklinkPort } from "./hiklink.js";
 import type { Cloud } from "./cloud.js";
 
 export interface BotInbound {
@@ -8,7 +9,32 @@ export interface BotInbound {
   sender: string;
   text: string;
   unsupported: boolean;
+  quoteMessage?: unknown;
+  quoteSeq?: number;
 }
+// Older gateway frames can carry just the sequence for the quoting reply.
+export async function resolveBotQuote(cli: HiklinkPort, appId: string, owner: string, message: BotInbound): Promise<BotInbound> {
+  const snapshot = message.quoteMessage && message.text.trim() ? {...message, unsupported: false} : message;
+  if (snapshot !== message && quotedEvidence(snapshot.quoteMessage, "").quote.kind !== "unavailable") return snapshot;
+  const seq = message.quoteSeq;
+  if (!seq || !Number.isSafeInteger(seq) || seq < 1) return snapshot;
+  const pair = [appId + "," + owner, owner + "," + appId];
+  const chats = rows(await cli.call(["im", "chat", "--username", appId]))
+    .filter(row => row.chatType === "HIKLINK_ROBOT" && pair.includes(row.chatBizNo));
+  if (chats.length !== 1 || !chats[0].chatNo) return snapshot;
+  const chatId = String(chats[0].chatNo);
+  const response = await cli.call(["im", "messages", "--chat-no", chatId, "--begin-seq", String(seq), "--end-seq", String(seq)]);
+  const reply = rows(response).find(r => String(r.chatNo) === chatId && Number(r.seqId) === seq &&
+    r.senderUid === owner && r.msgType === "quote_message" && r.status === "ENABLE" && ![true, "Y"].includes(r.removeStatus));
+  if (!reply) return snapshot;
+  let body = reply.content;
+  if (typeof body === "string") { try { body = JSON.parse(body); } catch { return snapshot; } }
+  const quote = body?.quoteMessage;
+  if (!quote || (quote.chatNo != null && String(quote.chatNo) !== chatId) ||
+      typeof body.text !== "string" || !body.text.trim()) return snapshot;
+  return {...message, quoteMessage: quote, text: body.text, unsupported: false};
+}
+
 export interface RelayFence { connector_id: string; generation: string; instance_id: string }
 
 /** Only the platform owns MOA sockets. Polling and processing have separate lifetimes. */

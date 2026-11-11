@@ -37,7 +37,7 @@ import {
 import { assessCatalogBatch } from "./controller-project-catalog.js";
 import { UnansweredReplies } from "./unanswered-replies.js";
 
-interface ControllerChannel { projectId: string; appId: string; generation?: string; receivedAt?: number }
+interface ControllerChannel { projectId: string; appId: string; generation?: string; receivedAt?: number; evidence?: Pick<Message, "quote" | "attachment"> }
 
 export interface ControllerActivity {
   kind: "messages" | "review" | "conversation" | "style";
@@ -820,9 +820,11 @@ export class Controller {
           text,
           time: channel?.receivedAt ?? Date.now(),
           hikbotGeneration: channel?.generation,
+          ...channel?.evidence,
           own: false,
         }
       : undefined;
+    if (source?.quote?.text) source.quote.text = redactLogin(source.quote.text);
     const hikbot = channel?.generation && source ? { generation: channel.generation, receivedAt: source.time, messageId: source.id } : undefined;
     await refreshProjectProfiles(w, !anchor);
     let newMessages = source ? [source] : incoming ?? [];
@@ -851,6 +853,7 @@ export class Controller {
     try {
       await w.store.save();
       if (channel && source && p.chatSessionId) {
+        if (source.attachment) await readControllerImages(w, p.assistant, owner, [source], [], signal);
         if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
         if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, channel.generation ?? p.bot?.generation, hikbot);
         else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);

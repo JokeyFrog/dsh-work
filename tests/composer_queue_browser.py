@@ -117,3 +117,29 @@ def verify_composer_queue(page, goto, shot, checks):
     assert requests == ['only.png']
     checks.append('text-only and image-only remain supported')
     page.unroute('**/api/messages/send**', hold)
+
+    # Use the actual history, composer, HTTP route, receipt and CLI adapter in the fixture.
+    goto('messages')
+    row = page.locator('.message-history article').filter(has_text='请汇总本轮设备接入回归结果').first
+    row.get_by_role('button',name='引用这条消息').click()
+    selected = page.get_by_label('待发送的引用')
+    expect(selected).to_contain_text('请汇总本轮设备接入回归结果')
+    field = page.get_by_role('textbox',name='消息内容',exact=True)
+    field.fill('按这项再核对一次')
+    page.get_by_role('button',name='取消引用').click()
+    expect(field).to_have_value('按这项再核对一次')
+    row.get_by_role('button',name='引用这条消息').click()
+    field.press('ControlOrMeta+Enter')
+    expect(page.locator('.quoted-bubble').filter(has_text='按这项再核对一次')).to_contain_text('引用 · 测试用户')
+    page.get_by_role('button',name='全部会话',exact=False).first.click()
+    page.locator('.chat-choice').filter(has_text='文件传输助手').click()
+    photo = page.locator('.message-history article').filter(has_text='测试截图.png').first
+    photo.get_by_role('button',name='引用这条消息').click()
+    expect(selected.locator('img')).to_be_visible()
+    field.fill('按这张图复测')
+    shot('composer-quote-image')
+    page.locator('.message-composer button.primary').click()
+    sent = page.locator('.quoted-bubble').filter(has_text='按这张图复测')
+    expect(sent.locator('img')).to_be_visible()
+    expect(selected).to_have_count(0)
+    checks.append('text and image quote selection, cancel retaining typed text, keyboard send and quoted history readback')

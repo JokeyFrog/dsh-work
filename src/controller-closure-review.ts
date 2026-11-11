@@ -62,7 +62,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     originalSeqs: sources.map(m => m.seq), quietBefore: new Date(Date.now() - CLOSURE_QUIET_MS).toISOString(),
     messages: history.map(m => [m.seq, new Date(m.time).toISOString(),
       m.own && m.senderId === w.s.account?.username ? "本人" : m.senderId === todo.senderId ? "发起人" : "其他",
-      m.text, ...(m.attachment ? [{kind:m.attachment.kind, name:m.attachment.name, reading:m.attachment.reading?.detail}] : [])]),
+      m.text, ...(m.quote ? [{quote:m.quote}] : []), ...(m.attachment ? [{kind:m.attachment.kind, name:m.attachment.name, reading:m.attachment.reading?.detail}] : [])]),
   };
   const sessions = new ControllerSessions(w, p);
   if (sessions.count(input) > Math.min(24000, await sessions.budget() - 2048)) {

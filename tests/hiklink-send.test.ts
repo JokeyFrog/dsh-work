@@ -38,4 +38,9 @@ test('bundled HikLink CLI sends text and actual file bytes through its upload/se
   assert.equal(JSON.parse(seen[4]!.url.searchParams.get('content')!).imageOriginalWidth,1);
   await assert.rejects(cli.call(['im','send','--chat-no','group-chat','--image',gif,'--file',file],env));
   assert.equal(seen.length,5,'conflicting intent must be rejected before upload');
+  await cli.call(['im','reply','--chat-no','private-chat','--seq-id','484','--content','--按图核对'],env);
+  const quoted = seen[5]!.url;
+  assert.equal(quoted.pathname,'/im/message/send');
+  assert.deepEqual([quoted.searchParams.get('msgType'),quoted.searchParams.get('chatNo'),quoted.searchParams.get('seqId'),quoted.searchParams.get('content')],
+    ['quote_message','private-chat','484','--按图核对']);
 });

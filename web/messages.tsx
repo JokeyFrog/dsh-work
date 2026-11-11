@@ -11,12 +11,14 @@ import {
   X,
   ChevronRight,
   FolderOpen,
+  Reply as ReplyIcon,
   Copy,
   Check,
 } from "lucide-react";
 import type { Chat, Message, InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import { chatDisplayName } from "../src/chat-display.js";
+import { QuotedBubble } from "./message-quote.js";
 import { AttachmentCard } from "./attachments.js";
 const day = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" });
 const time = (n: number) =>
@@ -36,7 +38,7 @@ function CopyMessage({ message }: { message: Message }) {
     const timer = setTimeout(() => setStatus("idle"), 2500);
     return () => clearTimeout(timer);
   }, [status]);
-  const text = [message.text, message.attachment && `[${message.attachment.kind === "image" ? "图片" : "文件"}] ${message.attachment.name}`].filter(Boolean).join("\n");
+  const text = [message.text, !message.quote && message.attachment && `[${message.attachment.kind === "image" ? "图片" : "文件"}] ${message.attachment.name}`].filter(Boolean).join("\n");
   return <>
     <button className="icon message-copy" aria-label={status === "copied" ? "已复制消息" : "复制消息"} title={status === "copied" ? "已复制" : "复制消息"}
       disabled={!text} onClick={async () => {
@@ -344,9 +346,16 @@ export function Messages({
                         ) : m.mentions?.includes(s.account!.username) && (
                           <span className="mention-label">@ 我</span>
                         )}
+                        {["direct","group","file-helper"].includes(chat.kind) && m.chatId === chat.id &&
+                          (m.imType ? ["text","image","quote_message"].includes(m.imType) : (!!m.text || m.attachment?.kind === "image")) &&
+                          <button type="button" className="icon message-copy" aria-label="引用这条消息" title="引用这条消息"
+                            disabled={s.account?.status === "expired" || drafts[chat.id]?.sending || drafts[chat.id]?.uncertain || !!drafts[chat.id]?.attachments?.length}
+                            onClick={() => setDrafts(old=>({...old,[chat.id]:{...old[chat.id],text:old[chat.id]?.text ?? "",
+                              quote:{chatId:chat.id,seq:m.seq,senderName:m.senderName,text:m.text,attachment:m.quote ? undefined : m.attachment},
+                              reply:undefined,quoteUnavailable:false,textId:undefined,status:undefined}}))}><ReplyIcon size={14}/></button>}
                         <CopyMessage message={m} />
                       </div>
-                      {m.attachment ? (
+                      {m.quote ? <QuotedBubble message={m} quote={m.quote}/> : m.attachment ? (
                         <AttachmentCard a={m.attachment} s={s} run={run} />
                       ) : (
                         <p className="message-text">{m.text || "此消息类型暂不展示正文"}</p>
@@ -356,8 +365,8 @@ export function Messages({
                   </Fragment>
                 ))}
               </div>
-              {["direct","group"].includes(chat.kind) && <MessageComposer
-                key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)}
+              {(["direct","group"].includes(chat.kind) || (chat.kind === "file-helper" && (drafts[chat.id]?.quote || drafts[chat.id]?.text))) && <MessageComposer
+                key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)} quoteRequired={chat.kind === "file-helper"}
                 draft={drafts[chat.id] ?? {text:""}} onChange={value=>setDrafts(old=>({...old,[chat.id]:value}))} disabled={s.account?.status === "expired"}
                 replies={pending.filter(r=>r.chatId===chat.id)}
                 onSent={()=>{onRefresh();if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}

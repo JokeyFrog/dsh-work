@@ -20,8 +20,21 @@ export interface Message {
   time: number;
   own: boolean;
   hikbotGeneration?: string;
+  imType?: string;
+  // On an image reply the attachment is the image identified by quote.
+  quote?: QuotedMessage;
   attachment?: Attachment;
   mentions?: string[];
+}
+export interface QuotedMessage {
+  kind: "text" | "image" | "unavailable";
+  sourceId?: string;
+  messageId?: string;
+  seq?: number;
+  senderName?: string;
+  senderId?: string;
+  time?: number;
+  text?: string;
 }
 export interface Attachment {
   key: string;

@@ -85,8 +85,9 @@ export async function projectRoute(
   }
   if (route === "messages/send") {
     const v = z.object({chatId:text, requestId:z.uuid(), content:z.string().trim().min(1).max(8000),
+      quote:z.object({chatId:text,seq:z.number().int().positive()}).strict().optional(),
       reply:z.object({id:text, text:z.string().max(8000)}).strict().optional()}).strict().parse(input);
-    return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content, reply:v.reply});
+    return w.sendMessage(w.s.account!.username, v.chatId, v.requestId, {text:v.content, reply:v.reply, quote:v.quote});
   }
   if (route === "controller/message-priority") {
     const {ids}=z.object({ids:z.array(text).min(1).max(8)}).strict().parse(input);

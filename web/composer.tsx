@@ -1,10 +1,11 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
-import type { Reply } from "../src/types.js";
+import { QuotedImage } from "./message-quote.js";
+import type { Message, Reply } from "../src/types.js";
 
 type DraftAttachment = {file:File; id:string};
-export type MessageDraft = {text:string; reply?:{id:string; text:string}; dismissedReplyId?:string; attachments?:DraftAttachment[]; textId?:string; uncertain?:boolean; status?:string; sending?:boolean};
+export type MessageDraft = {text:string; quote?: Pick<Message,"seq"|"chatId"|"senderName"|"text"|"attachment">; reply?:{id:string; text:string}; dismissedReplyId?:string; attachments?:DraftAttachment[]; textId?:string; quoteUnavailable?:boolean; uncertain?:boolean; status?:string; sending?:boolean};
 const isImage = (file?:File) => !!file && (/^image\/(png|jpeg|gif|webp|bmp)$/i.test(file.type) || (!file.type && /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name)));
 function AttachmentPreview({file, disabled, onRemove}: {file:File; disabled:boolean; onRemove:()=>void}) {
   const [preview, setPreview] = useState("");
@@ -17,11 +18,12 @@ function AttachmentPreview({file, disabled, onRemove}: {file:File; disabled:bool
     <small>{(file.size/1024).toFixed(1)} KB</small>
     <button type="button" className="icon" disabled={disabled} aria-label="移除附件" onClick={onRemove}><X size={14}/></button></div>;
 }
-export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled, replies = []}: {
+export function MessageComposer({chatId, chatName, draft, onChange, onSent, disabled, quoteRequired = false, replies = []}: {
   chatId:string; chatName:string; draft:MessageDraft; onChange:(draft:MessageDraft)=>void; onSent:()=>void; disabled:boolean;
-  replies?:Reply[];
+  replies?:Reply[]; quoteRequired?: boolean;
 }) {
   const busy=!!draft.sending;
+  const needsQuote = draft.quoteUnavailable || (quoteRequired && !draft.quote);
   const sending = useRef(false), picker = useRef<HTMLInputElement>(null), editor = useRef<HTMLTextAreaElement>(null);
   const [deliveredReply, setDeliveredReply] = useState<string>();
   const hintId = useId();
@@ -29,7 +31,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   const suggestedText = suggestion?.text;
   const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
   const stale = !!draft.reply && !replies.some(r => r.id === draft.reply!.id && r.text === draft.reply!.text);
-  const ghost = !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
+  const ghost = !draft.quote && !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
   useLayoutEffect(() => {
     const node = editor.current;
     if (!node) return;
@@ -37,6 +39,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     node.style.height = "0px";
     node.style.height = `${Math.min(132, Math.max(60, node.scrollHeight))}px`;
   }, [draft.text, ghost]);
+  useEffect(() => { if (draft.quote) editor.current?.focus(); }, [draft.quote?.seq]);
   const update = onChange;
   const adopt = () => {
     if (!suggestion || !suggestedText || busy || disabled || draft.uncertain) return;
@@ -44,13 +47,13 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     editor.current?.focus();
   };
   const attach = (files:FileList|null) => {
-    if (!files?.length || sending.current || busy || disabled || draft.uncertain) return;
+    if (!files?.length || quoteRequired || draft.quote || sending.current || busy || disabled || draft.uncertain) return;
     const added=Array.from(files);
     if (added.some(file=>!file.size || file.size > 100*1024*1024)) {update({...draft,status:"请选择非空且每个不超过 100 MB 的文件。"});return;}
     update({...draft,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:crypto.randomUUID()}))],status:undefined});
   };
   const send = async () => {
-    if (sending.current || busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
+    if (sending.current || busy || disabled || needsQuote || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
     sending.current=true;
     let current:MessageDraft={...draft,sending:true,status:undefined};
     update(current);
@@ -68,10 +71,15 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       }
       if (current.text.trim()) {
         current={...current,textId:current.textId ?? crypto.randomUUID(),status:"正在发送文本…"};update(current);
-        const result=await api("messages/send",{chatId,requestId:current.textId,content:current.text,reply:current.reply});
+        const result=await api("messages/send",{chatId,requestId:current.textId,content:current.text,reply:current.reply,
+          quote:current.quote && {chatId:current.quote.chatId,seq:current.quote.seq}});
+        if (result.state === "quote_unavailable") {
+          current = {...current, quoteUnavailable:true, textId:undefined, status:"原消息已不可引用，请重新选择或取消引用。"};
+          return;
+        }
         if (result.state!=="sent") throw new Error("请先核对会话中的消息，再决定是否重发。");
         if (current.reply) setDeliveredReply(current.reply.id);
-        delivered=true;current={...current,text:"",reply:undefined,textId:undefined};update(current);
+        delivered=true;current={...current,text:"",quote:undefined,reply:undefined,textId:undefined};update(current);
       }
       current={...current,status:"已发送"};
     } catch (e) {
@@ -86,12 +94,20 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
     <span className="sr-only" id={hintId}>{stale ? "草稿已更新，按 Tab 替换为最新建议，或改为普通消息。" : ghost ? `回复建议：${suggestedText}。按 Tab 采用草稿，编辑后再发送。` : draft.reply ? "回复草稿已采用，可编辑后发送。" : "⌘ 或 Ctrl + Enter 发送消息。"}</span>
     <div className="composer-surface">
+    {draft.quote && <div className="composer-quote" aria-label="待发送的引用">
+      <div><strong>引用 · {draft.quote.senderName}</strong>
+        {draft.quote.attachment ? <QuotedImage key={draft.quote.attachment.key} image={draft.quote.attachment}/> :
+          <span>{draft.quote.text}</span>}
+      </div>
+      <button type="button" className="icon" aria-label="取消引用" disabled={busy || draft.uncertain}
+        onClick={()=>update({...draft,quote:undefined,quoteUnavailable:false,textId:undefined,status:undefined})}><X size={14}/></button>
+    </div>}
     {stale && <div className="composer-stale" role="status">草稿已更新，<kbd>Tab</kbd> 替换为最新建议</div>}
     <div className="composer-editor">
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
       data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={2} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
-      onChange={e=>update({...draft,text:e.target.value,reply:e.target.value ? draft.reply ?? (!dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined) : undefined,textId:undefined,status:undefined})}
+      onChange={e=>update({...draft,text:e.target.value,reply:e.target.value ? draft.reply ?? (!draft.quote && !dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined) : undefined,textId:undefined,status:undefined})}
       onPointerDown={e=>{if(e.pointerType === "touch" && ghost) adopt();}}
       onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
       onKeyDown={e=>{
@@ -105,13 +121,13 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       onRemove={()=>update({...draft,attachments:draft.attachments!.filter(item=>item.id!==attachment.id)})}/>)}</div>}
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
-      <button type="button" className="icon" aria-label="添加文件副本" title="添加图片或文件副本，按顺序发送" disabled={busy || disabled || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={17}/></button>
+      <button type="button" className="icon" aria-label="添加文件副本" title={draft.quote ? "引用回复使用文字正文" : "添加图片或文件副本，按顺序发送"} disabled={busy || disabled || quoteRequired || !!draft.quote || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={17}/></button>
       {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
       <span className="composer-hint">⌘ / Ctrl + Enter 发送</span>
-      <button className="primary" disabled={busy || disabled || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
+      <button className="primary" disabled={busy || disabled || needsQuote || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
     </div>
     </div>
-    {(draft.status || disabled) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status}
+    {(draft.status || disabled || needsQuote) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status || (draft.quoteUnavailable ? "原消息已不可引用，请重新选择或取消引用。" : "请先选择要引用的历史消息。")}
       {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button>{(!draft.reply || !stale) && <button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:crypto.randomUUID()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button>}</>}
     </div>}
   </form>;

@@ -20,7 +20,7 @@ function input(state: State, t: Todo, catalogKey: string) {
   const sources = ids.flatMap(id => {
     const m = state.messages.find(m => m.id === id && m.chatId === t.chatId);
     if (!m) return [];
-    const text = [m.text, m.attachment?.reading?.state === "read" ? m.attachment.reading.detail : ""].filter(Boolean).join("\n");
+    const text = [m.text, m.quote?.text, m.attachment?.reading?.state === "read" ? m.attachment.reading.detail : ""].filter(Boolean).join("\n");
     return text ? [{ id, text: text.slice(0, 500) }] : [];
   });
   const row = {todoId: t.id, title: t.title, detail: t.detail.slice(0, 750), action: t.action, sources};

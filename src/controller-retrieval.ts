@@ -52,6 +52,27 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   if (event && !todo) throw new Error("事项不存在或不可访问");
   const chatId = todo?.chatId ?? messages[0]!.chatId;
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
+  // Pending IM entries saved by older versions contain only the flattened body.
+  // Refresh this batch before binding evidence versions; keep the actual entry ID.
+  const legacy = messages.filter(m => !m.imType && m.id === m.chatId + ":" + m.seq &&
+    m.chatId === chatId && (w.s.cursors[chatId] ?? 0) >= m.seq);
+  if (legacy.length) {
+    const seq = legacy[0]!.seq;
+    const end = Math.max(...legacy.map(m => m.seq)), start = Math.min(...legacy.map(m => m.seq));
+    const fresh = end - start < 100
+      ? await w.history(chatId, seq, {before: seq - start, after: end - seq})
+      : (await Promise.all(legacy.map(m => w.history(chatId, m.seq, {before: 0, after: 0})))).flat();
+    signal.throwIfAborted();
+    if (w.s.account?.username !== owner || w.s.paused || w.s.blockedChatIds?.includes(chatId))
+      throw new Error("消息来源已变化");
+    for (const old of legacy) {
+      const row = fresh.find(m => m.id === old.id && m.senderId === old.senderId && m.text === old.text);
+      if (!row?.imType) continue;
+      old.imType = row.imType;
+      if (row.quote) Object.assign(old, {quote: row.quote, attachment: row.attachment});
+    }
+    await w.store.save();
+  }
   const imageBudget = { remaining: 8, bytesLeft: 20 * 1024 * 1024 };
   const archive = new ControllerArchive(p.assistant.path), versions = new Map<string, string>();
   // Downloads measure image size and add OCR. Bind the original message and attachment identity.
@@ -291,6 +312,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     const supplements=later.length <= 15 ? later : [...later.slice(0,7),...later.slice(-8)];
     const noticeSource = w.s.messages.find(m => m.id === todo.deploymentNotice?.messageId && m.chatId === todo.chatId);
     await addMessages([...new Set([...original.sort((a,b)=>b.time-a.time).slice(0,8),...supplements,...(noticeSource ? [noticeSource] : [])])]);
+  }
+  if (!todo) {
+    const quotedTodos = new Set(input.messagePolicies.flatMap(policy => policy.quotedTodoIds ?? []));
+    for (const id of quotedTodos) await request({kind: "todo", id});
   }
   if (!todo) await addMessages(w.s.messages.filter(m => m.chatId === chatId && m.seq > Math.max(...messages.map(m => m.seq)) && m.time >= Math.max(...messages.map(m => m.time)) && allowed(m))
     .sort((a, b) => b.seq - a.seq).slice(0, 15).reverse());

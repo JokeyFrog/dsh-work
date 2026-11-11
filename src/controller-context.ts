@@ -128,7 +128,9 @@ function hikbotHistory(s: State, p: WorkProject, scope: HikBotInput) {
   const incoming = s.messages.filter((m, i) => m.chatId === `bot:${p.id}` &&
     m.hikbotGeneration === scope.generation && m.time >= cutoff &&
     (m.time < scope.receivedAt || m.time === scope.receivedAt && i < current))
-    .map(m => ({ at: m.time, role: "user", text: redactLogin(m.text).slice(0, 750) }));
+    .map(m => ({ at: m.time, role: "user", text: redactLogin(m.text).slice(0, 750),
+      ...(m.quote && {quote: {...m.quote, text: m.quote.text && redactLogin(m.quote.text).slice(0, 750),
+        imageReading: m.attachment?.reading && redactLogin(m.attachment.reading.detail).slice(0, 750)}}) }));
   return [...outgoing, ...incoming].sort((a,b) => a.at-b.at).slice(-12);
 }
 
@@ -136,7 +138,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
   const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
   const policies=messages.map(m=>controllerMessagePolicy(s,m,p.id));
-  const linkedIds=new Set(policies.flatMap(policy=>policy.updateTodoIds));
+  const linkedIds=new Set(policies.flatMap(policy=>[...policy.updateTodoIds, ...(policy.quotedTodoIds ?? [])]));
   const sources = new Map(s.messages.map(m => [m.id, m]));
   const visible = s.todos.filter(t => !isTodoBlocked(s, t));
   const scores = new Map(visible.map(t => {
@@ -147,10 +149,14 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
     return [t.id, 3 * relevance(subject,query) + relevance(detail,query)];
   }));
   const catalog = projects ?? s.projects.filter(x => !x.controller).map(x => ({ id: x.id, name: x.name, sshLogin: sshEndpoint(x.sshLogin), description: x.profile?.summary, available: x.profile?.available }));
+  const channelSource = !messages.length && hikbot && p.bot?.mode === "local" && p.bot.generation === hikbot.generation
+    ? s.messages.find(m => m.id === hikbot.messageId && m.chatId === "bot:" + p.id &&
+        m.hikbotGeneration === hikbot.generation && m.time === hikbot.receivedAt) : undefined;
   const input = {
     authority: controllerAuthority,
     owner: s.account!.username, now: Date.now(), preferences: c.preferences,
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
+    hikbotQuote: channelSource?.quote && {...channelSource.quote, attachment: channelSource.attachment},
     hikbotHistory: hikbot ? [] as ReturnType<typeof hikbotHistory> : undefined,
     newMessages: messages, history: [] as Message[], conversation: [] as NativeEntry[],
     replyHistory: [] as ReturnType<typeof replyHistory>,

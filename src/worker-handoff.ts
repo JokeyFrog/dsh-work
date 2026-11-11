@@ -83,6 +83,7 @@ export async function workerHandoff(w:Workbench,todo:Todo,project:WorkProject,ph
     assertCurrent();
     const lines=[`### 来源 ${m.id}`,`发起人：${m.senderName}；时间：${new Date(m.time).toISOString()}`];
     if(m.text)lines.push(m.text.length<=700?m.text.split("\n").map(line=>"> "+line).join("\n"):`长消息正文按需读取：${await reference("message:"+m.id,m)}`);
+    if(m.quote) lines.push(`引用原消息（${m.quote.senderName ?? "未知发送人"}，${m.quote.sourceId ?? m.quote.messageId ?? "无序号"}）：${m.quote.text ?? (m.quote.kind === "image" ? "见随附原图" : "原内容不可用")}`);
     const a=m.attachment;
     if(a?.kind==="image"){
       if(images.length>=8 || remaining<=0)throw Error("调查图片超过读取额度（8 张 / 20 MiB），请拆分事项后重试");
