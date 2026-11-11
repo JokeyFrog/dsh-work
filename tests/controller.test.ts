@@ -6159,6 +6159,23 @@ test('owner attention is checked against the newly read project evidence and the
   await w.controller.run(undefined,undefined,undefined,event);assert.ok(checked);assert.equal(todo.review?.ownerAttention,undefined);
 });
 
+test('new source reading capability automatically rechecks an old accepted project review once without changing business facts',async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'source-reader-upgrade');
+  todo.projectId=local.id;todo.target=local.target;
+  local.activity={version:'stable-source',checkedAt:Date.now(),sources:{remote:[{id:'origin:'+'c'.repeat(40),summary:'new source'}]},unavailable:[]};
+  const original=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  todo.review={projectActivityVersion:local.activity.version,summary:'旧能力下已复核',nextStep:'等待证据',needsAttention:false,checkedAt:1,nextCheckAt:Date.now()+86400000,eventId:original.id};
+  const {finishLifecycle}=await import('../src/controller-lifecycle.js');
+  finishLifecycle(w.s,p,todo,original,todo.review.nextCheckAt);
+  const before=structuredClone(todo);
+  const upgraded=reconcileLifecycle(w.s,p,()=>false).pending[todo.id];
+  assert.ok(upgraded);assert.notEqual(upgraded.id,original.id);assert.deepEqual(todo,before);
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),lifecycleReview:{todoId:todo.id,summary:'已按新能力核对版本',nextStep:'等待真实验收',needsAttention:false}});
+  await w.controller.run(undefined,undefined,undefined,upgraded);
+  assert.ok(todo.review.evidenceReadVersion);
+  assert.equal(reconcileLifecycle(w.s,p,()=>false).pending[todo.id],undefined);
+});
+
 test('another sender cannot close an original item through owner command provenance', async t => {
   const { w, p } = await fixture(t);
   const todo = addLifecycleTodo(w, p, 'not-owner-close');

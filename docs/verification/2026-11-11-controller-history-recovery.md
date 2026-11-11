@@ -65,10 +65,12 @@ updated: 2026-11-11
 
 补齐固定提交文件的按需窗口读取、明确差异截断与版本约束，提醒复核同时接收两类已读证据。旧报告仍保留为对应版本的观察，不能据此否定新实现；源码窗口不表示实际环境已部署。三个新回归先失败，补充 GitHub 普通文件校验及主控“原差异与文件窗口并存”的整合回归后，672 项本地测试、构建、四项安装 SDK 全部通过。真实只读文件探测已取得 interval 与看板窗口（3388 / 4940 字符），不修改业务检出；私有证据为 source-window-interval.json 与 source-window-dashboard.json。
 
+旧能力下的已保存复核也按 evidenceReadVersion 自动再核对一次，避免错误结论被 24 小时等待周期继续保留；仅活动且有远端记录的项目事项适用，原业务和现存待复核入口保持，已完成事项不重开。该回归先失败，补齐后最终 673 项本地测试、构建、四项安装 SDK PASS。
+
 ## 修改文件
 
-- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller.ts。
-- 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-evidence.ts、src/dsh.ts。
+- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller.ts、src/types.ts。
+- 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-activity.ts、src/project-evidence.ts、src/dsh.ts。
 - 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。
 - 本验收文档、codegraph/knowledge/current/controller-context.md、codegraph/knowledge/history/20261111-controller-history-recovery.md、codegraph/knowledge/sources/project-source-map.md 与生成的 codegraph/snapshots/documents.jsonl。
