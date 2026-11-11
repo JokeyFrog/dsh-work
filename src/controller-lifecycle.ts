@@ -1,6 +1,6 @@
 import type { Todo, WorkProject, State } from "./types.js";
 import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
-import { activityForTodo } from "./project-activity.js";
+import { activityForTodo, EVIDENCE_READ_VERSION } from "./project-activity.js";
 import { closurePriority } from "./controller-closure.js";
 import { contextState, digest } from "./controller-context.js";
 import { resumeRecoverableRetry, type EvidenceRetry } from './controller-retries.js';
@@ -65,21 +65,24 @@ export function reconcileLifecycle(s: State, p: WorkProject, blocked: (t: Todo) 
     const snapshot = state.snapshots[t.id]!;
     const priority = closurePriority(s, t, now);
     const activity = activityForTodo(s,t);
+    const readerChanged=!!t.review && t.review.evidenceReadVersion!==EVIDENCE_READ_VERSION &&
+      ['pending','failed','tracking'].includes(t.state) && !!activity?.sources.remote?.length;
     const pending = state.pending[t.id];
     const investigationPriority = awaitsAssessmentDecision(t,s.runs) || !!t.answers?.length && t.progression?.evidencePending === true || canResumeInvestigation(t, s.runs) ||
       !!old && old.runVersion !== current.runVersion || pending?.kind === "run_result" && pending.version === current.version ||
       !!activity?.version && t.review?.projectActivityVersion !== activity.version;
     if (!changed && pending) {
       resumeRecoverableRetry(pending, now);
-      pending.investigationPriority = investigationPriority;
+      pending.investigationPriority = investigationPriority || readerChanged;
       pending.closurePriority = pending.closureChecked ? 0 : priority;
       continue;
     }
     const queuedNotice = t.deploymentNotice?.replyId && s.replies.some(r => r.id === t.deploymentNotice!.replyId && r.state === "draft");
-    if (!changed && (t.state === "done" && !queuedNotice || now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
+    if (!changed && (t.state === "done" && !queuedNotice || !readerChanged && now < snapshot.nextCheckAt && (!priority || snapshot.closureReviewed))) continue;
     const kind = changed ? old && old.runVersion !== current.runVersion ? "run_result" : "todo_changed" : "review_due";
-    const id = "lifecycle:" + digest([t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt]);
-    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, investigationPriority, closurePriority: priority };
+    const identity=[t.id, current.version, kind, changed ? snapshot.changedAt : snapshot.nextCheckAt];
+    const id = "lifecycle:" + digest(readerChanged?[...identity,EVIDENCE_READ_VERSION]:identity);
+    state.pending[t.id] = { id, todoId: t.id, kind, version: current.version, createdAt: now, attempts: 0, nextAttemptAt: now, investigationPriority:investigationPriority || readerChanged, closurePriority: priority };
   }
   return state;
 }

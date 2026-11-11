@@ -87,3 +87,7 @@ wait 的 questions 为空或省略表示不追加问题；程序仅移除已由 
 输出 JSON/字段格式错误属于技术失败，系统会短暂退避后自动复核；不要将其变成需要本人提供业务信息的问题。
 projectEvidence 可按索引中完整 origin:<SHA> 读取远端提交的差异片段，使用当前登记仓库的只读 API，不需要拉取、切分支或合入。当前本地检出较旧不代表远端提交差异不可读；先自行补读，不要求本人代取差异。差异片段有长度与文件数量限制，只证明可见代码，不能证明已合入、部署或业务验收。
 runCandidates 只供定位；引用旧执行结论前用 run 读取实际回执。resolvedQuestions.sourceIds 使用实际已读消息、提交或执行 ID；lookup 编号只表示取证步骤，失败读取不能支撑问题消解。
+
+报告中“未实现、无命中、只支持整数秒”等结论仅适用于报告实际检查的版本；旧检出和旧执行报告不能否定后来提交新增的实现。新提交中出现相关文件时先核对该版本正文，不把旧版限制改成让本人再提供仓库或差异的问题。差异只展示文件开头时，可请求 projectEvidence 加 file（仓库相对路径）及 query（字面文本搜索）或 offset（从 0 开始的行偏移），读取同一 origin SHA 的 80 行、最多 6000 字符。例如 {"kind":"projectEvidence","projectId":"已读项目ID","evidenceId":"origin:完整SHA","file":"src/server.py","query":"interval"}。未读部分、搜索无命中及相似界面均不证明另一工具；工具归属和实际环境版本分别表述。代码存在不代表已部署。
+
+automaticReply 和 ownerAttention 仅放在结果顶层，不放入 lifecycleReview。

@@ -6082,8 +6082,9 @@ test('the controller reads the remote commit body through projectEvidence instea
   t.after(()=>{process.env.PATH=oldPath;});
   await writeFile(join(bin,'git'), "#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n", {mode:0o700});
   await writeFile(join(bin,'glab'), `#!/usr/bin/env node
-if(!process.argv.join(' ').includes('/repository/commits/${sha}/diff?per_page=12'))process.exit(1);
-process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));
+if(process.argv.join(' ').includes('/repository/commits/${sha}/diff?per_page=12'))process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));
+else if(process.argv.join(' ').includes('/repository/files/src%2Freplay.py?ref=${sha}'))process.stdout.write(JSON.stringify({file_path:'src/replay.py',commit_id:'${sha}',encoding:'base64',size:24,content:Buffer.from('interval = float(0.5)').toString('base64')}));
+else process.exit(1);
 `, {mode:0o700});
   process.env.PATH=bin+':'+oldPath;
   local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};
@@ -6096,11 +6097,13 @@ process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrie
     if(calls===1)return {...empty(),contextRequests:[{kind:'project',id:local.id}]};
     if(calls===2)return {...empty(),contextRequests:[{kind:'projectEvidence',projectId:local.id,evidenceId:candidate.id}]};
     assert.match(input.projectActivities[local.id].sources.remote[0].summary,/testCarrierType = 21/);
+    if(calls===3)return {...empty(),contextRequests:[{kind:'projectEvidence',projectId:local.id,evidenceId:candidate.id,file:'src/replay.py',query:'interval'}]};
+    assert.match(input.projectActivities[local.id].sources.remote[0].summary,/1: interval = float/);
     return empty();
   };
   const {retrieveControllerRound}=await import('../src/controller-retrieval.js');
   await retrieveControllerRound(w,p,[source],w.controllerSignal);
-  assert.equal(calls,3);assert.equal(candidate.summary,'enforce dispatch contract');
+  assert.equal(calls,4);assert.equal(candidate.summary,'enforce dispatch contract');
 });
 
 for (const related of [true, false]) test(`cited execution evidence is read through the current todo before coverage validation: related=${related}`, async t => {
@@ -6137,6 +6140,40 @@ for (const readable of [true,false]) test(`question resolution lookup references
   if(!readable){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/问题消解必须引用/);assert.equal(todo.questions.length,1);return;}
   await w.controller.run(undefined,undefined,undefined,event);
   assert.deepEqual(todo.questions,[]);assert.deepEqual(todo.questionResolutions![0]!.sourceIds,[record.id]);
+});
+
+test('owner attention is checked against the newly read project evidence and the version-bound execution report',async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'versioned-attention');
+  todo.projectId=local.id;todo.target=local.target;todo.runId='old-checkout-report';
+  local.activity={checkedAt:Date.now(),sources:{remote:[{id:'origin:'+'c'.repeat(40),summary:'new version adds Web controller'}]},unavailable:[]};
+  w.s.runs.push({id:todo.runId,requestId:'old',todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:1,result:'old checkout has no Web controller'});
+  let checked=false;
+  host.reviewOwnerAttention=async(_a,json)=>{
+    const input=JSON.parse(json);checked=true;
+    assert.match(input.context.projectActivities[local.id].sources.remote[0].summary,/adds Web controller/);
+    assert.match(input.context.workHistory[0].result,/old checkout/);
+    return {needed:false,withinScope:true,reason:'已有新版本证据，应先自行核对'};
+  };
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),ownerAttention:{summary:'看板版本待核对',counterpart:'同事',need:'核对代码版本',reason:'旧报告与新提交不同',recommendation:['先读新版本文件'],action:'请提供另一套工具的仓库'}});
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await w.controller.run(undefined,undefined,undefined,event);assert.ok(checked);assert.equal(todo.review?.ownerAttention,undefined);
+});
+
+test('new source reading capability automatically rechecks an old accepted project review once without changing business facts',async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'source-reader-upgrade');
+  todo.projectId=local.id;todo.target=local.target;
+  local.activity={version:'stable-source',checkedAt:Date.now(),sources:{remote:[{id:'origin:'+'c'.repeat(40),summary:'new source'}]},unavailable:[]};
+  const original=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  todo.review={projectActivityVersion:local.activity.version,summary:'旧能力下已复核',nextStep:'等待证据',needsAttention:false,checkedAt:1,nextCheckAt:Date.now()+86400000,eventId:original.id};
+  const {finishLifecycle}=await import('../src/controller-lifecycle.js');
+  finishLifecycle(w.s,p,todo,original,todo.review.nextCheckAt);
+  const before=structuredClone(todo);
+  const upgraded=reconcileLifecycle(w.s,p,()=>false).pending[todo.id];
+  assert.ok(upgraded);assert.notEqual(upgraded.id,original.id);assert.deepEqual(todo,before);
+  host.control=async(_a,json)=>({...lifecycleResult(JSON.parse(json)),lifecycleReview:{todoId:todo.id,summary:'已按新能力核对版本',nextStep:'等待真实验收',needsAttention:false}});
+  await w.controller.run(undefined,undefined,undefined,upgraded);
+  assert.ok(todo.review.evidenceReadVersion);
+  assert.equal(reconcileLifecycle(w.s,p,()=>false).pending[todo.id],undefined);
 });
 
 test('another sender cannot close an original item through owner command provenance', async t => {

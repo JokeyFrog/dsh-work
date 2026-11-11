@@ -10,6 +10,8 @@ import { digest } from "./controller-context.js";
 import { availableEvidence, fullRevision, type ActivitySource, type MergeDiff, type ProjectActivity, type ProjectEvidence } from "./project-activity.js";
 
 const exec = promisify(execFile);
+const privateSourcePath=/(?:^|\/)(?:\.[^/]+|[^/]*(?:credential|secret|password)[^/]*|[^/]+\.(?:pem|key|p12|env))(?:\/|$)/i;
+const privateSourceText=/(?:password|passwd|credential|api[_-]?key|access[_-]?token|authorization|bearer\s|private key|密码|口令|密钥)/i;
 function projectCommand(cwd: string, signal: AbortSignal) {
   const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin")].filter(Boolean).join(delimiter);
   const env = { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
@@ -54,13 +56,32 @@ export async function readMergeDiff(project: WorkProject, candidate: ProjectEvid
   return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
 }
 
-export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<ProjectEvidence> {
+export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal, selection?:{file:string;offset?:number;query?:string}): Promise<ProjectEvidence> {
   const revision = candidate.id.startsWith('origin:') ? candidate.id.slice(7) : '';
   if (project.target.kind !== 'local' || !fullRevision(revision)) throw Error('提交记录缺少本地项目或完整版本');
   const run = projectCommand(project.target.path, signal);
   const repo = repository(await run('git', ['remote', 'get-url', 'origin']));
-  const excerpt = await readCommitExcerpt(repositoryApi(repo, run), revision, signal, repo.host === 'github.com');
-  return {...structuredClone(candidate), summary: candidate.summary + '\n\n提交差异片段（最多 12 个文件、6000 字符，仅代码证据）：\n' + excerpt};
+  const api=repositoryApi(repo,run),github=repo.host==='github.com';
+  if(selection){
+    const {file,offset=0,query}=selection;
+    if(!file || file.length>500 || isAbsolute(file) || file.includes('\\') || file.includes(':') ||
+      file.split('/').some(part=>!part || part==='.' || part==='..') || privateSourcePath.test(file))throw Error('提交文件路径无效');
+    if(!Number.isSafeInteger(offset) || offset<0 || offset>100000 || query!==undefined && (!query.trim() || query.length>80))throw Error('提交文件范围无效');
+    const response=await api((github?'/contents/'+file.split('/').map(encodeURIComponent).join('/'):'/repository/files/'+encodeURIComponent(file))+'?ref='+revision);
+    if(github ? response?.type!=='file' || response.path!==file : response?.commit_id!==revision || response.file_path!==file)throw Error('提交文件版本或路径无效');
+    if(response.encoding!=='base64' || typeof response.content!=='string' || response.content.length>350000 ||
+      !Number.isSafeInteger(response.size) || response.size<0 || response.size>256*1024)throw Error('提交文件不可读取');
+    const text=Buffer.from(response.content,'base64').toString('utf8');
+    if(text.includes('\0') || privateSourceText.test(text))throw Error('提交文件不可读取');
+    const lines=text.split(/\r?\n/),hit=query===undefined?-1:lines.findIndex(line=>line.toLowerCase().includes(query.toLowerCase()));
+    if(query!==undefined && hit<0)throw Error('提交文件未找到查询文本，不能据此推断其他版本');
+    const start=hit<0?offset:Math.max(0,hit-20);
+    if(start>=lines.length)throw Error('提交文件范围超出正文');
+    const excerpt=lines.slice(start,start+80).map((line,i)=>(start+i+1)+': '+line).join('\n').slice(0,6000);
+    return {...structuredClone(candidate),summary:candidate.summary+'\n\n固定提交文件片段（仅该版本代码证据）：'+file+' · '+(start+1)+'–'+Math.min(start+80,lines.length)+' / '+lines.length+' 行\n'+excerpt};
+  }
+  const excerpt = await readCommitExcerpt(api, revision, signal, github);
+  return {...structuredClone(candidate), summary: candidate.summary + '\n\n提交差异片段（最多 12 个文件、每文件前 2000 字符、总计 6000 字符，仅代码证据；未展示部分需按文件读取，不能推断功能不存在）：\n' + excerpt};
 }
 
 async function readCommitExcerpt(api: (endpoint: string) => Promise<any>, revision: string, signal: AbortSignal, github = false) {
@@ -74,12 +95,10 @@ async function readCommitExcerpt(api: (endpoint: string) => Promise<any>, revisi
     } else rows = response;
   } catch { signal.throwIfAborted(); throw Error('提交差异暂不可读'); }
   if (!Array.isArray(rows)) throw Error('提交差异格式无效');
-  const privatePath = /(?:^|\/)(?:\.[^/]+|[^/]*(?:credential|secret|password)[^/]*|[^/]+\.(?:pem|key|p12|env))(?:\/|$)/i;
   const excerpts = rows.slice(0,12).flatMap(row => {
     const path = row?.new_path;
     if (typeof path !== "string" || typeof row.diff !== "string" || !row.diff.trim() || row.collapsed || row.too_large ||
-        privatePath.test(path) || typeof row.old_path === "string" && privatePath.test(row.old_path) ||
-        /(?:password|passwd|credential|api[_-]?key|access[_-]?token|authorization|bearer\s|private key|密码|口令|密钥)/i.test(row.diff)) return [];
+        privateSourcePath.test(path) || typeof row.old_path === "string" && privateSourcePath.test(row.old_path) || privateSourceText.test(row.diff)) return [];
     return [path.slice(0,240) + "\n" + row.diff.slice(0,2000)];
   });
   const excerpt = excerpts.join("\n\n").slice(0,6000);

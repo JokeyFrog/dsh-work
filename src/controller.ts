@@ -6,7 +6,7 @@ import { applyLinkedRequest } from "./pull-request-tracking.js";
 import { incompleteDelivery, canResumeInvestigation, awaitsAssessmentDecision, settledInvestigation } from "./todo-tracking.js";
 import { ReplyVerificationTimeout, prepareAutomaticReply, currentPreparedReply, recordPreparedReply } from "./automatic-reply.js";
 import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
-import { activityForTodo, observesProjectActivity, recordInvestigationEvidence } from "./project-activity.js";
+import { activityForTodo, observesProjectActivity, recordInvestigationEvidence, EVIDENCE_READ_VERSION } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
@@ -677,7 +677,7 @@ export class Controller {
           const nextTodo = structuredClone(todo!);
           applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep);
           const checkedAt = Date.now(), nextCheckAt = checkedAt + reviewDelay(nextTodo);
-          nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version, summary:review.summary,
+          nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version,evidenceReadVersion:EVIDENCE_READ_VERSION, summary:review.summary,
             nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id};
           const archive = new ControllerArchive(p.assistant.path);
           const saved = await archive.put("rounds", event.id, {
