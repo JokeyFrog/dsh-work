@@ -50,10 +50,30 @@ export async function mergeIncludedInDeployment(project: WorkProject, candidate:
 
 export async function readMergeDiff(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<MergeDiff> {
   const { api, revision } = await candidateApi(project, candidate, signal);
+  const excerpt = await readCommitExcerpt(api, revision, signal);
+  return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
+}
+
+export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<ProjectEvidence> {
+  const revision = candidate.id.startsWith('origin:') ? candidate.id.slice(7) : '';
+  if (project.target.kind !== 'local' || !fullRevision(revision)) throw Error('提交记录缺少本地项目或完整版本');
+  const run = projectCommand(project.target.path, signal);
+  const repo = repository(await run('git', ['remote', 'get-url', 'origin']));
+  const excerpt = await readCommitExcerpt(repositoryApi(repo, run), revision, signal, repo.host === 'github.com');
+  return {...structuredClone(candidate), summary: candidate.summary + '\n\n提交差异片段（最多 12 个文件、6000 字符，仅代码证据）：\n' + excerpt};
+}
+
+async function readCommitExcerpt(api: (endpoint: string) => Promise<any>, revision: string, signal: AbortSignal, github = false) {
   let rows;
-  try { rows = await api("/repository/commits/" + revision + "/diff?per_page=12"); }
-  catch { signal.throwIfAborted(); throw Error("GitLab 提交差异暂不可读"); }
-  if (!Array.isArray(rows)) throw Error("GitLab 提交差异格式无效");
+  try {
+    const response = await api(github ? '/commits/' + revision + '?per_page=12' : '/repository/commits/' + revision + '/diff?per_page=12');
+    if (github) {
+      if (response?.sha !== revision || !Array.isArray(response.files)) throw Error('提交版本或文件列表无效');
+      rows = response.files.map((file: {filename?: string; previous_filename?: string; patch?: string}) =>
+        ({new_path:file.filename,old_path:file.previous_filename,diff:file.patch}));
+    } else rows = response;
+  } catch { signal.throwIfAborted(); throw Error('提交差异暂不可读'); }
+  if (!Array.isArray(rows)) throw Error('提交差异格式无效');
   const privatePath = /(?:^|\/)(?:\.[^/]+|[^/]*(?:credential|secret|password)[^/]*|[^/]+\.(?:pem|key|p12|env))(?:\/|$)/i;
   const excerpts = rows.slice(0,12).flatMap(row => {
     const path = row?.new_path;
@@ -64,7 +84,7 @@ export async function readMergeDiff(project: WorkProject, candidate: ProjectEvid
   });
   const excerpt = excerpts.join("\n\n").slice(0,6000);
   if (!excerpt.trim()) throw Error("合入版本没有可读取的差异片段");
-  return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
+  return excerpt;
 }
 const compact = (v: unknown, max = 180) => typeof v === "string" ? v.replace(/\s+/g, " ").slice(0, max) : "";
 const revision = (v: unknown) => typeof v === "string" && /^[0-9a-f]{7,64}$/i.test(v) ? v : "";

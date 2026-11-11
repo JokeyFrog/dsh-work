@@ -4,6 +4,8 @@ updated: 2026-11-10
 ---
 # 项目源映射
 
+2026-11-11，历史 JSON 技术失败自动接续及远端提交正文读取以[当前生命周期规则](../../../docs/controller-lifecycle.md#格式失败自动恢复2026-11-11)、[接续验收](../../../docs/verification/2026-11-11-controller-history-recovery.md)为准；格式失败与业务取证缺口分别调度，具体本机发布版本以环境契约为准。
+
 2026-11-11 主控运行审查的五项修复以[消息回合](../../../docs/controller-message-turn.md)、[生命周期](../../../docs/controller-lifecycle.md)和[本地及发布验收](../../../docs/verification/2026-11-11-controller-audit-recovery.md)为准。
 
 2026-11-10 HikBot 本人确认合入遵循[主控通道确认规则](../../../docs/hikbot-platform-gateway.md#在-hikbot-确认合入)。实发故障、原事项接续及隔离回放见[验收记录](../../../docs/verification/2026-11-10-hikbot-merge-receipt.md)。

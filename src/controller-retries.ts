@@ -9,6 +9,37 @@ export interface EvidenceRetry {
   version?: string;
   sameVersionAttempts?: number;
   blocked?: boolean;
+  failureKind?: 'format' | 'evidence' | 'transient';
+  recoveryVersion?: string;
+}
+
+// Identifies the retrieval capability that can repair old unread-record failures.
+const RECOVERY_VERSION = 'remote-commit-body-v1';
+
+function formatFailure(error: unknown) {
+  if (error instanceof ZodError || error instanceof SyntaxError) return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/(?:Expected|Unexpected|Unterminated|invalid).*JSON|JSON.*(?:position|input)|ZodError/i.test(message)) return true;
+  try {
+    const issues: unknown = JSON.parse(message);
+    return Array.isArray(issues) && issues.length > 0 && issues.every(issue =>
+      issue && typeof issue.code === 'string' && Array.isArray(issue.path));
+  } catch { return false; }
+}
+
+// Resume old formatting suspensions and failures that the new reader can repair.
+// Start one bounded window while preserving the cumulative attempt history.
+export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now()) {
+  if (!retry.blocked) return false;
+  const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
+  const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION && /推进引用了未读取的项目记录/.test(retry.error ?? '');
+  if (!format && !upgradedRead) return false;
+  retry.blocked = false;
+  retry.failureKind = format ? 'format' : 'evidence';
+  retry.recoveryVersion = RECOVERY_VERSION;
+  retry.sameVersionAttempts = 0;
+  retry.nextAttemptAt = now;
+  return true;
 }
 
 export function messageRetryVersion(s: State, m: Message) {
@@ -25,9 +56,12 @@ export function evidenceRetry(error: unknown, previous: EvidenceRetry | undefine
   const message = error instanceof Error ? error.message : '主控处理失败';
   const attempts = (previous?.attempts ?? 0) + 1;
   const sameVersionAttempts = previous?.version === version ? (previous.sameVersionAttempts ?? 0) + 1 : 1;
-  const evidenceFailure = error instanceof ZodError || error instanceof SyntaxError ||
-    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|尚未完整读取|格式无效|本人提醒超出原事项/.test(message);
+  const failureKind = formatFailure(error) ? 'format' :
+    /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|尚未完整读取|格式无效|本人提醒超出原事项/.test(message) ? 'evidence' : 'transient';
+  const delay = failureKind === 'format' && sameVersionAttempts >= 3
+    ? 30 * 60000 * 2 ** Math.min(sameVersionAttempts - 3, 6)
+    : 30000 * 2 ** Math.min((failureKind !== 'transient' ? sameVersionAttempts : attempts) - 1, 7);
   return { attempts, version, sameVersionAttempts, error: message,
-    nextAttemptAt: Date.now() + Math.min(ceiling, 30000 * 2 ** Math.min((evidenceFailure ? sameVersionAttempts : attempts) - 1, 7)),
-    blocked: evidenceFailure && sameVersionAttempts >= 3 };
+    failureKind, recoveryVersion: RECOVERY_VERSION, nextAttemptAt: Date.now() + Math.min(failureKind === 'format' ? 3600000 : ceiling, delay),
+    blocked: failureKind === 'evidence' && sameVersionAttempts >= 3 };
 }

@@ -200,3 +200,43 @@ test("an arbitrary human branch supplies an immutable diff and deployment ancest
   assert.ok(offline.unavailable.includes("mergeCandidates"));assert.ok(offline.unavailable.includes("pullRequests"));
   assert.deepEqual(offline.sources.mergeCandidates,next.sources.mergeCandidates);
 });
+
+test('a remote commit index can be expanded to its pinned diff without fetching or changing the checkout', async t => {
+  const f = await remoteFixture(t);
+  const { readRemoteCommitEvidence } = await import('../src/project-evidence.js');
+  const sha = 'c'.repeat(40), endpoint = '/repository/commits/' + sha + '/diff?per_page=12';
+  f.rows[endpoint] = [{new_path:'src/dispatch.py',diff:'-testCarrierType = 14\n+testCarrierType = 21'},
+    {new_path:'.env',diff:'+PRIVATE_VALUE'}, {new_path:'src/auth.py',diff:'+password=PRIVATE_VALUE'},
+    {new_path:'src/collapsed.py',collapsed:true,diff:'hidden'}];
+  await f.poll();
+  const candidate = {id:'origin:' + sha, summary:'enforce dispatch contract'};
+  const before = f.git('status','--porcelain'), head = f.git('rev-parse','HEAD');
+  const project = {id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject;
+  const evidence = await readRemoteCommitEvidence(project,candidate,new AbortController().signal);
+  assert.match(evidence.summary,/testCarrierType = 21/);
+  assert.doesNotMatch(evidence.summary,/PRIVATE_VALUE|hidden/);
+  assert.equal(evidence.id,candidate.id);
+  assert.equal(evidence.deployment,undefined);
+  assert.equal(candidate.summary,'enforce dispatch contract');
+  assert.equal(f.git('rev-parse','HEAD'),head);assert.equal(f.git('status','--porcelain'),before);
+  const calls=(await readFile(f.calls,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(calls.includes(endpoint));
+  await assert.rejects(readRemoteCommitEvidence(project,{...candidate,id:'origin:main'},new AbortController().signal),/完整版本/);
+  f.rows[endpoint]={error:'HTTP 503'};await f.poll();
+  await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal),/差异暂不可读/);
+});
+
+test('GitHub commit evidence uses the exact SHA and the same restricted diff reader', async t => {
+  const f=await remoteFixture(t), sha='e'.repeat(40);
+  const {readRemoteCommitEvidence}=await import('../src/project-evidence.js');
+  f.git('remote','set-url','origin','git@github.com:team/algo.git');
+  const body={sha,files:[{filename:'src/replay.py',patch:'+testCarrierType = 21'},
+    {filename:'src/config.py',previous_filename:'.env',patch:'+PRIVATE_VALUE'}]};
+  await writeFile(join(f.repo,'../bin/gh'),`#!/usr/bin/env node
+if(!process.argv.join(' ').includes('repos/team/algo/commits/${sha}?per_page=12'))process.exit(1);
+process.stdout.write(${JSON.stringify(JSON.stringify(body))});
+`,{mode:0o700});
+  const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject;
+  const row=await readRemoteCommitEvidence(project,{id:'origin:'+sha,summary:'commit'},new AbortController().signal);
+  assert.match(row.summary,/testCarrierType = 21/);assert.doesNotMatch(row.summary,/PRIVATE_VALUE/);
+});
