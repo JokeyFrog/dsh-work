@@ -539,12 +539,15 @@ with sync_playwright() as p:
         open_cast()
         download = modal.get_by_role('button', name='下载并投屏', exact=True)
         expect(download).to_be_focused()
+        expect(download).to_have_css('outline-style', 'none')
+        expect(download).to_have_css('box-shadow', 'none')
         expect(modal).to_have_attribute('aria-modal', 'true')
         expect(modal).to_contain_text('GitLab')
         page.keyboard.press('Shift+Tab')
         expect(modal.get_by_role('button', name='取消', exact=True)).to_be_focused()
         page.keyboard.press('Tab')
         expect(download).to_be_focused()
+        expect(download).to_have_css('text-decoration-line', 'underline')
         page.screenshot(path=str(out / 'cast-download-ready.png'), full_page=True)
         page.keyboard.press('Escape')
         expect(modal).to_have_count(0)
@@ -947,6 +950,28 @@ with sync_playwright() as p:
         sys.exit(0)
 
     if args.styles_only:
+        def focus_appearance(scope):
+            result = scope.locator('body').evaluate('''body => {
+              const failures = []; let checked = 0;
+              const previous = body.ownerDocument.activeElement;
+              for (const el of body.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')) {
+                if (!el.getClientRects().length || el.disabled || getComputedStyle(el).visibility === 'hidden') continue;
+                el.focus({preventScroll: true});
+                if (body.ownerDocument.activeElement !== el) continue;
+                checked++;
+                for (let node = el; node && node !== body; node = node.parentElement) {
+                  const css = getComputedStyle(node);
+                  if (css.outlineStyle !== 'none' && parseFloat(css.outlineWidth) > 0)
+                    failures.push({tag: node.tagName, class: node.className, outline: css.outline});
+                }
+                el.blur();
+              }
+              if (previous && previous !== body) previous.focus({preventScroll: true});
+              return {checked, failures};
+            }''')
+            assert not result['failures'], result
+            return result['checked']
+
         def typography(scope):
             result = scope.locator('body').evaluate('''body => {
               const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -962,10 +987,13 @@ with sync_playwright() as p:
             }''')
             assert all(not failures for failures in result.values()), result
 
-        for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings',
-                     'project-settings&project=11111111-1111-4111-8111-111111111111']:
+        views = ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings',
+                 'project-settings&project=11111111-1111-4111-8111-111111111111']
+        focused_controls = 0
+        for view in views:
             goto(view)
             typography(page)
+            focused_controls += focus_appearance(page)
             expect(page.locator('main.content')).to_have_attribute('aria-label', re.compile('.+'))
             expect(page.locator('main.content h1, main.content .page-heading .eyebrow')).to_have_count(0)
             fits('1920 style ' + view)
@@ -974,6 +1002,29 @@ with sync_playwright() as p:
             if view == 'documents':
                 expect(page.locator('.upload-button input')).to_have_css('opacity', '0')
         checks.append('all ten pages share 14px actions, documented 13px compact todo actions, inherited metric figures, 13px labels and 12px pills')
+
+        for theme in ['light', 'dark']:
+            page.emulate_media(color_scheme=theme)
+            for view in views:
+                goto(view)
+                focused_controls += focus_appearance(page)
+            goto('messages')
+            search = page.get_by_placeholder('搜索相关消息')
+            search.click(); search.fill('张工')
+            expect(search).to_have_value('张工')
+            expect(search).to_have_css('outline-style', 'none')
+            shot('focus-search-' + theme)
+            search.fill('')
+            page.locator('.inbox-item').first.click()
+            editor = page.locator('.message-composer textarea')
+            editor.click(); editor.fill('仅本地检查输入样式')
+            expect(editor).to_have_value('仅本地检查输入样式')
+            expect(editor).to_have_css('outline-style', 'none')
+            expect(page.locator('.composer-surface')).to_have_css('outline-style', 'none')
+            shot('focus-composer-' + theme)
+            editor.fill('')
+        page.emulate_media(color_scheme='light')
+        checks.append(f'{focused_controls} focused controls across all ten pages in light/dark themes have no outer rectangles; search and composer still accept input')
 
         def overview_error(route):
             response = route.fetch()
@@ -990,7 +1041,9 @@ with sync_playwright() as p:
         expect(tooltip).to_have_css('color', page.locator('html').evaluate('e=>getComputedStyle(e).color'))
         error_hint.focus()
         page.keyboard.press('Tab'); page.keyboard.press('Shift+Tab')
-        expect(error_hint).to_have_css('outline-style', 'solid')
+        expect(error_hint).to_be_focused()
+        expect(error_hint).to_have_css('outline-style', 'none')
+        expect(error_hint).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
         shot('style-overview-error-popover')
         page.unroute('**/api/state', overview_error)
         checks.append('new overview error popover uses shared 12px text, theme colors and visible keyboard focus')
@@ -1007,7 +1060,10 @@ with sync_playwright() as p:
         back.focus()
         back.press('Tab')
         page.keyboard.press('Shift+Tab')
-        assert back.evaluate('e => getComputedStyle(e).outlineStyle') == 'solid'
+        expect(back).to_be_focused()
+        expect(back).to_have_css('outline-style', 'none')
+        expect(back).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+        focus_appearance(page)
         shot('style-batch-dialog')
         page.get_by_role('button', name='返回', exact=True).click()
         checks.append('batch dialog labels/actions share the same scale and keyboard focus remains visible')
@@ -1038,10 +1094,21 @@ with sync_playwright() as p:
         page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
         frame = page.frame_locator('iframe')
         expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
+        focus_appearance(page)
+        for locator in [page.get_by_role('tab', name='Work', exact=True),
+                        page.get_by_placeholder('搜索项目或对话'),
+                        page.locator('.amr-project-name').first,
+                        page.get_by_role('button', name='添加项目', exact=True)]:
+            locator.focus()
+            expect(locator).to_be_focused()
+            expect(locator).to_have_css('outline-style', 'none')
+            expect(locator).to_have_css('box-shadow', 'none')
+        shot('focus-host-projects')
         page.get_by_role('button', name='更多', exact=True).click()
         page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
         expect(frame.get_by_role('button', name='保存配置', exact=True)).to_be_visible()
         typography(frame)
+        focus_appearance(frame)
         action = frame.get_by_role('button', name='保存配置', exact=True)
         fields = ['fontSize', 'lineHeight', 'borderRadius', 'height', 'backgroundColor', 'color']
         def appearance(locator):

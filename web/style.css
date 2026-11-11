@@ -249,7 +249,6 @@
   padding: 5px 0;
   height: 30px;
   width: 100%;
-  outline-offset: 0;
 }
 .segmented { display: flex; align-items: center; }
 .list-toolbar .segmented { display: flex; align-items: center; }
@@ -2181,9 +2180,6 @@ dialog::backdrop {
 @container (max-width: 520px) {
   .inbox-panel .chat-header .button-row { gap: 6px; }
 }
-.message.focused .message-text {
-  border-color: color-mix(in srgb, var(--link) 35%, var(--line));
-}
 .mention-label {
   padding: 2px 5px;
   border-radius: 3px;
@@ -2300,16 +2296,6 @@ dialog::backdrop {
 .upload-button.disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.search:focus-within,
-.document-search:focus-within {
-  border-color: var(--line);
-}
-.search input:focus-visible,
-.document-search input:focus-visible {
-  outline: none;
-  box-shadow: none;
 }
 
 /* Compact metadata stays inline; prose and expanded details retain natural wrapping. */
@@ -2725,7 +2711,6 @@ dialog::backdrop {
 
 .message-composer { flex-shrink: 0; border-top: 1px solid var(--line); padding: 8px 12px; background: var(--surface-card); }
 .composer-surface { border: 1px solid var(--control-line); border-radius: var(--work-control-radius); padding: 4px; background: var(--surface-card); }
-.composer-surface:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .composer-editor { display: grid; min-width: 0; max-height: 148px; overflow-y: auto; }
 .message-composer textarea { grid-area: 1 / 1; display: block; width: 100%; min-height: 60px; padding: 8px 10px; resize: none; border: 0; border-radius: 8px; background: transparent; }
 .composer-suggestion { grid-area: 1 / 1; align-self: start; padding: 8px 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 22px; pointer-events: none; }
@@ -2765,7 +2750,6 @@ dialog::backdrop {
 .settings-card > .button-row, .settings-card > .settings-actions { margin-top: auto; }
 .run-list, .office-list, .bot-grid { gap: 12px; }
 .run-card, .office-item, .bot-card { padding: 16px; }
-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 4px; }
 .work-overview { padding: 12px 16px; margin-bottom: 10px; }
 .work-overview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .work-overview-heading { justify-content: space-between; }
@@ -2897,7 +2881,7 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
   border-block-end: 1px solid var(--line);
   background: var(--surface-card);
 }
-.todo-card:has(> input:checked) { background: color-mix(in srgb, var(--focus) 5%, var(--surface-card)); }
+.todo-card:has(> input:checked) { background: var(--selected); }
 .todo-card > input { margin: 4.5px 0 0; }
 .todo-details { min-width: 0; }
 .todo-summary { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: start; gap: 2px 6px; cursor: pointer; list-style: none; color: var(--ink); }
@@ -2994,7 +2978,6 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; bo
   padding: 9px 11px 7px;
 }
 .message.own .quoted-bubble { background: var(--selected); }
-.message.focused .quoted-bubble { border-color: color-mix(in srgb, var(--link) 35%, var(--line)); }
 .message-quote {
   margin: 0; background: transparent; padding: 2px 0 2px 9px; border-inline-start: 2px solid color-mix(in srgb, var(--link) 50%, var(--line));
   max-width: 44ch; color: var(--text-secondary); font-size: var(--work-font-caption);

@@ -26,7 +26,6 @@
   --line: var(--dsw-alias-border-l2, #0000001a);
   --control-line: var(--dsw-alias-border-l3, #0000001f);
   --link: var(--dsw-alias-link, #4d6bfe);
-  --focus: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe));
   --success: var(--dsw-alias-state-success-primary, #12a670);
   --warning: var(--dsw-alias-state-warn-label, #dd8629);
   --danger: var(--dsw-alias-state-error-primary, #e54d42);
@@ -118,10 +117,17 @@ button:disabled, .upload-button.disabled, .upload-button:has(input:disabled) {
 .icon { min-height: 28px; width: 28px; height: 28px; padding: 0; border-radius: var(--dsw-radius-sm, 8px); flex-shrink: 0; }
 .wide { width: 100%; }
 button > svg, .button > svg, .upload-button > svg { flex-shrink: 0; }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
-a:focus-visible, summary:focus-visible, .upload-button:focus-within {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--focus);
-  outline-offset: 2px;
+/* No outer focus rectangles, including browser-default rings on scroll regions.
+   Keyboard navigation uses the existing surface and border instead. */
+:focus { outline: none; }
+button:not(.primary):focus-visible, summary:focus-visible,
+.button:not(.primary):focus-visible, .upload-button:has(input:focus-visible) { background-color: var(--hover); }
+.primary:focus-visible { background: var(--primary-hover); }
+a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible,
+.search:focus-within, .document-search:focus-within,
+.composer-surface:has(textarea:focus-visible) {
+  border-color: color-mix(in srgb, var(--text-secondary) 55%, var(--control-line));
 }
 input, select, textarea { font-size: var(--work-font-body); font-weight: 400; line-height: 22px; }
 @layer controls {
@@ -234,7 +240,6 @@ small, .small-text { font-size: var(--work-font-caption); }
   border-radius: var(--dsw-radius-sm, 8px);
   font-weight: 500;
 }
-.composer-surface textarea:focus-visible { outline: none; }
 .composer-surface textarea { resize: none; }
 .composer-surface textarea[data-suggesting]::placeholder { color: transparent; }
 .composer-suggestion-hint kbd, .composer-stale kbd {

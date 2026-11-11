@@ -44,7 +44,9 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     expect(suggestion.locator('span').first).to_have_text(original)
     assert page.locator('.message-composer').bounding_box()['height'] <= 130
     field.focus()
-    assert page.locator('.composer-surface').evaluate("e=>getComputedStyle(e).outlineStyle !== 'none'")
+    expect(field).to_be_focused()
+    expect(field).to_have_css('outline-style', 'none')
+    expect(page.locator('.composer-surface')).to_have_css('outline-style', 'none')
     shot('reply-ghost-desktop')
     page.locator('.message-composer').screenshot(path='.runtime/verification/work-surface/reply-composer-detail.png')
     page.emulate_media(color_scheme='dark')

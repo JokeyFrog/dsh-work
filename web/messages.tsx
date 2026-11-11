@@ -328,11 +328,7 @@ export function Messages({
                   {(!index || new Date(m.time).toDateString() !== new Date(history[index - 1]!.time).toDateString()) && m.time > 0 && <div className="message-day"><time dateTime={new Date(m.time).toISOString()}>{day.format(m.time)}</time></div>}
                   <article
                     data-focused={m.seq === focus}
-                    className={
-                      "message " +
-                      (m.own ? "own " : "") +
-                      (m.seq === focus ? "focused" : "")
-                    }
+                    className={m.own ? "message own" : "message"}
                   >
                     <span className="message-avatar">
                       {m.senderName.slice(0, 1) || "?"}

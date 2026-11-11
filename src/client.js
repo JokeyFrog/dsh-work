@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       }
       function Tabs() {
         const mode = useMode().mode;
-        return h("div", {role:"tablist", "aria-label":"工作模式",style:{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",width:132,alignItems:"center",gap:2,padding:2,background:"var(--dsw-alias-bg-module-platform, #f5f6f7)",border:0,borderRadius:"var(--dsw-radius-md,12px)",WebkitAppRegion:"no-drag"}},
+        return h("div", {className:"amr-mode-tabs","data-mode":mode,role:"tablist", "aria-label":"工作模式",style:{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",width:132,alignItems:"center",gap:2,padding:2,background:"var(--dsw-alias-bg-module-platform, #f5f6f7)",border:0,borderRadius:"var(--dsw-radius-md,12px)",WebkitAppRegion:"no-drag"}},
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:".5px solid "+(mode===id?"var(--dsw-alias-border-l3,#0000001f)":"transparent"),borderRadius:"var(--dsw-radius-sm,8px)",height:28,padding:"0 12px",cursor:"pointer",font:"400 14px/20px var(--dsw-font-family, system-ui)",fontWeight:mode===id?600:400,color:mode===id?"var(--dsw-alias-label-primary, #0f1115)":"var(--dsw-alias-label-tertiary, #86909c)",background:mode===id?"var(--dsw-alias-bg-layer-3, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
@@ -172,7 +172,7 @@ window.__ModuleLoader__.load({
             .amr-cast-dialog::backdrop{background:#0006}.amr-cast-dialog h2{font:600 20px/28px var(--dsw-font-family,system-ui);margin:0 0 12px}.amr-cast-dialog p{margin:0;color:var(--dsw-alias-label-secondary,#61666b);overflow-wrap:anywhere}
             .amr-cast-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-cast-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:24px}
             .amr-cast-actions button{min-height:36px;padding:6px 14px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-md,12px);font:inherit;cursor:pointer;background:var(--dsw-alias-bg-layer-1,Canvas);color:inherit}.amr-cast-actions button[data-primary]{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-layer-1,Canvas);border-color:transparent}
-            .amr-cast-actions button:hover:not(:disabled){filter:brightness(.94)}.amr-cast-actions button:disabled{opacity:.5;cursor:wait}.amr-cast-actions button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:3px}
+            .amr-cast-actions button:hover:not(:disabled){filter:brightness(.94)}.amr-cast-actions button:disabled{opacity:.5;cursor:wait}
           `),
           h("h2",{id:"amr-cast-title"},"会议室投屏"),
           h("p",{id:"amr-cast-description",role:busy ? "status" : undefined,"aria-live":"polite"},description),
@@ -182,7 +182,14 @@ window.__ModuleLoader__.load({
             action && h("button",{ref:primary,type:"button","data-primary":true,disabled:busy,onClick:()=>void runCast(action)},action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
       }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog));
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h("style",null,`
+            body:has(.amr-mode-tabs[data-mode="amr"]) :focus,
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog):focus,
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :focus{outline:none;box-shadow:none}
+            body:has(.amr-mode-tabs[data-mode="amr"]) :is(button,summary):focus-visible,
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :is(button,summary):focus-visible{text-decoration:underline;text-underline-offset:3px}
+            .amr-project-tree input:focus-visible{border-color:var(--dsw-alias-label-secondary,#61666b)}
+          `));
       }
       ctx.slots.inject("main", () => ctx.slots.register({name:"main",key:"amr-test-work"},Panel));
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
@@ -408,7 +415,7 @@ window.__ModuleLoader__.load({
                     h(IconChecklistOutlineRegular,{size:options.size ?? 16}),
                     h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"var(--dsw-alias-state-error-primary,#de493e)",color:"#fff",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:12,lineHeight:"20px",textAlign:"center"}},newTodos))
                 : menuIcons[selection?.only] ? h(menuIcons[selection.only],{size:options.size ?? 16}) : null)
-              : mode==="amr" && name==="sidebar.settings" ? h("div",{style:{display:"flex",alignItems:"center",gap:8,padding:8}},
+              : mode==="amr" && name==="sidebar.settings" ? h("div",{className:"amr-account-actions",style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
@@ -468,7 +475,6 @@ window.__ModuleLoader__.load({
             .amr-project-heading:hover .amr-project-chevron,.amr-project-heading:focus-within .amr-project-chevron{display:block}
             .amr-project-actions{display:inline-flex;align-items:center;gap:15px;visibility:hidden}
             .amr-project-heading:hover .amr-project-actions,.amr-project-heading:focus-within .amr-project-actions,.amr-project-actions[data-open]{visibility:visible}
-            .amr-project-heading button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#5469d4);outline-offset:2px;border-radius:3px}
             div:has(>.amr-project-summary){--dsw-hovercard-bg:var(--dsw-alias-bg-layer-1,Canvas);border:1px solid var(--dsw-alias-border-l2,#0000001a)}
             .amr-project-summary{display:flex;flex-direction:column;gap:8px;max-width:320px;font:12px/18px var(--dsw-font-family,system-ui);color:var(--dsw-alias-label-secondary,#61666b)}
             .amr-project-summary strong{font-size:14px;color:var(--dsw-alias-label-primary,#0f1115);overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
