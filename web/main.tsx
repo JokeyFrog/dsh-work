@@ -436,7 +436,7 @@ function App() {
             )}
             <main aria-label={nav.find(([id]) => id === view)?.[1] ?? (view === "project-settings" ? "项目设置" : "项目管理")} className={"content" + (view === "messages" ? " messages-content" : "")}>
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
-                <div className="project-page-bar"><span className="project-context-name">{project.name}</span>
+                <div className="project-page-bar">
                 <nav className="project-tabs" aria-label="项目页面">
                   {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => id === "todos" ? openTodos(project?.id) : setView(id)}>{label}</button>)}
                 </nav></div>
@@ -636,6 +636,8 @@ function Todos({
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
   const scoped = projectId ? s.todos.filter(t => t.projectId === projectId) : s.todos;
   const needsOwner = new Set(scoped.filter(t => isPendingTodo(t) && todoStatus(t, s).needsOwnerAction).map(t => t.id));
+  const pendingCount = scoped.filter(t => !t.consolidatedInto && isPendingTodo(t)).length;
+  const runningCount = scoped.filter(t => !t.consolidatedInto && isRunningTodo(t)).length;
   const filter = chosenFilter === "auto" ? (needsOwner.size ? "owner" : "pending") : chosenFilter;
   const items = scoped
     .filter(t => !t.consolidatedInto || filter === "dismissed")
@@ -650,8 +652,8 @@ function Todos({
         <div className="segmented" role="group" aria-label="事项状态">
           {[
             ["owner", `需我处理（${needsOwner.size}）`],
-            ["pending", "待处理"],
-            ["running", "执行中"],
+            ["pending", `待处理（${pendingCount}）`],
+            ["running", `执行中（${runningCount}）`],
             ["done", "本轮结束"],
             ["dismissed", "已忽略"],
             ["closed", "已关闭"],
@@ -670,14 +672,12 @@ function Todos({
             </button>
           ))}
         </div>
-        <label className="todo-age-filter">事项时间
-          <select aria-label="按事项时间筛选" value={ageFilter} onChange={e => {
-            setAgeFilter(e.target.value as TodoAge);
-            setSelected([]);
-          }}>
-            {todoAgeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
+        <select className="todo-age-filter" aria-label="按事项时间筛选" value={ageFilter} onChange={e => {
+          setAgeFilter(e.target.value as TodoAge);
+          setSelected([]);
+        }}>
+          {todoAgeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
       </div>
       {items.length > 0 && <div className="todo-batch-bar" role="group" aria-label="批量操作">
         {selectable.length > 0 && <label className="todo-select-all">

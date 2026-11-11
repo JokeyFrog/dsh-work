@@ -4,6 +4,10 @@ updated: 2026-11-11
 ---
 # 项目源映射
 
+2026-11-11 待办状态数量及项目页签简化以[样式契约](../../../docs/ui-style.md#待办状态数量与项目页签2026-11-11)、[当前能力](../current/work-surface.md#待办状态数量与项目页签2026-11-11)及[本地验收](../../../docs/verification/2026-11-11-todo-toolbar.md)为准：待处理、执行中按当前项目范围显示数量，删除时间筛选前置标签及项目页签旁重复名称；真实环境未重载。
+
+2026-11-11 Work 聚焦与选中以[样式契约](../../../docs/ui-style.md#聚焦与选中2026-11-11)、[当前能力](../current/work-surface.md#中性聚焦2026-11-11)及[本地验收](../../../docs/verification/2026-11-11-neutral-focus.md)为准：移除蓝色聚焦外框、宿主 Work 聚焦阴影和消息定位蓝边，保留轻微中性键盘提示；运行环境未重载。
+
 跨私聊协作、保留归并来源及原会话答复以[消息入口契约](../../../docs/controller-message-turn.md#跨私聊协调归入原需求)及[协调验收](../../../docs/verification/2026-11-11-cross-chat-coordination.md)为准。
 
 事项完整结论、独立证据复核及历史更正以[生命周期契约](../../../docs/controller-lifecycle.md#当前复核结论与更正历史2026-11-11)及[历史事项验收](../../../docs/verification/2026-11-11-controller-history-recovery.md)为准。
