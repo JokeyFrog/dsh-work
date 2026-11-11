@@ -79,9 +79,21 @@ updated: 2026-11-11
 
 现在仅对本人原发起、普通私聊、原卡已关联消息中唯一可识别的非本人对方扩展事实参与者；群聊、无关发言人、多身份歧义继续拒绝，执行授权保持。旧同类冻结按新恢复标记仅核对一次；新保存复核标记更新，旧已保存结论也可再核对。原卡不手动修改。四项专门回归验证接纳唯一对方和三类拒绝边界，677 项本地测试、构建、四项安装 SDK PASS。
 
+## 第四次发布与接续验收
+
+实现 81f26bea767ed85d4bcd3a3c3d469cfaeb811736 已推送，经 [MR !18](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/18) 合入 develop 的 dc78ccc7844d360cbfba55e1cf0f1d44c9f97a38；从该合并提交重新构建并复测 677 项测试及四项安装 Electron SDK，全部 PASS。
+
+12:42 在完整停机备份与逐项核对后加载 dc78ccc7844d。真实宿主/通道、Work 资源、主控指令、45 项制品、原 6 项目、175 事项、4998 消息、43 执行、36 回复和 1302 份会话日志前缀核对 PASS；安装 profile 唯一组件，HikBot 在线，原业务 MR !3 状态与验证不变。实际原卡确实满足“本人原始消息、普通私聊、已关联唯一对方”条件，证明文件为 peer-rule-proof.json。私有发布及后续接受回合证据位于 .runtime/environment-operations/controller-history-recovery-v4-20261111/。
+
+## 进展答复接续与提交正文绑定
+
+12:45 的真实候选已能通过 followup 的私聊参与者检查，却在连带进展答复的另一处 senderId 相等限制被拒绝。另以同一生产调用路径复现：固定提交正文已补读后，答复仍把正文与原目录摘要作完整比较而误报观察变化。两条正向回归在修复前分别报“进展答复必须关联原事项和原发起人”“答复的项目证据已变化”。
+
+将稳定的原事项对方识别共享给后续事实和答复，保留群聊/无关人/身份歧义的收件人限制；只有程序按完整 origin SHA 扩展的正文可在原观察版本及其余元数据一致时用于答复。原观察变化依旧拒绝。覆盖问题消解后的答复证据重绑定、真实收件人、源码正文、变化拒绝，并保证旧已修复失败的退避仅被唤醒一次。七项专门回归及完整 684 项本地测试、构建、四项安装 SDK PASS。答复若转述仓库报告需说明来源和版本，不能声称本轮或当前环境已实测；无法形成可靠答复时省略候选，正常提交有效复核。
+
 ## 修改文件
 
-- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller.ts、src/types.ts。
+- 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller.ts、src/message-context.ts、src/automatic-reply.ts、src/types.ts。
 - 取证正文及引用：src/controller-retrieval.ts、src/controller-schema.ts、src/project-context.ts、src/project-activity.ts、src/project-evidence.ts、src/dsh.ts。
 - 回归：tests/controller.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。

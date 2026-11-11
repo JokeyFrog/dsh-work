@@ -1,9 +1,9 @@
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply, Run, Todo, WorkerImage } from "./types.js";
-import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
+import { availableEvidence, currentMergeDiff, fullRevision, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import { automaticReplySchema, replyVerificationSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
-import { isBotMessage } from "./message-context.js";
+import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
 
@@ -71,7 +71,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
   }
 
   for (const related of context?.existingTodos ?? []) {
-    if (related.chatId !== source.chatId || related.senderId !== source.senderId || todo && related.id !== todo.id) continue;
+    if (related.chatId !== source.chatId || todoReplyCounterpart(w.s,related) !== source.senderId || todo && related.id !== todo.id) continue;
     for (const run of context?.workHistory ?? []) {
       if (run.state !== "done" || !run.todoIds.includes(related.id) || run.projectId !== related.projectId || !claimIds.includes(run.id)) continue;
       if (digest(w.s.runs.find(r => r.id === run.id) ?? null) !== digest(run)) throw Error("答复的执行证据已变化");
@@ -88,8 +88,14 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
     if (!rows.length && !diffs.length) continue;
 
     if (diffs.some(diff => !currentMergeDiff(current, diff))) throw Error("合入差异来源已变化");
-    if (rows.length && (!current || current.version!==activity.version || rows.some(row=>
-        !availableEvidence(current).some(live=>live.id===row.id && digest(live)===digest(row))))) throw Error("答复的项目证据已变化");
+    if (rows.length && (!current || current.version!==activity.version || rows.some(row=>{
+      const live=availableEvidence(current).find(live=>live.id===row.id);
+      if(!live)return true;
+      if(digest(live)===digest(row))return false;
+      const pinned=row.id.startsWith('origin:') && fullRevision(row.id.slice(7));
+      const expanded=row.summary.startsWith(live.summary+'\n\n提交差异片段') || row.summary.startsWith(live.summary+'\n\n固定提交文件片段');
+      return !pinned || !expanded || digest({...row,summary:live.summary})!==digest(live);
+    }))) throw Error("答复的项目证据已变化");
     for (const diff of diffs) known.set(diff.id, diff);
     for (const row of rows) known.set(row.id, { projectId, ...row });
     bind("project", projectId);
@@ -114,9 +120,9 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const chat = w.s.chats.find(c => c.id === source.chatId);
   if (!chat || !["direct", "group"].includes(chat.kind)) throw Error("自动答复会话无效");
   const todo = context?.existingTodos.find(t => t.id === context.followupTodoId);
-  if (context?.followupTodoId && (!todo || todo.controllerId !== p.id || todo.chatId !== source.chatId || todo.senderId !== source.senderId ||
+  if (context?.followupTodoId && (!todo || todo.controllerId !== p.id || todo.chatId !== source.chatId || todoReplyCounterpart(w.s,todo) !== source.senderId ||
       !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
-    throw Error("进展答复必须关联原事项和原发起人");
+    throw Error("进展答复必须关联原事项和有效对话对方");
   const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
   const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context);
   const ids = [...new Set([...proposal.messageIds, ...claimIds])];

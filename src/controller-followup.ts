@@ -6,6 +6,7 @@ import type { Todo, Message } from "./types.js";
 import type { z } from "zod";
 import { followupSchema } from "./controller-schema.js";
 import { digest } from "./controller-context.js";
+import { todoEvidenceParticipants } from './message-context.js';
 import { finishProgression, readProgressionReport, projectInputKey, todoInputKey } from "./controller-progression.js";
 
 export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string) {
@@ -34,16 +35,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
     return;
   }
   if (t.state === "done") return;
-  const originalIds = new Set(t.requestMessageIds ?? t.messageIds);
-  const participants = new Set([t.senderId, w.s.account?.username, ...w.s.messages
-    .filter(m => originalIds.has(m.id) && m.chatId === t.chatId).map(m => m.senderId)]);
-  const owner=w.s.account?.username;
-  if(owner && t.senderId===owner && w.s.chats.some(c=>c.id===t.chatId && c.kind==='direct') &&
-    w.s.messages.some(m=>originalIds.has(m.id) && m.chatId===t.chatId && m.senderId===owner)){
-    const linked=new Set(t.messageIds);
-    const peers=new Set(w.s.messages.filter(m=>linked.has(m.id) && m.chatId===t.chatId && !m.own && m.senderId && m.senderId!==owner).map(m=>m.senderId));
-    if(peers.size===1)participants.add([...peers][0]!);
-  }
+  const participants=todoEvidenceParticipants(w.s,t);
   const messages=decision.messageIds.map(id=>evidence.find(m=>m.id===id));
   if(messages.some(m=>!m || m.chatId!==t.chatId || !participants.has(m.senderId)))throw new Error("后续推进缺少原事项参与者证据");
   const activity = activityForTodo(w.s,t);
