@@ -6243,6 +6243,40 @@ test('a repaired reply capability wakes an old pending backoff once while preser
   const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
 });
 
+for(const mode of ['confidence','unsupported','invalid-followup','stale'] as const)test(`rejected optional progress reply preserves only a valid current lifecycle review: ${mode}`,async t=>{
+  const {w,p,host,local,cli,root}=await fixture(t),todo=addLifecycleTodo(w,p,'independent-review');
+  todo.projectId=local.id;todo.target=local.target;todo.questions=['字段是否实现'];todo.needsClarification=true;
+  w.s.runs.push({id:'independent-read',requestId:'read',todoIds:[todo.id],projectId:local.id,target:local.target,state:'done',createdAt:1,result:'字段代码已核对，部署仍未核实'});
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async()=>({...empty(),lifecycleReview:{todoId:todo.id,summary:'已核对字段实现',nextStep:'等待目标环境复测',needsAttention:false,
+    followup:{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:mode==='invalid-followup'?'不存在的问题':'字段是否实现',reason:'已读执行确认代码实现',sourceIds:['independent-read']}]}},
+    automaticReply:{messageIds:todo.messageIds,text:'字段已实现，请再测一下。',confidence:1,claims:[{text:'字段已实现',sourceIds:['independent-read']}]}});
+  host.verifyReply=async()=>{
+    if(mode==='stale')todo.detail='本人已改变事项范围';
+    return {confidence:mode==='confidence'?.88:1,supported:mode==='confidence',lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:'答复对当前环境的表述仍不充分'};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(mode==='invalid-followup'||mode==='stale'){
+    await assert.rejects(w.controller.run(undefined,undefined,undefined,event),mode==='stale'?/已过期|已变化/:/问题消解/);
+    assert.equal(todo.review,undefined);assert.deepEqual(todo.questions,['字段是否实现']);
+  }else{
+    await w.controller.run(undefined,undefined,undefined,event);
+    assert.equal(todo.review!.summary,'已核对字段实现');assert.match(todo.review!.replyRejection!,/答复对当前环境/);
+    assert.deepEqual(todo.questions,[]);assert.equal(todo.questionResolutions!.length,1);
+    assert.ok(lifecycleState(p).completed.includes(event.id));assert.equal(lifecycleState(p).pending[todo.id],undefined);
+    const disk=new Store(root);await disk.load();assert.deepEqual(disk.state.todos[0]!.review,JSON.parse(JSON.stringify(todo.review)));
+  }
+  assert.equal(sends,0);assert.equal(w.s.replies.length,0);
+});
+
+test('upgrading separated reply verification resumes its old backoff only once',async t=>{
+  const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'optional-reply-backoff');
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!,id=event.id;
+  Object.assign(event,{blocked:false,attempts:3,sameVersionAttempts:1,nextAttemptAt:Date.now()+3600000,recoveryVersion:'progress-evidence-v4',error:'进展答复未通过复核：候选及独立复核须达到 0.9'});
+  reconcileLifecycle(w.s,p,()=>false);assert.ok(event.nextAttemptAt<=Date.now());assert.equal(event.attempts,3);assert.equal(event.id,id);
+  const at=event.nextAttemptAt;reconcileLifecycle(w.s,p,()=>false,at+1000);assert.equal(event.nextAttemptAt,at);
+});
+
 test('another sender cannot close an original item through owner command provenance', async t => {
   const { w, p } = await fixture(t);
   const todo = addLifecycleTodo(w, p, 'not-owner-close');

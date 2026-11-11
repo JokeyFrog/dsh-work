@@ -663,7 +663,9 @@ export class Controller {
       const notice = reviewedNotice(todo!, review, round.history, owner!, w.s.replies);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
       const automatic=round.result.automaticReply ? await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined) : undefined;
-      if(automatic && !automatic.reply && !automatic.suppressed)throw new Error("进展答复未通过复核："+automatic.reason);
+      // A rejected optional reply must not discard an independently valid review.
+      // Source errors still throw in preparation; every work-state check remains below.
+      const replyRejection=automatic && !automatic.reply && !automatic.suppressed ? automatic.reason : undefined;
       await publish(async () => {
         await w.serial(async () => {
           current(); round.assertCurrent();
@@ -678,11 +680,12 @@ export class Controller {
           applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep);
           const checkedAt = Date.now(), nextCheckAt = checkedAt + reviewDelay(nextTodo);
           nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version,evidenceReadVersion:EVIDENCE_READ_VERSION, summary:review.summary,
-            nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id};
+            nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id,
+            ...(replyRejection ? {replyRejection} : {})};
           const archive = new ControllerArchive(p.assistant.path);
           const saved = await archive.put("rounds", event.id, {
             sourceId: event.id, sourceIds: [], chatId: todo!.chatId, time: Date.now(), summary: round.summary,
-            todoIds: [todo!.id], input: round.input, result: round.result,
+            todoIds: [todo!.id], input: round.input, result: round.result, replyRejection,
           });
           current(); round.assertCurrent();
           if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw Error("归档期间答复证据已变化");
@@ -713,7 +716,7 @@ export class Controller {
           if(contextState(p).todoPriority)contextState(p).todoPriority=contextState(p).todoPriority!.filter(id=>id!==todo!.id);
           if (p.chatSessionId && w.host.controllerRecord) contextState(p).completedRound = {
             sourceId: event.id, sessionId: p.chatSessionId, summary: round.summary, archive: saved.path,
-            record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}`,
+            record: `**事项复核**\n\n${todo!.title}\n\n${review.summary}\n\n下一步：${review.nextStep}${replyRejection ? `\n\n附带进展答复未采用，未生成草稿或发送：${replyRejection}` : ""}`,
           };
           if (review.needsAttention && !todo!.feedbackOnly) {
             let attention = round.result.ownerAttention;
@@ -723,6 +726,7 @@ export class Controller {
             }
           }
           w.event("triage", review.needsAttention ? "事项需要关注" : "主控已复核事项", review.summary, p.id);
+          if(replyRejection)w.event("triage","进展答复未采用",`${todo!.title} · ${replyRejection}`,p.id);
           await w.store.save();
         });
         await w.serial(()=>w.flushAutomaticReplies());
