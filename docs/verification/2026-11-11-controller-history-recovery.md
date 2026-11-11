@@ -30,3 +30,21 @@ updated: 2026-11-11
 完整测试、安装 SDK、发布及实际接续结果在下方记录。
 
 本地 npm test 为 663/663 PASS，npm run build PASS；安装版 DSH Electron 的主控、通道、图片与插件四项契约 PASS；文档图 export 与 audit --strict-all PASS。原始输出在任务工作树 .runtime/recovery-diagnosis/，真实快照与探测在主仓库 .runtime/controller-history-recovery-20261111/，均不进入 Git。
+
+## 合入与本机发布
+
+实现提交 58d52eb4fa1e3bff0cdc0df21db3e726dffdb9a2 经 [MR !15](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/15) 合入 develop，合并提交 8ab8d35e3cc7f8384dd214982a6f1bcccda32496。从该合并提交建立独立发布目录 .runtime/releases/8ab8d35e3cc7，重新执行 npm run build、npm test（663/663）及安装 Electron 的 controller、channel、image、plugin 四项 SDK 契约，全部 PASS。
+
+正常退出并确认主进程/后端停止后，完整备份 hikwork、sessions、desktop profile 和旧版构建；确认备份中的状态字节、profile、patch 和原链接与停机基线一致，才切换安装。安装命令首次因日志相对路径不符未执行，随后从选定发布目录正确执行；没有运行主工作区的安装脚本。旧版 4cf150236837 与停机备份保留可回滚。
+
+10:38 新进程上线：DSH / SDK 仍为 0.2.2-rc.1，真实 Work 静态资源与新构建逐字节一致，主控工作区指令与发布版一致；原生插件已启用且共 1 个组件、1 个运行中，路径为新发布目录，HikBot 在线。45 项发布文件摘要、原 6 项目、172 事项、4990 消息（含到期归档核对）、43 执行、39 回复与 1275 份原会话日志前缀核对 PASS。原业务 MR !3 仍为 done / merged / passed，未重新合入。
+
+本机私有发布证据在 .runtime/environment-operations/controller-history-recovery-20261111/，不进入 Git。当前任务开始时原事件已经由项目变更唤醒；本次仅通过正常优先处理入口安排这张已可调度卡片，调用前后事件 ID、版本和尝试次数一致，没有手动清除冻结或伪造成功。旧冻结的自动迁移由前述真实冻结快照回放验证。
+
+## 实际接续中发现的回执读取缺口
+
+首次重载后主控已自动读取两个契约提交及新提交 ffabbfce 的受限差异，并生成逐项消解旧问题的候选。项目新记录触发的过期保护曾撤回旧轮次，随后自动重试；11:01 的候选因 coverage.execution 引用了本轮尚未读取的旧执行 3f1bd94b 被拒绝，旧卡片未被错误候选覆盖。候选的 resolvedQuestions 还混用了有效 projectEvidence 的临时 lookup 编号，原消解校验不会将该编号视为具体事实。两处均可在本机补读或归一，无需本人代取资料。
+
+补充修复仅自动读取当前已读事项执行目录中被实际引用的回执，沿用 run 的访问、快照和预算检查；问题消解中的成功读取编号归一为原授权集合内的具体证据 ID，失败读取、未知编号、无权执行仍拒绝。readable-evidence-v2 对升级前相应冻结提供一次有界窗口，累计尝试保留。
+
+两个正向回归在修复前失败，两个无关执行/读取失败的拒绝回归原本通过；修复后五个新增场景及完整 668 项测试、npm run build、四项安装 Electron SDK 契约全部 PASS。原始输出在补充任务工作树 .runtime/evidence/。提交正文中的开发记录与运行报告仍是可溯源报告，不作为本轮直接执行、部署或业务验收证明。

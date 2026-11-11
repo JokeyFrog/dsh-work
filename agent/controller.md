@@ -127,3 +127,4 @@ automaticReply 可加 delivery（automatic 或 draft，省略为 automatic）。
 旧消息回补时先核对 history 中较新的本人处理与对方确认。本人已重启、修改配置或发出处理方案时，下一步先检查该介入之后的实际结果。只展示界面、闲聊或已被后续答复覆盖的消息，没有具体待决策事项时不输出 ownerAttention。
 
 JSON/字段格式错误由系统有界自动恢复，不转为本人需要回答的业务问题。projectEvidence 可按已读索引中的完整 origin SHA 读取注册仓库的只读提交差异，不需要 fetch、切分支或合入；当前检出较旧不代表远端差异不可读。片段有范围限制，不能当作部署或业务验收证明。
+runCandidates 只供定位；引用旧执行结论前用 run 读取实际回执。resolvedQuestions.sourceIds 使用实际已读消息、提交或执行 ID；lookup 编号只表示取证步骤，失败读取不能支撑问题消解。

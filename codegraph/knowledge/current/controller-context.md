@@ -67,3 +67,5 @@ updated: 2026-11-10
 wait 不追加新问题时，仅移除逐项有来源的消解结果，其他原问题保留。与提醒去重分别处理，避免把不重复催问当作问题已经消失。[验证](../../../docs/verification/2026-11-11-controller-wait-questions.md)。
 
 格式技术失败与业务取证缺口分别调度：旧格式冻结恢复一次，新格式失败第三次起 30 分钟、后续最多每小时自动复核；取证缺口保留原等待。projectEvidence 可以读取注册 GitLab/GitHub 仓库完整 origin SHA 的受限差异，不改变本地检出。见[历史接续验收](../../../docs/verification/2026-11-11-controller-history-recovery.md)。
+
+已读事项目录中的被引用旧执行会在原预算内自动补读；逐项消解只将成功取证编号归一为原授权集合中的具体事实 ID。失败读取和其他事项执行不据此获得权限。readable-evidence-v2 仅对相应旧冻结提供一次新核对窗口。[当前规则](../../../docs/controller-lifecycle.md#格式失败自动恢复2026-11-11)

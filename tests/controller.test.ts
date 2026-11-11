@@ -6019,6 +6019,17 @@ test('the new project reader resumes an old unread-record suspension once withou
   assert.equal(event.blocked,true);
 });
 
+test('the upgraded evidence reader resumes an old unread-execution freeze only once',async t=>{
+  const {w,p}=await fixture(t),todo=addLifecycleTodo(w,p,'legacy-execution-reader');
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,attempts:7,sameVersionAttempts:3,recoveryVersion:'remote-commit-body-v1',
+    error:'取证覆盖检查缺少本轮有效来源：coverage.execution 引用了未读取的来源：["previous-execution"]'});
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(event.blocked,false);assert.equal(event.attempts,7);assert.equal(event.recoveryVersion,'readable-evidence-v2');
+  Object.assign(event,{blocked:true,sameVersionAttempts:3});
+  reconcileLifecycle(w.s,p,()=>false);assert.equal(event.blocked,true);
+});
+
 test('JSON failures use a bounded automatic cooldown instead of waiting for a user business answer', async t => {
   const { w, p, host } = await fixture(t);
   const todo = addLifecycleTodo(w, p, 'json-cooldown');
@@ -6090,6 +6101,42 @@ process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrie
   const {retrieveControllerRound}=await import('../src/controller-retrieval.js');
   await retrieveControllerRound(w,p,[source],w.controllerSignal);
   assert.equal(calls,3);assert.equal(candidate.summary,'enforce dispatch contract');
+});
+
+for (const related of [true, false]) test(`cited execution evidence is read through the current todo before coverage validation: related=${related}`, async t => {
+  const {w,p,host}=await fixture(t),todo=addLifecycleTodo(w,p,'cited-execution');
+  todo.runId='current-execution';
+  for (const [id,todoIds] of [['current-execution',[todo.id]],['previous-execution',[todo.id]],['other-execution',['other-todo']]] as const)
+    w.s.runs.push({id,todoIds:[...todoIds],requestId:id,target:todo.target,projectId:todo.projectId,createdAt:1,state:'done',result:id+' actual receipt'});
+  const cited=related?'previous-execution':'other-execution';let calls=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);calls++;
+    if(related && calls>1)assert.equal(input.workHistory.find((r:{id:string})=>r.id===cited)?.result,cited+' actual receipt');
+    const result=lifecycleResult(input);
+    result.coverage!.execution={status:'checked',reason:'核对已登记执行回执',sourceIds:[todo.runId!,cited]};
+    return result;
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(!related){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/coverage.execution/);return;}
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(calls,2);assert.ok(todo.review);assert.equal(w.s.runs.length,3);
+});
+
+for (const readable of [true,false]) test(`question resolution lookup references require a successful concrete read: readable=${readable}`,async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'resolution-lookup');
+  todo.projectId=local.id;todo.target=local.target;todo.questions=['请提供可读契约'];todo.needsClarification=true;
+  const record={id:'record:contract',summary:'已验证的契约正文。'.repeat(100)};
+  local.activity={checkedAt:Date.now(),sources:{records:[record]},unavailable:[]};
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json),read=input.retrieval.responses.find((r:{request:{kind:string}})=>r.request.kind==='projectEvidence');
+    if(!read)return {...empty(),contextRequests:[{kind:'projectEvidence',projectId:local.id,evidenceId:readable?record.id:'missing-record'}]};
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:'按已读契约核对',nextStep:'等待真实业务验收',needsAttention:false,
+      followup:{kind:'wait',messageIds:todo.messageIds,questions:[],resolvedQuestions:[{text:todo.questions![0]!,reason:'已读取正文',sourceIds:[read.id]}]}}};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  if(!readable){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/问题消解必须引用/);assert.equal(todo.questions.length,1);return;}
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.deepEqual(todo.questions,[]);assert.deepEqual(todo.questionResolutions![0]!.sourceIds,[record.id]);
 });
 
 test('another sender cannot close an original item through owner command provenance', async t => {

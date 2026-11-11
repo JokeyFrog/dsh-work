@@ -344,7 +344,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     if (!result.contextRequests?.length && !result.deferred && result.coverage) {
       const cited=new Set(Object.values(result.coverage).flatMap(check=>check.sourceIds));
       const unread=input.projects.filter(project=>cited.has(project.id) && !project.description);
+      const unreadRuns=input.runCandidates.filter(run=>cited.has(run.id) && !input.workHistory.some(read=>read.id===run.id));
       if(unread.length)result={answer:"",items:[],memories:[],contextRequests:unread.slice(0,3).map(project=>({kind:"project",id:project.id}))};
+      else if(unreadRuns.length)result={answer:"",items:[],memories:[],contextRequests:unreadRuns.slice(0,3).map(run=>({kind:"run",id:run.id}))};
       else if(catalog.length && result.coverage.projects.status!=="not_needed" &&
         (result.coverage.projects.status==="needs_clarification" || result.items.some(item=>item.needsClarification) || result.lifecycleReview?.needsAttention) &&
         !input.projects.some(project=>project.description) && !input.retrieval.responses.some(r=>r.request.kind==="search" && r.request.scope==="projects")) {
@@ -503,6 +505,15 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           const resolutionSources = new Set([controllerAuthority.id, ...(todo!.answers ?? []).map(a=>a.id), ...input.history.map(m => m.id),
             ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
           if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
+          // Persist concrete evidence IDs, never temporary lookup handles. Failed
+          // lookups and sources outside the existing resolution authority stay invalid.
+          const lookupSources = new Map(input.retrieval.responses.flatMap(read => {
+            const q=read.request;
+            const source=q.kind==='projectEvidence'?q.evidenceId:q.kind==='run'||q.kind==='todo'?q.id:undefined;
+            return read.count>0 && source && resolutionSources.has(source) ? [[read.id,source] as const] : [];
+          }));
+          for(const question of followup?.resolvedQuestions ?? [])
+            question.sourceIds=[...new Set(question.sourceIds.map(id=>lookupSources.get(id)??id))];
           if (followup?.resolvedQuestions?.some(q => !todo!.questions?.includes(q.text) || q.sourceIds.some(id => !resolutionSources.has(id))))
             throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权；已读本人补充可引用 answers.id：" + JSON.stringify((todo!.answers ?? []).map(a=>a.id)));
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
