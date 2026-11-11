@@ -91,6 +91,33 @@ updated: 2026-11-11
 
 将稳定的原事项对方识别共享给后续事实和答复，保留群聊/无关人/身份歧义的收件人限制；只有程序按完整 origin SHA 扩展的正文可在原观察版本及其余元数据一致时用于答复。原观察变化依旧拒绝。覆盖问题消解后的答复证据重绑定、真实收件人、源码正文、变化拒绝，并保证旧已修复失败的退避仅被唤醒一次。七项专门回归及完整 684 项本地测试、构建、四项安装 SDK PASS。答复若转述仓库报告需说明来源和版本，不能声称本轮或当前环境已实测；无法形成可靠答复时省略候选，正常提交有效复核。
 
+## 第五次发布与原生生效
+
+实现 575c10d6b7f488d054dd504cdf704c2466132610 已推送，经 [MR !19](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/19) 合入 develop 的 fe5f7e4d45b73cd3baddf6e4ac6cd8e2887087c6。合并版本重新构建，684 项本地测试、四项安装 Electron SDK 全部 PASS；CodeGraph 本地 bootstrap 索引 135 文件、2436 节点和 11710 边，文档完整性及 local gap gate PASS。
+
+13:21 完成正常退出、全量停机备份、状态/profile/patch/旧链接校验后加载 fe5f7e4d45b7。真实宿主为 live，新 Work 资源和主控指令逐字节一致，45 项文件摘要、6 项目、176 事项、4998 消息、43 执行、36 回复和 1314 份原会话日志前缀保留 PASS。原生插件页面显示已启用、共 1 个组件且运行中、来源为 fe5f7e4d45b7；HikBot 在线。原业务 MR !3 保持 done / merged / passed。私有证据为 .runtime/environment-operations/controller-history-recovery-v5-20261111/。
+
+原事件 ID、版本与累计 attempts=2 保持，主控自动迁移 recoveryVersion=progress-evidence-v4，同版本退避计数重新开始且 blocked=false，自动进入真实模型复核。没有手改业务结论、清除失败标记或另建替代卡片。
+
+## 附带答复未达门槛导致整体回滚
+
+13:28 的真实模型已读取两提交正文并逐项消解两条旧问题，也正确说明提交和开发记录不等于目标环境已部署；附带答复候选 confidence=0.92，独立复核认为探测任务覆盖、目标类型回退细节仍不充分，未达 0.9 推荐门槛。旧实现因这一拒绝抛出“进展答复未通过复核”，将有效的事项复核一并撤回，原事件累计 attempts=3。前述 !19 已修复来源绑定，但尚未修复这项事务边界，不能把重载或进入模型当作原卡已接续成功。
+
+移除该负向评分导致的整体回滚：不建立可发送回复，记录 replyRejection 及明确“未生成草稿或发送”的原生处理记录，有效事项复核继续全部原校验后保存。来源异常和当前观察失效仍抛错。旧失败通过 independent-review-v5 有界接续一次。两个正向场景和旧退避恢复在修复前失败；新增无效 followup、范围变化负向校验保持拒绝，五项专门回归及完整 689 项本地测试、构建、四项安装 Electron SDK 契约通过。
+
+## 最终验证入口
+
+| 实际命令 / 核对 | 结果与边界 |
+|---|---|
+| `npm test` | !19 实现及发布版 684/684 PASS；附带答复事务修正后 689/689 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
+| `npm run build` | 类型检查与宿主、客户端、Work 构建 PASS |
+| `ELECTRON_RUN_AS_NODE=1 '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' tests/dsh-controller-contract.mjs` | 安装 SDK 主控契约 PASS；模型响应为合成数据，不能替代真实语义验收 |
+| 同上 Electron 依次运行 `tests/dsh-channel-contract.mjs`、`tests/dsh-image-contract.mjs`、`tests/dsh-plugin-contract.mjs` | 通道、图片、插件契约 PASS；图片测试的模型流模拟；未由测试向真实联系人发信 |
+| `node scripts/codegraph/bootstrap.mjs` | 本地代码索引和文档图 PASS，无本地文档缺口 |
+| 私有发布目录的 `live.py`、`verify.py after`、`profile.mjs` | 真实宿主、资源、原指令、原数据/会话前缀、唯一插件和通道在线 PASS |
+
+全部代码检查、回归及 SDK 验证在本地完成，没有创建远端 Actions 工作流。原始输出及状态备份仅在 Git 忽略的 `.runtime/`，不将凭据、原业务消息或模型请求全文纳入文档图。
+
 ## 修改文件
 
 - 主控重试及生命周期：src/controller-retries.ts、src/controller-lifecycle.ts、src/controller-followup.ts、src/controller.ts、src/message-context.ts、src/automatic-reply.ts、src/types.ts。

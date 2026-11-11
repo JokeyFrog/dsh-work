@@ -14,7 +14,7 @@ export interface EvidenceRetry {
 }
 
 // Identifies the retrieval capability that can repair old unread-record failures.
-const RECOVERY_VERSION = 'progress-evidence-v4';
+const RECOVERY_VERSION = 'independent-review-v5';
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -32,7 +32,7 @@ function formatFailure(error: unknown) {
 export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now()) {
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
   const upgradedRead = retry.recoveryVersion !== RECOVERY_VERSION &&
-    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化/.test(retry.error ?? '');
+    /推进引用了未读取的项目记录|coverage\.execution 引用了未读取的来源|问题消解必须引用当前问题和本轮已读取|后续推进缺少原事项参与者证据|进展答复必须关联原事项|答复的项目证据已变化|进展答复未通过复核/.test(retry.error ?? '');
   if (!retry.blocked && !upgradedRead) return false;
   if (!format && !upgradedRead) return false;
   retry.blocked = false;
