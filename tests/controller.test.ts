@@ -4086,6 +4086,22 @@ test("an interrupted retrieval re-reads saved selectors from disk and commits us
   await w.controller.run();assert.equal(calls,3);assert.equal(w.s.todos.length,1);assert.deepEqual(contextState(p).retrievalPlans,{});
 });
 
+for(const changed of [false,true])test(`a recreated lifecycle event replays selectors only for its same business version: changed=${changed}`,async t=>{
+  const {w,p,host,local}=await fixture(t),todo=addLifecycleTodo(w,p,'recreated-plan');todo.projectId=local.id;todo.target=local.target;
+  local.activity={checkedAt:1,version:'available',unavailable:[],sources:{remote:[{id:'fixed-record',summary:'registered source'}]}};
+  const activity=structuredClone(local.activity);let calls=0;
+  host.control=async()=>{if(++calls===1)return {...empty(),contextRequests:[{kind:'search',scope:'todos',query:'recreated-lookup'}]};throw Error('model offline');};
+  const first=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  await assert.rejects(w.controller.run(undefined,undefined,undefined,first),/model offline/);
+  assert.equal(Object.keys(contextState(p).retrievalPlans!).length,1);
+  assert.doesNotMatch(JSON.stringify(contextState(p).retrievalPlans),/registered source/);
+  local.activity={...activity,version:'temporarily-unavailable',unavailable:['deployments']};reconcileLifecycle(w.s,p,()=>false,Date.now()+100);
+  local.activity=activity;if(changed)todo.detail+=' changed business requirement';
+  const restored=reconcileLifecycle(w.s,p,()=>false,Date.now()+200).pending[todo.id]!;assert.notEqual(restored.id,first.id);
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.retrieval.responses.some((r:any)=>r.request.kind==='search'&&r.request.query==='recreated-lookup'),!changed);return lifecycleResult(input);};
+  await w.controller.run(undefined,undefined,undefined,restored);assert.ok(todo.review);
+});
+
 test("an unfulfilled deployment notice prevents automatic closure and requires a sourced manual receipt",async t=>{
   const {w,p,todo,resolution,review,host}=await closureFixture(t);
   const original=w.s.messages.find(m=>m.id===todo.messageIds[0])!;
@@ -4495,6 +4511,49 @@ test("independent reviews publish and refill slots while a slow review and an ow
   assert.deepEqual(records.filter(key => key.startsWith("round:")).sort(), state.completed.map(id => "round:" + id).sort());
   assert.equal(starts.length, 0);
   assert.deepEqual(w.controller.backgroundActivity?.reviewIds, []);
+});
+
+for(const paused of [false,true])test(`released review slots recheck newly ready focus before captured ordinary work: paused=${paused}`,async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=1;
+  const todos=['first','ordinary','later','recovered'].map(id=>{
+    const todo=addLifecycleTodo(w,p,id);todo.chatId=id;w.s.messages.find(m=>m.id===todo.messageIds[0])!.chatId=id;
+    w.s.chats.push({...w.s.chats[0]!,id,name:id});return todo;
+  });
+  const state=reconcileLifecycle(w.s,p,()=>false);todos.forEach((todo,i)=>state.pending[todo.id]!.nextAttemptAt=i===3?Date.now()+3600000:i);
+  const entered=deferred(),release=deferred();const calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);calls.push(input.event.todoId);if(input.event.todoId==='first'){entered.resolve();await release.promise;}return lifecycleResult(input);};
+  const processing=w.controller.drain();await entered.promise;
+  contextState(p).todoPriority=['recovered'];state.pending.recovered!.nextAttemptAt=0;if(paused)todos[3]!.autoAdvance=false;
+  release.resolve();await processing;
+  assert.deepEqual(calls,paused?['first','ordinary','later']:['first','recovered','ordinary','later']);
+  assert.equal(new Set(calls).size,calls.length);
+});
+
+test('a newly focused review cannot overlap another review in its source chat',async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+  const todos=['slow','fast','third','recovered'].map((id,i)=>{
+    const todo=addLifecycleTodo(w,p,id);todo.chatId=i===3?'slow':id;w.s.messages.find(m=>m.id===todo.messageIds[0])!.chatId=todo.chatId;
+    if(i<3)w.s.chats.push({...w.s.chats[0]!,id,name:id});return todo;
+  });
+  const state=reconcileLifecycle(w.s,p,()=>false);todos.forEach((todo,i)=>state.pending[todo.id]!.nextAttemptAt=i===3?Date.now()+3600000:i);
+  const slow=deferred(),fast=deferred(),releaseSlow=deferred(),releaseFast=deferred(),third=deferred();const active=new Set<string>(),calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.event.todoId,chat=w.s.todos.find(t=>t.id===id)!.chatId;
+    assert.ok(!active.has(chat));active.add(chat);assert.ok(active.size<=2);calls.push(id);
+    try{if(id==='slow'){slow.resolve();await releaseSlow.promise;}if(id==='fast'){fast.resolve();await releaseFast.promise;}if(id==='third')third.resolve();return lifecycleResult(input);}finally{active.delete(chat);}
+  };
+  const processing=w.controller.drain();await Promise.all([slow.promise,fast.promise]);
+  contextState(p).todoPriority=['recovered'];state.pending.recovered!.nextAttemptAt=0;releaseFast.resolve();
+  try{await third.promise;assert.ok(!calls.includes('recovered'));}finally{releaseSlow.resolve();await processing;}
+  assert.equal(calls.filter(id=>id==='recovered').length,1);
+});
+
+for(const mode of ['valid','conflict','invalid'] as const)test(`only a unique valid nested progress reply is lifted without changing its facts: ${mode}`,async()=>{
+  const {controllerResultCandidate,controllerResultSchema}=await import('../src/controller-schema.js');
+  const reply={messageIds:['m'],text:'已核对代码，尚未核实部署',confidence:.92,claims:[{text:'代码已核对',sourceIds:['run']}]};
+  const nested={...empty(),lifecycleReview:{todoId:'one',summary:'已核对',nextStep:'等待现场回执',needsAttention:false,automaticReply:mode==='invalid'?{...reply,confidence:2}:reply},...(mode==='conflict'?{automaticReply:{...reply,text:'另一条答复'}}:{})};
+  const before=structuredClone(nested),candidate=controllerResultCandidate(nested),parsed=controllerResultSchema.safeParse(candidate);
+  assert.deepEqual(nested,before);assert.equal(parsed.success,mode==='valid');
+  if(parsed.success){assert.deepEqual(parsed.data.automaticReply,reply);assert.ok(!Object.hasOwn(parsed.data.lifecycleReview!,'automaticReply'));}
 });
 
 test("pending merge decisions notify once per head and obsolete queued reminders are cancelled", async t => {
@@ -5313,12 +5372,12 @@ test("immediate automatic takeover removes obsolete recommendation metadata",asy
   let sends=0;cli.call=async()=>{sends++;return {errcode:0};};await w.serial(()=>w.flushAutomaticReplies());assert.equal(sends,1);
 });
 
-test("parallel same-conversation reviews keep unanswered scanning reserved until every review finishes",async t=>{
+test("parallel same-conversation review and intake keep unanswered scanning reserved until both finish",async t=>{
   const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
-  const a=addLifecycleTodo(w,p,"reserve-a"),b=addLifecycleTodo(w,p,"reserve-b");
+  const a=addLifecycleTodo(w,p,"reserve-a");w.s.messages.push({...message('reserved-intake'),seq:2,time:Date.now()-60000});
   const state=reconcileLifecycle(w.s,p,()=>false),entered=deferred(),first=deferred(),second=deferred();let started=0;
-  host.control=async(_a,json)=>{const input=JSON.parse(json);if(++started===2)entered.resolve();await(input.event.todoId===a.id?first.promise:second.promise);return lifecycleResult(input);};
-  const work=(w.controller as any).runReviews([state.pending[a.id],state.pending[b.id]]);
+  host.control=async(_a,json)=>{const input=JSON.parse(json);if(++started===2)entered.resolve();await(input.event?first.promise:second.promise);return input.event?lifecycleResult(input):empty();};
+  const work=Promise.all([w.controller.run(undefined,undefined,undefined,state.pending[a.id]),w.controller.run()]);
   await entered.promise;assert.equal(w.controller.replyChats.get("group"),2);
   first.resolve();
   for(let i=0;i<100 && w.controller.replyChats.get("group")!==1;i++)await new Promise<void>(resolve=>setImmediate(resolve));

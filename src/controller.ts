@@ -557,19 +557,31 @@ export class Controller {
       if (!p.controller?.enabled || this.w.s.paused || this.project !== p) return;
       const state = lifecycleState(p);
       const publish = (commit: () => Promise<void>) => this.publish(signal, commit);
-      const remaining = events.values();
+      const remaining = [...events], attempted = new Set<string>(), activeChats = new Set<string | undefined>();
+      let started = 0;
       let firstAnswer: string | undefined;
       let failure: unknown;
       const reviewNext = async () => {
-        for (const event of remaining) {
+        while (started < events.length) {
           signal.throwIfAborted();
           if (p.controller!.pendingConfiguration || this.w.s.paused ||
               contextState(p).maintenanceError && (contextState(p).maintenanceRetryAt ?? 0) > Date.now()) return;
+          const chatFor=(event:LifecycleEvent)=>this.w.s.todos.find(t=>t.id===event.todoId)?.chatId;
+          const eligible=(event:LifecycleEvent)=>!attempted.has(event.id) && !activeChats.has(chatFor(event));
+          // A recovered focus may become ready while this batch's models run.
+          // Recheck it at each free slot; retain the batch budget and chat exclusion.
+          const focused=events.length>1 ? this.nextFocusedEvent(eligible) : undefined;
+          const index=focused ? remaining.findIndex(event=>event.todoId===focused.todoId) : remaining.findIndex(eligible);
+          const event=focused ?? (index>=0 ? remaining[index] : undefined);
+          if(!event)return;
+          if(index>=0)remaining.splice(index,1);
+          started++;attempted.add(event.id);const chat=chatFor(event);activeChats.add(chat);
           state.priorityTurns = event.closurePriority || event.investigationPriority ? (state.priorityTurns ?? 0) + 1 : 0;
           try {
             const answer = await this.withReplyChats(this.w.s.todos.filter(t=>t.id===event.todoId).map(t=>t.chatId),()=>this.eventTurn(event, signal, publish));
             if (event === events[0]) firstAnswer = answer;
           } catch (error) { failure ??= error; }
+          finally { activeChats.delete(chat); }
         }
       };
       this.reviewGroupActive = true;

@@ -105,11 +105,25 @@ updated: 2026-11-11
 
 移除该负向评分导致的整体回滚：不建立可发送回复，记录 replyRejection 及明确“未生成草稿或发送”的原生处理记录，有效事项复核继续全部原校验后保存。来源异常和当前观察失效仍抛错。旧失败通过 independent-review-v5 有界接续一次。两个正向场景和旧退避恢复在修复前失败；新增无效 followup、范围变化负向校验保持拒绝，五项专门回归及完整 689 项本地测试、构建、四项安装 Electron SDK 契约通过。
 
+## 第六次发布
+
+附带答复事务修正 eb9a462fa936b92576e8267c6332f6b889c397ae 已经 [MR !20](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/20) 合入 develop 的 63b14eb902f972b75d578ad127b780cbe60f8559。从该合并提交独立构建发布目录，689 项本地测试、构建、四项安装 Electron SDK 全部通过。
+
+13:39 完成正常停机、全量备份及状态字节、profile、patch、旧链接与原构建核验后加载 63b14eb902f9。45 项文件、原 6 项目、176 事项、4998 消息、43 执行、36 回复、1317 份会话日志前缀保留通过，真实资源和指令一致。原生插件启用、唯一组件运行、来源为该发布目录，HikBot 在线，原业务 MR !3 状态和回执保持。私有证据为 .runtime/environment-operations/controller-history-recovery-v6-20261111/。
+
+主控自动将原事件迁入 independent-review-v5，ID、业务版本、累计 attempts=3 保持，未修改原卡业务事实。新复核依照正常入口继续；最终保存及实际语义结果在下方记录。
+
+## 网络恢复后的优先调度与字段位置
+
+!20 的真实复核在 13:55 遇到模型 TIMEOUT/TRANSPORT，按 transient 自动退避而非冻结；项目观察曾短暂变化后恢复，原卡业务字段逐项不变，旧过期回合被正常撤回。13:58 模型恢复，但原优先事件仍等待先前捕获的一批普通复核。实际两个复核名额按原队列补位，未重新检查已恢复优先事项，增加接续延迟。
+
+每个空位重新检查当前已到期优先事项，保持当前调用、会话互斥、八项预算、并发和暂停边界。另在真实候选中多次观察到 automaticReply 被误放在 lifecycleReview 下；沿用原 ownerAttention 唯一字段迁移，只对有效且无冲突的内容移至顶层，避免仅为字段位置再调用模型而增加延迟和漂移。事实、分数及后续校验不变。新增空位优先/暂停/同会话不并发和有效字段/冲突/无效字段六项回归，正向场景在修复前失败。部署记录接口的短时不可用会在恢复后重建事件，读取计划现按事项及业务版本关联，仅复用查询、重新获取全文；新增同版本复用/业务变化不复用两项回归，前者在旧实现失败。原多条同会话复核的私有调用用例与新增互斥约束冲突，首次完整回归停在该等待；调整为真实消息整理与事项复核同会话并行，仍验证双重保留与末次释放，未为旧测试放开复核并发。最终 697 项本地测试、构建、四项安装 Electron SDK 全部 PASS。
+
 ## 最终验证入口
 
 | 实际命令 / 核对 | 结果与边界 |
 |---|---|
-| `npm test` | !19 实现及发布版 684/684 PASS；附带答复事务修正后 689/689 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
+| `npm test` | 前版实现及发布版 689/689 PASS；本次补充实现 697/697 PASS，无跳过；含真实调用路径的正向恢复和失效拒绝回归 |
 | `npm run build` | 类型检查与宿主、客户端、Work 构建 PASS |
 | `ELECTRON_RUN_AS_NODE=1 '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' tests/dsh-controller-contract.mjs` | 安装 SDK 主控契约 PASS；模型响应为合成数据，不能替代真实语义验收 |
 | 同上 Electron 依次运行 `tests/dsh-channel-contract.mjs`、`tests/dsh-image-contract.mjs`、`tests/dsh-plugin-contract.mjs` | 通道、图片、插件契约 PASS；图片测试的模型流模拟；未由测试向真实联系人发信 |
