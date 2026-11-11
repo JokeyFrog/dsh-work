@@ -155,6 +155,12 @@ updated: 2026-11-11
 
 新回归覆盖空问题无提醒时的错误结论、同源更正及历史保留、过期更正、未读来源、缺少独立复核能力。先复现再修改，712 项本地测试、构建及四项安装 SDK 契约通过。实际工作台运行以发布后记录为准。
 
+## !25 真实重载与原事项
+
+!25 的源提交 ad0f9d488166、develop 合并提交 de806df77921 包含并发合入的 !24 引用消息功能。两者合并后，源分支和独立发布目录各通过 718 项测试、构建及四项安装 SDK 契约。16:31 正常退出 DSH，完成全量停机备份、原目录核对、切换安装和启动。45 份制品与真实资源匹配。工作台内显示该版本的插件已启用，共 1 个组件运行。重载前后原卡、业务 MR !3、原会话数据与回执保持，详见[本机记录](../environments/local-dsh.md)。
+
+重载后，原卡已有可调度事件，原事件 ID、业务版本与尝试次数保持。队列有 96 张卡片，使用工作台的优先复核入口调整了该卡的排队顺序。此时 attempts 为 0、未冻结，未修改原问题、历史结论或复核结果。
+
 ## 最终验证入口
 
 | 实际命令 / 核对 | 结果与边界 |
@@ -175,3 +181,5 @@ updated: 2026-11-11
 - 回归：tests/controller.test.ts、tests/context-focus.test.ts、tests/project-evidence.test.ts。
 - 指令和契约：agent/controller.md、agent/controller-lifecycle.md、docs/controller-lifecycle.md、docs/controller-message-turn.md、docs/environments/local-dsh.md。
 - 本验收文档、codegraph/knowledge/current/controller-context.md、codegraph/knowledge/history/20261111-controller-history-recovery.md、codegraph/knowledge/sources/project-source-map.md 与生成的 codegraph/snapshots/documents.jsonl。
+
+16:55，!25 的主控及独立复核验证了新反馈涉及的载具字段；双方均沿用了旧看板归属，保存的当前结论时间仍为 1794383497822。归档显示本轮读取 c439a0db 的提交差异，未读该提交的控制台文件窗口。独立审核通过本身不能证明纠正了旧结论。补齐对争议结论指定固定提交窗口并强制回应的入口；使用当前项目、当前问题时间、原文件隐私过滤与版本校验。新回归核对无来源/过期拒绝、自动重读、旧结论留痕及校验后才解除争议。

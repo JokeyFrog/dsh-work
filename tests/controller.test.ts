@@ -6751,3 +6751,86 @@ test("HikBot quoted image is read before both native chat and structured analysi
     quoteMessage:{msgType:"image",seqId:42,senderName:"张工",content:JSON.stringify({fileId:"f.png",imageSize:png.length,flag:"BLUE"})}});
   assert.ok(native && analyzed);
 });
+
+test('cross-chat coordination attaches a verified staffing reply to the original requester without changing its scope',async t=>{
+  const {w,host,p}=await fixture(t);
+  const original=addLifecycleTodo(w,p,'staffing-root');
+  original.chatId='request';original.action='answer';original.title='下周项目测试支援';original.acceptance=['回告原发起人'];
+  original.requestMessageIds=[...original.messageIds];original.answers=[{id:'previous',text:'本周不需要',at:1,questions:[]}];
+  const request=w.s.messages.find(m=>m.id===original.messageIds[0])!;request.chatId='request';request.text='下周能协调测试人力吗';
+  w.s.chats.push(...['request','staff'].map(id=>({...w.s.chats[0]!,id,kind:'direct' as const})));
+  const bridge={...message('bridge','staff'),text:'帮 Alice 的下周需求协调两天支援',senderId:'owner',own:true,seq:2,time:Date.now()-10000};
+  const reply={...message('available','staff'),text:'可以两天',senderId:'staffer',seq:3,time:Date.now()-9000};
+  w.s.messages.push(bridge,reply);w.s.triaged.push(bridge.id);
+  let reviews=0;
+  host.reviewTodoIdentity=async(_a,json)=>{
+    const x=JSON.parse(json);reviews++;assert.ok(x.messages.some((m:Message)=>m.id===request.id));assert.ok(x.messages.some((m:Message)=>m.id===bridge.id));
+    return {sameTodo:true,reason:'本人明确提到同一发起人和下周支援，协调方确认两天'};
+  };
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);assert.ok(x.todoCandidates.some((c:TodoRef)=>c.id===original.id));
+    if(!x.history.some((m:Message)=>m.id===bridge.id))return {...empty(),contextRequests:[{kind:'around',messageId:reply.id,before:2,after:0}]};
+    const item={...draft(reply,'派人测试'),action:'summarize' as const,messageIds:[bridge.id,reply.id],detail:'协调方确认两天'};
+    if(!x.existingTodos.some((row:TodoRef)=>row.id===original.id))return {...empty(),items:[item]};
+    return {...empty(),items:[{...item,todoId:original.id}]};
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos.length,1);assert.ok(reviews>=1);assert.equal(original.coordinationUpdates?.[0]?.summary,'协调方确认两天');
+  assert.deepEqual(original.requestMessageIds,[request.id]);assert.deepEqual(original.acceptance,['回告原发起人']);assert.equal(original.action,'answer');assert.equal(original.chatId,'request');
+  assert.deepEqual(new Set(original.messageIds),new Set([request.id,bridge.id,reply.id]));assert.equal(w.s.replies.length,0);
+});
+type TodoRef={id:string};
+
+test('historical direct coordination retains every source, records a receipt only from the requester exchange and is retry-safe',async t=>{
+  const {w,p}=await fixture(t);
+  const cards=['request','first','second','third'].map(id=>{
+    const card=addLifecycleTodo(w,p,id);card.action='answer';card.chatId=id;card.questions=['几天？'];card.requestMessageIds=[...card.messageIds];
+    w.s.chats.push({...w.s.chats[0]!,id,kind:'direct'});w.s.messages.find(m=>m.id===card.messageIds[0])!.chatId=id;return card;
+  });
+  const root=cards[0]!,final={...message('final','request'),senderId:'owner',own:true,seq:3,text:'一人整周，另一人两天'},ack={...message('ack','request'),seq:4,text:'好的'};
+  w.s.messages.push(final,ack);
+  const data={requestId:randomUUID(),todoId:root.id,relatedTodoIds:cards.slice(1).map(t=>t.id),messageIds:[...cards.flatMap(t=>t.messageIds),final.id,ack.id],title:'下周支援',detail:'协调已回告',resolution:{messageId:final.id,confirmationId:ack.id,reason:'发起人已收到安排'}};
+  await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,{...data,resolution:{...data.resolution,confirmationId:cards[1]!.messageIds[0]}}),/原发起人/);
+  w.s.blockedChatIds=['second'];await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,data),/归并/);w.s.blockedChatIds=[];
+  assert.ok(cards.every(t=>t.state==='pending'));
+  await projectRoute(w,'todos/consolidate-coordination',false,data);await projectRoute(w,'todos/consolidate-coordination',false,data);
+  assert.equal(root.state,'pending');assert.equal(root.coordinationMerges!.length,1);assert.equal(root.coordinationReceipt!.confirmationId,ack.id);
+  assert.deepEqual(root.requestMessageIds,['source-request']);assert.equal(root.messageIds.length,6);assert.ok(cards.slice(1).every(t=>t.consolidatedInto===root.id && t.state==='dismissed'));
+  await assert.rejects(projectRoute(w,'todos/consolidate-coordination',false,{...data,title:'不同请求'}),/编号/);assert.equal(w.s.runs.length,0);assert.equal(w.s.replies.length,0);
+});
+
+test('a disputed conclusion requires its exact current timestamp and independently readable fixed-version source before acceptance',async t=>{
+  const {w,p,host,local,root}=await fixture(t),todo=addLifecycleTodo(w,p,'flagged-resolution');
+  const sha='c'.repeat(40),id='origin:'+sha,file='src/dashboard.py',query='interval',bin=join(root,'bin');
+  await mkdir(bin);const oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});process.env.PATH=bin+':'+oldPath;
+  await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');",{mode:0o700});
+  await writeFile(join(bin,'glab'),`#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({file_path:'${file}',commit_id:'${sha}',encoding:'base64',size:15,content:Buffer.from('interval = 0.5').toString('base64')}));`,{mode:0o700});
+  local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
+  local.activity={checkedAt:Date.now(),sources:{remote:[{id,summary:'新版控制台'}]},unavailable:[]};todo.projectId=local.id;
+  todo.questionResolutions=[{text:'是否另一工具？',reason:'仅整数秒',sourceIds:[todo.messageIds[0]!],at:100}];
+  const v={id:todo.id,text:todo.questionResolutions[0]!.text,correctsAt:100,projectId:local.id,evidenceId:id,file,query};
+  await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,correctsAt:99}));await assert.rejects(projectRoute(w,'todos/check-resolution',false,{...v,query:'missing'}));assert.equal(todo.resolutionCheck,undefined);
+  await projectRoute(w,'todos/check-resolution',false,v);let calls=0;
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);assert.match(x.resolutionEvidence.summary,/interval = 0.5/);calls++;
+    const result=lifecycleResult(x);if(calls>1)result.lifecycleReview!.followup={kind:'wait',messageIds:todo.messageIds,detail:'来源未知',resolvedQuestions:[{text:v.text,correctsAt:100,sourceIds:[id],reason:'可取0.5；截图归属未知'}]};
+    return result;
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(calls,2);assert.equal(todo.resolutionCheck,undefined);assert.equal(todo.questionResolutions![0]!.previous?.[0]?.reason,'仅整数秒');assert.equal(todo.questionResolutions![0]!.reason,'可取0.5；截图归属未知');
+});
+
+test('similar requests for the same week in different chats stay separate when the independent sources do not match',async t=>{
+  const {w,p,host}=await fixture(t),root=addLifecycleTodo(w,p,'original-schedule');
+  root.chatId='requester';root.action='answer';
+  const origin=w.s.messages.find(m=>root.messageIds.includes(m.id))!;origin.chatId=root.chatId;
+  w.s.chats.push(...['requester','second'].map(id=>({...w.s.chats[0]!,id,kind:'direct' as const})));
+  const source={...message('another-project','second'),time:Date.now()-10000,senderId:'other',text:'另一个项目也要安排下周测试'};
+  const bridge={...source,id:'owner-context',senderId:'owner',own:true,text:'下周的新项目排期',seq:2};w.s.messages.push(source,bridge);w.s.triaged.push(bridge.id);
+  let checks=0;host.reviewTodoIdentity=async()=>{checks++;return {sameTodo:false,reason:'原目标的资源安排和这次新项目分属两项交付'};};
+  host.control=async(_a,json)=>{
+    const x=JSON.parse(json);const item={...draft(source,'other-schedule'),action:'summarize' as const,messageIds:[source.id,bridge.id]};
+    return {...empty(),items:[x.validationFeedback.length?item:{...item,todoId:root.id}]};
+  };
+  await w.controller.run();assert.equal(checks,1);assert.equal(w.s.todos.length,2);assert.deepEqual(root.messageIds,[origin.id]);assert.equal(root.coordinationUpdates,undefined);
+});

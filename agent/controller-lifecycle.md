@@ -99,3 +99,5 @@ automaticReply 和 ownerAttention 仅放在结果顶层，不放入 lifecycleRev
 已保存的 questionResolutions 与新证据有冲突时，在 followup.resolvedQuestions 引用原 text，并填写 correctsAt 为该项当前数值 at、更新 reason 与本轮实际读取的 sourceIds；同时通过 followup.detail 纠正当前事项正文，保留原需求、action、项目与完成条件。系统保存更正前历史，不用重开问题、另立事项或要求本人重答。相同文本的旧结论不自动当作新事实；更正不得伪造来源。
 
 若版本证据只能撤回一个绝对判断，可以立即更正为已证范围并列出仍未知的实例/版本。更正“证据不足以判断归属”只需引用揭示原判断局限的已读来源，无需先查明实际部署或重做无变化的历史验收。
+
+resolutionCheck 表示当前结论有具体固定版本正文需要核实。该窗口已自动通过 projectEvidence 读取。比较之前结论与窗口证据，用原 text 和 correctsAt、具体 evidenceId 更正或有依据地重申，并同步纠正详情、下一步和摘要。保留证据上限；不要求提供已能读取的资料。

@@ -197,6 +197,11 @@ export interface DeploymentNotice extends MessageQuote {
 }
 
 export interface Todo {
+  coordinationReceipt?: {messageId:string;confirmationId:string;reason:string};
+  coordinationUpdates?: {chatId:string;messageIds:string[];summary:string}[];
+  consolidatedInto?: string;
+  coordinationMerges?: {requestId:string;digest:string;at:number;relatedTodoIds:string[];messageIds:string[];previousQuestions:string[]}[];
+  resolutionCheck?: {text:string; correctsAt:number; projectId:string; evidenceId:string; file:string; query:string};
   deploymentNotice?: DeploymentNotice;
   deploymentNoticeHistory?: DeploymentNotice[];
   questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number; previous?:{reason:string;sourceIds:string[];at:number}[]}[];

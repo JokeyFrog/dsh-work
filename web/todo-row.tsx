@@ -74,10 +74,12 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     <input type="checkbox" aria-label={"选择待办 " + t.title} disabled={disabled} checked={selected} onChange={onSelect}/>
     <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary title={t.title} status={attention ? { ...status, reason: attention } : status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
-        showReason={!!attention || t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
+        showReason={!!attention || !!t.coordinationReceipt || t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
         source={`${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>
+        {t.consolidatedInto && <p>已归入「{s.todos.find(item=>item.id===t.consolidatedInto)?.title ?? t.consolidatedInto}」</p>}
+        {t.coordinationUpdates?.map(entry=><p key={entry.chatId+entry.messageIds.join(",")}>{entry.summary}</p>)}
         {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
           {t.transitions.map((entry, i) => <p key={i}>{entry.kind === "close" ? "已关闭" : "已重开"} · {entry.actor === "controller" ? "主控" : "本人"} · {new Date(entry.at).toLocaleString()}<br/>{entry.reason}</p>)}
         </details>}
@@ -86,7 +88,9 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
         <details className="todo-evidence"><summary>来源与执行记录</summary>
-          {s.messages.filter(m => t.messageIds.includes(m.id)).map(m => <blockquote key={m.id}>{m.senderName}：{m.text}</blockquote>)}
+          {s.messages.filter(m => t.messageIds.includes(m.id)).sort((a,b)=>a.time-b.time || a.seq-b.seq).map(m => <blockquote key={m.id}>
+            {(t.coordinationMerges?.length || t.coordinationUpdates?.length) ? <small>{new Date(m.time).toLocaleString()} · {s.chats.find(c=>c.id===m.chatId)?.name ?? m.chatId} · </small> : null}
+            {m.senderName}：{m.text || m.attachment?.name}</blockquote>)}
           {result && <p>{result.error ?? result.result ?? "等待执行结果"}</p>}
         </details>
       </div>

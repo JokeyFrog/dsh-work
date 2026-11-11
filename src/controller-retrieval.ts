@@ -24,8 +24,9 @@ class EvidenceLookupError extends Error {}
 
 // Resolve the same identity during evidence acquisition and again at publication.
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
-  return todos.find(t => item.todoId ? t.id === item.todoId :
+  const match=todos.find(t => item.todoId ? t.id === item.todoId :
     source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
+  return match?.consolidatedInto ? todos.find(t=>t.id===match.consolidatedInto) : match;
 }
 
 export function controllerItemSource(s: State, controllerId: string, incoming: Message[], item: ControllerResult["items"][number], evidence: Map<string,Message>) {
@@ -92,6 +93,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const input = {
     authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
+    resolutionEvidence: undefined as {id:string;summary:string}|undefined,
     projectActivities: {} as Record<string, ProjectActivity>,
     projectEvidenceCandidates: [] as {projectId:string;total:number;nextOffset?:number;items:ReturnType<typeof projectEvidenceIndex>["items"]}[],
     runCandidates: [] as {id:string;todoIds:string[];state:Run["state"];createdAt:number;hasResult:boolean}[],
@@ -113,6 +115,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
   if (!event) {
+    if(w.s.chats.some(c=>c.id===chatId && c.kind==="direct")){
+      const recent=w.s.todos.filter(t=>t.controllerId===p.id && t.chatId!==chatId && t.state==="pending" && !t.feedbackOnly &&
+        t.autoAdvance!==false && ["answer","summarize"].includes(t.action) && !w.isTodoBlocked(t) &&
+        t.createdAt>=Date.now()-7*86400000 && w.s.chats.some(c=>c.id===t.chatId && c.kind==="direct"));
+      input.todoCandidates.push(...recent.sort((a,b)=>b.createdAt-a.createdAt).slice(0,16)
+        .map(({id,title,chatId,senderName})=>({id,title,chatId,senderName})));
+    }
     const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
     input.todoCandidates.push(...w.s.todos.filter(t => t.feedbackOnly && linked.has(t.id)).map(t =>
       ({ id: t.id, title: t.title, feedbackOnly: true })));
@@ -201,6 +210,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       versions.set(todo.id, digest(todo));
       const {answers,...currentTodo}=structuredClone(todo);
       input.existingTodos = [...input.existingTodos.filter(t => t.id !== todo.id), {answers,...currentTodo}];
+      if(!event && todo.chatId!==chatId && w.s.chats.some(c=>c.id===todo.chatId && c.kind==="direct")){
+        const originals=new Set(todo.requestMessageIds??todo.messageIds);
+        await addMessages(w.s.messages.filter(m=>m.chatId===todo.chatId && originals.has(m.id)).slice(0,8));
+      }
       const runs=w.s.runs.filter(r=>r.todoIds.includes(todo.id)).sort((a,b)=>b.createdAt-a.createdAt);
       const current=runs.find(r=>r.id===todo.runId)??runs[0];
       if(current && !input.workHistory.some(r=>r.id===current.id)){
@@ -245,6 +258,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         try { read = await readRemoteCommitEvidence(project,candidate,signal,q.file?{file:q.file,offset:q.offset,query:q.query}:undefined); }
         catch { signal.throwIfAborted(); throw new EvidenceLookupError('提交证据暂不可读：' + candidate.id + '；未取得的片段不能视为已核对代码，请保留具体缺口或选择其他来源'); }
       }
+      if(todo?.resolutionCheck && q.evidenceId===todo.resolutionCheck.evidenceId && q.file===todo.resolutionCheck.file && q.query===todo.resolutionCheck.query)
+        input.resolutionEvidence={id:read.id,summary:read.summary};
       const previous=availableEvidence(input.projectActivities[project.id]).find(row=>row.id===q.evidenceId);
       if(q.file && previous && previous.summary!==candidate.summary)read.summary=previous.summary+'\n'+read.summary;
       Object.assign(addProjectEvidence(input.projectActivities[project.id]!,project.activity,q.evidenceId),read);count=1;
@@ -305,8 +320,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     await request({ kind: "todo", id: todo.id });
     if(todo.projectId && catalog.some(project=>project.id===todo.projectId))
       await request({kind:"project",id:todo.projectId});
+    if (todo.resolutionCheck) {
+      const {projectId,evidenceId,file,query}=todo.resolutionCheck;
+      await request({kind:"projectEvidence",projectId,evidenceId,file,query},true);
+    }
     const original=w.s.messages.filter(m=>todo.messageIds.includes(m.id));
-    const latest=Math.max(0,...original.map(m=>m.seq));
+    const rootSources=new Set(todo.requestMessageIds??todo.messageIds);
+    if(original.some(m=>m.chatId!==todo.chatId)) await addMessages(original.filter(m=>m.chatId===todo.chatId && rootSources.has(m.id)).slice(0,8));
+    const latest=Math.max(0,...original.filter(m=>m.chatId===todo.chatId).map(m=>m.seq));
     const later=w.s.messages.filter(m=>m.chatId===todo.chatId && m.seq>latest && allowed(m)).sort((a,b)=>a.seq-b.seq);
     // Preserve both the immediate exchange and the latest corrections within the same budget.
     const supplements=later.length <= 15 ? later : [...later.slice(0,7),...later.slice(-8)];
@@ -390,7 +411,6 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const evidence = new Map([...input.history, ...messages].map(m => [m.id, m]));
       const missing = new Set<string>();
       for (const item of result.items) {
-        if (item.todoId) continue;
         const match = matchingTodo(w.s.todos, item, controllerItemSource(w.s,p.id,messages,item,evidence));
         if (match && !versions.has(match.id)) missing.add(match.id);
       }
@@ -454,9 +474,16 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (!matched) {
           // Backfill may name the same work from a different participant or topic.
           // Shared source IDs select candidates, never decide their identity.
-          const overlaps = w.s.todos.filter(t => t.controllerId === p.id && t.chatId === chatId &&
-            !w.isTodoBlocked(t) && !['closed','dismissed'].includes(t.state) &&
-            (t.requestMessageIds ?? t.messageIds).some(id => item.messageIds.includes(id)));
+          const currentSources=[...input.history,...messages].filter(m=>m.chatId===chatId && item.messageIds.includes(m.id));
+          const direct=w.s.chats.some(c=>c.id===chatId && c.kind==="direct");
+          const overlaps = w.s.todos.filter(t => {
+            if(t.controllerId!==p.id || w.isTodoBlocked(t) || ["closed","dismissed"].includes(t.state))return false;
+            if(t.chatId===chatId)return (t.requestMessageIds??t.messageIds).some(id=>item.messageIds.includes(id));
+            // An explicit requester named by the owner is a discovery hint. The
+            // independent check below must still establish the common deliverable.
+            return direct && input.todoCandidates.some(candidate=>"id" in candidate && candidate.id===t.id) &&
+              currentSources.some(m=>m.own && m.senderId===owner && [t.senderName,t.senderId].some(name=>name && name!==owner && name.length>=2 && m.text.includes(name)));
+          });
           for (const candidate of overlaps) {
             if (!versions.has(candidate.id)) await request({ kind: 'todo', id: candidate.id });
             const current = input.existingTodos.find(t => t.id === candidate.id)!;
@@ -480,17 +507,31 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (identityFeedback) break;
         }
         const current = input.existingTodos.find(todo => todo.id === matched?.id);
+        const foreign = !!current && current.chatId!==chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
+        if(foreign && current!.coordinationMerges?.length && item.messageIds.every(id=>current!.messageIds.includes(id)))continue;
+        if(foreign){
+          if(current!.controllerId!==p.id || current!.feedbackOnly || current!.autoAdvance===false || current!.state!=="pending" ||
+            !["answer","summarize"].includes(current!.action) || !["answer","summarize"].includes(item.action) ||
+            !w.s.chats.some(c=>c.id===current!.chatId && c.kind==="direct")) throw Error("跨会话关联只能补充原私聊协调事项");
+          const original=new Set(current!.requestMessageIds??current!.messageIds);
+          if(!input.history.some(m=>m.chatId===current!.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
+        }
         const anchor = messages.find(message => item.messageIds.includes(message.id) &&
-          w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group") &&
-          controllerMessagePolicy(w.s,message,p.id).canCreate && !current?.messageIds.includes(message.id));
+          (foreign || w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")) &&
+          controllerMessagePolicy(w.s,message,p.id).canCreate && (foreign || !current?.messageIds.includes(message.id)));
         if (!current || !anchor) continue;
-        const key = digest([current,item]);
+        const key = digest([versions.get(current.id),item]);
         let sameTodo = identityDecisions.get(key);
         let reason = "此前已独立核对为其他事项";
         if (sameTodo === undefined) {
           if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
           const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-          const sources = [...evidence.values()].filter(message=>sourceIds.has(message.id));
+          const sources = [...new Map((foreign ? [...input.history,...messages] : [...evidence.values()]).filter(message=>sourceIds.has(message.id)).map(m=>[m.id,m])).values()];
+            if(foreign && !sources.some(m=>m.chatId===chatId && m.own && m.senderId===owner)){
+              identityFeedback="跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
+              if(round>=expansionLimit)throw Error(identityFeedback);
+              break;
+            }
           const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(p.assistant,
             JSON.stringify({currentTodo:current,proposedItem:item,messages:sources}),signal));
           assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
@@ -547,10 +588,14 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             question.sourceIds=[...new Set(question.sourceIds.map(id=>lookupSources.get(id)??id))];
           if (followup?.resolvedQuestions?.some(q => !currentQuestionTarget(todo!,q) || q.sourceIds.some(id => !resolutionSources.has(id))))
             throw new Error("问题消解必须引用当前问题和本轮已读取的事实或平台授权；已读本人补充可引用 answers.id：" + JSON.stringify((todo!.answers ?? []).map(a=>a.id)));
+          const check=todo!.resolutionCheck;
+          if(check && !followup?.resolvedQuestions?.some(q=>q.text===check.text && q.correctsAt===check.correctsAt && q.sourceIds.includes(check.evidenceId)))
+            throw Error("已登记待核对的旧结论与固定版本正文，必须按原 text、correctsAt 和本轮证据逐项回应："+JSON.stringify(check));
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
           reviewedTodo=structuredClone(todo!);
           applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep);
+          if(todo!.resolutionCheck && reviewedTodo.resolutionCheck)throw Error("待核对的原结论尚未按固定版本来源完成复核");
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
         if (messages.length > 1) {
           const decisions = result.messageDecisions ?? [];
@@ -570,7 +615,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           currentTodo: todo ?? (attentionTodos.length === 1 ? attentionTodos[0] : undefined), proposedTodo:reviewedTodo, existingTodos: input.existingTodos, proposedItems: result.items,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
-          projectActivities:input.projectActivities,workHistory:input.workHistory,
+          projectActivities:input.projectActivities,workHistory:input.workHistory,resolutionEvidence:input.resolutionEvidence,
         }, signal, reviewedTodo?.questions);
         assertCurrent();
         if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
