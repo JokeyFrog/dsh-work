@@ -2,6 +2,7 @@ import { replySnapshot, replyContextVersion, unansweredSourceVersion } from "../
 import { ProjectMergeQueue } from "../src/project-merge-queue.js";
 import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import { navigationProjects } from "../src/navigation.js";
+import { workSnapshot, createSnapshotResponder } from "../src/work-snapshot.js";
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
 import { readFile, mkdtemp, mkdir } from "node:fs/promises";
@@ -347,6 +348,7 @@ const seed = () => {
   state.lastSync = now;
   state.lastSyncAdded = 3;
 };
+const sendSnapshot=createSnapshotResponder();
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, "http://localhost");
@@ -367,6 +369,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(404).end();
         return;
       }
+      if(file==="app.js" && process.env.FIXTURE_HISTORY_LOADING==="1")await new Promise(resolve=>setTimeout(resolve,8000));
       res.setHeader(
         "Content-Type",
         file.endsWith("js")
@@ -403,7 +406,7 @@ const server = createServer(async (req, res) => {
     let output: any = { ok: true };
     if (route === "state")
       output = {
-        ...state,
+        ...workSnapshot(state,String(req.headers["x-hikwork-view"] ?? "todos")),
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
         backgroundActivity: controllerWorkbench.controller.backgroundActivity,
         controllerActivities: controllerWorkbench.controller.currentActivities,
@@ -605,7 +608,8 @@ const server = createServer(async (req, res) => {
       output = { error: "模拟环境未连接云端账号" };
     }
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(output));
+    if(route==="state")sendSnapshot(req,res,output);
+    else res.end(JSON.stringify(output));
   } catch {
     res.writeHead(500).end('{"error":"Fixture failure"}');
   }

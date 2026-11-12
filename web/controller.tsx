@@ -1,9 +1,38 @@
 import { useModelChoice } from "./model-choice.js";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
 import { api } from "./ui.js";
 import type { DispatchRule } from "../src/controller-schema.js";
 import type { Action } from "../src/types.js";
+
+function HistorySegments({owner,projectId,activeSessionId,total,checkpoint}:{owner:string;projectId:string;activeSessionId?:string;total:number;checkpoint?:{summary:string;sourceIds:string[];createdAt:number}}) {
+  const [open,setOpen]=useState(false),[before,setBefore]=useState<string>();
+  const [page,setPage]=useState<Awaited<ReturnType<typeof import("../src/controller-transcript.js").controllerSegments>>>();
+  const [error,setError]=useState(""),[loading,setLoading]=useState(false);
+  const [retry,setRetry]=useState(0);
+  useEffect(()=>{
+    if(!open)return;
+    let disposed=false;
+    setLoading(true);setError("");
+    void api("controller/segments",{before}).then(next=>{
+      if(!disposed && next.owner===owner && next.projectId===projectId)setPage(next);
+    }).catch(e=>{if(!disposed)setError(e.message);}).finally(()=>{if(!disposed)setLoading(false);});
+    return ()=>{disposed=true;};
+  },[open,before,total,owner,projectId,retry]);
+  const currentPage=page?.owner===owner && page.projectId===projectId ? page : undefined;
+  return <details onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary>历史会话与交接</summary>
+    <p className="section-description">共 {total} 段，原始对话完整保留，按页查看。</p>
+    {checkpoint && <blockquote style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{checkpoint.summary}<p className="section-description">总结来源：{checkpoint.sourceIds.length} 条记录 · {new Date(checkpoint.createdAt).toLocaleString()}</p></blockquote>}
+    {loading && <p role="status">正在读取历史目录…</p>}
+    {error && <p role="alert">{error}<button onClick={()=>setRetry(value=>value+1)}>重试</button></p>}
+    {currentPage?.sessions.map(session=><p key={session.id}><button onClick={()=>window.parent.postMessage({type:"amr-test-work/open-session",sessionId:session.id},window.location.origin)}>
+      {session.id===activeSessionId ? "当前会话" : `历史会话 ${session.ordinal}`}
+    </button> <small>{new Date(session.startedAt).toLocaleString()}</small></p>)}
+    {before && <button disabled={loading} onClick={()=>setBefore(undefined)}>回到最新</button>}
+    {currentPage?.nextBefore && <button disabled={loading} onClick={()=>setBefore(currentPage.nextBefore)}>加载较早会话</button>}
+  </details>;
+}
 
 export function ControllerPanel({
   s,
@@ -145,18 +174,8 @@ export function ControllerPanel({
                 </p>)}
               </details>
             </details>
-            {!!c?.context?.sessions.length && <details>
-              <summary>历史会话与交接</summary>
-              <p className="section-description">每段原始对话均保留；当前工作状态和有效记忆会随新对话继续提供。</p>
-              {c.context.maintenanceError && <p className="inline-error">续接待重试：{c.context.maintenanceError}</p>}
-              {c.context.checkpoint && <blockquote style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
-                {c.context.checkpoint.summary}
-                <p className="section-description">总结来源：{c.context.checkpoint.sourceIds.length} 条记录 · {new Date(c.context.checkpoint.createdAt).toLocaleString()}</p>
-              </blockquote>}
-              {c.context.sessions.map((session,i)=><p key={session.id}><button onClick={()=>window.parent.postMessage({type:"amr-test-work/open-session",sessionId:session.id},window.location.origin)}>
-                {session.id === p?.chatSessionId ? "当前会话" : `历史会话 ${i+1}`}
-              </button> <small>{new Date(session.startedAt).toLocaleString()}</small></p>)}
-            </details>}
+            {c?.context?.maintenanceError && <p className="inline-error">续接待重试：{c.context.maintenanceError}</p>}
+            {!!s.controllerHistoryCount && p && <HistorySegments owner={s.account!.username} projectId={p.id} activeSessionId={p.chatSessionId} total={s.controllerHistoryCount} checkpoint={c?.context?.checkpoint}/>}
           </section>
           <section className="settings-card">
             <h2>自动派发规则</h2>

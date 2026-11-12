@@ -72,11 +72,11 @@ export class FileTransfers {
   register(owner: string, attachment: Attachment) {
     this.sources.set(this.key(owner, attachment.key), attachment);
   }
-  async list(owner: string) {
+  async list(owner: string, verify = true) {
     const result = [];
     for (const r of this.records.values()) {
       if (r.owner !== owner) continue;
-      if (r.state === "downloaded" || r.state === "missing") {
+      if (verify && (r.state === "downloaded" || r.state === "missing")) {
         try {
           await this.checkedPath(r);
           r.state = "downloaded";
