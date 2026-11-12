@@ -6,7 +6,9 @@ updated: 2026-11-12
 
 2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。真实宿主未重载。
 
-2026-11-12 新建普通项目不再创建助理工作区，以[项目助理当前契约](../current/project-assistant.md)、[使用说明](../../../README.md#云端与持久数据)及[本地验收](../../../docs/verification/2026-11-12-project-assistant-workspaces.md)为准：项目记忆继续隔离保存，消息整理与 Bot 问答直接使用无工具模型；主控与旧助理会话保留。本次未重载真实 DSH。
+2026-11-12 本机旧助理入口清理以[本机环境](../../../docs/environments/local-dsh.md#发布来源)、[当前项目助理摘要](../current/project-assistant.md)和[清理验收](../../../docs/verification/2026-11-12-legacy-assistant-cleanup.md)为准：按用户授权移除当时剩余的两个原生登记，保留内部记忆目录和全部历史会话；旧会话实际从“未分组”打开。安装代码及主控保持。
+
+2026-11-12 新建普通项目不再创建助理工作区，以[项目助理当前契约](../current/project-assistant.md)、[使用说明](../../../README.md#云端与持久数据)及[本地验收](../../../docs/verification/2026-11-12-project-assistant-workspaces.md)为准：项目记忆继续隔离保存，消息整理与 Bot 问答直接使用无工具模型；主控与旧助理会话保留。已通过 !40 合入 develop，并从 4bb5acef0559 完成本机 DSH / SDK 0.2.2-rc.2 重载，760 项发布回归、唯一插件实例、真实 Work 及原数据保留通过；到期消息归档和同时发生的宿主模型选择变化见[发布验收](../../../docs/verification/2026-11-12-project-assistant-workspaces-deployment.md)。
 
 2026-11-12 近期对话补强与待办协助以[推荐契约](../../../docs/controller.md#近期对话补强与待办协助2026-11-12)、[当前摘要](../current/work-surface.md#近期对话补强与待办协助2026-11-12)和[本地验收](../../../docs/verification/2026-11-12-proactive-replies.md)为 current 来源：新增草稿周期复核、已回复后的人工确认补充、同会话相关待办和有界公平调度，替代旧“有效草稿及已回复来源永不再查”规则。已以 develop 的 2c508b4e562b 完成本机重载、唯一组件运行、原数据保留与实际推荐队列接续，见[部署验收](../../../docs/verification/2026-11-12-proactive-replies-deployment.md)；真实增量建议语义未验收。
 
