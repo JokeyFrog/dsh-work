@@ -36,7 +36,21 @@ window.__ModuleLoader__.load({
           }
         }
       };
+      const saveOriginal = async (route, fallback) => {
+        const url = new URL("amr-test-work/api/" + route, location.href).href;
+        const response = await fetch(url, {method:"GET",headers:{"x-hikwork-client":"1"},signal:AbortSignal.timeout(180000)});
+        if (!response.ok) { const result=await response.json().catch(()=>({})); throw Error(result.error ?? "文件下载失败，请重试。"); }
+        const encoded = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+        let name = fallback;
+        try { if (encoded) name=decodeURIComponent(encoded); } catch {}
+        if (ctx.fileActions) return ctx.fileActions.save({url,name,read:()=>response.blob()},"download");
+        const blobUrl=URL.createObjectURL(await response.blob()), anchor=document.createElement("a");
+        anchor.href=blobUrl; anchor.download=name; document.body.append(anchor); anchor.click(); anchor.remove();
+        setTimeout(()=>URL.revokeObjectURL(blobUrl),60000);
+        return {status:"requested"};
+      };
       let castBusy = false, castRequest = 0;
+      const browserCast = !window.dshDesktop?.fileActions;
       const closeCast = () => {
         if (["starting","installing"].includes(state.cast?.phase)) return;
         castRequest++; castBusy = false; publish({cast:undefined});
@@ -47,6 +61,20 @@ window.__ModuleLoader__.load({
         castBusy = true;
         const request = ++castRequest;
         let status = state.cast?.status;
+        if (browserCast) {
+          publish({cast:{browser:true,status,phase:action==="check" ? "checking" : "installing"}});
+          try {
+            if(action==="check") {
+              status=await api("cast/portable-status");
+              if(request===castRequest)publish({cast:{browser:true,status,phase:status.available ? "ready" : "unavailable"}});
+            } else {
+              await saveOriginal("cast/portable-download",status?.fileName ?? "AmrMeetingCast.exe");
+              if(request===castRequest)publish({cast:{browser:true,status,phase:"downloaded"}});
+            }
+          } catch(error) {if(request===castRequest)publish({cast:{browser:true,status,phase:"error",action,error:error.message}});}
+          finally {if(request===castRequest)castBusy=false;}
+          return;
+        }
         publish({cast:{status,phase:action === "check" ? "checking" : action === "download" ? "installing" : "starting"}});
         try {
           if (action === "check") {
@@ -161,11 +189,18 @@ window.__ModuleLoader__.load({
         if (!cast) return null;
         const busy = ["checking","starting","installing"].includes(cast.phase);
         const locked = ["starting","installing"].includes(cast.phase);
-        const action = cast.phase === "ready" ? "download" : cast.phase === "error" ? cast.action : undefined;
+        const action = ["ready","downloaded"].includes(cast.phase) ? "download" : cast.phase === "error" ? cast.action : undefined;
         const unavailable = cast.status?.platform === "darwin"
           ? "暂未提供 macOS 投屏版本，当前系统无法下载或启动。"
           : "暂未提供当前系统的投屏组件，当前无法在线下载。";
-        const description = cast.phase === "checking" ? "正在检查本机投屏组件…"
+        const description = cast.browser
+          ? cast.phase==="checking" ? "正在检查投屏程序…"
+            : cast.phase==="installing" ? "正在准备下载投屏程序…"
+            : cast.phase==="downloaded" ? "已交给浏览器下载。请在需要投屏的 Windows 电脑打开下载的程序。"
+            : cast.phase==="unavailable" ? "投屏程序尚未发布，请稍后重试。"
+            : cast.phase==="error" ? "下载未完成，请检查下方错误后重试。"
+            : "下载后在需要投屏的 Windows 电脑打开程序，无需安装 DSH。适用于 Windows 10/11（x86/x64）。"
+          : cast.phase === "checking" ? "正在检查本机投屏组件…"
           : cast.phase === "starting" ? "正在启动投屏…"
           : cast.phase === "installing" ? "正在从公司 GitLab 下载并安装，完成后将自动启动投屏，请稍候。"
           : cast.phase === "unavailable" ? unavailable
@@ -183,8 +218,10 @@ window.__ModuleLoader__.load({
           h("p",{id:"amr-cast-description",role:busy ? "status" : undefined,"aria-live":"polite"},description),
           cast.error && h("p",{role:"alert"},cast.error),
           h("div",{className:"amr-cast-actions"},
-            h("button",{type:"button",disabled:locked,onClick:closeCast},cast.phase === "unavailable" ? "关闭" : "取消"),
-            action && h("button",{ref:primary,type:"button","data-primary":true,disabled:busy,onClick:()=>void runCast(action)},action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
+            h("button",{type:"button",disabled:locked,onClick:closeCast},["unavailable","downloaded"].includes(cast.phase) ? "关闭" : "取消"),
+            action && h("button",{ref:primary,type:"button","data-primary":true,disabled:busy,onClick:()=>void runCast(action)},cast.browser
+              ? action==="check" ? "重试" : cast.phase==="downloaded" ? "再次下载" : "下载 Windows 投屏程序"
+              : action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
       }
       function Overlay() {
         return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h("style",null,`
@@ -471,9 +508,9 @@ window.__ModuleLoader__.load({
             .amr-controller span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .amr-project-tree>header>button:hover,.amr-controller:hover{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
             .amr-project-tree input{width:100%;min-width:0;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l4,#dfe5ed);border-radius:var(--dsw-radius-md,12px);min-height:36px;padding:6px 8px;color:inherit;font:inherit;margin-bottom:8px}
-            .amr-project-heading{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,12px)}
+            .amr-project-heading{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:6px;width:100%;min-width:0;height:34px;padding:0 8px;margin-top:4px;border-radius:var(--dsw-radius-md,12px);--dsh-workspace-indent:0px}
             .amr-project-heading:hover,.amr-project-heading:focus-within,.amr-project-heading[data-active]{background:var(--dsw-alias-interactive-bg-hover,#e9edf3)}
-            .amr-project-heading .amr-project-name{flex:1;min-width:0;font-size:14px;font-weight:400;line-height:20px;padding:7px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            .amr-project-heading .amr-project-name{display:block;width:100%;min-width:0;max-width:100%;margin:0;text-align:start;justify-content:flex-start;font-size:14px;font-weight:400;line-height:20px;padding:7px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
             .amr-project-heading .amr-project-toggle,.amr-project-heading .amr-project-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:20px;padding:0;color:var(--dsw-alias-label-tertiary,#7d8795)}
             .amr-project-heading svg{width:16px;height:16px}.amr-project-heading .amr-project-chevron{display:none;transition:transform .15s var(--ds-ease-in-out,ease-in-out)}
             .amr-project-heading:hover .amr-project-folder,.amr-project-heading:focus-within .amr-project-folder{display:none}
@@ -485,12 +522,19 @@ window.__ModuleLoader__.load({
             .amr-project-summary strong{font-size:14px;color:var(--dsw-alias-label-primary,#0f1115);overflow-wrap:anywhere}.amr-project-path{overflow-wrap:anywhere}
             .amr-project-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border-top:1px solid var(--dsw-alias-border-l2,#0000001a);padding-top:8px}
             @media(hover:none){.amr-project-actions{visibility:visible}}@media(prefers-reduced-motion:reduce){.amr-project-heading .amr-project-chevron{transition:none}}
-            .amr-project-contents{padding-left:12px}
-            .amr-project-native>div{height:auto!important;min-height:0!important}.amr-project-native>div>div:first-child{display:none}.amr-project-native [role=tree]{padding:0}
+            .amr-project-contents{padding-left:12px;min-width:0}
+            .amr-project-native{min-width:0;--dsh-workspace-indent:0px;--dsh-sidebar-row-padding:8px;--dsh-sidebar-paint-inset:0px}
+            .amr-project-native>div{height:auto!important;min-height:0!important;max-height:none!important}
+            .amr-project-native [data-sidebar-workspace-header]{display:none}
+            .amr-project-native [data-sidebar-list-area]{overflow:visible;max-height:none}
+            .amr-project-native [role=tree]{padding:0}
           `),
           h("header",null,h("span",null,"项目"),h("button",{onClick:props.requestAddWorkspace,"aria-label":"添加项目",title:"添加项目"},"＋")),
           h("input",{ref:search,type:"search",value:query,onChange:e=>setQuery(e.target.value),placeholder:"搜索项目或对话","aria-label":"搜索项目或对话"}),
-          h(HoverCardGroup,null,...props.projects.map(p=>{
+          h(HoverCardGroup,null,...props.projects.map((p,index)=>{
+            const workspace=p.target.kind==="local" ? workspaces.items.find(w=>w.workspaceId===p.target.workspaceId) : undefined;
+            return {...p,name:(typeof workspace?.title==="string" ? workspace.title.trim() : "") || p.name,sidebarOrder:p.controller ? -1 : workspace ? workspaces.items.indexOf(workspace) : workspaces.items.length+index};
+          }).sort((a,b)=>a.sidebarOrder-b.sidebarOrder).map(p=>{
             if (p.controller) return matches("主控 Agent") ? h("button",{className:"amr-controller",key:p.id ?? "controller",onClick:props.openController},h(IconAgentPresetOutlineRegular,{size:16}),h("span",null,"主控 Agent")) : null;
             const ids = new Set(workspaces.items.filter(w=>w.workspaceId===p.assistant.workspaceId || (p.target.kind==="local" && w.workspaceId===p.target.workspaceId)).flatMap(w=>w.sessionIds));
             const projectMatch = matches(p.name);
@@ -561,6 +605,23 @@ window.__ModuleLoader__.load({
         return Workspaces;
       });
       ctx.effect(() => {
+        const downloads = new Set();
+        const receive = async event => {
+          const data=event.data;
+          if (event.origin!==location.origin || data?.type!=="amr-test-work/download-file" ||
+            typeof data.id!=="string" || data.id.length>100 || typeof data.key!=="string" || data.key.length>1000 ||
+            ![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source) || downloads.has(data.id)) return;
+          downloads.add(data.id);
+          try {
+            const result=await saveOriginal("files/content?key="+encodeURIComponent(data.key),typeof data.name==="string" ? data.name.slice(0,200) : "附件");
+            event.source.postMessage({type:"amr-test-work/download-result",id:data.id,status:result.status},event.origin);
+          } catch(error) {event.source.postMessage({type:"amr-test-work/download-result",id:data.id,error:error.message},event.origin);}
+          finally {downloads.delete(data.id);}
+        };
+        window.addEventListener("message",receive);
+        return ()=>window.removeEventListener("message",receive);
+      });
+      ctx.effect(() => {
         const open = event => {
           if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos", "amr-test-work/open-owner-todos"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
@@ -579,6 +640,6 @@ window.__ModuleLoader__.load({
       });
       queueMicrotask(()=>switchMode("amr"));
     }
-    return {apply:install, inject:["slots","layout","uiWorkspace"]};
+    return {apply:install, inject:["slots","layout","uiWorkspace","fileActions"]};
   },
 });

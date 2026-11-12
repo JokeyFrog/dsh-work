@@ -212,6 +212,15 @@ export class FileTransfers {
     if (!r || r.state !== "downloaded") throw new Error("请先下载文件");
     return r;
   }
+  async content(owner: string, key: string) {
+    await this.download(owner, key);
+    const record = this.record(owner, key);
+    const path = await this.checkedPath(record);
+    if ((await stat(path)).size > LIMIT) throw new Error("文件超过 100 MB 下载限制");
+    const bytes = await readFile(path);
+    if (bytes.length > LIMIT) throw new Error("文件超过 100 MB 下载限制");
+    return { bytes, name: safeFilename(record.attachment.name) };
+  }
   async reveal(owner: string, key: string, folder: boolean) {
     const path = await this.checkedPath(this.record(owner, key));
     if (process.platform !== "darwin")

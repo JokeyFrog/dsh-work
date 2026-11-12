@@ -33,6 +33,7 @@ parser.add_argument('--expect-send-failure', action='store_true')
 parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--cast-only', action='store_true', help='Verify cast client with intercepted synthetic APIs; never installs a local binary')
+parser.add_argument('--browser-files-only', action='store_true', help='Verify browser-owned files, portable cast download and native directory names')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--worker-report-only', action='store_true')
@@ -48,12 +49,12 @@ parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS 
 parser.add_argument('--native-controls-css', help='Locally extracted DSH frontend CSS for native visual comparison')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
-out = Path('.runtime/verification/cast-client' if args.cast_only else '.runtime/verification/ui-style' if args.styles_only else '.runtime/verification/work-surface')
+out = Path('.runtime/verification/browser-files' if args.browser_files_only else '.runtime/verification/cast-client' if args.cast_only else '.runtime/verification/ui-style' if args.styles_only else '.runtime/verification/work-surface')
 out.mkdir(parents=True, exist_ok=True)
 checks = []
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
+    browser = p.chromium.launch(headless=True, args=['--host-resolver-rules=MAP dsh.test 127.0.0.1','--no-proxy-server'] if args.browser_files_only else [])
     page = browser.new_page(viewport=BROWSER_VIEWPORT, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
     width = page.viewport_size['width']
     errors = []
@@ -62,6 +63,93 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.browser_files_only:
+        requests = []
+        page.on('request', lambda request: requests.append({'url': request.url, 'method': request.method, 'body': request.post_data_buffer or b''}))
+        page.goto(base.replace('127.0.0.1','dsh.test') + '/shell?platform=darwin')
+        page.wait_for_load_state('networkidle')
+        assert not page.evaluate('isSecureContext')
+        assert page.evaluate('typeof crypto.randomUUID') == 'undefined'
+        tree = page.get_by_role('region', name='项目工作区')
+        expect(tree.get_by_role('button', name='设备接入回归', exact=True)).to_be_visible()
+        page.evaluate("window.__fixtureWorkspace.rename('demo-project', '新的目录名称')")
+        expect(tree.get_by_role('button', name='新的目录名称', exact=True)).to_be_visible()
+        expect(tree.get_by_role('button', name='设备接入回归', exact=True)).to_have_count(0)
+        geometry = tree.get_by_role('button', name='新的目录名称', exact=True).evaluate('''node => {
+          const row=node.closest('.amr-project-heading'), r=row.getBoundingClientRect(), n=node.getBoundingClientRect();
+          return {offset:n.left-r.left, width:n.width, rowWidth:r.width, align:getComputedStyle(node).textAlign};
+        }''')
+        assert 20 <= geometry['offset'] <= 35, geometry
+        assert geometry['width'] > 60 and geometry['width'] < geometry['rowWidth'], geometry
+        assert geometry['align'] in ['start','left'], geometry
+        checks.append('native workspace rename and aligned project label')
+        page.screenshot(path=str(out / 'workspace-browser.png'), full_page=True)
+
+        def menu(label):
+            page.get_by_role('button', name='更多', exact=True).click()
+            page.get_by_role('menuitem', name=label, exact=True).click()
+
+        menu('会议室投屏')
+        modal = page.get_by_role('dialog', name='会议室投屏')
+        expect(modal).to_contain_text('无需安装 DSH')
+        with page.expect_download() as pending:
+            modal.get_by_role('button', name='下载 Windows 投屏程序', exact=True).click()
+        download = pending.value
+        assert download.suggested_filename == 'AmrMeetingCast.exe'
+        assert Path(download.path()).read_bytes() == b'MZ fixture executable bytes'
+        expect(modal).to_contain_text('已交给浏览器下载')
+        page.screenshot(path=str(out / 'cast-browser.png'), full_page=True)
+        modal.get_by_role('button', name='关闭', exact=True).click()
+        assert not any('/api/cast/' in r['url'] and r['method'] != 'GET' for r in requests)
+        checks.append('portable exe reaches browser on a Mac-host fixture without host launch')
+
+        page.get_by_role('button', name='消息', exact=True).click()
+        frame = page.frame_locator('main iframe')
+        frame.get_by_role('button', name=re.compile('全部会话')).click()
+        frame.get_by_text('文件传输助手', exact=True).click()
+        card = frame.locator('[data-attachment-key="im:fixture-0"]')
+        expect(card).to_be_visible()
+        with page.expect_download() as pending:
+            card.get_by_role('button', name='下载', exact=True).click()
+        download = pending.value
+        assert download.suggested_filename == '对话附件样本.txt'
+        assert Path(download.path()).read_bytes() == b'original browser file bytes'
+        expect(card).to_contain_text('已交给浏览器下载')
+        expect(frame.get_by_role('button', name='所在目录', exact=True)).to_have_count(0)
+        page.screenshot(path=str(out / 'message-browser-download.png'), full_page=True)
+        checks.append('message original bytes saved by browser through the parent file service')
+
+        frame.locator('.chat-list').get_by_text('测试负责人', exact=True).click()
+        frame.get_by_label('选择文件副本', exact=True).set_input_files({'name':'浏览器对话文件.txt','mimeType':'text/plain','buffer':b'http-browser-message-body'})
+        frame.get_by_role('button',name='发送',exact=True).click()
+        expect(frame.locator('.attachment-card').filter(has_text='浏览器对话文件.txt')).to_be_visible()
+        sent=page.request.post(base+'/amr-test-work/api/history',data={'chatId':'owner'}).json()
+        assert any(message.get('own') and message.get('attachment',{}).get('name')=='浏览器对话文件.txt' and message['attachment']['size']==len(b'http-browser-message-body') for message in sent), sent
+        checks.append('message upload succeeds on LAN HTTP without randomUUID')
+
+        menu('云文档')
+        frame = page.frame_locator('main iframe')
+        card = frame.locator('[data-attachment-key="doc:fixture-doc"]')
+        with page.expect_download() as pending:
+            card.get_by_role('button', name='下载', exact=True).click()
+        assert pending.value.suggested_filename == '云文档样本.txt'
+        assert Path(pending.value.path()).read_bytes() == b'original browser file bytes'
+        checks.append('cloud document uses browser download')
+        frame.locator('.folder-item').filter(has_text='回归测试').click()
+        frame.get_by_label('选择上传文件', exact=True).set_input_files({'name':'浏览器文件.txt','mimeType':'text/plain','buffer':b'browser-upload-body'})
+        frame.get_by_role('button', name='确认上传', exact=True).click()
+        expect(frame.get_by_role('button', name='确认上传', exact=True)).to_have_count(0)
+        uploads=page.request.get(base+'/amr-test-work/api/fixture/uploads').json()
+        assert any(row['name']=='浏览器文件.txt' and base64.b64decode(row['content'])==b'browser-upload-body' for row in uploads), uploads
+        assert not any('/api/files/open' in r['url'] for r in requests)
+        checks.append('cloud upload picks bytes from browser and never opens host files')
+        page.screenshot(path=str(out / 'cloud-browser-files.png'), full_page=True)
+        assert not errors, errors
+        (out / 'checks.json').write_text(json.dumps({'viewport':BROWSER_VIEWPORT,'checks':checks,'errors':errors},ensure_ascii=False,indent=2))
+        browser.close()
+        print('PASS: ' + '; '.join(checks))
+        sys.exit(0)
 
     if args.controller_settings_only:
         page.goto(base + '/amr-test-work/?view=controller')
@@ -622,6 +710,7 @@ with sync_playwright() as p:
         sys.exit(0)
 
     if args.cast_only:
+        page.add_init_script("window.dshDesktop = {fileActions:{}};")
         cast_calls, pending_downloads, pending_starts, native_dialogs = [], [], [], []
         cast_status = {'installed': False, 'supported': True, 'platform': 'win32', 'arch': 'x64', 'downloadAvailable': True,
                        'downloadUrl': 'https://gitlab.example/fixture.zip', 'releaseUrl': 'https://gitlab.example/releases'}

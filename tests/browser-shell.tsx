@@ -96,6 +96,14 @@ function ConversationFixture() {
   </div>}/>;
 }
 const ctx = {
+  fileActions: {
+    save: async (source: {name: string; read: () => Promise<Blob>}) => {
+      const url=URL.createObjectURL(await source.read());
+      const anchor=document.createElement("a");anchor.href=url;anchor.download=source.name;
+      document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      return {status:"requested"};
+    },
+  },
   slots: {
     entries: (name: string) => entries[name] ?? [],
     subscribe: () => () => {},
@@ -115,7 +123,7 @@ const ctx = {
 
 function NativeWorkspaces(props: any) {
   const sessions=props.useSessions((s:any)=>s);
-  return <div><div><button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button></div>
+  return <div><div data-sidebar-workspace-header=""><button aria-label={props.t("workspace.add")} onClick={props.requestAddWorkspace}>{props.t("workspace.add")}</button></div>
     {props.useStore((s:any)=>s.groupBy)!=="flat" && <ul data-native-workspaces>{props.useWorkspaces((s:any)=>s.items).map((w:any)=><li key={w.workspaceId}>{w.title}</li>)}</ul>}
     <div role="tree">{sessions.ids.map((id:string)=><div role="treeitem" key={id}><button onClick={()=>props.open(id)}>{sessions.byId[id].title}</button><button aria-label={sessions.byId[id].title+"菜单"} onClick={()=>props.requestSessionRename(id)}>⋯</button></div>)}</div>
   </div>;
@@ -123,12 +131,17 @@ function NativeWorkspaces(props: any) {
 const workspaceSnapshot = {items:[
   {workspaceId:"fixture-controller-workspace",title:"主控 Agent",sessionIds:["controller-session"]},
   {workspaceId:"fixture-assistant-workspace",title:"设备接入回归 · 助理",sessionIds:["assistant-session"]},
-  {workspaceId:"demo-project",title:"执行目录",path:"/example/device-tests",sessionIds:["worker-session"]},
+  {workspaceId:"demo-project",title:"设备接入回归",path:"/example/device-tests",sessionIds:["worker-session"]},
 ],archivedSessionIds:[]};
 const sessionSnapshot = {ids:["controller-session","assistant-session","worker-session"],byId:{
   "controller-session":{id:"controller-session",title:"主控对话"},
   "assistant-session":{id:"assistant-session",title:"已有助理对话"},
   "worker-session":{id:"worker-session",title:"已有执行对话"},
+}};
+(window as any).__fixtureWorkspace = {rename:(id:string,title:string)=>{
+  const workspace=workspaceSnapshot.items.find(w=>w.workspaceId===id);
+  if(workspace)workspace.title=title;
+  notify();
 }};
 function WorkspaceRegion() {
   useSyncExternalStore(subscribeRoot, () => rootRevision);

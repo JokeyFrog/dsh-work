@@ -7,30 +7,31 @@ const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf
 const available = {installed:false,supported:true,platform:'win32',arch:'x64',downloadAvailable:true,downloadUrl:'https://gitlab.example/package.zip',releaseUrl:'https://gitlab.example/releases'};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {let resolve;const promise = new Promise(r => {resolve = r;});return {promise,resolve};};
-const response = (body, status = 200) => ({ok:status < 400,status,json:async()=>body});
+const response = (body, status = 200) => ({ok:status < 400,status,json:async()=>body,headers:{get:()=>null},blob:async()=>new Blob(["MZ portable fixture"])});
 
-async function fixture(handle) {
-  const native = () => {}, entries = {sidebar:[{component:native}]}, registered = new Map(), queue = [], calls = [];
+async function fixture(handle, browser = false) {
+  const native = () => {}, entries = {sidebar:[{component:native}]}, registered = new Map(), queue = [], calls = [], saves = [];
   let panel = 'plugins';
   const React = {
     createElement:(type,props,...children)=>({type,props:props ?? {},children}),
     useSyncExternalStore:(_subscribe,get)=>get(),useRef:current=>({current}),useEffect:()=>{},useState:value=>[value,()=>{}],
   };
   const ctx = {
+    fileActions:{save:async source=>{saves.push({name:source.name,bytes:await (await source.read()).text()});return {status:"requested"};}},
     slots:{entries:name=>entries[name] ?? [],subscribe:()=>()=>{},provideRoot:()=>()=>{},inject:(_name,fn)=>fn(),register:(options,component)=>{registered.set(options.name,component);return ()=>{};}},
     layout:{panelInfo:{subscribe:()=>()=>{},getSnapshot:()=>({activePanelId:panel})},selectPanel:id=>{panel=id;}},
     uiWorkspace:{selection:{getSnapshot:()=>({sessionId:'previous'})},openSession:()=>{},replaceMain:()=>{},clearMain:()=>{}},
     effect:fn=>fn(),
   };
   vm.runInNewContext(source, {
-    window:{__ModuleLoader__:{load:module=>module.factory(name=>name === 'react' ? React : {}).apply(ctx)},addEventListener:()=>{},removeEventListener:()=>{}},
+    window:{dshDesktop:browser ? undefined : {fileActions:{}},__ModuleLoader__:{load:module=>module.factory(name=>name === 'react' ? React : {}).apply(ctx)},addEventListener:()=>{},removeEventListener:()=>{}},
     fetch:async(url,options)=>{
-      const path = url.replace('amr-test-work/api/', '');
+      const path = url.replace(/^(?:.*\/)?amr-test-work\/api\//, '');
       if (path === 'navigation') return response({projects:[]});
       calls.push({path,method:options.method,body:options.body});
       return handle(path,options,calls);
     },
-    document:{},location:{origin:'http://fixture.local'},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},setTimeout,AbortController,TypeError,
+    document:{},location:{origin:'http://fixture.local',href:'http://fixture.local/'},queueMicrotask:fn=>queue.push(fn),setInterval:()=>1,clearInterval:()=>{},setTimeout,AbortController,AbortSignal,URL,TypeError,
     confirm:()=>assert.fail('cast must not show native confirm'),prompt:()=>assert.fail('cast must not ask for a local path'),alert:()=>assert.fail('cast must not show native alert'),
   });
   queue[0](); await tick();
@@ -41,8 +42,21 @@ async function fixture(handle) {
   const button = label => nodes(dialog()).find(n=>n.type === 'button' && n.children.includes(label));
   const text = () => nodes(dialog()).flatMap(n=>n.children.filter(c=>typeof c === 'string')).join(' ');
   const page = () => registered.get('main')().children[1].props.src;
-  return {calls,open,dialog,button,text,page};
+  return {calls,saves,open,dialog,button,text,page};
 }
+
+test('web downloads a self-contained executable even when DSH runs on Mac; no host launch or install',async()=>{
+  const f=await fixture(async path=>response(path==='cast/portable-status' ? {available:true,fileName:'AmrMeetingCast.exe',platform:'win32'} : {}),true);
+  f.open();await tick();assert.ok(f.button('下载 Windows 投屏程序'));
+  assert.match(f.text(),/需要投屏的 Windows 电脑/);
+  const click=f.button('下载 Windows 投屏程序').props.onClick;
+  click();click();await tick();await tick();
+  assert.deepEqual(f.calls.map(c=>c.path),['cast/portable-status','cast/portable-download']);
+  assert.ok(f.calls.every(c=>c.method==='GET'));
+  assert.deepEqual(f.saves,[{name:'AmrMeetingCast.exe',bytes:'MZ portable fixture'}]);
+  assert.match(f.text(),/已交给浏览器下载/);
+  assert.ok(f.button('再次下载'));
+});
 
 for (const status of [available,{...available,platform:'linux',arch:'arm64'}]) {
   test(`missing ${status.platform} package offers one explicit download and cancel preserves page`,async()=>{

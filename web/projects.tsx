@@ -1,3 +1,4 @@
+import { newRequestId } from "./request-id.js";
 import { ProjectMemory } from "./todo-progression.js";
 import { useModelChoice } from "./model-choice.js";
 import { useEffect, useState, type ReactNode } from "react";
@@ -407,7 +408,7 @@ export function ProjectBinding({
   onClose: () => void;
   onComplete: (id: string) => Promise<void>;
 }) {
-  const [id] = useState(() => crypto.randomUUID()),
+  const [id] = useState(() => newRequestId()),
     [existing, setExisting] = useState(""),
     [kind, setKind] = useState("local"),
     [local, setLocal] = useState(""),

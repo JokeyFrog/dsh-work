@@ -14,6 +14,7 @@ import { dispatchRuleSchema } from "./controller-schema.js";
 import { rows } from "./hiklink.js";
 import { controllerTranscript, controllerSegments } from "./controller-transcript.js";
 import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
+import { portableCastContent, PORTABLE_CAST } from "./cast-portable.js";
 
 export async function projectRoute(
   w: Workbench,
@@ -315,6 +316,25 @@ export async function binaryRoute(
   root: string,
   url: URL,
 ) {
+  if (route === "cast/portable-download" && req.method === "GET") {
+    const bytes=await portableCastContent(w.store.root,join(root,"dist",PORTABLE_CAST.fileName));
+    res.setHeader("Content-Type","application/octet-stream");
+    res.setHeader("Content-Length",bytes.length);
+    res.setHeader("Content-Disposition",'attachment; filename="'+PORTABLE_CAST.fileName+'"');
+    res.end(bytes);
+    return true;
+  }
+  if (route === "files/content" && req.method === "GET") {
+    w.requireLogin();
+    const owner = w.s.account!.username;
+    const result = await w.files.content(owner, text.parse(url.searchParams.get("key")));
+    if (w.s.account?.username !== owner) throw new Error("账号已变化，请重新下载");
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Length", result.bytes.length);
+    res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(result.name).replaceAll("'", "%27"));
+    res.end(result.bytes);
+    return true;
+  }
   if (route === "messages/send-file" && req.method === "POST") {
     w.requireLogin();
     const owner = w.s.account!.username;

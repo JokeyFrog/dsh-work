@@ -2,14 +2,13 @@ import { useEffect, useState } from "react";
 import "./controller-images.css";
 import {
   Download,
-  FolderOpen,
   File,
   Image as ImageIcon,
-  ExternalLink,
 } from "lucide-react";
 import type { Attachment } from "../src/types.js";
-import { api, binary, type Snapshot, type RunAction } from "./ui.js";
+import { binary, type Snapshot, type RunAction } from "./ui.js";
 import { Modal } from "./modal.js";
+import { downloadFile } from "./download.js";
 
 export function BlobImage({
   route,
@@ -70,6 +69,7 @@ export function AttachmentCard({
 }) {
   const [pending, setPending] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [saveStatus, setSaveStatus] = useState("");
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
   const reading = s.messages.find(m => m.attachment?.key === a.key)?.attachment?.reading ?? a.reading;
@@ -81,6 +81,7 @@ export function AttachmentCard({
 
   return (
     <div
+      data-attachment-key={a.key}
       className={
         "attachment-card " + a.kind +
         (a.kind === "file" || !downloaded ? " compact" : "")
@@ -116,44 +117,22 @@ export function AttachmentCard({
             {sizeText(d?.size || a.size)}
             {d?.state === "missing"
               ? " · 本地文件已删除"
-              : downloaded
-                ? " · 已下载"
+              : downloaded && a.kind === "image"
+                ? " · 可预览"
                 : ""}
           </small>
         </div>
       </div>
       <div className="attachment-actions">
-        {downloaded ? (
-          <>
-            <button
-              onClick={() =>
-                run(async () => {
-                  await api("files/open", { key: a.key });
-                })
-              }
-            >
-              <ExternalLink size={13} />
-              打开
-            </button>
-            <button
-              onClick={() =>
-                run(async () => {
-                  await api("files/open", { key: a.key, folder: true });
-                })
-              }
-            >
-              <FolderOpen size={13} />
-              所在目录
-            </button>
-          </>
-        ) : (
           <button
             disabled={pending || d?.state === "downloading"}
             onClick={() =>
               run(async () => {
                 setPending(true);
+                setSaveStatus("");
                 try {
-                  await api("files/download", { key: a.key });
+                  const result = await downloadFile(a.key, d?.name ?? a.name);
+                  setSaveStatus(result.status === "requested" ? "已交给浏览器下载" : result.status === "saved" ? "已保存" : "已取消");
                 } finally {
                   setPending(false);
                 }
@@ -167,8 +146,8 @@ export function AttachmentCard({
                 ? "重新下载"
                 : "下载"}
           </button>
-        )}
       </div>
+      {saveStatus && <small className="attachment-save-status" role="status">{saveStatus}</small>}
       {d?.state === "failed" && (
         <small className="inline-error">{d.error}</small>
       )}

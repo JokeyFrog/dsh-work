@@ -25,6 +25,7 @@ const target: Target = {
 };
 let state: State = emptyState();
 const downloads: any[] = [];
+const fixtureUploads: {name:string|null;bytes:number;content:string}[] = [];
 const catalog = {
   projects: [
     { id: "demo-project", name: target.name, path: target.path },
@@ -388,6 +389,26 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(resolve("assets/bot-avatars/2.png")));
       return;
     }
+    if (path.endsWith("/files/content")) {
+      const key=url.searchParams.get("key");
+      const name=key?.startsWith("doc:") ? "云文档样本.txt" : "对话附件样本.txt";
+      downloads.push({key,state:"downloaded",size:24,name,downloadedAt:Date.now()});
+      res.setHeader("Content-Type","application/octet-stream");
+      res.setHeader("Content-Disposition","attachment; filename*=UTF-8''"+encodeURIComponent(name));
+      res.end("original browser file bytes");
+      return;
+    }
+    if (path.endsWith("/cast/portable-status")) {
+      res.setHeader("Content-Type","application/json");
+      res.end(JSON.stringify({available:true,fileName:"AmrMeetingCast.exe",version:"fixture"}));
+      return;
+    }
+    if (path.endsWith("/cast/portable-download")) {
+      res.setHeader("Content-Type","application/octet-stream");
+      res.setHeader("Content-Disposition",'attachment; filename="AmrMeetingCast.exe"');
+      res.end("MZ fixture executable bytes");
+      return;
+    }
     if (path.endsWith("/messages/send-file")) {
       controllerWorkbench.store.state=state;
       res.setHeader("Content-Type","application/json");
@@ -395,11 +416,16 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path.endsWith("/files/upload")) {
-      for await (const b of req) {
-      }
+      const chunks:Buffer[]=[];
+      for await (const b of req) chunks.push(Buffer.from(b));
+      const bytes=Buffer.concat(chunks);
+      fixtureUploads.push({name:url.searchParams.get("name"),bytes:bytes.length,content:bytes.toString("base64")});
       res.setHeader("Content-Type", "application/json");
       res.end('{"ok":true}');
       return;
+    }
+    if(path.endsWith("/fixture/uploads")) {
+      res.setHeader("Content-Type","application/json");res.end(JSON.stringify(fixtureUploads));return;
     }
     let raw = "";
     for await (const b of req) raw += b;

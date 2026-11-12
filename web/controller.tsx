@@ -1,3 +1,4 @@
+import { newRequestId } from "./request-id.js";
 import { useModelChoice } from "./model-choice.js";
 import React, { useEffect, useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
@@ -181,7 +182,7 @@ export function ControllerPanel({
             <button
               onClick={() =>
                 setDraft({
-                  id: crypto.randomUUID(),
+                  id: newRequestId(),
                   name: "",
                   chatIds: [],
                   senderIds: [],
