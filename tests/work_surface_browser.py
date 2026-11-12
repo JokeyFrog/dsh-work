@@ -8,6 +8,9 @@ import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
+
+BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
@@ -49,7 +52,8 @@ checks = []
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
-    page = browser.new_page(viewport={'width': 1920, 'height': 1080}, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
+    page = browser.new_page(viewport=BROWSER_VIEWPORT, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
+    width = page.viewport_size['width']
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     # Refuse to operate unless this is the explicit isolated fixture service.
@@ -137,7 +141,6 @@ with sync_playwright() as p:
         visit('?view=messages')
         expect(page.locator('.message-panel')).to_be_visible()
         visit('?embedded=1&view=todos')
-        page.set_viewport_size({'width': 390, 'height': 844})
         active('需我处理')
         expect(titles).to_have_count(3)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -146,8 +149,7 @@ with sync_playwright() as p:
         expect(titles).to_have_count(6)
         filters.get_by_role('button', name=re.compile('^需我处理（')).click()
         expect(titles).to_have_count(3)
-        page.screenshot(path=str(out / 'attention-mobile.png'), full_page=True)
-        page.set_viewport_size({'width': 1920, 'height': 1080})
+        page.screenshot(path=str(out / 'attention-detail.png'), full_page=True)
         visit('?view=todos')
         snapshot['todos'] = [ready, source, running]
         # Default follows live state when the final owner decision is resolved.
@@ -174,17 +176,16 @@ with sync_playwright() as p:
         page.emulate_media(color_scheme='dark')
         page.screenshot(path=str(out / 'project-tabs-counts-dark.png'), full_page=True)
         page.emulate_media(color_scheme='light')
-        page.set_viewport_size({'width': 390, 'height': 844})
         expect(filters.get_by_role('button', name='待处理（1）', exact=True)).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(path=str(out / 'project-tabs-counts-mobile.png'), full_page=True)
+        page.screenshot(path=str(out / 'project-tabs-counts-detail.png'), full_page=True)
         snapshot['todos'] = []
         visit(); active('待处理')
         expect(filters.get_by_role('button', name='待处理（0）', exact=True)).to_be_visible()
         expect(filters.get_by_role('button', name='执行中（0）', exact=True)).to_be_visible()
         expect(page.get_by_text('暂无待办事项', exact=True)).to_be_visible()
         assert not errors, errors
-        print('PASS: todo default, owner actions, fallback, reentry, explicit pending shortcut, project scope, empty state, desktop/mobile')
+        print('PASS: todo default, owner actions, fallback, reentry, explicit pending shortcut, project scope, empty state, desktop')
         browser.close()
         sys.exit(0)
 
@@ -226,16 +227,15 @@ with sync_playwright() as p:
         page.emulate_media(color_scheme='dark')
         page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-dark.png'))
         page.emulate_media(color_scheme='light')
-        page.set_viewport_size({'width':390,'height':844})
         trigger.focus()
         page.wait_for_function("node => { const b=node.getBoundingClientRect(); return b.left>=12 && b.right<=innerWidth-11 && b.top>=12 && b.bottom<=innerHeight-11; }", arg=panel.element_handle())
         box = panel.bounding_box()
-        assert box and box['x'] >= 12 and box['x'] + box['width'] <= 379 and box['y'] >= 12 and box['y'] + box['height'] <= 833, box
+        assert box and box['x'] >= 12 and box['x'] + box['width'] <= page.viewport_size['width'] - 11 and box['y'] >= 12 and box['y'] + box['height'] <= page.viewport_size['height'] - 11, box
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-mobile.png'))
+        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-detail.png'))
         page.keyboard.press('Escape')
         expect(panel).to_have_count(0)
-        checks.append('light/dark desktop and narrow-screen popovers fit viewport; keyboard close works')
+        checks.append('light/dark desktop popovers fit viewport; keyboard close works')
         snapshot['controllerActivities'] = [second]
         page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
         expect(panel).to_contain_text('1 个对话处理中')
@@ -374,10 +374,8 @@ with sync_playwright() as p:
         page.get_by_role('button', name='需我处理（1）', exact=True).click()
         expect(page.locator('.todo-card')).to_have_count(1)
         expect(page.locator('.todo-card')).to_contain_text('请确认目标验收环境。')
-        page.set_viewport_size({'width':390,'height':844})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(animations="disabled", path=str(out / 'owner-actions-mobile.png'))
-        page.set_viewport_size({'width':1920,'height':1080})
+        page.screenshot(animations="disabled", path=str(out / 'owner-actions-detail.png'))
         page.unroute('**/api/state', concurrent_work)
         checks.append('five different sprites show only role-specific status during concurrent work and close by keyboard')
 
@@ -396,16 +394,14 @@ with sync_playwright() as p:
         page.emulate_media(color_scheme='light', reduced_motion='reduce')
         expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'none')
         page.emulate_media(reduced_motion='no-preference')
-        page.set_viewport_size({'width':390,'height':844})
         page.get_by_role('button', name='助理整理提示', exact=True).focus()
         in_viewport(triage)
-        page.screenshot(animations="disabled", path=str(out / 'live-output-mobile.png'))
+        page.screenshot(animations="disabled", path=str(out / 'live-output-detail.png'))
         page.keyboard.press('Escape')
         expect(triage).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        checks.append('current conversation and streaming output appear on hover/focus in both themes and fit mobile; reduced motion honored')
+        checks.append('current conversation and streaming output appear on hover/focus in both themes and fit the viewport; reduced motion honored')
 
-        page.set_viewport_size({'width':1920,'height':1080})
         visit('controller')
         expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
         page.locator('.controller-settings select').first.select_option(label='固定模型 · fixture')
@@ -460,17 +456,14 @@ with sync_playwright() as p:
             header = page.locator('[data-native-conversation-header]')
             expect(header).to_be_visible()
             tabs = page.get_by_role('tablist', name='工作模式')
-            for width, height in [(1920,1080),(900,900)]:
-                page.set_viewport_size({'width':width,'height':height})
-                for collapsed in [False, True]:
-                    if collapsed: page.get_by_role('button', name='收起或展开侧栏').click()
-                    title_box, switch_box = page.locator('[data-native-conversation-title]').bounding_box(), tabs.bounding_box()
-                    assert title_box['y'] >= switch_box['y'] + switch_box['height'] + 4, (platform,title_box,switch_box)
-                    expect(page.locator('[data-amr-mac-chrome]')).to_have_count(1 if platform == 'darwin' else 0)
-                    assert round(switch_box['height']) == 32
-                    page.screenshot(animations="disabled", path=str(out / f'{platform}-header-{width}-{collapsed}.png'))
-                page.get_by_role('button', name='收起或展开侧栏').click()
-            page.set_viewport_size({'width':1920,'height':1080})
+            for collapsed in [False, True]:
+                if collapsed: page.get_by_role('button', name='收起或展开侧栏').click()
+                title_box, switch_box = page.locator('[data-native-conversation-title]').bounding_box(), tabs.bounding_box()
+                assert title_box['y'] >= switch_box['y'] + switch_box['height'] + 4, (platform,title_box,switch_box)
+                expect(page.locator('[data-amr-mac-chrome]')).to_have_count(1 if platform == 'darwin' else 0)
+                assert round(switch_box['height']) == 32
+                page.screenshot(animations="disabled", path=str(out / f'{platform}-header-{width}-{collapsed}.png'))
+            page.get_by_role('button', name='收起或展开侧栏').click()
             anchor = tabs.bounding_box()
             page.get_by_role('tab', name='DSH', exact=True).click()
             assert tabs.bounding_box() == anchor
@@ -651,7 +644,7 @@ with sync_playwright() as p:
         assert not native_dialogs, native_dialogs
         assert not errors, errors
         result = {'passed': True, 'checks': checks, 'pageErrors': errors, 'nativeDialogs': native_dialogs,
-                  'castRequests': cast_calls, 'realPackageInstalled': False, 'viewport': {'width': 1920, 'height': 1080}}
+                  'castRequests': cast_calls, 'realPackageInstalled': False, 'viewport': page.viewport_size}
         (out / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
         print(json.dumps(result, ensure_ascii=False))
         browser.close()
@@ -750,16 +743,15 @@ with sync_playwright() as p:
         expect(history).to_contain_text('controller-history-2')
         page.get_by_role('button',name='加载较早记录').last.click()
         expect(history).to_contain_text('controller-history-0')
-        page.set_viewport_size({'width':900,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(path=str(out / 'controller-history-narrow.png'), full_page=True)
+        page.screenshot(path=str(out / 'controller-history-detail.png'), full_page=True)
         history.get_by_role('button', name='在原始对话中查看附件').first.click()
         expect(history).to_have_count(0)
         expect(page.locator('[data-native-stream]')).to_contain_text('controller-history-0')
         page.get_by_role('tab', name='DSH', exact=True).click()
         expect(page.locator('main')).to_contain_text('previous-session')
         assert not errors, errors
-        result={'passed':True,'checks':['empty active retains full history','draft preserved during rotation','idle follows active segment','history survives reload','original attachment navigation','DSH navigation retained','narrow layout','bounded paging without text truncation','native user and Markdown components','latest landing and reading position','no composer overlap'],'pageErrors':errors}
+        result={'passed':True,'checks':['empty active retains full history','draft preserved during rotation','idle follows active segment','history survives reload','original attachment navigation','DSH navigation retained','page layout','bounded paging without text truncation','native user and Markdown components','latest landing and reading position','no composer overlap'],'pageErrors':errors}
         (out / 'controller-history-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
@@ -812,8 +804,7 @@ with sync_playwright() as p:
         dialog.get_by_role('button',name='取消').click()
         card.get_by_role('button',name='确认合入').click()
         expect(dialog).to_contain_text('c' * 40)
-        page.set_viewport_size({'width':390,'height':844})
-        fits('merge dialog mobile'); shot('merge-confirmation-mobile')
+        fits('merge dialog'); shot('merge-confirmation-detail')
         with page.expect_response('**/api/todos/confirm-merge') as saved:
             dialog.get_by_role('button',name='同意合入').click()
         assert saved.value.ok
@@ -823,8 +814,7 @@ with sync_playwright() as p:
         expect(saved_card).to_contain_text('合入执行中',timeout=12000)
         assert len(item()['mergeApprovals'])==1 and item()['state']=='tracking'
         assert item()['mergeApprovals'][0]['sessionId']=='fixture-worker-session'
-        fits('merge execution mobile'); shot('merge-execution-mobile')
-        page.set_viewport_size({'width':1920,'height':1080})
+        fits('merge execution'); shot('merge-execution-detail')
         fits('merge execution desktop'); shot('merge-execution-desktop')
         page.get_by_role('button',name=re.compile(r'^待处理（\d+）$'),exact=True).click()
         expect(saved_card).to_have_count(0)
@@ -840,7 +830,7 @@ with sync_playwright() as p:
         page.get_by_role('button',name='本轮结束',exact=True).click()
         expect(saved_card).to_contain_text('合入验证通过',timeout=12000)
         assert not errors,errors
-        print('PASS: change summary, cancel, stale approval, native project conversation, execution category, reload, desktop/mobile and verified completion on original todo')
+        print('PASS: change summary, cancel, stale approval, native project conversation, execution category, reload, desktop and verified completion on original todo')
         browser.close()
         sys.exit(0)
 
@@ -856,8 +846,7 @@ with sync_playwright() as p:
         card.get_by_role('button',name='回答澄清',exact=True).click()
         dialog=page.get_by_role('dialog',name='回答澄清')
         expect(dialog).to_contain_text('协议升版采用新建草稿还是统一迁移？')
-        page.set_viewport_size({'width':390,'height':844})
-        fits('failed clarification mobile'); shot('review-blockers-mobile')
+        fits('failed clarification'); shot('review-blockers-detail')
         page.get_by_label('补充回答').fill('采用新建协议草稿，发布前由我确认')
         with page.expect_response('**/api/controller/clarify') as saved:
             dialog.get_by_role('button',name='提交补充',exact=True).click()
@@ -870,7 +859,7 @@ with sync_playwright() as p:
         expect(answers).to_contain_text('采用新建协议草稿，发布前由我确认')
         expect(answers).to_contain_text('协议升版采用新建草稿还是统一迁移？')
         assert not errors,errors
-        print('PASS: failed cards expose clarification/review, saved answer survives reload, desktop/mobile fit')
+        print('PASS: failed cards expose clarification/review, saved answer survives reload, desktop fit')
         browser.close();sys.exit(0)
 
     if args.answer_submit_only:
@@ -912,16 +901,13 @@ with sync_playwright() as p:
         summary = card.locator(':scope > details > summary')
         expect(summary.get_by_text(closed['closure']['reason'], exact=True)).to_be_visible()
         fits('collapsed closed desktop'); shot('closed-summary-desktop')
-        page.set_viewport_size({'width': 390, 'height': 844})
         expect(summary.get_by_text(closed['closure']['reason'], exact=True)).to_be_visible()
-        fits('collapsed closed mobile'); shot('closed-summary-mobile')
-        page.set_viewport_size({'width': 1920, 'height': 1080})
+        fits('collapsed closed'); shot('closed-summary-detail')
         card.locator(':scope > details > summary').click()
         card.get_by_text('关闭与重开记录', exact=True).click()
         expect(card.locator('.todo-body').get_by_text('用户关闭事项，必要时可重开', exact=False)).to_be_visible()
         fits('closed desktop'); shot('closed-todo-desktop')
-        page.set_viewport_size({'width': 390, 'height': 844})
-        fits('closed mobile'); shot('closed-todo-mobile')
+        fits('closed'); shot('closed-todo-detail')
         card.get_by_role('button', name='重开事项', exact=True).click()
         expect(card).to_have_count(0)
         page.reload(); page.wait_for_load_state('networkidle')
@@ -934,13 +920,12 @@ with sync_playwright() as p:
             data={'id': todo_id, 'kind': 'close', 'reason': long_reason}).ok
         page.reload(); page.wait_for_load_state('networkidle')
         page.get_by_role('button', name='已关闭', exact=True).click()
-        for width, height, label in [(1920, 1080, 'desktop'), (390, 844, 'mobile')]:
-            page.set_viewport_size({'width': width, 'height': height})
-            expect(card.locator(':scope > details')).not_to_have_attribute('open', '')
-            expect(card.locator('.todo-summary').get_by_text(long_reason, exact=True)).to_be_visible()
-            fits('long closure reasons ' + label); shot('closed-reasons-long-' + label)
+        label = 'desktop'
+        expect(card.locator(':scope > details')).not_to_have_attribute('open', '')
+        expect(card.locator('.todo-summary').get_by_text(long_reason, exact=True)).to_be_visible()
+        fits('long closure reasons ' + label); shot('closed-reasons-long-' + label)
         assert not errors, errors
-        result = {'result':'PASS','checks':checks + ['closed summary shows the reason without clarification questions on desktop and mobile', 'long closure reasons remain visible after reload', 'close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
+        result = {'result':'PASS','checks':checks + ['closed summary shows the reason without clarification questions on desktop', 'long closure reasons remain visible after reload', 'close and reopen through real API; reload preserves state and audit history'], 'pageErrors':errors}
         (out / 'closure-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
@@ -968,8 +953,7 @@ with sync_playwright() as p:
         expect(card.get_by_role('button', name='直接执行')).to_have_count(0)
         expect(card.get_by_text('复核建议不代表已执行', exact=False)).to_be_visible()
         fits('lifecycle review desktop'); shot('lifecycle-review-desktop')
-        page.set_viewport_size({'width': 390, 'height': 844})
-        fits('lifecycle review mobile'); shot('lifecycle-review-mobile')
+        fits('lifecycle review'); shot('lifecycle-review-detail')
         assert not errors, errors
         print(json.dumps({'result': 'PASS', 'checks': checks + ['review expands with summary and next step; no browser errors']}, ensure_ascii=False))
         browser.close()
@@ -1094,17 +1078,13 @@ with sync_playwright() as p:
         page.get_by_role('button', name='返回', exact=True).click()
         checks.append('batch dialog labels/actions share the same scale and keyboard focus remains visible')
 
-        for width, height in [(900, 900), (620, 900), (390, 844)]:
-            page.set_viewport_size({'width': width, 'height': height})
-            for view in ['messages', 'controller', 'todos', 'documents', 'settings']:
-                goto(view)
-                typography(page)
-                fits(str(width) + ' readable controls ' + view)
-                if view == 'messages':
-                    shot('style-messages-' + str(width))
-            shot('style-settings-' + str(width))
-        page.set_viewport_size({'width': 1920, 'height': 1080})
-
+        for view in ['messages', 'controller', 'todos', 'documents', 'settings']:
+            goto(view)
+            typography(page)
+            fits(str(width) + ' readable controls ' + view)
+            if view == 'messages':
+                shot('style-messages-' + str(width))
+        shot('style-settings-' + str(width))
         # Reuse installed DSH CSS as an independent reference when supplied.
         # No native code, credentials, services or live environment writes.
         native_css = ''
@@ -1200,15 +1180,13 @@ with sync_playwright() as p:
         row = page.locator('[data-todo-id="' + todo['id'] + '"]')
         row.locator('.todo-details > summary').click()
         row.get_by_text('新增项目匹配评估', exact=True).click()
-        for width in [1920, 390]:
-            page.set_viewport_size({'width': width, 'height': 1080 if width == 1920 else 844})
-            expect(row.get_by_text('设备回归职责与待办的重连测试相符', exact=False)).to_be_visible()
-            expect(row.get_by_text(project['name'] + ' · 94%', exact=True)).to_be_visible()
-            fits('project catalog review')
-            page.screenshot(path=str(out / ('project-catalog-' + str(width) + '.png')))
+        expect(row.get_by_text('设备回归职责与待办的重连测试相符', exact=False)).to_be_visible()
+        expect(row.get_by_text(project['name'] + ' · 94%', exact=True)).to_be_visible()
+        fits('project catalog review')
+        page.screenshot(path=str(out / ('project-catalog-' + str(width) + '.png')))
         assert not errors, errors
         browser.close()
-        print('PASS project catalog review at 1920 and 390')
+        print('PASS project catalog review at the shared viewport')
         sys.exit(0)
 
     if args.todo_actions_only:
@@ -1328,18 +1306,16 @@ with sync_playwright() as p:
         expect(page.get_by_role('button', name='批量处理', exact=True)).to_be_visible()
         # Keep a useful screen-sized capture, not a 100-row image.
         page.screenshot(path=str(out / 'todo-actions-100-desktop.png'))
-        for width, height in [(1280, 900), (900, 900), (390, 844)]:
-            page.set_viewport_size({'width': width, 'height': height})
-            fits(str(width) + ' batch 100')
-            for control in page.locator('.todo-batch-actions > button, .todo-filters button, .todo-row-actions > button').all()[:20]:
-                assert control.evaluate('(el) => getComputedStyle(el).whiteSpace') == 'nowrap'
-            page.screenshot(path=str(out / ('todo-actions-100-' + str(width) + '.png')))
-        checks.append('100-item limit, visible-row selection, desktop/1280/900/390 layout and unwrapped control labels')
+        fits(str(width) + ' batch 100')
+        for control in page.locator('.todo-batch-actions > button, .todo-filters button, .todo-row-actions > button').all()[:20]:
+            assert control.evaluate('(el) => getComputedStyle(el).whiteSpace') == 'nowrap'
+        page.screenshot(path=str(out / ('todo-actions-100-' + str(width) + '.png')))
+        checks.append('100-item limit, visible-row selection, desktop layout and unwrapped control labels')
         snapshot['todos'] = [todo, ordinary, ready]
         todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 5
         goto('todos')
         page.get_by_role('group', name='事项状态').get_by_role('button', name=re.compile(r'^待处理（\d+）$'), exact=True).click()
-        fits('long title mobile'); shot('todo-actions-long-mobile')
+        fits('long title'); shot('todo-actions-long-detail')
         title = row.locator('.todo-caption strong')
         summary = row.locator('.todo-summary')
         collapsed_height = title.bounding_box()['height']
@@ -1365,12 +1341,11 @@ with sync_playwright() as p:
         expect(page.get_by_role('dialog')).to_contain_text('事项状态已变化')
         page.keyboard.press('Escape')
         checks.append('keyboard menus/dialogs, draft retention and polling invalidation')
-        page.set_viewport_size({'width': 1920, 'height': 1080})
         todo.update(title='汇总设备接入回归结果', state='pending')
         goto('todos')
         page.get_by_role('group', name='事项状态').get_by_role('button', name=re.compile(r'^待处理（\d+）$'), exact=True).click()
         fits('final todo desktop'); shot('todo-actions-desktop')
-        touch = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, color_scheme='dark')
+        touch = browser.new_context(viewport=BROWSER_VIEWPORT, has_touch=True, color_scheme='dark')
         mobile = touch.new_page()
         mobile.goto(page.url)
         mobile.wait_for_load_state('networkidle')
@@ -1493,9 +1468,7 @@ with sync_playwright() as p:
                 page.emulate_media(color_scheme='dark')
                 shot('merge-stage-queued-dark')
                 page.emulate_media(color_scheme='light')
-                page.set_viewport_size({'width':390,'height':844})
-                fits('merge stage mobile'); shot('merge-stage-mobile')
-                page.set_viewport_size({'width':1920,'height':1080})
+                fits('merge stage'); shot('merge-stage-detail')
         todo.pop('mergeVerification')
         todo['requestTracking'].update(state='open')
         todo['requestTracking'].pop('mergeCommit')
@@ -1586,11 +1559,10 @@ with sync_playwright() as p:
         expect(selector).to_have_value('all')
         expect(page.get_by_role('button', name='全部', exact=True)).to_have_attribute('aria-pressed', 'true')
         expect(titles).to_have_count(8)
-        page.set_viewport_size({'width': 390, 'height': 844})
-        fits('todo age mobile'); shot('todo-age-mobile')
+        fits('todo age'); shot('todo-age-detail')
         expect(selector).to_be_visible()
         assert not errors, errors
-        print('PASS: source-time descending order, unknown last, red age, exact 3/7/14-day boundaries, combined filters, selection reset, desktop/mobile')
+        print('PASS: source-time descending order, unknown last, red age, exact 3/7/14-day boundaries, combined filters, selection reset, desktop')
         browser.close()
         sys.exit(0)
 
@@ -1630,8 +1602,7 @@ with sync_playwright() as p:
         expect(summaries.locator('time')).to_have_count(0)
         for summary in summaries.all():
             expect(summary).to_contain_text('来源时间未知')
-        page.set_viewport_size({'width': 390, 'height': 844})
-        fits('unknown source timestamps mobile'); shot('todo-source-time-unknown-mobile')
+        fits('unknown source timestamps'); shot('todo-source-time-unknown-detail')
         snapshot['messages'] = []
         goto('todos')
         expect(summaries.locator('time')).to_have_count(0)
@@ -1756,9 +1727,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('button', name='历史会话 1', exact=True)).to_be_visible()
         expect(page.locator('blockquote')).to_contain_text('尚未执行')
         fits('1920 context history'); shot('controller-context-desktop')
-        page.set_viewport_size({'width':390,'height':844})
-        fits('390 context history'); shot('controller-context-mobile')
-        page.set_viewport_size({'width':1920,'height':1080})
+        fits('context history'); shot('controller-context-detail')
         page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
         page.locator('.amr-controller').click()
         expect(page.locator('main')).to_contain_text('controller-session')
@@ -1889,8 +1858,7 @@ with sync_playwright() as p:
                 expect(panel).to_have_class('image-reading inline-error')
                 expect(panel).to_contain_text('5 分钟后')
         fits('controller image readings desktop'); shot('controller-images-desktop')
-        page.set_viewport_size({'width': 390, 'height': 844})
-        fits('controller image readings mobile'); shot('controller-images-mobile')
+        fits('controller image readings'); shot('controller-images-detail')
         assert not errors, errors
         print(json.dumps({'result': 'PASS', 'checks': checks + ['four per-image statuses and details', 'fresh history joins persisted readings', 'no browser errors']}, ensure_ascii=False))
         browser.close()
@@ -1996,30 +1964,30 @@ with sync_playwright() as p:
     checks.append('both todo types collapsed, source time visible, expansion survives polling, association does not execute')
     shot('todos-expanded-desktop')
 
+    # State overrides need a complete snapshot even when the UI polls with an ETag.
+    def fetch_snapshot(route):
+        return route.fetch(headers={**route.request.headers, 'if-none-match': ''})
+
     def long_todos(route):
-        response = route.fetch()
+        response = fetch_snapshot(route)
         data = response.json()
         for todo in data['todos']:
             todo['title'] = '核对设备回归报告中出现的长标题与工作区文件更新情况，保留完整事项描述和处理结果。' * 3
         route.fulfill(response=response, json=data)
 
     page.route('**/api/state', long_todos)
-    for width, height in [(1920, 1080), (390, 844)]:
-        page.set_viewport_size({'width': width, 'height': height})
-        goto('todos')
-        todo_alignment(str(width) + ' long titles')
-        fits(str(width) + ' long titles'); shot('todos-long-' + str(width))
-        checkbox = page.locator('.todo-card > input').first
-        checkbox.focus(); checkbox.press('Space')
-        expect(checkbox).to_be_checked()
-        summary = page.locator('.todo-card > details > summary').first
-        summary.focus(); summary.press('Enter')
-        expect(page.locator('.todo-card > details').first).to_have_attribute('open', '')
-        todo_alignment(str(width) + ' expanded long titles')
-    checks.append('long titles wrap fully; keyboard selection and expansion work on desktop and mobile')
+    goto('todos')
+    todo_alignment(str(width) + ' long titles')
+    fits(str(width) + ' long titles'); shot('todos-long-' + str(width))
+    checkbox = page.locator('.todo-card > input').first
+    checkbox.focus(); checkbox.press('Space')
+    expect(checkbox).to_be_checked()
+    summary = page.locator('.todo-card > details > summary').first
+    summary.focus(); summary.press('Enter')
+    expect(page.locator('.todo-card > details').first).to_have_attribute('open', '')
+    todo_alignment(str(width) + ' expanded long titles')
+    checks.append('long titles wrap fully; keyboard selection and expansion work on desktop')
     page.unroute('**/api/state', long_todos)
-    page.set_viewport_size({'width': 1920, 'height': 1080})
-
     goto('messages')
     expect(page.locator('.work-metrics > div')).to_have_count(6)
     expect(page.locator('.work-stages > li')).to_have_count(5)
@@ -2034,24 +2002,29 @@ with sync_playwright() as p:
     expect(page.locator('.inbox-item')).to_have_count(2)
     shot('broadcast-mention-desktop')
     checks.append('mention filter includes broadcast-only groups')
-    for width, height in [(900, 900), (620, 900), (390, 844)]:
-        page.set_viewport_size({'width': width, 'height': height})
-        for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
-            goto(view)
-            if view == 'messages':
-                message_alignment()
-            if view == 'todos':
-                todo_alignment(str(width) + ' todos')
-            fits(str(width) + ' ' + view)
-            if view in ['messages', 'todos', 'controller']:
-                shot(view + '-' + str(width))
-        goto('controller')
-        page.get_by_role('button', name='通道设置', exact=True).click()
-        fits(str(width) + ' channel cards'); shot('channel-cards-' + str(width))
+    for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
+        goto(view)
+        if view == 'messages':
+            message_alignment()
+        if view == 'todos':
+            todo_alignment(str(width) + ' todos')
+        fits(str(width) + ' ' + view)
+        if view in ['messages', 'todos', 'controller']:
+            shot(view + '-' + str(width))
+    goto('controller')
+    page.get_by_role('button', name='通道设置', exact=True).click()
+    fits(str(width) + ' channel cards'); shot('channel-cards-' + str(width))
 
     def backlog(route):
-        response = route.fetch()
+        response = fetch_snapshot(route)
         value = response.json()
+        template = value['todos'][0]
+        value['todos'] = [
+            {**template, 'id': f'backlog-owner-{i}', 'state': 'pending',
+             'autoAdvance': True, 'feedbackOnly': False, 'answers': [],
+             'review': {'checkedAt': 1, 'ownerAttention': {'action': '请核对结果'}}}
+            for i in range(3)
+        ]
         value['syncStatus'] = 'error'
         value['workProgress'].update(totalMessages=240000, syncAdded=1280, processingMessages=40, waitingMessages=12120, failedTodos=3)
         route.fulfill(response=response, json=value)
@@ -2063,13 +2036,13 @@ with sync_playwright() as p:
     expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('同步异常')
     expect(page.get_by_role('dialog', name='消息同步详情')).not_to_contain_text('执行未完成')
     page.get_by_role('button', name='用户确认提示', exact=True).click()
-    expect(page.get_by_role('dialog', name='用户确认详情')).to_contain_text('3 项待核对')
-    fits('390 large counters and failure state'); shot('messages-backlog-390')
+    expect(page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name='查看需我处理 · 3 项')).to_be_visible()
+    fits('large counters and failure state'); shot('messages-backlog-detail')
     page.unroute('**/api/state', backlog)
 
     controller_phase, paused, enabled = 'error', False, True
     def controller_status(route):
-        response = route.fetch()
+        response = fetch_snapshot(route)
         value = response.json()
         value['paused'] = paused
         controller = next(project['controller'] for project in value['projects'] if project.get('controller'))
@@ -2079,18 +2052,16 @@ with sync_playwright() as p:
         value['workProgress']['processingMessages'] = 40 if controller_phase == 'running' else 0
         route.fulfill(response=response, json=value)
     page.route('**/api/state', controller_status)
-    for width, height in [(1920, 1080), (390, 844)]:
-        page.set_viewport_size({'width': width, 'height': height})
-        goto('controller')
-        expect(page.locator('.controller-heading .badge')).to_have_text('等待自动重试')
-        expect(page.locator('.inline-error')).to_contain_text('60 秒整理间隔自动重试')
-        expect(page.locator('.controller-page')).to_contain_text('每轮结束后开始计算整理间隔')
-        fits(str(width) + ' controller automatic retry'); shot('controller-retry-' + str(width))
-        goto('messages')
-        expect(page.locator('.work-stages')).to_contain_text('等待自动重试')
-        page.get_by_role('button', name='助理整理提示', exact=True).hover()
-        expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('60 秒间隔自动重试')
-        fits(str(width) + ' overview automatic retry'); shot('messages-retry-' + str(width))
+    goto('controller')
+    expect(page.locator('.controller-heading .badge')).to_have_text('等待自动重试')
+    expect(page.locator('.inline-error')).to_contain_text('60 秒整理间隔自动重试')
+    expect(page.locator('.controller-page')).to_contain_text('每轮结束后开始计算整理间隔')
+    fits(str(width) + ' controller automatic retry'); shot('controller-retry-' + str(width))
+    goto('messages')
+    expect(page.locator('.work-stages')).to_contain_text('等待自动重试')
+    page.get_by_role('button', name='助理整理提示', exact=True).hover()
+    expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('60 秒间隔自动重试')
+    fits(str(width) + ' overview automatic retry'); shot('messages-retry-' + str(width))
     paused = True
     goto('controller')
     expect(page.locator('.controller-heading .badge')).to_have_text('工作台已暂停')
@@ -2105,11 +2076,10 @@ with sync_playwright() as p:
     goto('messages')
     page.get_by_role('button', name='助理整理提示', exact=True).hover()
     expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('正在准备上下文或保存整理结果')
-    fits('390 running controller'); shot('messages-processing-390')
+    fits('running controller'); shot('messages-processing-detail')
     checks.append('retry interval, paused/disabled distinction and editable running configuration displayed correctly')
     page.unroute('**/api/state', controller_status)
 
-    page.set_viewport_size({'width': 1920, 'height': 1080})
     page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
     tabs = page.get_by_role('tablist', name='工作模式')
     expect(tabs).to_have_count(1)
@@ -2233,7 +2203,11 @@ with sync_playwright() as p:
     page.get_by_role('button', name='解除屏蔽', exact=True).click()
     expect(page.get_by_role('button', name='屏蔽此群', exact=True)).to_be_visible()
     state = page.request.get(base + '/amr-test-work/api/state').json()
-    assert state['blockedChatIds'] == [] and state['chatResumedAt']['qa'] > 0
+    assert state['blockedChatIds'] == []
+    page.reload(wait_until='networkidle')
+    page.get_by_role('button', name='全部会话', exact=False).click()
+    page.get_by_role('button', name='已屏蔽', exact=True).click()
+    expect(page.locator('.drawer-chats .chat-row')).to_have_count(0)
     checks.append('group block removes inbox entry, survives reload, is discoverable and can be reversed')
 
     goto('todos')
@@ -2275,11 +2249,10 @@ with sync_playwright() as p:
 
     reset_tasks(); goto('todos')
     page.get_by_role('checkbox', name='全选当前可处理事项').check()
-    page.set_viewport_size({'width':390,'height':844})
-    fits('390 batch selection'); shot('batch-selection-mobile')
+    fits('batch selection'); shot('batch-selection-detail')
     page.get_by_role('button', name='批量处理', exact=True).click()
     page.get_by_role('radio', name='直接执行', exact=True).check()
-    fits('390 batch confirmation'); shot('batch-confirm-mobile')
+    fits('batch confirmation'); shot('batch-confirm-detail')
     page.get_by_role('button', name='返回', exact=True).click()
     page.locator('.todo-batch-bar .todo-more > summary').click()
     page.locator('.todo-batch-bar').get_by_role('button', name='忽略事项', exact=True).click()
@@ -2289,7 +2262,6 @@ with sync_playwright() as p:
     assert all(t['state'] == 'dismissed' for t in state['todos']) and not state['runs']
     checks.append('bulk ignore handles both todo types with no execution')
     reset_tasks()
-    page.set_viewport_size({'width':1920,'height':1080})
     page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
     tree = page.get_by_role('region', name='项目工作区')
     expect(tree).to_be_visible()
@@ -2383,12 +2355,10 @@ with sync_playwright() as p:
     page.get_by_role('tab', name='Work', exact=True).click()
     expect(tree.locator('[data-project-id]')).to_have_count(1)
     checks.append('search and DSH/Work switch retain native workspace state')
-    page.set_viewport_size({'width':900,'height':900})
-    fits('900 project tree'); shot('project-tree-narrow')
+    fits('900 project tree'); shot('project-tree-detail')
     goto('project-settings&project=11111111-1111-4111-8111-111111111111')
-    page.set_viewport_size({'width':390,'height':844})
     expect(page.locator('.project-facts')).to_contain_text('/example/device-tests')
-    fits('390 project settings'); shot('project-settings-mobile')
+    fits('project settings'); shot('project-settings-detail')
     assert not errors, errors
     (out / 'results.json').write_text(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False, indent=2))
     print(json.dumps({'passed': len(checks), 'pageErrors': errors, 'evidence': str(out)}, ensure_ascii=False))

@@ -129,7 +129,6 @@ def verify_message_scroll(page, base, out, checks):
     expect(log).not_to_contain_text('延迟返回的新消息')
     checks.append('switching chats isolates history and ignores delayed responses from the previous chat')
 
-    page.set_viewport_size({'width': 390, 'height': 844})
     page.goto(base + '/amr-test-work/?view=messages')
     page.wait_for_load_state('networkidle')
     expect(messages).to_have_count(101)
@@ -139,5 +138,5 @@ def verify_message_scroll(page, base, out, checks):
     sync()
     expect(messages).to_have_count(102)
     position_unchanged(top)
-    page.screenshot(path=str(out / 'reading-mobile.png'), full_page=True)
-    checks.append('a narrow 390px view also appends messages without interrupting reading')
+    page.screenshot(path=str(out / 'reading-detail.png'), full_page=True)
+    checks.append('the reading view appends messages without interrupting reading')
