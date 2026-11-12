@@ -376,7 +376,7 @@ export class DshHost implements Host {
     this.guardedDeliveries.add(agent.id);
     agent.ctx.tools.guard((execution:any)=>{
       const args=execution.arguments??{}, text=JSON.stringify(args);
-      if(/(?:\bgit\b|\bgh\b|\bglab\b|\.git(?:[\/\\"]|$)|git-receive-pack)/i.test(text))return "自动任务的 Git 提交、推送及 PR 由工作台执行，禁止合入 develop/main";
+      if(/(?:\bgit\b|\bgh\b|\bglab\b|\.git(?:[\/\\"]|$)|git-receive-pack)/i.test(text))return "自动任务的 Git 提交、推送及合并请求由工作台执行，禁止合入 develop/main";
       for(const key of ["path","file_path","cwd","workdir"])if(typeof args[key]==="string") {
         const path=resolve(delivery.path,args[key]);
         if(path!==delivery.path && !path.startsWith(delivery.path+sep) &&

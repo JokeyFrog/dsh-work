@@ -8,7 +8,7 @@ import {join} from "node:path";
 import {prepareDelivery,publishDelivery,protectedBranch} from "../src/code-delivery.js";
 import type {Todo,Target} from "../src/types.js";
 const exec=promisify(execFile);
-async function fixture(t:any) {
+async function fixture(t:any, github=false) {
   const root=await mkdtemp(join(tmpdir(),"code-delivery-"));t.after(()=>rm(root,{recursive:true,force:true}));
   const source=join(root,"source"),remote=join(root,"remote.git"),calls:{cmd:string;args:string[]}[]=[];
   const real=async(cwd:string,cmd:string,args:string[])=>(await exec(cmd,args,{cwd,env:{...process.env,GIT_AUTHOR_NAME:"Fixture",GIT_AUTHOR_EMAIL:"fixture@example.test",GIT_COMMITTER_NAME:"Fixture",GIT_COMMITTER_EMAIL:"fixture@example.test"}})).stdout.trim();
@@ -16,15 +16,20 @@ async function fixture(t:any) {
   await writeFile(join(source,"value.txt"),"before");
   await writeFile(join(source,".amr-validation.json"),JSON.stringify([{cwd:"",command:"node",args:["-e","if(require('fs').readFileSync('value.txt','utf8')!=='after')process.exit(1)"]}]));
   await real(source,"git",["add","--","value.txt",".amr-validation.json"]);await real(source,"git",["commit","-m","baseline"]);await real(source,"git",["remote","add","origin",remote]);await real(source,"git",["push","-u","origin","develop"]);
-  const url="git@example.test:team/project.git";await real(source,"git",["remote","set-url","origin",url]);
+  const url=github?"git@github.com:team/project.git":"git@example.test:team/project.git";await real(source,"git",["remote","set-url","origin",url]);
   let submitted:any, creates=0;
   const run=async(cwd:string,cmd:string,args:string[])=>{
     calls.push({cmd,args});
-    if(cmd==="glab") {
+    if(cmd==="glab" || cmd==="gh") {
       assert.equal(args[args.indexOf("--header")+1],"Content-Type: application/json");
       if(!args.includes("POST"))return JSON.stringify(submitted?[submitted]:[]);
       creates++;const body=JSON.parse(await readFile(args[args.indexOf("--input")+1]!,"utf8"));
-      assert.match(body.description,/todo-fixture/);submitted={...body,web_url:"https://example.test/team/project/-/merge_requests/1"};return JSON.stringify(submitted);
+      const description=github?body.body:body.description;
+      assert.match(description,/todo-fixture/);
+      assert.match(description,github?/PR 待审查，确认后合入 develop/:/MR 待审查，确认后合入 develop/);
+      assert.match(description,/实际合入版本通过本地验证后，事项才完成/);
+      submitted=github?{...body,head:{ref:body.head},base:{ref:body.base},html_url:"https://github.com/team/project/pull/1"}
+        :{...body,web_url:"https://example.test/team/project/-/merge_requests/1"};return JSON.stringify(submitted);
     }
     return real(cwd,cmd,args.map(a=>a===url?remote:a));
   };
@@ -44,6 +49,14 @@ test("isolated implementation validates and opens linked MR without touching pro
   assert.equal(await f.real(f.root,"git",["--git-dir",f.remote,"rev-parse","develop"]),f.before);
   assert.ok(f.calls.filter(c=>c.cmd==="git"&&c.args[0]==="push").every(c=>c.args.at(-1)===`HEAD:refs/heads/${d.branch}`));
   await publishDelivery(d,f.todo,async()=>{},f.run);assert.equal(f.creates(),1,"publication recovery reuses existing MR");
+});
+
+test("GitHub delivery retains PR naming and the same review boundary",async t=>{
+  const f=await fixture(t,true),d=await prepareDelivery(f.root,f.target,f.todo,"12345678-github",f.run);
+  await writeFile(join(d.path,"value.txt"),"after");
+  const pr=await publishDelivery(d,f.todo,async()=>{},f.run);
+  assert.equal(pr.url,"https://github.com/team/project/pull/1");
+  assert.equal(await f.real(f.root,"git",["--git-dir",f.remote,"rev-parse","develop"]),f.before);
 });
 
 test("failed local validation never pushes or creates a PR",async t=>{

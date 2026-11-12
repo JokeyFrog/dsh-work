@@ -1,4 +1,4 @@
-import { currentApproval } from "../src/merge-state.js";
+import { mergeProgress, pullRequestName } from "../src/merge-state.js";
 import { noticeStatus } from "../src/todo-tracking.js";
 import React, { useState } from "react";
 import type { Todo, WorkProject, Reply } from "../src/types.js";
@@ -7,12 +7,12 @@ import { api } from "./ui.js";
 
 export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Todo; projects: WorkProject[]; replies?: Reply[] }) {
   const activity = projects.find(p => p.id === t.projectId)?.activity;
-  const approval = currentApproval(t);
+  const merge = mergeProgress(t);
   const notice = noticeStatus(t,replies);
   const noticeLabels = {waiting:"等待部署证据", draft:"待发送", sending:"发送中", sent:"已发送", unknown:"发送结果待核对", manual:"本人已通知", withdrawn:"发起人已撤回"};
   const match = [...(t.projectMatches ?? [])].sort((a,b) => b.score-a.score)[0];
   const previousReview=!!t.coordinationReceipt && (t.coordinationMerges?.at(-1)?.at ?? 0) > (t.review?.checkedAt ?? 0);
-  const labels = { investigating: "项目调查中", waiting: t.needsClarification || t.questions?.length ? "需要你回答" : "等待后续反馈", ready: "调查完成，等待执行", executing: "执行与验证中", verified: "已验证完成", review: "需要核对结果" };
+  const labels = { investigating: "项目调查中", waiting: t.needsClarification || t.questions?.length ? "需要你回答" : "等待后续反馈", ready: "调查完成，等待执行", executing: "执行与验证中", verified: t.pullRequest ? "本地实现与验证通过" : "已验证完成", review: "需要核对结果" };
   return <section className="todo-guidance" aria-label="自动推进">
     {notice && t.deploymentNotice && <details><summary>上线通知 · {noticeLabels[notice]}</summary>
       <p>{t.deploymentNotice.quote}</p>
@@ -27,8 +27,9 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
         <b>{projects.find(p => p.id === m.projectId)?.name ?? "已移除项目"} · {Math.round(m.score * 100)}%</b><br/>{m.reason}
       </p>) : <p>现有来源不足以推荐项目。</p>}
     </details>}
-    {t.progression && (t.state !== "tracking" || !t.pullRequest) && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : t.state === "tracking" && !t.pullRequest ? "调查结论已核对" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
-    {t.pullRequest && <section aria-label="代码交付"><p><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 PR / MR</a> · {t.requestTracking?.state === "merged" ? "已合入" : t.requestTracking?.state === "closed" ? "已关闭" : approval && ["queued","sending","sent","uncertain"].includes(approval.state) ? "已确认，正在核对合入结果" : "等待用户确认合入"}</p>
+    {t.progression && (t.state !== "tracking" || !t.pullRequest) && <><p><span className="badge">{t.progression.phase === "waiting" && t.sourceQuestions?.length ? "等待来源澄清" : t.state === "tracking" ? "调查结论已核对" : labels[t.progression.phase]}</span> {t.progression.summary}</p><p><b>下一步：</b>{t.progression.nextStep ?? "结合项目资料核对问题和可行步骤"}</p></>}
+    {t.pullRequest && <section aria-label="代码交付"><p><a href={t.pullRequest.url} target="_blank" rel="noreferrer">查看 {pullRequestName(t.pullRequest.url)}</a>{merge && <> · {merge.label}</>}</p>
+      {merge && <p>{merge.reason}</p>}
       <p>{t.pullRequest.branch} → {t.pullRequest.targetBranch} · {t.pullRequest.commit.slice(0,12)}</p>
       {t.requestTracking?.state === "merged" && <p>合入提交：{t.requestTracking.mergeCommit?.slice(0,12)} · {t.requestTracking.incompleteDeployments ? "部署来源待刷新" : t.requestTracking.productionReceipt ? "已取得生产部署成功回执" : t.requestTracking.deployments.length ? "关联部署记录" : "等待包含该提交的部署回执"}</p>}
       {!!t.mergeApprovals?.length && <details><summary>合入确认记录</summary>{t.mergeApprovals.map(a=><p key={a.id}>
