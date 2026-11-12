@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "home": "../..",
+  "bindings": {
+    ".agents/skills": ".agents/skills",
+    ".agents/rules": ".agents/rules",
+    ".agents/commands": ".agents/commands",
+    "docs/agents/triage-labels.md": "docs/agents/triage-labels.md"
+  },
+  "project_skills": []
+}

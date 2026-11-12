@@ -51,5 +51,80 @@
       "reason": "2026-11-10 最新事项推荐直接构建并复核，删除历史二次润色实现；旧验收仅保留历史引用。",
       "evidence": "docs/verification/2026-11-10-latest-reply-recommendations.md"
     }
+  ],
+  "external_scopes": [
+    {
+      "source": "codegraph/knowledge/sources/project-source-map.md",
+      "prefixes": [
+        "../../../docs/agents/triage-labels.md"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/agents/domain.md",
+      "prefixes": [
+        "../../../../docs/agents/domain.md"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/verification/2026-11-06-review-clarification.md",
+      "prefixes": [
+        ".agents/skills/webapp-testing/scripts/with_server.py"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/verification/2026-11-09-message-activity.md",
+      "prefixes": [
+        ".agents/skills/webapp-testing/scripts/with_server.py"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/verification/2026-11-09-message-presentation.md",
+      "prefixes": [
+        ".agents/skills/webapp-testing/scripts/with_server.py"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/verification/2026-11-10-native-merge-parallel.md",
+      "prefixes": [
+        "../../.agents/skills/webapp-testing/scripts/with_server.py"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "README.md",
+      "prefixes": [
+        "../../README.md"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "codegraph/README.md",
+      "prefixes": [
+        "../.agents/skills/codegraph/references/LICENSE.codegraph.txt"
+      ],
+      "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
+      "commit": "efbfe01fe0833c481bf3feb524b023d94c06d3b4",
+      "reason": "This is a historical path in the project baseline, removed when current shared content was centralized in czj-home. It is not claimed to exist under the current Home path."
+    },
+    {
+      "source": "codegraph/README.md",
+      "prefixes": [
+        "../.agents/skills/codegraph/references/LICENSE.codegraph.txt"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    }
   ]
 }
