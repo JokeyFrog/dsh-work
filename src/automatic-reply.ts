@@ -5,7 +5,7 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -19,6 +19,7 @@ export interface AutomaticReplySources {
   mergeDiffs?: MergeDiff[];
   followupTodoId?: string;
   deploymentNotice?: Todo["deploymentNotice"];
+  recommendationReview?: { kind: "refine" | "followup"; existingDraft?: {text:string} };
 }
 // Preparation and publication validate the same evidence for both delivery paths.
 export function currentPreparedReply(w: Workbench, r: Reply) {
@@ -36,15 +37,16 @@ export function currentAutomaticReply(w: Workbench, r: Reply) {
 }
 
 // Called only inside the state transaction after checking the read versions.
-export function recordPreparedReply(w:Workbench, reply:Reply) {
+export function recordPreparedReply(w:Workbench, reply:Reply, followup=false) {
   const prepared=(reply.automatic ?? reply.recommendation)!;
   prepared.snapshot=replySnapshot(w.s,reply.chatId);
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
     binding.version=evidenceVersion(w.s,binding) ?? binding.version;
   }
-  if(reply.recommendation && prepared.sourceIds.includes(latestReplyRequest(w.s,reply.chatId)?.id ?? "") &&
+  const request=followup ? latestRecommendationRequest(w.s,reply.chatId) : latestReplyRequest(w.s,reply.chatId);
+  if(reply.recommendation && prepared.sourceIds.includes(request?.id ?? "") &&
     prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
-    reply.unanswered={verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId,prepared.sourceIds),
+    reply.unanswered={...(followup ? {kind:"followup" as const} : {}),verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId,prepared.sourceIds,followup),
       sourceIds:prepared.sourceIds,sourceVersion:unansweredSourceVersion(w.s,prepared.sourceIds),snapshot:prepared.snapshot,
       latestMessageId:latestReplyMessage(w.s,reply.chatId),outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===reply.chatId).length??0,
       replyCount:w.s.replies.filter(r=>r.chatId===reply.chatId && r.state!=="draft").length};
@@ -74,6 +76,10 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
 
   for (const related of context?.existingTodos ?? []) {
     if (related.chatId !== source.chatId || todoReplyCounterpart(w.s,related) !== source.senderId || todo && related.id !== todo.id) continue;
+    if (context?.recommendationReview && claimIds.includes(related.id)) {
+      known.set(related.id,related);
+      bind("todo",related.id);
+    }
     for (const run of context?.workHistory ?? []) {
       if (run.state !== "done" || !run.todoIds.includes(related.id) || run.projectId !== related.projectId || !claimIds.includes(run.id)) continue;
       if (digest(w.s.runs.find(r => r.id === run.id) ?? null) !== digest(run)) throw Error("答复的执行证据已变化");
@@ -118,6 +124,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     return message;
   });
   const source = sources[0]!;
+  const followup=reviewDraft && context?.recommendationReview?.kind==="followup";
   if (sources.some(m => m.chatId !== source.chatId || m.senderId !== source.senderId)) throw new InvalidReplyProposal("自动答复来源无效");
   const chat = w.s.chats.find(c => c.id === source.chatId);
   if (!chat || !["direct", "group"].includes(chat.kind)) throw new InvalidReplyProposal("自动答复会话无效");
@@ -144,12 +151,14 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       throw Error("请将上线通知单独关联 deploymentEvidenceId，技术答复引用对应的技术证据");
     const claims = [...claimIds].sort().map(id => [id, known.get(id)]);
     id = "answer:update:" + digest([owner, todo.id, source.chatId, messageIds, claims]);
+  } else if (followup) {
+    id="answer:followup:"+digest([owner,source.chatId,messageIds,replySnapshot(w.s,source.chatId),replyContextVersion(w.s,source.chatId,messageIds,true)]);
   } else {
     id = "answer:" + digest([owner, source.chatId, messageIds]);
   }
   if (w.s.replies.some(reply => reply.id === id && reply.state !== "draft"))
     return { suppressed: true, reason: evidenceId ? "该上线通知已有发送记录" : "该问题或同一进展已尝试答复" };
-  if (!todo && w.s.replies.some(reply => reply.state !== "draft" && overlapsReply(reply,proposal.messageIds)))
+  if (!todo && w.s.replies.some(reply => reply.state !== "draft" && (!followup || reply.state!=="sent") && overlapsReply(reply,proposal.messageIds)))
     return { suppressed: true, reason: "这些消息已有答复或发送结果待核对" };
   if (!todo && w.s.outgoingMessages?.some(receipt=>receipt.chatId===source.chatId && receipt.createdAt>=Math.min(...sources.map(m=>m.time)) &&
     (receipt.state!=="sent" || !w.s.messages.some(m=>m.chatId===source.chatId && m.own && m.time>=receipt.createdAt))))
@@ -185,6 +194,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
     existingTodos: reviewDraft ? context?.existingTodos : undefined,
     workHistory: reviewDraft ? context?.workHistory : undefined,
+    recommendationReview: reviewDraft ? context?.recommendationReview : undefined,
     // Weekly verification already contains the complete messages and linked runs.
     evidence: reviewDraft ? undefined : ids.map(id => known.get(id)),
   };
@@ -212,7 +222,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
 
   const text = ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
   const prior = w.s.replies.find(r => r.id === id);
-  const manual = proposal.delivery === "draft" || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
+  const manual = proposal.delivery === "draft" || !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
     reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
   const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings};
   const reason = manual ? `待本人确认：${check.reason}（候选 ${proposal.confidence}，复核 ${check.confidence}）` : check.reason;

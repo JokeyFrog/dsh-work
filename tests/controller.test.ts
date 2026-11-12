@@ -5034,6 +5034,143 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
 
+test("proactive recommendations revisit a settled draft without new messages and stay manual",async t=>{
+  const {w,host,p,cli}=await fixture(t);const m=reviewMessage("draft-to-strengthen");w.s.messages.push(m);
+  let calls=0,sends=0;cli.call=async(args)=>{if(args.includes("send"))sends++;return {};};
+  host.control=async(_a,json)=>{calls++;return reviewResult(JSON.parse(json),calls===1?.95:1);};
+  host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  p.controller!.replyReview!.checked[m.id]!.checkedAt=Date.now()-16*60000;
+  await w.controller.unanswered.run();assert.equal(calls,2);
+  assert.equal(w.s.replies.length,1);assert.equal(w.s.replies[0]!.state,"draft");assert.equal(sends,0);
+});
+
+test("proactive recommendations can supplement an owner reply using pending work",async t=>{
+  const {w,host,p,cli}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const request=reviewMessage("answered-request"),own={...reviewMessage("owner-response",30000),seq:2,own:true,senderId:"owner",text:"已收到，我先核对版本。"};
+  w.s.messages.push(request,own);
+  const todo=addLifecycleTodo(w,p,"pending-next-step");todo.messageIds=[request.id];todo.detail="需要双方明确复测版本和复测范围";
+  w.s.messages=w.s.messages.filter(m=>m.id!=="source-"+todo.id);
+  let calls=0,verified=0,sends=0;cli.call=async(args)=>{if(args.includes("send"))sends++;return {};};
+  host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);
+    assert.equal(input.replyTask.kind,"followup");assert.ok(input.existingTodos.some((t:any)=>t.id===todo.id));
+    return {...empty(),replyReview:[{messageIds:[request.id],text:"也请确认复测版本和范围，方便下一步对齐。",reason:"已有回复尚未明确下一步的必要信息",confidence:1,
+      claims:[{text:"复测版本和范围仍待对齐",sourceIds:[todo.id,own.id]}]}]};
+  };
+  host.verifyReply=async(_a,json)=>{verified++;assert.equal(JSON.parse(json).recommendationReview.kind,"followup");return supportedReply();};
+  await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(calls,1);assert.equal(verified,1,JSON.stringify(p.controller!.replyReview));assert.equal(pendingReplies(w.s).length,1);assert.equal(sends,0);
+  todo.detail="版本已确认，现在只需对齐复测范围";assert.equal(pendingReplies(w.s).length,0);
+});
+
+test("proactive recommendations reconsider no-reply decisions when linked pending work changes",async t=>{
+  const {w,host,p}=await fixture(t);const request=reviewMessage("sent-request");w.s.messages.push(request);
+  const todo=addLifecycleTodo(w,p,"sent-pending");todo.messageIds=[request.id];
+  w.s.messages=w.s.messages.filter(m=>m.id!=="source-"+todo.id);
+  w.s.replies.push({id:"original-answer",runId:"original-answer",chatId:request.chatId,at:[request.senderId],text:"已收到",state:"sent",sentAt:Date.now()-10000,
+    automatic:{owner:"owner",controllerId:p.id,sourceIds:[request.id],snapshot:"old",text:"已收到",verifiedAt:1,confidence:1}});
+  let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);return {...empty(),replyReview:[{messageIds:[request.id],reason:"没有实质新增内容",confidence:1}]};};
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  todo.detail="已有新的复测结论需要回告";
+  await w.controller.unanswered.run();assert.equal(calls,2);assert.equal(w.s.replies.length,1);
+});
+
+test("proactive recommendations rotate quiet conversations after thirty minutes without spinning",async t=>{
+  const {w,host,p}=await fixture(t);const m=reviewMessage("quiet-followup");w.s.messages.push(m);
+  let calls=0;host.control=async()=>{calls++;return {...empty(),replyReview:[{messageIds:[m.id],reason:"目前无需补充",confidence:1}]};};
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  p.controller!.replyReview!.checked[m.id]!.checkedAt=Date.now()-29*60000;
+  await w.controller.unanswered.run();assert.equal(calls,1);
+  p.controller!.replyReview!.checked[m.id]!.checkedAt=Date.now()-31*60000;
+  await w.controller.unanswered.run();assert.equal(calls,2);
+  await w.controller.unanswered.run();assert.equal(calls,2);assert.equal(w.s.replies.length,0);
+});
+
+test("proactive recommendations load same-peer pending work beyond the latest source and reject stale adoption",async t=>{
+  const {w,host,p}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"related-older-work");
+  const request={...reviewMessage("latest-related-question",50000),seq:2};
+  w.s.messages.push(request,{...reviewMessage("latest-owner-response",30000),seq:3,own:true,senderId:"owner",text:"我先核对"});
+  const unrelated=addLifecycleTodo(w,p,"other-peer");unrelated.senderId="bob";
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.deepEqual(input.existingTodos.map((t:any)=>t.id),[todo.id]);return reviewResult(input);};
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();
+  const {pendingReplies}=await import("../src/reply-feedback.js");const reply=pendingReplies(w.s)[0]!;assert.ok(reply);
+  todo.detail="事项范围发生变化";assert.equal(pendingReplies(w.s).length,0);
+  await assert.rejects(w.send(reply.id,reply.text),/来源会话已变化/);
+  await assert.rejects(w.sendMessage("owner",reply.chatId,"stale-followup",{text:reply.text,reply:{id:reply.id,text:reply.text}}),/状态已变化/);
+});
+
+for(const method of ["send","composer"] as const)test(`proactive supplement supports ${method} adoption once and preserves original delivery`,async t=>{
+  const {w,host,p,cli,root}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const request=reviewMessage("already-sent-request");w.s.messages.push(request);
+  const original={id:"delivered-original",runId:"original",chatId:request.chatId,at:[request.senderId],text:"原来的实际答复",state:"sent" as const,sentAt:Date.now()-20000,
+    automatic:{owner:"owner",controllerId:p.id,sourceIds:[request.id],snapshot:"old",text:"原来的实际答复",verifiedAt:1,confidence:1}};
+  w.s.replies.push(original);let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");const reply=pendingReplies(w.s)[0]!;
+  assert.ok(reply?.recommendation);assert.equal(reply.unanswered?.kind,"followup");assert.equal(sends,0);
+  const disk=new Store(root);await disk.load();assert.equal(pendingReplies(disk.state).length,1);
+  if(method==="send"){
+    await w.send(reply.id,reply.text);await assert.rejects(w.send(reply.id,reply.text));
+  } else {
+    const content={text:reply.text,reply:{id:reply.id,text:reply.text}};
+    await w.sendMessage("owner",reply.chatId,"adopt-followup",content);
+    await w.sendMessage("owner",reply.chatId,"adopt-followup",content);
+  }
+  assert.equal(sends,1);assert.equal(original.text,"原来的实际答复");assert.equal(original.state,"sent");assert.equal(pendingReplies(w.s).length,0);
+});
+
+for(const mode of ["already-expressed","wait","unknown","paused","blocked"] as const)test(`proactive supplements withhold ${mode} replies`,async t=>{
+  const {w,host,p}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const request=reviewMessage("guarded-followup");w.s.messages.push(request,{...reviewMessage("guarded-own",30000),seq:2,own:true,senderId:"owner"});
+  if(mode==="unknown")w.s.replies.push({id:"uncertain",runId:"uncertain",chatId:request.chatId,at:[request.senderId],text:"结果不明的回复",state:"unknown",
+    automatic:{owner:"owner",controllerId:p.id,sourceIds:[request.id],snapshot:"old",text:"结果不明的回复",verifiedAt:1,confidence:1}});
+  if(mode==="paused")w.s.paused=true;
+  if(mode==="blocked")w.s.blockedChatIds=[request.chatId];
+  let calls=0;host.control=async(_a,json)=>{calls++;return reviewResult(JSON.parse(json),1);};
+  host.verifyReply=async()=>({...supportedReply(),alreadyAnswered:mode==="already-expressed",waitRequested:mode==="wait"});
+  await w.controller.unanswered.run();assert.equal(w.s.replies.filter(r=>r.state==="draft").length,0);
+  assert.equal(calls,["unknown","paused","blocked"].includes(mode)?0:1);
+});
+
+test("proactive draft review withdraws a recommendation that no longer adds value",async t=>{
+  const {w,host,p}=await fixture(t);const m=reviewMessage("withdraw-refined-draft");w.s.messages.push(m);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1);
+  p.controller!.replyReview!.checked[m.id]!.checkedAt=Date.now()-16*60000;
+  host.control=async(_a,json)=>{assert.equal(JSON.parse(json).replyTask.kind,"refine");return {...empty(),replyReview:[{messageIds:[m.id],reason:"已充分回答，无新增内容",confidence:1}]};};
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
+});
+
+test("proactive review leaves room for new requests and rotates bounded quiet batches",async t=>{
+  const {w,host,p}=await fixture(t);p.controller!.replyConcurrency=1;
+  const seen:string[]=[];
+  for(let i=0;i<11;i++){
+    const chatId="quiet-"+i;w.s.chats.push({...w.s.chats[0]!,id:chatId,kind:"direct"});
+    w.s.messages.push({...reviewMessage("quiet-source-"+i),chatId});
+  }
+  host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.newMessages[0].id);return {...empty(),replyReview:[{messageIds:[input.newMessages[0].id],reason:"暂无新增信息",confidence:1}]};};
+  await w.controller.unanswered.run();assert.equal(seen.length,8);
+  await w.controller.unanswered.run();assert.equal(seen.length,11);
+  for(let i=0;i<11;i++)p.controller!.replyReview!.checked["quiet-source-"+i]!.checkedAt=Date.now()-(50-i)*60000;
+  const fresh=reviewMessage("fresh-first");w.s.messages.push(fresh);seen.length=0;
+  await w.controller.unanswered.run();assert.equal(seen.length,8);assert.equal(seen[0],fresh.id);
+  assert.deepEqual(seen.slice(1),Array.from({length:7},(_,i)=>"quiet-source-"+i));
+  await w.controller.unanswered.run();assert.deepEqual(seen.slice(8),Array.from({length:4},(_,i)=>"quiet-source-"+(i+7)));
+});
+
+test("proactive supplements discard a late verification after pending work changes",async t=>{
+  const {w,host,p}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"followup-race");
+  w.s.messages.push({...reviewMessage("followup-race-own",30000),seq:2,own:true,senderId:"owner"});
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);
+  host.verifyReply=async()=>{todo.detail="候选生成后范围已变化";return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
+  assert.match(p.controller!.replyReview!.checked[todo.messageIds[0]!]!.error!,/变化/);
+});
+
 test("group reply review keeps the latest mention as its request after other members continue talking",async t=>{
   const {w,host}=await fixture(t);
   const request={...reviewMessage("group-request"),seq:701,text:"@owner 请建议升级后怎么自动通知维护人"};
