@@ -324,7 +324,7 @@ function App() {
       </div>
     );
   const nav: [View, string][] = [
-    ["controller", "主控 Agent"],
+    ["controller", "主控配置"],
     ["messages", "消息"],
     ["todos", "待办事项"],
     ["runs", "执行记录"],

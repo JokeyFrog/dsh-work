@@ -34,6 +34,8 @@ const catalog = {
     { id: "fixture-model", provider: "fixture", name: "回归测试模型",
       reasoning: { efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }], defaultEffort: "low" } },
     { id: "fixed", provider: "fixture", name: "固定模型" },
+    { id: "review-model", provider: "fixture", name: "回顾模型",
+      reasoning: { efforts: [{id:"low",name:"低"},{id:"high",name:"高"}], defaultEffort:"low" } },
   ],
 };
 await mkdir(resolve(".runtime"), { recursive: true });

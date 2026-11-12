@@ -1,3 +1,4 @@
+import { controllerAssistant } from "./controller-models.js";
 import { availableProjects } from "./controller-progression.js";
 import { projectActivityContext, projectEvidenceIndex } from "./project-context.js";
 import { activityForTodo } from "./project-activity.js";
@@ -14,6 +15,7 @@ import { assertClosureSources, CLOSURE_QUIET_MS } from "./controller-closure.js"
 // it cannot fit, keep the normal retrieval path, never silently trim the tail.
 export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo, event: LifecycleEvent, signal: AbortSignal) {
   if (todo.resolutionCheck || !event.closurePriority || event.closureChecked || !w.host.reviewClosure) return;
+  const assistant = controllerAssistant(p, "review");
   const chat = () => w.s.messages.filter(m => m.chatId === todo.chatId);
   const all = chat();
   const sourceIds = new Set(todo.messageIds);
@@ -29,7 +31,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     if (!imageBudget.remaining || !imageBudget.bytesLeft) break;
     if (message.attachment?.kind !== "image" || message.attachment.reading?.state === "read") continue;
     // Supply nearby messages for image interpretation; the closure decision reads the full tail below.
-    await readControllerImages(w, p.assistant, w.s.account!.username, [], tail.slice(Math.max(0,index-2), index+3), deadline, imageBudget);
+    await readControllerImages(w, assistant, w.s.account!.username, [], tail.slice(Math.max(0,index-2), index+3), deadline, imageBudget);
   }
   const history = structuredClone(tail);
   const snapshot = digest(all), version = digest(todo), resumed = w.s.chatResumedAt?.[todo.chatId];
@@ -70,7 +72,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
       m.text, ...(m.quote ? [{quote:m.quote}] : []), ...(m.attachment ? [{kind:m.attachment.kind, name:m.attachment.name, reading:m.attachment.reading?.detail}] : [])]),
   };
   const sessions = new ControllerSessions(w, p);
-  if (sessions.count(input) > Math.min(24000, await sessions.budget() - 2048)) {
+  if (sessions.count(input) > Math.min(24000, await sessions.budget(assistant) - 2048)) {
     await recordContinuation("完整后文超过本轮模型容量，保留事项继续分段取证。");
     return;
   }
@@ -80,7 +82,7 @@ export async function readClosureReview(w: Workbench, p: WorkProject, todo: Todo
     const prompt = feedback ? {...input, validationFeedback: feedback} : input;
     const reportOutput = w.controller.reportOutputFor(event.todoId);
     reportOutput("");
-    const decision = await w.host.reviewClosure(p.assistant, JSON.stringify(prompt), deadline, reportOutput);
+    const decision = await w.host.reviewClosure(assistant, JSON.stringify(prompt), deadline, reportOutput);
     assertCurrent();
     if (decision.decision === "continue") {
       await recordContinuation(decision.reason);

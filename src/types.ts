@@ -108,10 +108,13 @@ export interface ProjectBot {
   nameSynced?: boolean;
   generation?: string;
 }
+export type ControllerWork = "messages" | "review" | "replies";
+export type ControllerModels = Partial<Record<ControllerWork, Pick<Assistant, "provider" | "model" | "reasoningEffort">>>;
 export interface ControllerConfiguration {
   provider: string;
   model: string;
   reasoningEffort?: string;
+  workModels?: ControllerModels;
   enabled: boolean;
   autoProgress?: "off" | "investigate" | "execute";
   intervalSeconds: number;
@@ -123,6 +126,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  workModels?: ControllerModels;
   replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
     outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number }> };
   savedSshInputs?: string[];

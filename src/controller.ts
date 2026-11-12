@@ -1,4 +1,5 @@
 import { checkOwnerAttention } from "./controller-attention.js";
+import { controllerAssistant } from "./controller-models.js";
 import { evidenceRetry, messageRetryVersion, resumeRecoverableRetry } from "./controller-retries.js";
 import { fulfilledMergeInput } from "./hikbot-merge.js";
 import { redactLogin } from "./controller-credentials.js";
@@ -60,7 +61,8 @@ export class Controller {
   }
   private beginActivity(p: WorkProject, signal: AbortSignal, messages: Message[], title: string, kind: ControllerActivity["kind"], todoId?: string, activityId = todoId ?? "foreground") {
     const value: ControllerActivity = {
-      startedAt: Date.now(), kind, todoId, title, model: p.assistant.model, output: "",
+      startedAt: Date.now(), kind, todoId, title,
+      model: kind === "messages" || kind === "review" ? controllerAssistant(p, kind).model : p.assistant.model, output: "",
       messages: messages.slice(0, 8).map(m => {
         const chat = this.w.s.chats.find(c => c.id === m.chatId);
         return { id: m.id, chatId: m.chatId, senderName: m.senderName,
@@ -127,6 +129,7 @@ export class Controller {
     p.assistant = { ...p.assistant, provider: input.provider, model: input.model, reasoningEffort: input.reasoningEffort };
     Object.assign(p.controller!, {
       enabled: input.enabled,
+      workModels: structuredClone(input.workModels ?? p.controller!.workModels),
       autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
       intervalSeconds: input.intervalSeconds, maxWorkers: input.maxWorkers,
       messageConcurrency: input.messageConcurrency ?? p.controller!.messageConcurrency,
@@ -154,6 +157,8 @@ export class Controller {
       const w = this.w;
       w.requireLogin();
       await w.validateModel(input.provider, input.model, input.reasoningEffort);
+      for (const model of Object.values(input.workModels ?? {}))
+        await w.validateModel(model.provider, model.model, model.reasoningEffort);
       let p = this.project;
       if (new Set(input.rules.map((r) => r.id)).size !== input.rules.length)
         throw new Error("派发规则编号重复");
@@ -171,6 +176,7 @@ export class Controller {
       }
       if (p && (p.controller?.phase === "running" || this.queued || this.messageBatch || this.reviewBatch || this.maintenance || this.advancing || this.catalogWork || this.unanswered.completion)) {
         p.controller!.pendingConfiguration = structuredClone({ ...input,
+          workModels: input.workModels ?? p.controller!.pendingConfiguration?.workModels ?? p.controller!.workModels,
           autoProgress: input.autoProgress ?? p.controller!.pendingConfiguration?.autoProgress ?? p.controller!.autoProgress ?? "investigate" });
         await w.store.save();
         return p;

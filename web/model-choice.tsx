@@ -4,7 +4,7 @@ import type { Assistant, Model } from "../src/types.js";
 type Choice = Pick<Assistant, "provider" | "model" | "reasoningEffort">;
 const key = (provider: string, model: string) => JSON.stringify([provider, model]);
 
-export function useModelChoice(models: Model[], initial?: Choice, label = "模型") {
+export function useModelChoice(models: Model[], initial?: Choice, label = "模型", reasoningLabel = "思考等级") {
   const [draft, setDraft] = useState<Choice>();
   useEffect(() => { setDraft(undefined); }, [initial?.provider, initial?.model, initial?.reasoningEffort]);
   const choice = draft ?? initial;
@@ -15,7 +15,7 @@ export function useModelChoice(models: Model[], initial?: Choice, label = "模�
   const defaultLevel = reasoning?.efforts.find(e => e.id === reasoning.defaultEffort);
   const fields = <>
     <label>{label}
-      <select required value={selectedKey} onChange={e => {
+      <select aria-label={label} required value={selectedKey} onChange={e => {
         const next = models.find(m => key(m.provider, m.id) === e.target.value);
         if (next) setDraft({ provider: next.provider, model: next.id });
       }}>
@@ -24,8 +24,8 @@ export function useModelChoice(models: Model[], initial?: Choice, label = "模�
         {models.map(m => <option key={key(m.provider, m.id)} value={key(m.provider, m.id)}>{m.name} · {m.provider}</option>)}
       </select>
     </label>
-    {model && reasoning && reasoning.efforts.length > 0 && <label>思考等级
-      <select value={effort?.id ?? ""} onChange={e => setDraft({
+    {model && reasoning && reasoning.efforts.length > 0 && <label>{reasoningLabel}
+      <select aria-label={reasoningLabel} value={effort?.id ?? ""} onChange={e => setDraft({
         provider: model.provider, model: model.id, reasoningEffort: e.target.value || undefined,
       })}>
         <option value="">跟随 DSH 默认{defaultLevel ? `（${defaultLevel.name}）` : ""}</option>

@@ -123,7 +123,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   const more = sidebar.props.renderSlot('sidebar.panellist.actions', {
     entries:sidebar.props.usePanels(x=>x), onDismiss:()=>dismissed=true, onOpen:id=>opened=id,
   });
-  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控 Agent','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']);
+  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控配置','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']);
   more[1].props.onSelect();assert.equal(dismissed,true);assert.equal(opened,'runs');
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
