@@ -4,6 +4,8 @@ updated: 2026-11-12
 ---
 # 项目源映射
 
+2026-11-12 主控滚动补位以[消息调度](../../../docs/controller-message-turn.md#滚动补位与短状态提交2026-11-12)、[主控契约](../../../docs/controller.md#滚动并发与等待隔离2026-11-12)、[启动与发送](../../../docs/controller-progression.md#并发启动与发送2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-rolling-scheduling.md)为当前实现来源：消息/复核/推荐持续补位、评分及职责提炼有界并行，同步、启动和发送移出共享状态队列。802 项、构建及四项安装 SDK 通过；历史诊断仅说明旧版本，本机固定版本另按部署契约核对。
+
 2026-11-12 网页目录、文件与独立投屏以[接口契约](../../../docs/browser-files-and-cast.md)、[界面规范](../../../docs/ui-style.md#网页目录与文件操作2026-11-12)、[投屏摘要](../current/meeting-cast.md)及[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)为准：Work 目录使用当前原生工作区标题/顺序，附件由当前客户端保存；网页只下载独立 Windows EXE。后台认证、中转和缓存保留，安装路由复用原生 owner Peer 准入；Windows 实机和物理投屏由用户验证，本机未重载。
 
 2026-11-12 主控并发利用率的定位见[调度诊断报告](../../../docs/analysis/2026-11-12-controller-scheduling-audit.md)及[历史记录](../history/20261112-controller-scheduling-audit.md)。消息整理整组等待，复核/推荐批内补位但有有限批次慢尾；同步共享状态队列、跨项目 worker 启动及项目评分另有等待。八项隔离探针、固定源码与本机只读配置已核对，775 项既有回归及构建通过。本次为诊断证据，优化建议未实施、未重载，不替代运行契约。

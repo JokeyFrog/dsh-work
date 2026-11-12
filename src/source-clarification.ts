@@ -34,6 +34,12 @@ export async function currentSourceClarification(w: Workbench, r: Reply) {
   let opened;
   try { opened = await w.localProjects(); }
   catch { return false; }
+  return sourceClarificationCurrent(w, r, opened);
+}
+
+export function sourceClarificationCurrent(w: Workbench, r: Reply, opened: Awaited<ReturnType<Workbench["localProjects"]>>) {
+  const info = r.clarification;
+  if (!info || !w.s.account) return false;
   const c = w.controller.project;
   const t = w.s.todos.find(t => t.id === info.todoId);
   const run = w.s.runs.find(run => run.id === r.runId);

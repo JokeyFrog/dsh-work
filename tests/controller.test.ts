@@ -4582,7 +4582,7 @@ test("pending merge decisions notify once per head and obsolete queued reminders
   assert.deepEqual(w.s.channelNotices!.map(n=>n.state),["cancelled","cancelled"]);
 });
 
-test("a 117-item backlog fills three review slots and respects the eight-entry drain budget", {timeout:10000}, async t => {
+test("a 117-item backlog fills three review slots and drains with periodic yields", {timeout:10000}, async t => {
   const {w,p,host} = await fixture(t);
   p.controller!.maxWorkers = 3;
   for (let i = 0; i < 117; i++) {
@@ -4609,8 +4609,8 @@ test("a 117-item backlog fills three review slots and respects the eight-entry d
     assert.equal(first, duplicate);
   } finally { release.resolve(); await first; }
   assert.equal(peak, 3);
-  assert.equal(lifecycleState(p).completed.length, 8);
-  assert.equal(Object.keys(lifecycleState(p).pending).length, 109);
+  assert.equal(lifecycleState(p).completed.length, 117);
+  assert.equal(Object.keys(lifecycleState(p).pending).length, 0);
 });
 
 test("persistent review failures yield capacity until new business evidence arrives", async t => {
@@ -5144,7 +5144,7 @@ test("proactive draft review withdraws a recommendation that no longer adds valu
   await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
 });
 
-test("proactive review leaves room for new requests and rotates bounded quiet batches",async t=>{
+test("proactive review leaves room for new requests and rotates quiet work while continuously refilling slots",async t=>{
   const {w,host,p}=await fixture(t);p.controller!.replyConcurrency=1;
   const seen:string[]=[];
   for(let i=0;i<11;i++){
@@ -5152,13 +5152,13 @@ test("proactive review leaves room for new requests and rotates bounded quiet ba
     w.s.messages.push({...reviewMessage("quiet-source-"+i),chatId});
   }
   host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.newMessages[0].id);return {...empty(),replyReview:[{messageIds:[input.newMessages[0].id],reason:"暂无新增信息",confidence:1}]};};
-  await w.controller.unanswered.run();assert.equal(seen.length,8);
+  await w.controller.unanswered.run();assert.equal(seen.length,11);
   await w.controller.unanswered.run();assert.equal(seen.length,11);
   for(let i=0;i<11;i++)p.controller!.replyReview!.checked["quiet-source-"+i]!.checkedAt=Date.now()-(50-i)*60000;
   const fresh=reviewMessage("fresh-first");w.s.messages.push(fresh);seen.length=0;
-  await w.controller.unanswered.run();assert.equal(seen.length,8);assert.equal(seen[0],fresh.id);
-  assert.deepEqual(seen.slice(1),Array.from({length:7},(_,i)=>"quiet-source-"+i));
-  await w.controller.unanswered.run();assert.deepEqual(seen.slice(8),Array.from({length:4},(_,i)=>"quiet-source-"+(i+7)));
+  await w.controller.unanswered.run();assert.equal(seen.length,12);assert.equal(seen[0],fresh.id);
+  assert.deepEqual(seen.slice(1),Array.from({length:11},(_,i)=>"quiet-source-"+i));
+  await w.controller.unanswered.run();assert.equal(seen.length,12);
 });
 
 test("proactive supplements discard a late verification after pending work changes",async t=>{
@@ -7221,4 +7221,250 @@ test("closure fast review uses the selected lifecycle model and capacity",async 
   assert.equal(todo.state,'closed');
   assert.ok(seen.length>=2);
   assert.ok(seen.every(m=>m==='closure-model'));
+});
+
+// Rolling scheduling regression scenarios from the 2026-11-12 audit.
+test("free message slot admits the third chat before the slow chat finishes", {timeout:5000}, async t => {
+  const {w,p,host}=await fixture(t);
+  p.controller!.messageConcurrency=2;
+  const now=Date.now()-10000;
+  for(const [i,id] of ["slow","fast","next"].entries()) {
+    w.s.chats.push({...w.s.chats[0]!,id,name:id});
+    w.s.messages.push({...message(id,id),time:now-i*1000});
+  }
+  const release=deferred(),entered=deferred();
+  const calls:string[]=[];
+  let active=0,peak=0;
+  host.control=async(_a,prompt)=>{
+    const input=JSON.parse(prompt),id=input.newMessages[0].id;
+    calls.push(id);active++;peak=Math.max(peak,active);
+    if(calls.includes("slow")&&calls.includes("fast"))entered.resolve();
+    try {if(id==="slow")await release.promise;return empty();}
+    finally {active--;}
+  };
+  const task=w.controller.drain();
+  try {
+    await entered.promise;
+    for(let n=0;n<100&&!w.s.triaged.includes("fast");n++)await new Promise(r=>setTimeout(r,5));
+    assert.ok(w.s.triaged.includes("fast"),"fast chat must have published its result");
+    await waitForScheduling(()=>calls.includes("next"));
+    assert.ok(calls.includes("next"),"BUG: the third independent chat waits for the slow chat, although one of two message slots is free");
+  } finally {release.resolve();await task;}
+});
+
+const addSchedulingTodo=(w:Workbench,p:WorkProject,id:string)=>{
+  const todo=addLifecycleTodo(w,p,id);todo.chatId=id;
+  w.s.messages.find(m=>m.id===todo.messageIds[0])!.chatId=id;
+  w.s.chats.push({...w.s.chats[0]!,id,name:id});return todo;
+};
+test("review pool refills within its captured batch",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+  const todos=["slow","fast","next"].map(id=>addSchedulingTodo(w,p,id));
+  const state=reconcileLifecycle(w.s,p,()=>false);todos.forEach((todo,i)=>state.pending[todo.id]!.nextAttemptAt=i);
+  const entered=deferred(),release=deferred(),third=deferred();const calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.event.todoId;calls.push(id);
+    if(calls.includes("slow")&&calls.includes("fast"))entered.resolve();
+    if(id==="slow")await release.promise;if(id==="next")third.resolve();return lifecycleResult(input);
+  };
+  const task=w.controller.drain();
+  try{await entered.promise;await Promise.race([third.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("no refill")),300))]);
+
+    assert.ok(!todos[0]!.review);assert.ok(todos[1]!.review);
+  }finally{release.resolve();await task;}
+});
+test("new review arriving after batch capture refills a free slot",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+  const todos=["slow","fast"].map(id=>addSchedulingTodo(w,p,id));
+  const state=reconcileLifecycle(w.s,p,()=>false);todos.forEach((todo,i)=>state.pending[todo.id]!.nextAttemptAt=i);
+  const entered=deferred(),release=deferred(),releaseFast=deferred();const calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.event.todoId;calls.push(id);
+    if(calls.includes("slow")&&calls.includes("fast"))entered.resolve();
+    if(id==="slow")await release.promise;if(id==="fast")await releaseFast.promise;return lifecycleResult(input);
+  };
+  const task=w.controller.drain();
+  try{await entered.promise;const next=addSchedulingTodo(w,p,"arrived-later");reconcileLifecycle(w.s,p,()=>false);releaseFast.resolve();
+    for(let n=0;n<100&&!todos[1]!.review;n++)await new Promise(r=>setTimeout(r,5));
+    assert.ok(todos[1]!.review);void w.controller.drain();await waitForScheduling(()=>calls.includes(next.id));
+
+    assert.ok(calls.includes(next.id),"new ordinary review waits for the old batch's slow tail");
+  }finally{release.resolve();releaseFast.resolve();await task;}
+});
+test("recommendation pool refills beyond eight entries without waiting for a slow tail",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.replyConcurrency=2;
+  const now=Date.now()-10000;
+  for(let i=0;i<10;i++){const id=i===0?"slow":"reply-"+i;w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-i*1000});}
+  const release=deferred(),entered=deferred();const calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.newMessages[0].id;calls.push(id);if(calls.length===8)entered.resolve();
+    if(id==="slow")await release.promise;
+    return {...empty(),replyReview:[{messageIds:[id],text:"",confidence:1,reason:"合成场景无需答复",claims:[]}]};
+  };
+  const task=w.controller.unanswered.run();
+  try{await entered.promise;await waitForScheduling(()=>calls.length===10&&w.controller.unanswered.activity.running.length===1);
+    assert.equal(calls.length,10,"recommendations must refill beyond eight entries while slow remains active");assert.equal(w.controller.unanswered.activity.running.length,1);assert.equal(w.controller.unanswered.activity.waiting,0);
+  }finally{release.resolve();await task;}
+});
+
+test("review pool admits the ninth ready event while the first remains slow",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+  const todos=Array.from({length:9},(_,i)=>addSchedulingTodo(w,p,i===0?"slow":"todo-"+i));
+  const state=reconcileLifecycle(w.s,p,()=>false);todos.forEach((todo,i)=>state.pending[todo.id]!.nextAttemptAt=i);
+  const entered=deferred(),release=deferred();const calls:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.event.todoId;calls.push(id);if(calls.length===8)entered.resolve();if(id==="slow")await release.promise;return lifecycleResult(input);};
+  const task=w.controller.drain();
+  try{await entered.promise;for(let n=0;n<100&&!todos[7]!.review;n++)await new Promise(r=>setTimeout(r,5));
+    await waitForScheduling(()=>!!todos[8]!.review);
+    assert.equal(calls.length,9,"ninth ready event must not wait for the first eight to settle");assert.equal(todos.filter(t=>t.review).length,8);
+  }finally{release.resolve();await task;}
+});
+test("slow message synchronization releases the shared state mutation queue",{timeout:5000},async t=>{
+  const {w,cli}=await fixture(t);const entered=deferred(),release=deferred();let committed=false;
+  cli.call=async args=>{if(args[0]==="im"&&args[1]==="chat-list"){entered.resolve();await release.promise;}return {data:[]};};
+  const task=w.sync();await entered.promise;
+  const mutation=w.serial(async()=>{committed=true;});
+  try{await waitForScheduling(()=>committed);assert.equal(committed,true,"network sync must not hold the mutation queue");}
+  finally{release.resolve();await task;await mutation;}assert.ok(committed);
+});
+test("worker startup overlaps different projects within worker capacity",{timeout:5000},async t=>{
+  const {w,p,local,host}=await fixture(t);p.controller!.historyImportedAt=0;p.controller!.maxWorkers=3;
+  const other=structuredClone(local);other.id=randomUUID();other.target={kind:"local",workspaceId:"second",path:"/example/second",name:"第二项目"};w.s.projects.push(other);
+  host.projects=async()=>[{id:"local",path:"/example/test",name:"本地测试"},{id:"second",path:"/example/second",name:"第二项目"}];
+  for(const [i,target]of [local,other].entries()){const todo=addSchedulingTodo(w,p,"worker-"+i);todo.projectMatches=[{projectId:target.id,score:1,reason:"合成场景明确项目",messageIds:todo.messageIds}];}
+  const release=deferred(),entered=deferred();const calls:string[]=[];
+  host.start=async(target,_a,_prompt,_r,created)=>{if(target.kind!=="local")throw Error("local expected");calls.push(target.workspaceId);if(calls.length===1){entered.resolve();await release.promise;}const id=randomUUID();await created(id);return id;};
+  const task=w.controller.advance();
+  try{await entered.promise;await waitForScheduling(()=>calls.length===2);assert.equal(calls.length,2,"second project startup must overlap the first");}
+  finally{release.resolve();await task;}assert.equal(calls.length,2);
+});
+test("catalog assessment refills a batch slot before the slow batch finishes",{timeout:5000},async t=>{
+  const {assessCatalogBatch}=await import("../src/controller-project-catalog.js");
+  const {w,p,local,host}=await fixture(t);
+  local.profile={summary:"本地职责",fingerprint:"fixture",sources:["README.md"],available:true,updatedAt:Date.now()+1000,understanding:{summary:"测试",responsibilities:["测试"],keywords:["测试"]}};
+  const todos=Array.from({length:9},(_,i)=>addSchedulingTodo(w,p,"catalog-"+i));
+  const release=deferred(),entered=deferred();const calls:string[][]=[];
+  host.assessProjectCatalog=async(_a,input)=>{calls.push(input.todos.map(row=>row.todoId));if(calls.length===1)await release.promise;else entered.resolve();return {reviews:input.todos.map(row=>({todoId:row.todoId,matches:[]}))};};
+  const task=assessCatalogBatch(w,p,w.controllerSignal);
+  try{await entered.promise;for(let n=0;n<100&&!todos[7]!.catalogReview;n++)await new Promise(r=>setTimeout(r,5));
+    await waitForScheduling(()=>!!todos[8]!.catalogReview);
+    assert.equal(calls.length,3,"catalog must refill the completed batch slot");assert.equal(todos.filter(t=>t.catalogReview).length,5);assert.ok(todos[8]!.catalogReview);
+  }finally{release.resolve();await task;}
+});
+
+async function waitForScheduling(ready: () => boolean) {
+  for (let n = 0; n < 100 && !ready(); n++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(ready(), "independent ready work did not occupy the free slot");
+}
+
+for (const lane of ["messages", "review", "replies"] as const) test(`a lone slow ${lane} task does not hide an idle slot from later arrivals`, {timeout:5000}, async t => {
+  const {w,p,host}=await fixture(t);
+  p.controller!.messageConcurrency=2;p.controller!.reviewConcurrency=2;p.controller!.replyConcurrency=2;
+  const add=(id:string)=>{
+    if(lane==="review")return addSchedulingTodo(w,p,id);
+    w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:Date.now()-10000});
+  };
+  add("lone-slow");const entered=deferred(),release=deferred();const seen:string[]=[];
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json),id=lane==="review"?input.event.todoId:input.newMessages[0].id;seen.push(id);
+    if(id==="lone-slow"){entered.resolve();await release.promise;}
+    return lane==="review"?lifecycleResult(input):lane==="replies"?{...empty(),replyReview:[{messageIds:[id],reason:"无须回复",confidence:1}]}:empty();
+  };
+  const run=()=>lane==="replies"?w.controller.unanswered.run():w.controller.drain();
+  const first=run();await entered.promise;add("late-independent");const second=run();
+  try{await waitForScheduling(()=>seen.includes("late-independent"));assert.equal(seen.filter(id=>id==="lone-slow").length,1);}
+  finally{release.resolve();await Promise.all([first,second]);}
+});
+
+test("committed message work releases model capacity before slow postprocessing",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.messageConcurrency=1;
+  const release=deferred(),seen:string[]=[];
+  w.controller.advance=async()=>{await release.promise;};
+  for(let i=0;i<4;i++){const id="postprocess-"+i;w.s.chats.push({...w.s.chats[0]!,id});w.s.messages.push({...message(id,id),time:Date.now()-10000-i});}
+  host.control=async(_a,json)=>{seen.push(JSON.parse(json).newMessages[0].id);return empty();};
+  const work=w.controller.drain();
+  try{await waitForScheduling(()=>w.s.triaged.length===4);assert.equal(seen.length,4);assert.equal(w.controller.currentActivities.filter(a=>a.kind==="messages").length,0);}
+  finally{release.resolve();await work;}
+});
+
+test("sync responses cannot restore data after logout while the network is pending",{timeout:5000},async t=>{
+  const {w,cli}=await fixture(t);const entered=deferred(),release=deferred();
+  cli.call=async args=>{if(args[1]==="chat-list"){entered.resolve();await release.promise;return {data:[{chatNo:"stale-chat",chatType:"GROUP",lastChatTime:Date.now()}]};}return {data:[]};};
+  const before=w.s.chats.map(c=>c.id),work=w.sync();await entered.promise;
+  try{await w.logout();assert.equal(w.s.account,undefined);}
+  finally{release.resolve();await work;}
+  assert.equal(w.s.account,undefined);assert.deepEqual(w.s.chats.map(c=>c.id),before);assert.equal(w.s.messages.length,0);
+});
+
+test("a pending automatic send releases the mutation queue and cannot be sent twice",{timeout:5000},async t=>{
+  const {w,host,cli}=await fixture(t);w.s.messages.push(reviewMessage("slow-send"));
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);host.verifyReply=async()=>supportedReply();
+  const entered=deferred(),release=deferred();let sends=0,written=false;
+  cli.call=async args=>{if(args[1]==="send"){sends++;entered.resolve();await release.promise;}return {errcode:0};};
+  const work=w.controller.unanswered.run();await entered.promise;
+  try{await w.serial(async()=>{written=true;});assert.ok(written);await w.flushAutomaticReplies();assert.equal(sends,1);}
+  finally{release.resolve();await work;}
+  assert.equal(w.s.replies.filter(r=>r.state==="sent").length,1);
+});
+
+test("project descriptions refill two slots while another description is slow",{timeout:5000},async t=>{
+  const {refreshProjectProfiles}=await import("../src/controller-progression.js");
+  const {w,p,host,local,root}=await fixture(t);const projects=[local,structuredClone(local),structuredClone(local)];
+  for(const [i,p]of projects.entries()){
+    if(i){p.id=randomUUID();w.s.projects.push(p);}const path=join(root,"profile-"+i);await mkdir(path);await writeFile(join(path,"README.md"),"负责测试 "+i);
+    p.target={kind:"local",workspaceId:"profile-"+i,path,name:"项目"+i};
+  }
+  host.projects=async()=>projects.map(p=>({id:p.target.kind==="local"?p.target.workspaceId:"",path:p.target.kind==="local"?p.target.path:"",name:p.name}));
+  const release=deferred(),seen:string[]=[];
+  host.describeProject=async(_a,description)=>{seen.push(description);if(description.includes("profile-0"))await release.promise;return {summary:"测试",responsibilities:["测试"],keywords:["测试"]};};
+  addLifecycleTodo(w,p,"profile-routing");let scored=false;
+  host.assessProjectCatalog=async(_a,input)=>{scored=true;return {reviews:input.todos.map(t=>({todoId:t.todoId,matches:[]}))};};
+  const work=w.controller.refreshCatalog();
+  try{await waitForScheduling(()=>seen.length===3&&scored);assert.ok(!projects[0]!.profile?.understanding);assert.ok(projects[1]!.profile?.understanding);}
+  finally{release.resolve();await work;}
+});
+
+test("a slow owner model cannot hold publication of an independent message",{timeout:5000},async t=>{
+  const {w,host}=await fixture(t);const entered=deferred(),release=deferred();
+  host.control=async(_a,json)=>{const input=JSON.parse(json);if(input.mode!=="message-turn"){entered.resolve();await release.promise;}return empty();};
+  const owner=w.controller.run("请记录这条本人说明");await entered.promise;
+  w.s.messages.push({...message("independent-publish"),time:Date.now()-10000});const messages=w.controller.drain();
+  try{await waitForScheduling(()=>w.s.triaged.includes("independent-publish"));}
+  finally{release.resolve();await Promise.all([owner,messages]);}
+});
+
+test("an active catalog scan accepts newly ready work into its unused slot",{timeout:5000},async t=>{
+  const {refreshProjectProfiles}=await import("../src/controller-progression.js");
+  const {w,p,host,local,root}=await fixture(t);
+  local.target={kind:"local",workspaceId:"local",path:root,name:"本地测试"};
+  host.projects=async()=>[{id:"local",path:root,name:"本地测试"}];await writeFile(join(root,"README.md"),"负责测试");
+  await refreshProjectProfiles(w);local.profile!.understanding={summary:"测试",responsibilities:["测试"],keywords:["测试"]};
+  addLifecycleTodo(w,p,"catalog-slow");const release=deferred(),entered=deferred(),seen:string[]=[];
+  host.assessProjectCatalog=async(_a,input)=>{seen.push(...input.todos.map(t=>t.todoId));if(input.todos.some(t=>t.todoId==="catalog-slow")){entered.resolve();await release.promise;}return {reviews:input.todos.map(t=>({todoId:t.todoId,matches:[]}))};};
+  const work=w.controller.refreshCatalog();await entered.promise;addLifecycleTodo(w,p,"catalog-late");void w.controller.refreshCatalog();
+  try{await waitForScheduling(()=>seen.includes("catalog-late"));assert.equal(seen.filter(id=>id==="catalog-slow").length,1);}
+  finally{release.resolve();await work;}
+});
+
+test("concurrent worker preparations reserve the configured capacity once",{timeout:5000},async t=>{
+  const {w,p,host,local}=await fixture(t);p.controller!.maxWorkers=2;p.controller!.historyImportedAt=0;
+  const projects=[local,structuredClone(local),structuredClone(local)];
+  for(const [i,project]of projects.entries()){
+    if(i){project.id=randomUUID();w.s.projects.push(project);}project.target={kind:"local",workspaceId:"capacity-"+i,path:"/capacity/"+i,name:"容量项目"};
+    const todo=addSchedulingTodo(w,p,"capacity-todo-"+i);todo.projectMatches=[{projectId:project.id,score:1,reason:"明确项目",messageIds:todo.messageIds}];
+  }
+  host.projects=async()=>projects.map(p=>({id:p.target.kind==="local"?p.target.workspaceId:"",path:p.target.kind==="local"?p.target.path:"",name:p.name}));
+  const release=deferred();let starts=0;
+  host.start=async(_t,_a,_p,_r,created)=>{starts++;await release.promise;const id=randomUUID();await created(id);return id;};
+  const one=w.controller.advance(),two=w.controller.advance();
+  try{await waitForScheduling(()=>starts===2);assert.equal(w.s.runs.length,2);assert.equal(w.s.todos.filter(t=>t.state==="pending").length,1);}
+  finally{release.resolve();await Promise.all([one,two]);}
+  assert.equal(starts,2);
+});
+
+test("startup focus fills a second configured review slot while the focused model is slow",{timeout:5000},async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+  const focused=addSchedulingTodo(w,p,"startup-slow"),other=addSchedulingTodo(w,p,"startup-free-slot");
+  contextState(p).todoPriority=[focused.id];const entered=deferred(),release=deferred(),seen:string[]=[];
+  host.control=async(_a,json)=>{const input=JSON.parse(json);if(!input.event)return empty();seen.push(input.event.todoId);if(input.event.todoId===focused.id){entered.resolve();await release.promise;}return lifecycleResult(input);};
+  const work=w.controller.initialize();await entered.promise;
+  try{await waitForScheduling(()=>!!other.review);assert.ok(!focused.review);assert.equal(seen.filter(id=>id===focused.id).length,1);}
+  finally{release.resolve();await work;}
 });

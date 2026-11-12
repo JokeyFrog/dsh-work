@@ -1,3 +1,4 @@
+import { WorkPool } from "./work-pool.js";
 import { sshEndpoint } from "./controller-credentials.js";
 import { awaitsAssessmentDecision, incompleteDelivery } from "./todo-tracking.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -5,7 +6,7 @@ import { open, realpath, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Workbench } from "./workbench.js";
-import type { Todo, Run } from "./types.js";
+import type { Todo, Run, WorkProject } from "./types.js";
 import { projectUnderstandingSchema } from "./controller-schema.js";
 import { queueSourceClarification } from "./source-clarification.js";
 import { matchesRule } from "./controller.js";
@@ -21,15 +22,16 @@ export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.me
 const describing = new WeakSet<NonNullable<import("./types.js").WorkProject["profile"]>>();
 
 // Read only bounded project descriptions, never credentials or arbitrary files.
-export async function refreshProjectProfiles(w: Workbench, summarize = false) {
+export async function refreshProjectProfiles(w: Workbench, summarize = false, described?: () => void) {
   const state = w.s, signal = w.controllerSignal;
   const opened = await w.localProjects();
   if (w.s !== state) return;
-  for (const p of w.s.projects.filter(p => !p.controller)) {
-    if (p.target.kind !== "local") continue;
+  const projects = w.s.projects.filter(p => !p.controller);
+  await new WorkPool<WorkProject>().run(2, () => projects.shift(), async p => {
+    if (p.target.kind !== "local") return;
     const target = p.target;
     const available = opened.some(x => x.id === target.workspaceId && x.path === target.path);
-    if (!available) { if (p.profile) p.profile.available = false; continue; }
+    if (!available) { if (p.profile) p.profile.available = false; return; }
     const sources: string[] = [], excerpts: string[] = [];
     for (const name of ["README.md", "GLOSSARY.md", "package.json"]) {
       let file;
@@ -67,9 +69,10 @@ export async function refreshProjectProfiles(w: Workbench, summarize = false) {
         const understanding = projectUnderstandingSchema.parse(await w.host.describeProject(p.assistant, summary, signal));
         if (signal.aborted || w.s !== state || p.profile !== profile || !profile.available || !w.s.projects.includes(p)) return;
         profile.understanding = understanding; delete profile.error;
+        described?.();
       } catch (e) { profile.error = "项目职责提炼未完成，暂用有来源的项目说明；稍后重试"; } finally { describing.delete(profile); }
     }
-  }
+  }, () => !signal.aborted && w.s === state);
   if (signal.aborted || w.s !== state) return;
   const ids = new Set(w.s.projects.map(p => p.id));
   for (const p of w.s.projects) if (p.controller) {
@@ -150,6 +153,7 @@ export function projectInputKey(contentKey: string, project: import("./types.js"
 
 export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   if (t.feedbackOnly || t.pullRequest || awaitsAssessmentDecision(t,w.s.runs)) return true;
+  const state = w.s, account = state.account, signal = w.controllerSignal;
   const p = w.controller.project, c = p?.controller;
   if (t.autoAdvance === false || !c || !c.enabled || c.autoProgress === "off" || w.s.paused) return false;
   const confirmed = t.confirmedProject?.id === t.projectId ? t.confirmedProject : undefined;
@@ -191,10 +195,10 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   }
   const active = w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state));
   if (active.some(r => r.projectId === target.id) || active.filter(r => r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return true;
-  // Serialize and recheck after all asynchronous catalog reads.
-  await w.serial(async () => {
-    await w.validateTarget(target.target);
-    if (w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
+  await w.validateTarget(target.target);
+  // Reserve capacity atomically; preparation and host I/O never hold this queue.
+  const run = await w.serial(async () => {
+    if (signal.aborted || w.s !== state || state.account !== account || w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
       t.feedbackOnly || t.pullRequest || t.autoAdvance === false || (previous ? !canResume() : t.state !== "pending") || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
       !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
     if (w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state) && r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return;
@@ -210,8 +214,17 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     t.progression = { ...t.progression, phase: phase === "investigate" ? "investigating" : "executing", inputKey, autoProjectId: target.id };
     w.s.runs.unshift(run);
     await w.store.save();
+    return run;
+  });
+  if (!run) return true;
+  const current = () => {
+    signal.throwIfAborted();
+    if (w.s !== state || state.account !== account || w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
+      w.isTodoBlocked(t) || t.autoAdvance === false || todoInputKey(t) !== contentKey || !state.projects.includes(target) || t.runId !== run.id)
+      throw Error("事项或账号状态已变化，调查启动已取消");
+  };
     try {
-      const owner = w.s.account?.username, signal = w.controllerSignal;
+      current();
       const handoff = await workerHandoff(w, t, target,phase);
 
       if(phase==="execute" && ["change","test"].includes(t.action)) {
@@ -224,19 +237,21 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
         !w.s.projects.includes(target)) throw new Error("事项或项目状态已变化，调查输入准备已取消");
       const prompt = handoff.prompt + (previous ? "\n\n接续同一任务分支。请核对已有改动、补齐实现与测试，并依据本次实测交回验收结果。" : "") + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
         "\n事实答复与上线通知交回主控，无需向用户再索取代发授权。";
-      t.progression.evidencePending=false;
+      current();
+      t.progression!.evidencePending=false;
       run.sessionId = await w.host.start(run.target, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及合并请求创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
-        run.sessionId = id; await w.store.save();
-        signal.throwIfAborted();
-        if (w.s.account?.username !== owner || w.s.paused || !c.enabled || w.isTodoBlocked(t) || t.autoAdvance === false ||
-          todoInputKey(t) !== contentKey || !w.s.projects.includes(target)) throw new Error("事项或账号状态已变化，调查启动已取消");
+        await w.serial(async () => {
+          run.sessionId = id;
+          if (w.s === state && state.account === account) await w.store.save();
+          current();
+        });
       }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images,
         run.delivery?{path:run.delivery.path,branch:run.delivery.branch,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result");
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";
-      t.state = "failed"; t.progression.phase = "review";
-    t.progression.errorKind=run.state==="unknown"?"uncertain":"execution";
+      t.state = "failed"; t.progression!.phase = "review";
+    t.progression!.errorKind=run.state==="unknown"?"uncertain":"execution";
     }
     if (run.state === "unknown") w.queueControllerNotice(`attention:${run.id}:start`,
       attentionNotice({summary: `“${t.title}”的启动情况待核对。`, counterpart: t.senderName || t.senderId || "待确认",
@@ -245,8 +260,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     w.recordControllerProgress(`run:${run.id}:start`, progressNotice(t.title,
       run.state === "running" ? phase === "investigate" ? "正在只读调查" : "正在执行与验证" : "启动未完成",
       `项目：${target.name}`, run.error));
-    await w.store.save();
-  });
+    if (w.s === state && state.account === account) await w.serial(async () => { await w.store.save(); });
   return true;
 }
 
