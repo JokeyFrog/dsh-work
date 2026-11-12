@@ -80,7 +80,7 @@ export interface Assistant {
   provider: string;
   model: string;
   reasoningEffort?: string;
-  workspaceId: string;
+  workspaceId?: string;
   path: string;
 }
 export interface BotChannel {

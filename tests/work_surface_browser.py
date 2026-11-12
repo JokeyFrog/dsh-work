@@ -40,6 +40,7 @@ parser.add_argument('--todo-time-only', action='store_true')
 parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
 parser.add_argument('--project-catalog-only', action='store_true')
+parser.add_argument('--project-assistant-only', action='store_true')
 parser.add_argument('--todo-actions-only', action='store_true')
 parser.add_argument('--styles-only', action='store_true')
 parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS for native visual comparison')
@@ -60,6 +61,42 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.project_assistant_only:
+        created = page.request.post(base + '/amr-test-work/api/projects/create', data={
+            'id': '33333333-3333-4333-8333-333333333333',
+            'target': {'kind': 'local', 'workspaceId': 'algo', 'path': '/example/Algo-Test-Platform', 'name': 'Algo-Test-Platform'},
+            'chatIds': [], 'provider': 'fixture', 'model': 'fixture-model'})
+        assert created.ok, created.text()
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        local = next(project for project in snapshot['projects'] if project['name'] == 'Algo-Test-Platform')
+        assert not local['assistant'].get('workspaceId'), local
+        navigation = page.request.get(base + '/amr-test-work/api/navigation').json()
+        navigation['projects'].append({**next(project for project in navigation['projects'] if project['id'] == local['id']),
+            'id': 'cloud-project', 'name': '云端项目', 'target': {'kind': 'cloud', 'name': '云端项目 / Agent'},
+            'assistant': {'name': '云端项目 · 助理'}})
+        page.route('**/amr-test-work/api/navigation', lambda route: route.fulfill(json=navigation))
+        page.goto(base + '/shell')
+        page.wait_for_load_state('networkidle')
+        tree = page.get_by_role('region', name='项目工作区')
+        expect(tree).to_be_visible()
+        expect(tree.get_by_role('button', name='新建云端项目工作对话')).to_have_count(0)
+        group = tree.locator('[data-project-id="' + local['id'] + '"]')
+        group.locator('.amr-project-heading').hover()
+        group.get_by_role('button', name='新建Algo-Test-Platform工作对话').click()
+        expect(page.locator('main')).to_contain_text('new:algo')
+        legacy = tree.locator('[data-project-id="11111111-1111-4111-8111-111111111111"]')
+        legacy.get_by_role('button', name='设备接入回归', exact=True).click()
+        legacy.get_by_role('button', name='已有助理对话', exact=True).click()
+        expect(page.locator('main')).to_contain_text('assistant-session')
+        page.screenshot(path=str(out / 'project-assistant-workspaces.png'))
+        assert not errors, errors
+        (out / 'project-assistant-results.json').write_text(json.dumps({'passed': True, 'viewport': BROWSER_VIEWPORT,
+            'checks': ['creation without assistant workspace', 'local native conversation', 'cloud without local conversation action', 'legacy assistant conversation retained'],
+            'pageErrors': errors}, ensure_ascii=False, indent=2))
+        browser.close()
+        print('PASS project creation, native local entry, cloud entry and legacy assistant history')
+        sys.exit(0)
 
     if args.todo_default_only:
         out = Path('.runtime/verification/todo-default')
