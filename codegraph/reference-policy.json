@@ -70,6 +70,14 @@
       "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
     },
     {
+      "source": "docs/agents/issue-tracker.md",
+      "prefixes": [
+        "../../../../docs/agents/issue-tracker.md"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
       "source": "docs/verification/2026-11-06-review-clarification.md",
       "prefixes": [
         ".agents/skills/webapp-testing/scripts/with_server.py"
