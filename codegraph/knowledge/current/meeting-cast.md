@@ -1,16 +1,16 @@
 ---
 status: current
-updated: 2026-11-06
+updated: 2026-11-12
 ---
-# 会议投屏按需安装（0.2.0 / Windows）
+# 网页独立投屏与桌面投屏
 
-来源：[实现与验收](../../../docs/verification/2026-11-06-cast-online.md)、[组件安装](../../../src/cast-package.ts)、[原生生命周期](../../../src/wondercast.ts)、[客户端](../../../src/client.js)。
+当前契约见[网页文件与投屏](../../../docs/browser-files-and-cast.md)，实现为[分发清单](../../../src/cast-portable-manifest.json)、[字节下载](../../../src/cast-portable.ts)、[Windows 启动器](../../../native/meeting-cast/)、[客户端](../../../src/client.js)，本轮边界见[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)。适用于 amr-test-work 0.2.0 / DSH 0.2.2-rc.2。
 
-- 会议室投屏位于 Work 原生“更多”。缺包只需点击“下载并投屏”，后台安装并直接启动；取消不修改状态。已有安装直接启动；不再要求选择系统或输入本地 ZIP 路径。
-- 当前 Registry 包的主程序为 Windows x86，附 x86/x64 驱动工具。归档名含 multiplatform，但 Mac 目录只是 README 占位，不是真正的 App。当前 Windows x86/x64 提供下载，Mac/Windows ARM64/Linux 明确不可用；不能用官方完整 Mac 客户端介质证明投屏组件已提取或验证。
-- 复用固定 GitLab 主机的本机已保存 Git 凭据，只在内存使用、禁止交互 askpass，不内置共享令牌、不改项目私有权限。HTTPS 使用受信任 CA，固定 URL、不重定向，流式限大小/超时、固定 SHA256，安全解压到用户数据目录 `components/wondercast/2.3.0-win32` 后原子发布，不写插件目录。
-- WebSocket 使用标准库，真实路径 `/hiklinkWonderCastrelease`。启动/安装单飞，停止清理本次拥有的进程树，不按进程名停止桌面或官方客户端。
-- 本轮真实 Registry 下载、校验、隔离安装、原生握手/打开指令及隔离浏览器流程通过；未验收物理接收屏。当前运行桌面仍使用旧后端，需要正常重新加载；真实用户目录保留未安装用于首次点击试用。全量回归仍有独立 Windows 失败，不能称全量 PASS。
-- 远程协助已移除；分发白名单不含 ezDesk 或按需投屏目录。本地未清除的锁定文件不能因为 gitignore 而被打入新包。
+- 网页端只下载 `AmrMeetingCast.exe`，不调用 DSH 主机的安装/启动接口。用户在自己的 Windows 10/11 x86/x64 电脑打开程序；DSH 在 Mac 上运行也可提供 Windows 下载。
+- 独立 EXE 内置 2.3.0 原始 ZIP、Qt DLL、回环握手及进程管理，不依赖用户电脑安装 DSH、Node、Python 或启动后的在线取包。公司组件仍按历史 SHA256 校验；程序未做代码签名，Windows 运行及物理接收屏由用户验收。
+- 优先提供随插件打包且摘要匹配的 EXE；缺少内置程序时读取宿主缓存或从清单固定的私有 Registry URL 获取，校验长度和 SHA256。在线下载使用既有 Git 凭据及受信任 CA，不把凭据交给网页或内置到程序。
+- Go 启动器仅在本机 loopback 接受无浏览器 Origin 的原生连接，发送 getUserInfo/startHikWonderCast；本次组件及音频子进程归私有 Windows Job Object 管理，退出不影响 DSH 或其他已有程序。
+- 桌面保留[原有安装与启动](../../../src/wondercast.ts)及[历史组件来源](../../../docs/verification/2026-11-06-cast-online.md)。原名含 multiplatform 的 ZIP 中 Mac 部分仍只是占位，没有新增 Mac、Windows ARM64 或 Linux 运行支持。
+- 本轮完成交叉构建、真实组件解压与校验、合成 WebSocket 协议、浏览器下载及桌面流程回归；没有重启本机 DSH，没有声称物理大屏已验收。远程协助继续移除。
 
-开发记录：[2026-11-06](../history/20261106-cast-online.md)。
+开发记录：[2026-11-12](../history/20261112-browser-files-cast.md)。

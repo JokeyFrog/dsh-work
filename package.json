@@ -34,6 +34,7 @@
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-file-actions",
         "@deepseek-ai/dsh-client-ui-sidebar"
       ],
       "platform": "web",
@@ -46,6 +47,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && node scripts/build.mjs",
+    "build:cast": "node --import tsx scripts/build-cast.ts",
     "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
     "start": "node --import tsx src/standalone.ts",
     "install:dsh": "node scripts/install.mjs",

@@ -12,6 +12,7 @@ import { text, cloudBase } from "./validation.js";
 import { IntegrationError, rows } from "./hiklink.js";
 import { emptyState } from "./store.js";
 import { CastError } from "./cast-package.js";
+import { portableCastStatus } from "./cast-portable.js";
 
 const network = z.enum([
   "blue",
@@ -61,7 +62,8 @@ function sameOrigin(req: IncomingMessage) {
     return false;
   }
 }
-export function createHandler(workbench: Workbench, packageRoot: string) {
+export type RequestAccess = (req: IncomingMessage) => 401 | 403 | undefined;
+export function createHandler(workbench: Workbench, packageRoot: string, access?: RequestAccess) {
   const sendSnapshot=createSnapshotResponder();
   const previews = new Map<string, { args: string[]; expires: number }>();
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -72,7 +74,15 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
     );
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (
+    if (access) {
+      const rejection = access(req);
+      if (rejection) {
+        res.setHeader("Content-Type","application/json; charset=utf-8");
+        res.writeHead(rejection);
+        res.end(JSON.stringify({error:rejection===401 ? "DSH 登录已失效，请刷新页面重新连接。" : "当前 DSH 连接无权访问工作台。"}));
+        return;
+      }
+    } else if (
       !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
         req.socket.remoteAddress ?? "",
       )
@@ -81,7 +91,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
       res.end("Local desktop only");
       return;
     }
-    if (!sameOrigin(req)) {
+    if (!access && !sameOrigin(req)) {
       res.writeHead(403);
       res.end("Origin rejected");
       return;
@@ -165,6 +175,8 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
             ? await workbench.files.list(workbench.s.account.username, false)
             : [],
         };
+      else if (read && route === "cast/portable-status")
+        result = portableCastStatus();
       else if (read && route === "catalog")
         result = {
           projects: await workbench.localProjects(),

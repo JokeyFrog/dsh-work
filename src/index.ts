@@ -10,6 +10,7 @@ import { createHandler } from "./http.js";
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
+  "connection",
   "workspaceRegistry",
   "workingDirectory",
   "sessionController",
@@ -38,7 +39,10 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   await workbench.init();
   if (disposed) return;
-  const handler = createHandler(workbench, packageRoot);
+  const handler = createHandler(workbench, packageRoot, req => {
+    const admission = ctx.connection.admit(req);
+    return "rejection" in admission ? admission.rejection : admission.peer.principal.kind === "owner" ? undefined : 403;
+  });
   ctx.effect(() =>
     ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
   );

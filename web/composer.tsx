@@ -1,3 +1,4 @@
+import { newRequestId } from "./request-id.js";
 import {useEffect, useId, useLayoutEffect, useRef, useState} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
@@ -50,7 +51,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     if (!files?.length || quoteRequired || draft.quote || sending.current || busy || disabled || draft.uncertain) return;
     const added=Array.from(files);
     if (added.some(file=>!file.size || file.size > 100*1024*1024)) {update({...draft,status:"请选择非空且每个不超过 100 MB 的文件。"});return;}
-    update({...draft,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:crypto.randomUUID()}))],status:undefined});
+    update({...draft,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:newRequestId()}))],status:undefined});
   };
   const send = async () => {
     if (sending.current || busy || disabled || needsQuote || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
@@ -70,7 +71,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
         delivered=true;current={...current,attachments:remaining};update(current);
       }
       if (current.text.trim()) {
-        current={...current,textId:current.textId ?? crypto.randomUUID(),status:"正在发送文本…"};update(current);
+        current={...current,textId:current.textId ?? newRequestId(),status:"正在发送文本…"};update(current);
         const result=await api("messages/send",{chatId,requestId:current.textId,content:current.text,reply:current.reply,
           quote:current.quote && {chatId:current.quote.chatId,seq:current.quote.seq}});
         if (result.state === "quote_unavailable") {
@@ -128,7 +129,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     </div>
     </div>
     {(draft.status || disabled || needsQuote) && <div className="composer-status" role="status">{disabled?"登录已失效，请重新登录后发送。":draft.status || (draft.quoteUnavailable ? "原消息已不可引用，请重新选择或取消引用。" : "请先选择要引用的历史消息。")}
-      {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button>{(!draft.reply || !stale) && <button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:crypto.randomUUID()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button>}</>}
+      {draft.uncertain && <><button type="button" className="text-button" onClick={onSent}>核对最新消息</button>{(!draft.reply || !stale) && <button type="button" className="text-button" onClick={()=>update({...draft,uncertain:false,textId:undefined,attachments:draft.attachments?.map(item=>({...item,id:newRequestId()})),status:"请确认尚未送达，再点击发送。"})}>已核对，允许重发</button>}</>}
     </div>}
   </form>;
 }

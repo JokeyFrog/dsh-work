@@ -44,6 +44,12 @@ export async function gitlabCredential(signal?: AbortSignal): Promise<Record<str
 
 /** Fixed HTTPS origin, no redirects, trusted system CA + Node CA, bounded streaming. */
 export async function downloadCastPackage(destination: string, signal?: AbortSignal): Promise<void> {
+  return downloadVerifiedCastFile(CAST_PACKAGE, destination, signal);
+}
+export async function downloadVerifiedCastFile(release: {url:string;sha256:string;maxBytes:number}, destination: string, signal?: AbortSignal): Promise<void> {
+  const source=new URL(release.url);
+  if(source.origin!=="https://iris.hikvision.com.cn" || !/^[a-f0-9]{64}$/.test(release.sha256) || !Number.isSafeInteger(release.maxBytes) || release.maxBytes<=0 || release.maxBytes>80*1024*1024)
+    throw new CastError("PACKAGE_SOURCE","投屏程序发布信息无效。");
   const abort = AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]);
   const headers = await gitlabCredential(abort);
   let ca: string[];
@@ -51,7 +57,7 @@ export async function downloadCastPackage(destination: string, signal?: AbortSig
   catch { throw new CastError("CERTIFICATE", "无法加载系统受信任证书，请检查 DSH 的 Node.js 版本和公司 CA 配置。"); }
   try {
     await new Promise<void>((resolve, reject) => {
-      const req = request(CAST_PACKAGE.url, {
+      const req = request(release.url, {
         method: "GET", headers, ca, rejectUnauthorized: true, signal: abort,
       }, res => {
         if (res.statusCode !== 200) {
@@ -64,19 +70,19 @@ export async function downloadCastPackage(destination: string, signal?: AbortSig
           return;
         }
         const length = Number(res.headers["content-length"]);
-        if (length > CAST_PACKAGE.maxBytes) {
+        if (length > release.maxBytes) {
           res.destroy(); reject(new CastError("PACKAGE_SIZE", "投屏组件包超过允许大小。")); return;
         }
         const hash = createHash("sha256");
         let size = 0;
         const verify = new Transform({ transform(chunk: Buffer, _encoding, cb) {
           size += chunk.length;
-          if (size > CAST_PACKAGE.maxBytes) return cb(new CastError("PACKAGE_SIZE", "投屏组件包超过允许大小。"));
+          if (size > release.maxBytes) return cb(new CastError("PACKAGE_SIZE", "投屏组件包超过允许大小。"));
           hash.update(chunk); cb(null, chunk);
         } });
         void pipeline(res, verify, createWriteStream(destination, { flags: "wx", mode: 0o600 }), { signal: abort })
           .then(() => {
-            if (!size || hash.digest("hex") !== CAST_PACKAGE.sha256)
+            if (!size || hash.digest("hex") !== release.sha256)
               throw new CastError("CHECKSUM", "投屏组件校验失败，未安装。请稍后重新下载或联系管理员核实发布包。");
           }).then(resolve, reject);
       });

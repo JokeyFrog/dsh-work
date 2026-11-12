@@ -31,7 +31,7 @@ async function request<T>(route: string, init: RequestInit, decode: (response: R
   const readOnly = init.method === "GET" || ["history","controller/segments","controller/transcript"].includes(route);
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch("./api/" + route, {...init,signal:readOnly ? AbortSignal.timeout(15000) : init.signal});
+      const response = await fetch("./api/" + route, {...init,signal:init.signal ?? (readOnly ? AbortSignal.timeout(15000) : undefined)});
       if (!response.ok && response.status !== 304) {
         const value = await response.json();
         throw new Error(value.error ?? "工作台请求失败");
@@ -73,10 +73,11 @@ export function api<T = any>(route: string, data?: unknown): Promise<T> {
     body: data === undefined ? undefined : JSON.stringify(data),
   }, response => response.json());
 }
-export function binary(route: string, body?: File) {
+export function binary(route: string, body?: File, signal?: AbortSignal) {
   return request(route, {
     method: body ? "POST" : "GET",
     headers: { "X-Hikwork-Client": "1" },
     body,
+    signal,
   }, async response => response);
 }

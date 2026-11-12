@@ -1,3 +1,4 @@
+import { newRequestId } from "./request-id.js";
 import { ControllerPanel } from "./controller.js";
 import React, {
   useEffect,
@@ -1417,7 +1418,7 @@ function ProjectRules({ s, p, run }: {
           <button
             onClick={() =>
               setRule({
-                id: crypto.randomUUID(),
+                id: newRequestId(),
                 name: "",
                 chatIds: [],
                 senderIds: [],

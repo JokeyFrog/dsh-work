@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { createServer } from 'node:http';
 const sdk = process.argv[2] ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules';
 const {Session} = await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-session/lib/index.js')));
 const {Context} = await import(pathToFileURL(join(sdk,'@deepseek-ai/cordis/lib/index.js')));
@@ -18,7 +19,8 @@ try {
   const {DshHost}=await import(pathToFileURL(outfile));
   const session=Session.create('channel-contract');
   let flushed=0;
-  const ctx={on(){},webServer:{register(){return ()=>{};}},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
+  let handler;
+  const ctx={on(){},connection:{admit(req){return req.headers.authorization==='fixture-owner' ? {peer:{principal:{kind:'owner'}}} : req.headers.authorization==='fixture-guest' ? {peer:{principal:{kind:'guest'}}} : {rejection:401};}},webServer:{register(route){handler=route.handler;return ()=>{handler=undefined;};}},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
@@ -34,6 +36,15 @@ try {
   try {
     const actual=await runtime.plugin({name:'actual-workbench-lifecycle',inject,apply:scoped=>applyWorkbench(scoped,{dataDir:join(root,'lifecycle')})});
     assert.equal(timers.size,2,'actual plugin starts its two independent timers');
+    const server=createServer(handler);
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    try {
+      const url=`http://127.0.0.1:${server.address().port}/amr-test-work/api/cast/portable-status`;
+      assert.equal((await fetch(url,{headers:{'X-Hikwork-Client':'1'}})).status,401);
+      assert.equal((await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
+      const response=await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner',Host:'dsh.internal',Origin:'https://dsh.internal'}});
+      assert.equal(response.status,200);assert.equal((await response.json()).fileName,'AmrMeetingCast.exe');
+    } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
     await actual.dispose();
     assert.equal(cleared.size,timers.size,'actual plugin disposal must clear both timers');
   } finally {

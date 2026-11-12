@@ -1,3 +1,4 @@
+import { newRequestId } from "./request-id.js";
 import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, pullRequestName, type MergeTarget } from "../src/merge-state.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
@@ -100,7 +101,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
         await api("todos/track-resolution",{id:t.id});
       })}>跟踪关联修复</button>}
       {t.state==="tracking" && mr?.state==="open" && !["queued","sending","sent"].includes(approving?.state ?? "") && <button className="primary" disabled={busy || !canApprove} onClick={()=>{
-        setSubmitError("");setApproval({projectId:t.projectId!,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit,requestId:crypto.randomUUID()});
+        setSubmitError("");setApproval({projectId:t.projectId!,url:mr.url,branch:mr.branch,targetBranch:mr.targetBranch,commit:mr.commit,requestId:newRequestId()});
       }}>确认合入</button>}
       {t.state==="tracking" && mr?.state==="merged" && currentVerification(t)?.state==="failed" &&
         <button className="primary" disabled={busy || !canFollow} onClick={()=>run(async()=>{await api("todos/retry-merge-validation",{id:t.id,commit:mr.mergeCommit});})}>重新验证</button>}
@@ -145,7 +146,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
           if (editor === "project") await api("controller/associate", { id: t.id, targetProjectId: target });
           else {
             const questions = t.questions ?? [], text = answer.trim(), key = JSON.stringify([t.id,questions,text]);
-            if (submission.current?.key !== key) submission.current = {key, id: crypto.randomUUID()};
+            if (submission.current?.key !== key) submission.current = {key, id: newRequestId()};
             await api("controller/clarify", {id:t.id, answer:text, questions, requestId:submission.current.id});
             submission.current = undefined;
           }

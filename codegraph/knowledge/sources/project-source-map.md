@@ -4,6 +4,8 @@ updated: 2026-11-12
 ---
 # 项目源映射
 
+2026-11-12 网页目录、文件与独立投屏以[接口契约](../../../docs/browser-files-and-cast.md)、[界面规范](../../../docs/ui-style.md#网页目录与文件操作2026-11-12)、[投屏摘要](../current/meeting-cast.md)及[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)为准：Work 目录使用当前原生工作区标题/顺序，附件由当前客户端保存；网页只下载独立 Windows EXE。后台认证、中转和缓存保留，安装路由复用原生 owner Peer 准入；Windows 实机和物理投屏由用户验证，本机未重载。
+
 2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。真实宿主未重载。
 
 2026-11-12 本机旧助理入口清理以[本机环境](../../../docs/environments/local-dsh.md#发布来源)、[当前项目助理摘要](../current/project-assistant.md)和[清理验收](../../../docs/verification/2026-11-12-legacy-assistant-cleanup.md)为准：按用户授权移除当时剩余的两个原生登记，保留内部记忆目录和全部历史会话；旧会话实际从“未分组”打开。安装代码及主控保持。

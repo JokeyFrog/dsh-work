@@ -15,6 +15,7 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
   let renderedSidebar = native;
   const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
   const registered = new Map(), cleanup=[], messages={}, queue=[], timers=[], frames=[];
+  const eventHandlers=new Map();
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
     slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
@@ -27,7 +28,7 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
     effect:fn=>cleanup.push(fn()),
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>messages[name]=fn,removeEventListener:()=>{}},fetch:async()=>({ok:true,json:fetchState}),location:{origin:'dsh-app://app'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},AbortController});
+  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>{if(!eventHandlers.has(name))eventHandlers.set(name,new Set());eventHandlers.get(name).add(fn);messages[name]=event=>Promise.all([...eventHandlers.get(name)].map(fn=>fn(event)));},removeEventListener:(name,fn)=>eventHandlers.get(name)?.delete(fn)},fetch:async()=>({ok:true,json:fetchState,headers:{get:()=>"attachment; filename*=UTF-8''report.txt"},blob:async()=>new Blob(['original fixture bytes'])}),location:{origin:'dsh-app://app',href:'dsh-app://app/'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},setTimeout,clearTimeout,AbortController,AbortSignal,URL});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
   return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,timers,frames,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
@@ -35,6 +36,20 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
+
+test('only the current same-origin Work iframe can save original files through native file actions',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  const saves=[],responses=[],frame={postMessage:(data,origin)=>responses.push({data,origin})};
+  f.frames.push({contentWindow:frame});
+  f.ctx.fileActions={save:async source=>{saves.push({name:source.name,bytes:await(await source.read()).text()});return {status:'requested'};}};
+  const data={type:'amr-test-work/download-file',id:'request-1',key:'im:file',name:'fallback.txt'};
+  await f.messages.message({origin:'https://evil.invalid',source:frame,data});
+  await f.messages.message({origin:'dsh-app://app',source:{},data});
+  assert.equal(saves.length,0);
+  await f.messages.message({origin:'dsh-app://app',source:frame,data});
+  assert.deepEqual(saves,[{name:'report.txt',bytes:'original fixture bytes'}]);
+  assert.equal(responses[0].data.status,'requested');assert.equal(responses[0].origin,'dsh-app://app');
+});
 
 test('worker answer and native copy omit the receipt without editing original or subsequent turns',async()=>{
   const f=fixture(async()=>({...snapshot, projects:[{...snapshot.projects[0],reportSessionIds:['worker']}]}));
@@ -277,6 +292,18 @@ test('native work conversation reordering preserves hidden DSH projects and thei
   assert.deepEqual(Array.from(writes[1].__flat_session_order__),['b','hidden','a']);
   f.tabs()[0].props.onClick();
   assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).props.actions,workspaceProps.actions);
+});
+
+test('Work project names and local order follow the current native workspace snapshot without rewriting projects',async()=>{
+  const local=(id,name)=>({id,name,assistant:{},target:{kind:'local',workspaceId:id}});
+  const projects=[local('b','旧乙'),{id:'cloud',name:'云项目',assistant:{},target:{kind:'cloud'}},{id:'controller',controller:true,name:'主控',assistant:{},target:{kind:'local',workspaceId:'controller'}},local('a','旧甲')];
+  const f=fixture(async()=>({...snapshot,projects}));f.queue[0]();await tick();
+  const props={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({}),useWorkspaceShortcuts:fn=>fn({}),useWorkspaces:fn=>fn({items:[{workspaceId:'a',title:'  当前甲  ',sessionIds:[]},{workspaceId:'b',title:'当前乙',sessionIds:[]}]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{}};
+  const tree=f.entries['sidebar.workspaces'][0].component(props), rows=[];
+  const walk=node=>{if(!node||typeof node!=='object')return;if(Array.isArray(node)){node.forEach(walk);return;}if(node.type?.name==='ProjectRow')rows.push(node.props.project);node.children?.forEach(walk);};
+  walk(tree.type(tree.props));
+  assert.deepEqual(rows.map(p=>p.name),['当前甲','当前乙','云项目']);
+  assert.deepEqual(projects.filter(p=>!p.controller).map(p=>p.name),['旧乙','云项目','旧甲']);
 });
 
 test('opening Work defaults to todos on every entry and pending shortcuts retain their full scope',async()=>{
