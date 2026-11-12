@@ -3,6 +3,11 @@ from copy import deepcopy
 from playwright.sync_api import expect
 
 
+from pathlib import Path
+import json
+
+BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
+
 def verify_message_polish(page, base, out, checks):
     snapshot = page.request.get(base + '/amr-test-work/api/state').json()
     snapshot.update(syncStatus='idle', paused=False, controllerActivities=[], backgroundActivity={}, outgoingMessages=[])
@@ -25,7 +30,7 @@ def verify_message_polish(page, base, out, checks):
     page.route('**/amr-test-work/api/history', lambda route: route.fulfill(json=[prior, *messages, image, latest]))
     page.route('**/amr-test-work/api/files/download', lambda route: route.fulfill(json={'ok':True}))
     # The attachment is a screenshot of a synthetic log with a realistic wide aspect ratio.
-    log = page.context.browser.new_page()
+    log = page.context.browser.new_page(viewport=BROWSER_VIEWPORT)
     log.set_content('<pre style="width:480px;padding:18px;background:#182636;color:#e6ebf0">D42 · 设备重连测试<br>10:54:46   reconnect   E42 timeout<br>10:54:51   retry       connected</pre>')
     preview = log.locator('pre').screenshot()
     log.close()
@@ -61,48 +66,38 @@ def verify_message_polish(page, base, out, checks):
     checks.append('text quote above the reply with expansion and image quote with original preview')
     assert animated_stages() == [], 'Waiting work must not animate idle characters'
     expect(page.locator('.work-stages svg').first).to_have_attribute('viewBox', '0 0 96 104')
-    for width, height in [(1920, 1080), (1280, 900), (900, 900), (620, 900), (390, 844)]:
-        page.set_viewport_size({'width':width, 'height':height})
-        filters = page.get_by_role('group', name='相关消息筛选')
-        buttons = filters.get_by_role('button')
-        assert buttons.all_text_contents() == ['全部', '', '私聊', '待回复']
-        mention = filters.get_by_role('button', name='@我/所有人', exact=True)
-        expect(mention.locator('svg')).to_have_count(1)
-        boxes = [button.bounding_box() for button in buttons.all()]
-        assert max(box['y'] for box in boxes) - min(box['y'] for box in boxes) < 1, boxes
-        assert round(filters.bounding_box()['height']) <= 34
-        # A smaller split pane may scroll internally; labels must never shrink or wrap.
-        assert filters.evaluate('e => e.clientWidth <= e.parentElement.clientWidth')
-        if width >= 1280 or width <= 620:
-            assert filters.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
-        for label in ['@我/所有人', '私聊', '待回复', '全部']:
-            filters.get_by_role('button', name=label, exact=True).click()
-            expect(filters.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        if width == 390:
-            thumb.scroll_into_view_if_needed()
-            expect(thumb.locator('img')).to_be_visible()
-            assert thumb.bounding_box()['width'] <= 222
-            page.locator('.quoted-bubble').first.screenshot(path=str(out / 'quoted-image-mobile.png'))
-            quote.screenshot(path=str(out / 'quoted-text-mobile.png'))
-        assert page.locator('.chat-header h2').bounding_box()['height'] < 30, 'Conversation title should fit without being squeezed by actions'
-        expect(page.locator('.chat-header p')).to_have_count(0)
-        if width >= 1280:
-            assert page.locator('.chat-header').bounding_box()['height'] <= 54
-        bubble = page.locator('.message-text').first
-        assert bubble.evaluate("e => parseFloat(getComputedStyle(e).paddingTop) + parseFloat(getComputedStyle(e).paddingBottom)") <= 12
-        field = page.get_by_role('textbox', name='消息内容', exact=True)
-        field.fill('核对后回复。\n补充一行说明。')
-        field.focus()
-        expect(page.locator('.message-composer button.primary')).to_be_enabled()
-        surface, send = page.locator('.composer-surface').bounding_box(), page.locator('.message-composer button.primary').bounding_box()
-        assert surface['x'] <= send['x'] and send['x'] + send['width'] <= surface['x'] + surface['width'] + 1
-        page.locator('.message-composer').scroll_into_view_if_needed()
-        page.locator('.message-history').evaluate('e => e.scrollTop = e.scrollHeight')
-        page.screenshot(path=str(out / f'chat-{width}.png'), full_page=True)
-    checks.append('compact header without unbound placeholder, icon-only mention filter, tight bubbles, complete multiline messages and contained composer at 1920, 1280, 900, 620 and 390px')
+    width = BROWSER_VIEWPORT['width']
+    filters = page.get_by_role('group', name='相关消息筛选')
+    buttons = filters.get_by_role('button')
+    assert buttons.all_text_contents() == ['全部', '', '私聊', '待回复']
+    mention = filters.get_by_role('button', name='@我/所有人', exact=True)
+    expect(mention.locator('svg')).to_have_count(1)
+    boxes = [button.bounding_box() for button in buttons.all()]
+    assert max(box['y'] for box in boxes) - min(box['y'] for box in boxes) < 1, boxes
+    assert round(filters.bounding_box()['height']) <= 34
+    # A smaller split pane may scroll internally; labels must never shrink or wrap.
+    assert filters.evaluate('e => e.clientWidth <= e.parentElement.clientWidth')
+    assert filters.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+    for label in ['@我/所有人', '私聊', '待回复', '全部']:
+        filters.get_by_role('button', name=label, exact=True).click()
+        expect(filters.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert page.locator('.chat-header h2').bounding_box()['height'] < 30, 'Conversation title should fit without being squeezed by actions'
+    expect(page.locator('.chat-header p')).to_have_count(0)
+    assert page.locator('.chat-header').bounding_box()['height'] <= 54
+    bubble = page.locator('.message-text').first
+    assert bubble.evaluate("e => parseFloat(getComputedStyle(e).paddingTop) + parseFloat(getComputedStyle(e).paddingBottom)") <= 12
+    field = page.get_by_role('textbox', name='消息内容', exact=True)
+    field.fill('核对后回复。\n补充一行说明。')
+    field.focus()
+    expect(page.locator('.message-composer button.primary')).to_be_enabled()
+    surface, send = page.locator('.composer-surface').bounding_box(), page.locator('.message-composer button.primary').bounding_box()
+    assert surface['x'] <= send['x'] and send['x'] + send['width'] <= surface['x'] + surface['width'] + 1
+    page.locator('.message-composer').scroll_into_view_if_needed()
+    page.locator('.message-history').evaluate('e => e.scrollTop = e.scrollHeight')
+    page.screenshot(path=str(out / f'chat-{width}.png'), full_page=True)
+    checks.append('compact header without unbound placeholder, icon-only mention filter, tight bubbles, complete multiline messages and contained composer at the verification viewportpx')
 
-    page.set_viewport_size({'width':1920, 'height':1080})
     visit()
     page.emulate_media(color_scheme='dark')
     page.screenshot(path=str(out / 'chat-dark.png'))

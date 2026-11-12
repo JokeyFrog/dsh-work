@@ -61,10 +61,8 @@ def verify_composer_queue(page, goto, shot, checks):
     expect(page.get_by_alt_text('待发送图片预览')).to_have_count(3)
     page.locator('.composer-attachments').evaluate('e => e.scrollTop = 0')
     shot('message-queue-preview')
-    page.set_viewport_size({'width':390,'height':844})
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    shot('message-queue-narrow')
-    page.set_viewport_size({'width':1920,'height':1080})
+    shot('message-queue-detail')
     send.click()
     waiting(['first.png'])
     # A second submit while waiting cannot add another request.

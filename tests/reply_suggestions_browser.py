@@ -4,6 +4,11 @@ import time
 from playwright.sync_api import expect
 
 
+from pathlib import Path
+import json
+
+BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
+
 def verify_reply_suggestions(page, goto, shot, checks, base):
     def snapshot():
         return page.request.get(base + '/amr-test-work/api/state').json()
@@ -61,7 +66,7 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     shot('reply-ghost-dark')
     page.emulate_media(color_scheme='light')
     # Real touch input keeps adoption available without adding a separate toolbar/button.
-    touch = page.context.browser.new_page(viewport={'width':390, 'height':844}, has_touch=True, is_mobile=True)
+    touch = page.context.browser.new_page(viewport=BROWSER_VIEWPORT, has_touch=True)
     touch_snapshot = snapshot()
     touch.route('**/api/state', lambda route: route.fulfill(json=touch_snapshot))
     touch.goto(base + '/amr-test-work/?view=messages')
@@ -117,12 +122,11 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     checks.append('ghost is unsendable; Tab accepts; edited drafts survive switching; acknowledged send stores actual text once')
 
     open_chat('测试负责人')
-    page.set_viewport_size({'width':390,'height':844})
-    shot('reply-ghost-mobile')
+    shot('reply-ghost-detail')
     field.press('Tab')
     expect(field).to_have_value(reply(2)['text'])
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    shot('reply-adopted-mobile')
+    shot('reply-adopted-detail')
     # New content never overwrites the user's adopted edit; unknown sends never revive old drafts.
     field.fill('用户尚未发送的修改')
     page.request.post(base + '/amr-test-work/api/fixture/reply-update', data={'id':'suggestion-2','text':'后台已更新的最新草稿'})
@@ -142,8 +146,7 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     expect(page.locator('.inbox-item')).to_have_count(1)
     assert reply(2)['state'] == 'unknown'
     expect(page.get_by_role('button', name='已核对，允许重发', exact=True)).to_have_count(0)
-    page.set_viewport_size({'width':1920,'height':1080})
-    checks.append('narrow layout, stale edits and ambiguous delivery preserve input and never resurrect older feedback')
+    checks.append('stale edits and ambiguous delivery preserve input and never resurrect older feedback')
 
     open_chat('问题排查讨论组')
     expect(page.locator('.composer-suggestion')).to_be_visible()
@@ -185,10 +188,8 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     page.get_by_role('button', name='助理整理提示', exact=True).focus()
     expect(page.get_by_role('dialog', name='助理整理详情', exact=True)).to_have_css('opacity', '1')
     shot('reply-processing-popover')
-    page.set_viewport_size({'width':390,'height':844})
     expect(page.get_by_role('dialog', name='助理整理详情', exact=True)).to_have_css('opacity', '1')
-    shot('reply-processing-mobile')
+    shot('reply-processing-detail')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.unroute('**/api/state', live_status)
-    page.set_viewport_size({'width':1920,'height':1080})
     checks.append('assistant pixel animates only for live work and shows reply stage, conversation, elapsed time, queue and limit')

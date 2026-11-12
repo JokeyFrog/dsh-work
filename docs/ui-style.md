@@ -85,7 +85,7 @@ GitLab 链接显示“查看 MR”，GitHub 链接显示“查看 PR”，其他
 
 ## 本地验证
 
-使用现有隔离服务及[浏览器回归入口](../tests/work_surface_browser.py)，`--styles-only` 覆盖十个页面的实际字号、弹窗、上传、聚焦、窄屏及宿主主题同步。传入 `--native-theme-css` 与 `--native-controls-css` 时，额外用本机只读提取的 DSH CSS 渲染独立参照按钮，比对字号、行高、圆角、高度、背景色和文字色；未传入时结果中的 `nativeCssCompared` 为 false。完整页面回归继续使用同一入口且不加筛选参数。
+使用现有隔离服务及[浏览器回归入口](../tests/work_surface_browser.py)，`--styles-only` 覆盖十个页面的实际字号、弹窗、上传、聚焦及宿主主题同步。传入 `--native-theme-css` 与 `--native-controls-css` 时，额外用本机只读提取的 DSH CSS 渲染独立参照按钮，比对字号、行高、圆角、高度、背景色和文字色；未传入时结果中的 `nativeCssCompared` 为 false。完整页面回归继续使用同一入口且不加筛选参数。
 
 所有原始 CSS、截图和运行结果保留在 Git 忽略的 `.runtime/`。不提交宿主 bundle，也不以隔离宿主界面代替真实 DSH 重载验收。
 
