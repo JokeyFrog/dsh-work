@@ -6,7 +6,7 @@ updated: 2026-11-12
 
 2026-11-12 主控并发利用率的定位见[调度诊断报告](../../../docs/analysis/2026-11-12-controller-scheduling-audit.md)及[历史记录](../history/20261112-controller-scheduling-audit.md)。消息整理整组等待，复核/推荐批内补位但有有限批次慢尾；同步共享状态队列、跨项目 worker 启动及项目评分另有等待。八项隔离探针、固定源码与本机只读配置已核对，775 项既有回归及构建通过。本次为诊断证据，优化建议未实施、未重载，不替代运行契约。
 
-2026-11-12 主控非 JSON 输出修复以[结构化输出契约](../../../docs/controller.md#结构化输出与格式恢复2026-11-12)、[上下文摘要](../current/controller-context.md)和[本地验收](../../../docs/verification/2026-11-12-controller-json-output.md)为准：独立系统协议、有界语法纠正、取证循环和宿主的单一纠正归属；DSML 仍不执行为工具。本机实际加载另行验收。
+2026-11-12 主控非 JSON 输出修复以[结构化输出契约](../../../docs/controller.md#结构化输出与格式恢复2026-11-12)、[上下文摘要](../current/controller-context.md)和[本地验收](../../../docs/verification/2026-11-12-controller-json-output.md)为准：独立系统协议、有界语法纠正、取证循环和宿主的单一纠正归属；DSML 仍不执行为工具。已通过 MR !45 合入，并从 9d6e74e01edf 重载本机；真实后台及原 DeepSeek 路由隔离调用、原数据与配置保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-json-deployment.md)。
 
 2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。已通过 MR !43 合入并从 1e629894329c 重载本机 DSH 0.2.2-rc.2，真实五分类、单实例及原数据保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-work-models-deployment.md)。
 
