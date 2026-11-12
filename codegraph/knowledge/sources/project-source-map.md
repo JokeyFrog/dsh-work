@@ -6,7 +6,12 @@ updated: 2026-11-12
 
 2026-11-12 网页目录、文件与独立投屏以[接口契约](../../../docs/browser-files-and-cast.md)、[界面规范](../../../docs/ui-style.md#网页目录与文件操作2026-11-12)、[投屏摘要](../current/meeting-cast.md)及[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)为准：Work 目录使用当前原生工作区标题/顺序，附件由当前客户端保存；网页只下载独立 Windows EXE。后台认证、中转和缓存保留，安装路由复用原生 owner Peer 准入；Windows 实机和物理投屏由用户验证，本机未重载。
 
-2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。真实宿主未重载。
+2026-11-12 主控并发利用率的定位见[调度诊断报告](../../../docs/analysis/2026-11-12-controller-scheduling-audit.md)及[历史记录](../history/20261112-controller-scheduling-audit.md)。消息整理整组等待，复核/推荐批内补位但有有限批次慢尾；同步共享状态队列、跨项目 worker 启动及项目评分另有等待。八项隔离探针、固定源码与本机只读配置已核对，775 项既有回归及构建通过。本次为诊断证据，优化建议未实施、未重载，不替代运行契约。
+
+2026-11-12 主控非 JSON 输出修复以[结构化输出契约](../../../docs/controller.md#结构化输出与格式恢复2026-11-12)、[上下文摘要](../current/controller-context.md)和[本地验收](../../../docs/verification/2026-11-12-controller-json-output.md)为准：独立系统协议、有界语法纠正、取证循环和宿主的单一纠正归属；DSML 仍不执行为工具。已通过 MR !45 合入，并从 9d6e74e01edf 重载本机；真实后台及原 DeepSeek 路由隔离调用、原数据与配置保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-json-deployment.md)。
+
+2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。已通过 MR !43 合入并从 1e629894329c 重载本机 DSH 0.2.2-rc.2，真实五分类、单实例及原数据保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-work-models-deployment.md)。
+
 
 2026-11-12 本机旧助理入口清理以[本机环境](../../../docs/environments/local-dsh.md#发布来源)、[当前项目助理摘要](../current/project-assistant.md)和[清理验收](../../../docs/verification/2026-11-12-legacy-assistant-cleanup.md)为准：按用户授权移除当时剩余的两个原生登记，保留内部记忆目录和全部历史会话；旧会话实际从“未分组”打开。安装代码及主控保持。
 
@@ -80,7 +85,7 @@ updated: 2026-11-12
 | GitLab、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
 | Work 卡片、待办与统计 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-work-surface.md)、[消息与新增提醒验证](../../../docs/verification/2026-11-03-message-todo-project.md)、[群屏蔽与批量待办验证](../../../docs/verification/2026-11-03-group-block-batch-todos.md) | current；本地界面回归及真实 DSH 重启后的批量入口已验收，真实群屏蔽及任务派发写操作未执行 |
 | 插件控件样式与宿主主题 | [待办本机生效](../../../docs/verification/2026-11-09-todo-dsh-deployment.md)、[样式规范](../../../docs/ui-style.md)、[当前摘要](../current/work-surface.md)、[样式验证](../../../docs/verification/2026-11-04-ui-style.md)、[消息控件与顶部尺寸验证](../../../docs/verification/2026-11-04-message-controls.md) | current；以本机 DSH 0.2.1-rc.5 原生 CSS 核对控件，隔离浏览器验证；待办优化已在本机 DSH 重启生效，顶部切换保持 32px |
-| 会议投屏在线安装 | [当前能力](../current/meeting-cast.md)、[在线安装验收](../../../docs/verification/2026-11-06-cast-online.md)、[安装实现](../../../src/cast-package.ts)、[原生驱动](../../../src/wondercast.ts) | current；Windows 真实下载/隔离安装/原生握手及浏览器模拟验证，宿主待正常重载，物理大屏未验收；Mac 仅占位，不支持下载 |
+| 网页独立投屏与桌面投屏 | [当前能力](../current/meeting-cast.md)、[契约](../../../docs/browser-files-and-cast.md)、[本轮验收](../../../docs/verification/2026-11-12-browser-files-cast.md)、[原生驱动](../../../src/wondercast.ts) | current；网页下载独立 Windows EXE、桌面保留本机启动；交叉构建及浏览器回归通过，Windows 与物理大屏由用户验收，本机未加载本轮代码 |
 | 工具使用 | [CodeGraph](../../README.md) | current |
 | 服务验证 | [0.2.0 记录](../../../docs/verification/2026-11-02-v2.md) | evidence；按报告区分真实与模拟 |
 

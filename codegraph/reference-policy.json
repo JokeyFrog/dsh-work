@@ -21,6 +21,10 @@
     "docs/analysis/2026-11-10-controller-hour-review.md": {
       "status": "evidence",
       "reason": "Dated read-only desktop audit; not current runtime acceptance"
+    },
+    "docs/analysis/2026-11-12-controller-scheduling-audit.md": {
+      "status": "evidence",
+      "reason": "Fixed-revision scheduling diagnosis with controlled model and network substitutes; no runtime fix or deployment acceptance"
     }
   },
   "reference_dispositions": [
