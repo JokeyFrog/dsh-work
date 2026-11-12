@@ -1,3 +1,4 @@
+import { controllerAssistant } from "./controller-models.js";
 import { digest } from "./controller-context.js";
 import { availableProjects, todoInputKey } from "./controller-progression.js";
 import { catalogReviewSchema } from "./controller-schema.js";
@@ -78,7 +79,7 @@ export async function assessCatalogBatch(w: Workbench, controller: WorkProject, 
 
   async function assess(batch: typeof due) {
     try {
-      const result = catalogReviewSchema.parse(await w.host.assessProjectCatalog!(controller.assistant,
+      const result = catalogReviewSchema.parse(await w.host.assessProjectCatalog!(controllerAssistant(controller, "review"),
         { projects, todos: batch.map(b => b.row) }, signal));
       const reviews = new Map(result.reviews.map(r => [r.todoId, r.matches]));
       if (reviews.size !== batch.length || result.reviews.length !== batch.length) throw new Error("待办评分数量与本批不一致");

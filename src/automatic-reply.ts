@@ -1,3 +1,4 @@
+import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply, Run, Todo, WorkerImage } from "./types.js";
 import { availableEvidence, currentMergeDiff, fullRevision, type MergeDiff, type ProjectActivity } from "./project-activity.js";
@@ -201,7 +202,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
   let check;
   try {
-    const verified = await w.host.verifyReply(p.assistant, JSON.stringify(verification), images, deadline);
+    const verified = await w.host.verifyReply(controllerAssistant(p, "replies"), JSON.stringify(verification), images, deadline);
     deadline.throwIfAborted();
     check = replyVerificationSchema.parse(verified);
   } catch (error) {

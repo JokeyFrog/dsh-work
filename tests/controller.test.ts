@@ -7115,3 +7115,110 @@ test('similar requests for the same week in different chats stay separate when t
   };
   await w.controller.run();assert.equal(checks,1);assert.equal(w.s.todos.length,2);assert.deepEqual(root.messageIds,[origin.id]);assert.equal(root.coordinationUpdates,undefined);
 });
+
+test("work models route message evidence, lifecycle decisions and reply verification independently", async t => {
+  const {w,p,host,root}=await fixture(t);
+  const workModels={
+    messages:{provider:'test',model:'message-model',reasoningEffort:'high'},
+    review:{provider:'review-provider',model:'review-model'},
+    replies:{provider:'reply-provider',model:'reply-model',reasoningEffort:'low'},
+  };
+  host.models=async()=>[
+    {provider:'test',id:'test-model',name:'Legacy'},
+    ...Object.values(workModels).map(m=>({provider:m.provider,id:m.model,name:m.model,
+      reasoning:{efforts:[{id:'low',name:'低'},{id:'high',name:'高'}],defaultEffort:'low'}})),
+  ];
+  await w.controller.configure({...config,workModels});
+  const saved=new Store(root);await saved.load();
+  assert.deepEqual(saved.state.projects.find(row=>row.id===p.id)!.controller!.workModels,workModels);
+  const calls:{kind:string;model:string;provider:string;effort?:string}[]=[];
+  const record=(kind:string,a:WorkProject['assistant'])=>calls.push({kind,model:a.model,provider:a.provider,effort:a.reasoningEffort});
+  host.controllerBudget=async a=>{record('budget',a);return 32000;};
+  host.control=async(a,json)=>{const input=JSON.parse(json);record(input.mode,a);
+    assert.equal(w.controller.currentActivities[0]?.model,input.event?'review-model':'message-model');
+    return input.event ? lifecycleResult(input) : empty();};
+  host.reviewOwnerAttention=async(a)=>{record('attention',a);return {needed:true,withinScope:true,questionsSupported:true,reviewSupported:true,reason:'原事项范围内'};};
+  w.s.messages.push(reviewMessage('model-message'));
+  await w.controller.run();
+  assert.ok(calls.some(c=>c.kind==='message-turn' && c.model==='message-model' && c.effort==='high'));
+  assert.ok(calls.some(c=>c.kind==='budget' && c.model==='message-model'));
+  calls.length=0;
+  const todo=addLifecycleTodo(w,p,'model-lifecycle');
+  reconcileLifecycle(w.s,p,()=>false);
+  await w.controller.run(undefined,undefined,undefined,nextLifecycleEvent(p)!);
+  assert.ok(calls.some(c=>c.model==='review-model' && c.provider==='review-provider' && c.effort===undefined));
+  assert.ok(calls.some(c=>c.kind==='attention' && c.model==='review-model'));
+  assert.ok(calls.filter(c=>c.kind==='budget').every(c=>c.model==='review-model'));
+  assert.ok(todo.review);
+  calls.length=0;
+  host.control=async(a,json)=>{record('reply-build',a);return reviewResult(JSON.parse(json));};
+  host.verifyReply=async(a)=>{record('reply-verify',a);return supportedReply();};
+  w.s.messages.push({...reviewMessage('model-recommendation'),seq:3});
+  await w.controller.unanswered.run();
+  assert.ok(calls.some(c=>c.kind==='reply-build'));
+  assert.ok(calls.some(c=>c.kind==='reply-verify'));
+  assert.ok(calls.every(c=>c.model==='reply-model' && c.provider==='reply-provider' && c.effort==='low'));
+  assert.equal(w.s.replies.length,1);
+  assert.equal(p.assistant.model,'test-model');
+  host.control=async a=>{assert.equal(a.model,'test-model');assert.equal(w.controller.activity?.model,a.model);return empty();};
+  await w.controller.run('原生主控交互仍使用通用主控模型');
+});
+
+test("work model validation rejects unavailable models, efforts and unknown work before saving", async t=>{
+  const {w,p}=await fixture(t);
+  const before=structuredClone(p.controller);
+  await assert.rejects(w.controller.configure({...config,workModels:{review:{provider:'test',model:'missing'}}}),/模型/);
+  await assert.rejects(w.controller.configure({...config,workModels:{replies:{provider:'test',model:'test-model',reasoningEffort:'invalid'}}}),/思考等级/);
+  for(const workModels of [{unknown:{provider:'test',model:'test-model'}},{review:{model:'test-model'}},{replies:{provider:'test',model:'test-model',extra:true}}])
+    await assert.rejects(projectRoute(w,'controller/configure',false,{...config,workModels}));
+  assert.deepEqual(p.controller,before);
+});
+
+test("legacy configuration falls back for every work and retains existing work model overrides on old client saves", async t=>{
+  const {w,p,host}=await fixture(t);
+  const {controllerAssistant}=await import('../src/controller-models.js');
+  for(const work of ['messages','review','replies'] as const)assert.equal(controllerAssistant(p,work),p.assistant);
+  host.models=async()=>[{provider:'test',id:'test-model',name:'Legacy'},{provider:'other',id:'review',name:'Review'}];
+  const workModels={review:{provider:'other',model:'review'}};
+  await w.controller.configure({...config,workModels});
+  await w.controller.configure({...config,preferences:'旧客户端修改习惯'});
+  assert.deepEqual(p.controller!.workModels,workModels);
+  p.assistant.reasoningEffort='high';
+  const review=controllerAssistant(p,'review');
+  assert.equal(review.reasoningEffort,undefined);
+  assert.equal(review.workspaceId,p.assistant.workspaceId);
+  assert.equal(review.path,p.assistant.path);
+});
+
+test("work model changes wait for the current reply generation and verification batch", async t=>{
+  const {w,p,host}=await fixture(t);
+  host.models=async()=>[{provider:'test',id:'test-model',name:'Old'},{provider:'test',id:'new-reply',name:'New'}];
+  const entered=deferred(),release=deferred(),seen:string[]=[];
+  w.s.messages.push(reviewMessage('work-model-in-flight'));
+  host.control=async(a,json)=>{seen.push(a.model);entered.resolve();await release.promise;return reviewResult(JSON.parse(json));};
+  host.verifyReply=async(a)=>{seen.push(a.model);return supportedReply();};
+  const work=w.controller.unanswered.run();await entered.promise;
+  await w.controller.configure({...config,workModels:{replies:{provider:'test',model:'new-reply'}}});
+  assert.equal(p.controller!.workModels,undefined);
+  release.resolve();await work;
+  assert.deepEqual(seen,['test-model','test-model']);
+  host.control=async()=>empty();await w.controller.run('应用下次任务配置');
+  assert.equal(p.controller!.workModels!.replies!.model,'new-reply');
+  seen.length=0;
+  host.control=async(a,json)=>{seen.push(a.model);return reviewResult(JSON.parse(json));};
+  w.s.messages.push({...reviewMessage('work-model-next-source'),seq:2});
+  await w.controller.unanswered.run();
+  assert.deepEqual(seen,['new-reply','new-reply']);
+});
+
+test("closure fast review uses the selected lifecycle model and capacity",async t=>{
+  const {w,p,host,review,todo}=await closureFixture(t);
+  p.controller!.workModels={review:{provider:'review',model:'closure-model'}};
+  const seen:string[]=[];
+  host.controllerBudget=async(a)=>{seen.push(a.model);return 32000;};
+  host.reviewClosure=async(a)=>{seen.push(a.model);return {decision:'close',reason:'本人已确认修复且超过静默期',resolutionSeq:2};};
+  await review();
+  assert.equal(todo.state,'closed');
+  assert.ok(seen.length>=2);
+  assert.ok(seen.every(m=>m==='closure-model'));
+});

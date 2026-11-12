@@ -2,7 +2,7 @@ import { redactLogin } from "./controller-credentials.js";
 import { isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
-import type { Message, WorkProject } from "./types.js";
+import type { Assistant, Message, WorkProject } from "./types.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { assembleContext, contextState, digest, relevance, type NativeEntry, type ContextCheckpoint } from "./controller-context.js";
 import { inputBudget, allocateTokens, contextComplexity } from "./context-budget.js";
@@ -10,7 +10,7 @@ import { inputBudget, allocateTokens, contextComplexity } from "./context-budget
 export class ControllerSessions {
   constructor(private w: Workbench, private p: WorkProject) {}
   get archive() { return new ControllerArchive(this.p.assistant.path); }
-  async budget() { return await this.w.host.controllerBudget?.(this.p.assistant) ?? inputBudget(); }
+  async budget(assistant: Assistant = this.p.assistant) { return await this.w.host.controllerBudget?.(assistant) ?? inputBudget(); }
   count = (value: unknown) => {
     if (!this.w.host.countTokens) throw new Error("当前宿主未提供 token 计量");
     return this.w.host.countTokens(value);

@@ -1,3 +1,4 @@
+import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
@@ -105,7 +106,7 @@ export class UnansweredReplies {
       .flatMap(r => r.recommendation!.evidence ?? []);
     return digest(["proactive-weekly-reply-v6", replySnapshot(s,m.chatId), this.contextVersion(m),
       s.messages.filter(row => row.chatId === m.chatId && row.time >= replyCutoff()).map(row => row.id),
-      p.assistant, p.controller!.preferences, communicationStyle(p.controller!.memories), p.controller!.autoProgress,
+      controllerAssistant(p,"replies"), p.controller!.preferences, communicationStyle(p.controller!.memories), p.controller!.autoProgress,
       bindings.map(b => evidenceVersion(s,b))]);
   }
   constructor(private w: Workbench) {}
@@ -139,13 +140,13 @@ export class UnansweredReplies {
         const active={abort,owner,controllerId:p.id,startedAt:Date.now(),stage:"构建回复",source:seed};
         this.active.set(seed.chatId,active);
         const signal=AbortSignal.any([w.controllerSignal,abort.signal,AbortSignal.timeout(180000)]);
-        const preferences=digest([p.assistant,c.preferences,communicationStyle(c.memories),c.autoProgress]);
+        const preferences=digest([controllerAssistant(p,"replies"),c.preferences,communicationStyle(c.memories),c.autoProgress]);
         let before=replySnapshot(w.s,seed.chatId), beforeContext=this.contextVersion(seed);
         const assertCurrent=()=>{
           signal.throwIfAborted();
           if(!current() || w.controller.replyChats.has(seed.chatId) || w.s.blockedChatIds?.includes(seed.chatId) ||
             sources.some(m=>m.time<Math.max(replyCutoff(),w.s.chatResumedAt?.[seed.chatId]??0)) ||
-            replySnapshot(w.s,seed.chatId)!==before || this.contextVersion(seed)!==beforeContext || digest([p.assistant,c.preferences,communicationStyle(c.memories),c.autoProgress])!==preferences)
+            replySnapshot(w.s,seed.chatId)!==before || this.contextVersion(seed)!==beforeContext || digest([controllerAssistant(p,"replies"),c.preferences,communicationStyle(c.memories),c.autoProgress])!==preferences)
             throw Error("未回复消息的会话或主控状态已变化");
         };
         try {
@@ -177,7 +178,7 @@ export class UnansweredReplies {
           const kind=followup ? "followup" : draft ? "refine" : "answer";
           const recommendationReview:AutomaticReplySources["recommendationReview"]=kind==="answer" ? undefined : {kind,...(draft ? {existingDraft:{text:draft.text}} : {})};
           const sessions=new ControllerSessions(w,p);
-          const limit=Math.min(16000,await sessions.budget()-sessions.count(instructions)-512);
+          const limit=Math.min(16000,await sessions.budget(controllerAssistant(p,"replies"))-sessions.count(instructions)-512);
           const existingTodos=replyContextTodos(w.s,seed.chatId,sources.map(source=>source.id),followup);
           const runs=w.s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
           const workHistory=[...new Set(existingTodos.flatMap(t=>{
@@ -199,7 +200,7 @@ export class UnansweredReplies {
           const imageInput=imageInputVersion();
           active.stage="读取图片";
           const imageContext=conversation.filter(m=>m.seq>=sources[0]!.seq-15 && m.seq<=sources.at(-1)!.seq+15);
-          await readControllerImages(w,p.assistant,owner,sources,imageContext,signal,{remaining:8,bytesLeft:20*1024*1024,includeHistory:false});
+          await readControllerImages(w,controllerAssistant(p,"replies"),owner,sources,imageContext,signal,{remaining:8,bytesLeft:20*1024*1024,includeHistory:false});
           if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
           before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
           assertCurrent();
@@ -218,7 +219,7 @@ export class UnansweredReplies {
             throw Error("推荐回复的附件证据尚未完整读取");
           if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
           active.stage="构建回复";
-          const result=controllerResultSchema.parse(await control(p.assistant,JSON.stringify(input),signal,instructions));
+          const result=controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(input),signal,instructions));
           assertCurrent();
           if(result.replyReview?.length!==1 || result.items.length || result.memories.length || result.automaticReply || result.contextRequests?.length ||
             result.communicationStyles?.length || result.todoTransitions?.length || result.lifecycleReview || result.deferred)

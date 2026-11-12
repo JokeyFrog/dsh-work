@@ -14,6 +14,7 @@ BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/ru
 parser = argparse.ArgumentParser()
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--controller-settings-only', action='store_true')
 parser.add_argument('--message-activity-only', action='store_true')
 
 parser.add_argument('--message-polish-only', action='store_true')
@@ -61,6 +62,92 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.controller_settings_only:
+        page.goto(base + '/amr-test-work/?view=controller')
+        page.wait_for_load_state('networkidle')
+        nav = page.get_by_role('navigation', name='主控配置分类')
+        def category(name):
+            nav.get_by_role('button', name=name, exact=True).click()
+            expect(nav.get_by_role('button', name=name, exact=True)).to_have_attribute('aria-current', 'page')
+        def region(name):
+            return page.get_by_role('region', name=name, exact=True)
+        expect(page.locator('.controller-page .settings-card')).to_have_count(0)
+        assert nav.get_by_role('button').all_text_contents() == ['消息整理','事项回顾','推荐回复','通用设置','派发规则']
+        expect(page.get_by_text('每轮结束后计算整理间隔', exact=False)).to_have_count(0)
+        expect(page.get_by_text('主控默认匹配已打开项目', exact=False)).to_have_count(0)
+        expect(page.get_by_role('status')).to_have_count(0)
+        for name in ['消息整理','事项回顾','推荐回复']:
+            category(name)
+            expect(region(name).get_by_role('heading', name='模型配置', exact=True)).to_be_visible()
+            expect(region(name).get_by_role('heading', name='工作配置', exact=True)).to_be_visible()
+        category('消息整理')
+        page.get_by_label('消息整理模型', exact=True).select_option('["fixture","fixture-model"]')
+        page.get_by_label('消息整理思考等级', exact=True).select_option('low')
+        page.get_by_label('整理间隔（秒）', exact=True).fill('120')
+        page.get_by_label('消息处理并行上限', exact=True).fill('2')
+        category('事项回顾')
+        page.get_by_label('事项回顾模型', exact=True).select_option('["fixture","review-model"]')
+        page.get_by_label('事项回顾思考等级', exact=True).select_option('high')
+        page.get_by_label('待办复核并行上限', exact=True).fill('4')
+        category('推荐回复')
+        page.get_by_label('推荐回复模型', exact=True).select_option('["fixture","fixed"]')
+        expect(page.get_by_label('推荐回复思考等级', exact=True)).to_have_count(0)
+        page.get_by_label('推荐回复并发数', exact=True).fill('5')
+        category('通用设置')
+        page.get_by_label('任务执行并行上限', exact=True).fill('6')
+        category('派发规则')
+        expect(region('派发规则')).to_contain_text('暂无规则')
+        category('消息整理')
+        expect(page.get_by_label('整理间隔（秒）', exact=True)).to_have_value('120')
+        page.get_by_role('button', name='保存配置', exact=True).click()
+        expect(page.get_by_role('status')).to_have_text('配置已保存')
+        saved = page.request.get(base + '/amr-test-work/api/state').json()
+        config = next(row['controller'] for row in saved['projects'] if row.get('controller'))
+        assert config['workModels'] == {
+            'messages': {'provider':'fixture', 'model':'fixture-model', 'reasoningEffort':'low'},
+            'review': {'provider':'fixture', 'model':'review-model', 'reasoningEffort':'high'},
+            'replies': {'provider':'fixture', 'model':'fixed'},
+        }, config
+        assert [config[key] for key in ['intervalSeconds','messageConcurrency','reviewConcurrency','replyConcurrency','maxWorkers']] == [120,2,4,5,6]
+        page.reload(); page.wait_for_load_state('networkidle')
+        for name, model in [('消息整理','fixture-model'), ('事项回顾','review-model'), ('推荐回复','fixed')]:
+            category(name)
+            expect(page.get_by_label(name+'模型', exact=True)).to_have_value('["fixture","'+model+'"]')
+        category('事项回顾')
+        expect(page.get_by_label('事项回顾思考等级', exact=True)).to_have_value('high')
+        category('消息整理')
+        expect(page.get_by_label('消息整理思考等级', exact=True)).to_have_value('low')
+        expect(page.get_by_role('status')).to_have_count(0)
+        for theme in ['light','dark']:
+            page.emulate_media(color_scheme=theme)
+            for name in ['消息整理','事项回顾','推荐回复','通用设置','派发规则']:
+                category(name)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                panel = page.locator('.controller-settings .project-preference-panel')
+                assert nav.bounding_box()['x'] + nav.bounding_box()['width'] < panel.bounding_box()['x']
+                expect(region(name)).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+                expect(region(name)).to_have_css('border-top-width', '0px')
+                expect(region(name)).to_have_css('box-shadow', 'none')
+                if name == '消息整理':
+                    controls = [page.get_by_label(label, exact=True).bounding_box() for label in ['消息整理模型','消息整理思考等级','整理间隔（秒）','消息处理并行上限']]
+                    assert max(row['x'] for row in controls)-min(row['x'] for row in controls) < 2, controls
+                page.screenshot(animations='disabled', path=str(out / ('controller-settings-'+name+'-'+theme+'.png')))
+        category('消息整理')
+        page.get_by_label('消息整理模型', exact=True).focus()
+        page.keyboard.press('Tab')
+        expect(page.get_by_label('消息整理思考等级', exact=True)).to_be_focused()
+        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='更多', exact=True).click()
+        expect(page.get_by_role('menuitem', name='主控配置', exact=True)).to_be_visible()
+        expect(page.get_by_role('menuitem', name='主控 Agent', exact=True)).to_have_count(0)
+        page.get_by_role('menuitem', name='主控配置', exact=True).click()
+        expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
+        assert not errors, errors
+        checks.append('three independent models and reasoning levels persist across category switches, save and reload; native settings rail and divided rows replace cards; five categories, both themes, keyboard and renamed menu pass at 1920x1080')
+        result = {'checks':checks,'errors':errors,'viewport':page.viewport_size}
+        (out / 'controller-settings-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False)); browser.close(); sys.exit(0)
 
     if args.project_assistant_only:
         created = page.request.post(base + '/amr-test-work/api/projects/create', data={
@@ -368,7 +455,7 @@ with sync_playwright() as p:
             expect(row.get_by_role('button', name='已复制消息')).to_be_visible()
         page.screenshot(animations="disabled", path=str(out / 'message-copy.png'))
         page.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('fixture clipboard denied')); }")
-        page.locator('.message-history .message').first.get_by_role('button').click()
+        page.locator('.message-history .message').first.get_by_role('button', name='已复制消息', exact=True).click()
         expect(page.locator('.message-copy-error')).to_contain_text('复制失败，请重试')
         page.unroute('**/api/history', copy_history)
         checks.append('copy preserves multiline Unicode, own messages and attachment names; denial is visible')
@@ -443,16 +530,18 @@ with sync_playwright() as p:
         expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
         page.locator('.controller-settings select').first.select_option(label='固定模型 · fixture')
         page.get_by_label('整理间隔（秒）').fill('90')
-        page.get_by_label('我的工作习惯').fill('先核对回归，再汇总')
         page.get_by_label('定时整理所有新消息').uncheck()
+        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
+        page.get_by_label('我的工作习惯').fill('先核对回归，再汇总')
         page.get_by_role('button', name='保存配置', exact=True).click()
-        expect(page.get_by_role('status')).to_contain_text('配置已保存，将从下一次任务开始使用')
+        expect(page.get_by_role('status')).to_contain_text('已保存，下次任务生效')
         running = next(row for row in snapshot()['projects'] if row.get('controller'))
         assert running['assistant']['model'] == 'fixture-model'
         assert running['controller']['phase'] == 'running'
         assert running['controller']['pendingConfiguration']['model'] == 'fixed'
         page.reload(); page.wait_for_load_state('networkidle')
         expect(page.locator('.controller-settings select').first).to_have_value('["fixture","fixed"]')
+        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
         expect(page.get_by_label('我的工作习惯')).to_have_value('先核对回归，再汇总')
         page.screenshot(animations="disabled", path=str(out / 'configuration-next-task.png'))
         result = page.request.post(base + '/amr-test-work/api/fixture/controller-release', data={})
@@ -1148,7 +1237,7 @@ with sync_playwright() as p:
             expect(locator).to_have_css('box-shadow', 'none')
         shot('focus-host-projects')
         page.get_by_role('button', name='更多', exact=True).click()
-        page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
+        page.get_by_role('menuitem', name='主控配置', exact=True).click()
         expect(frame.get_by_role('button', name='保存配置', exact=True)).to_be_visible()
         typography(frame)
         focus_appearance(frame)
@@ -1831,8 +1920,8 @@ with sync_playwright() as p:
             expect(item.locator('svg')).to_be_visible()
         assert page.get_by_role('menuitem').count() == 7
         shot('sidebar-icons-more')
-        page.get_by_role('menuitem', name='主控 Agent', exact=True).click()
-        expect(page.frame_locator('iframe').get_by_role('main', name='主控 Agent', exact=True)).to_be_visible()
+        page.get_by_role('menuitem', name='主控配置', exact=True).click()
+        expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
         controller.click()
         expect(page.locator('main')).to_contain_text('controller-session')
         checks.append('native icon slots and More icons render; controller icon aligns with folders and opens native chat')
@@ -2125,8 +2214,8 @@ with sync_playwright() as p:
     assert navigation.get_by_role('button').all_text_contents() == ['消息', '待办事项', '更多']
     expect(page.get_by_role('button', name='项目管理', exact=True)).to_have_count(0)
     navigation.get_by_role('button', name='更多', exact=True).click()
-    assert page.get_by_role('menuitem').all_text_contents() == ['主控 Agent','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']
-    for label in ['执行记录','日历与会议','云文档','HikBot','设置','主控 Agent']:
+    assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']
+    for label in ['执行记录','日历与会议','云文档','HikBot','设置','主控配置']:
         page.get_by_role('menuitem', name=label, exact=True).click()
         expect(page.get_by_role('menu')).to_have_count(0)
         navigation.get_by_role('button', name='更多', exact=True).click()

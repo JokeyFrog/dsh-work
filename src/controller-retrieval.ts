@@ -1,3 +1,4 @@
+import { controllerAssistant } from "./controller-models.js";
 import { checkOwnerAttention } from "./controller-attention.js";
 import { applyFollowup, currentQuestionTarget } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
@@ -52,6 +53,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const todo = event ? w.s.todos.find(t => t.id === event.todoId && t.controllerId === p.id && !w.isTodoBlocked(t)) : undefined;
   if (event && !todo) throw new Error("事项不存在或不可访问");
   const chatId = todo?.chatId ?? messages[0]!.chatId;
+  const assistant = controllerAssistant(p, event ? "review" : "messages");
   const owner = w.s.account!.username, controller = p.controller!, sessions = new ControllerSessions(w, p);
   // Pending IM entries saved by older versions contain only the flattened body.
   // Refresh this batch before binding evidence versions; keep the actual entry ID.
@@ -88,7 +90,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
   const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
-  const ceiling = await sessions.budget() - sessions.count(instructions) - 512;
+  const ceiling = await sessions.budget(assistant) - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
     authority: controllerAuthority,
@@ -188,7 +190,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     input.history.sort((a, b) => a.time - b.time || a.seq - b.seq);
     checkBudget();
     // The aggregate history preserves the existing per-round image cap.
-    await readControllerImages(w, p.assistant, owner, messages, input.history, signal, imageBudget);
+    await readControllerImages(w, assistant, owner, messages, input.history, signal, imageBudget);
     checkBudget();
     assertCurrent();
   };
@@ -346,7 +348,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     .sort((a, b) => b.seq - a.seq).slice(0, 15).map(originalMessage));
   const tailVersion = latestMessages();
   assertCurrent(); checkBudget();
-  await readControllerImages(w, p.assistant, owner, messages, [], signal, imageBudget);
+  await readControllerImages(w, assistant, owner, messages, [], signal, imageBudget);
   const requested = new Set<string>();
   // Store only read selectors. Re-resolve them through current access, token and image checks after interruption.
   const state = contextState(p);
@@ -384,7 +386,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     try {
       const reportOutput = w.controller.reportOutputFor(event?.todoId ?? "message:" + messages[0]!.id);
       reportOutput("");
-      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(p.assistant, JSON.stringify(input), signal, instructions, reportOutput, "caller")));
+      result = controllerResultSchema.parse(await w.processMessages(messages, () => w.host.control!(assistant, JSON.stringify(input), signal, instructions, reportOutput, "caller")));
       if (!result.contextRequests?.length && !result.coverage) controllerResultSchema.required({coverage:true}).parse(result);
     } catch (error) {
       if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || correctedFormat) throw error;
@@ -499,7 +501,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             if (sameTodo === undefined) {
               if (!w.host.reviewTodoIdentity) throw Error('缺少独立事项关联复核，保留原待办与消息入口');
               const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-              const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(p.assistant,
+              const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
                 JSON.stringify({currentTodo:current,proposedItem:item,messages:[...evidence.values()].filter(m=>sourceIds.has(m.id))}),signal));
               assertCurrent(); sameTodo=review.sameTodo;
               identityDecisions.set(key,sameTodo);
@@ -539,7 +541,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
               if(round>=expansionLimit)throw Error(identityFeedback);
               break;
             }
-          const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(p.assistant,
+          const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
             JSON.stringify({currentTodo:current,proposedItem:item,messages:sources}),signal));
           assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
           identityDecisions.set(key,sameTodo);

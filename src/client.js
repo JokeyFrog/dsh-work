@@ -403,7 +403,7 @@ window.__ModuleLoader__.load({
         function Sidebar(props) {
           const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
-          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控 Agent"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
+          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
             usePanels: selector=>selector(mode==="amr"?entries:panels),
             useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>e.id):pins),
