@@ -117,3 +117,6 @@ PATH="$PWD/.runtime/ui-venv/bin:$PATH" pnpm run test:ui
 ## Home 管理入口
 
 本仓库在 `czj-home/repos/` 中独立管理 Git；共享技能和规范由 [Home](../../README.md) 维护，入口绑定见 `.agent-home.json`。从本目录工作时先读 [项目规则](AGENTS.md)，保留 Home 与业务仓库的相对布局。
+
+
+主控消息整理、事项复核和推荐回复使用独立滚动并发：一个任务保存结果后，空位立即接续当前合格任务，每 8 次接收仅让出事件循环，不再整批等待。消息同步网络和 worker 启动不占共享状态队列；同会话互斥、自动执行上限、失败退避、暂停及不确定结果去重保留。配置切换等待旧任务结束，详见[调度契约](docs/controller-message-turn.md#滚动补位与短状态提交2026-11-12)。

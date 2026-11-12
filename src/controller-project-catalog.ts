@@ -1,3 +1,4 @@
+import { WorkPool } from "./work-pool.js";
 import { controllerAssistant } from "./controller-models.js";
 import { digest } from "./controller-context.js";
 import { availableProjects, todoInputKey } from "./controller-progression.js";
@@ -28,6 +29,8 @@ function input(state: State, t: Todo, catalogKey: string) {
   return { t, row, key: digest([catalogKey, todoInputKey(t), row]) };
 }
 
+export type CatalogBatch = ReturnType<typeof input>[];
+
 // Only an explicit handoff may reuse an intake recommendation for dispatch.
 export async function applyDelegatedCatalogMatches(w: Workbench, todos: Todo[]) {
   const candidates = todos.filter(t => t.catalogReview && t.autoAdvance === true && !t.confirmedProject && !t.projectMatches?.length);
@@ -44,7 +47,7 @@ export async function applyDelegatedCatalogMatches(w: Workbench, todos: Todo[]) 
 }
 
 // Catalog reviews are advice on the existing backlog. A review alone never starts a worker.
-export async function assessCatalogBatch(w: Workbench, controller: WorkProject, signal: AbortSignal) {
+export async function assessCatalogBatch(w: Workbench, controller: WorkProject, signal: AbortSignal, pool = new WorkPool<CatalogBatch>()) {
   if (!w.host.assessProjectCatalog) return;
   const state = w.s;
   const current = () => !signal.aborted && w.s === state && w.controller.project === controller &&
@@ -59,25 +62,22 @@ export async function assessCatalogBatch(w: Workbench, controller: WorkProject, 
   const eligible = (t: Todo) => t.state === "pending" && t.controllerId === controller.id &&
     t.projectId === controller.id && !t.confirmedProject && t.autoAdvance !== false &&
     t.createdAt <= cutoff && !w.isTodoBlocked(t);
-  const now = Date.now();
-  const due = state.todos.filter(eligible).map(t => input(state, t, catalogKey)).filter(({ t, key }) =>
-    t.catalogReview?.key !== key && !(t.catalogRetry?.key === key && t.catalogRetry.after > now));
-  // Two independent requests at most. Isolate repeated failures without serializing the entire backlog.
-  const batches: (typeof due)[] = [];
-  let offset = 0;
-  while (offset < due.length && batches.length < 2) {
-    const first = due[offset]!;
+  const attempted = new Set<string>();
+  const take = () => {
+    const due = state.todos.filter(eligible).map(t => input(state, t, catalogKey)).filter(({ t, key }) =>
+      !attempted.has(key) && t.catalogReview?.key !== key && !(t.catalogRetry?.key === key && t.catalogRetry.after > Date.now()));
+    const first = due[0];
+    if (!first) return;
     const attempts = first.t.catalogRetry?.key === first.key ? first.t.catalogRetry.attempts : 0;
-    const size = attempts > 1 ? 1 : attempts ? 2 : 4;
-    const batch = due.slice(offset, offset + size);
-    batches.push(batch);
-    offset += batch.length;
-  }
-  const results = await Promise.allSettled(batches.map(assess));
-  const failed = results.find(r => r.status === "rejected");
-  if (failed?.status === "rejected") throw failed.reason;
+    const batch = due.slice(0, attempts > 1 ? 1 : attempts ? 2 : 4);
+    for (const row of batch) attempted.add(row.key);
+    return batch;
+  };
+  // Refill either of two request slots from live due work, including new arrivals.
+  await pool.run(2, take, assess,
+    () => current() && !controller.controller?.pendingConfiguration);
 
-  async function assess(batch: typeof due) {
+  async function assess(batch: ReturnType<typeof input>[]) {
     try {
       const result = catalogReviewSchema.parse(await w.host.assessProjectCatalog!(controllerAssistant(controller, "review"),
         { projects, todos: batch.map(b => b.row) }, signal));

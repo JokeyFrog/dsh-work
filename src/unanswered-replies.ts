@@ -1,3 +1,4 @@
+import { WorkPool } from "./work-pool.js";
 import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply } from "./types.js";
@@ -27,6 +28,7 @@ confidence 是证据策略评分；证据足够才可达到0.9，只有明确低
 // Immediate turns take priority and can cancel this lane for their conversation.
 export class UnansweredReplies {
   private work?: Promise<void>;
+  private pool = new WorkPool<Message>();
   private active = new Map<string, {abort:AbortController; owner:string; controllerId:string; startedAt:number; stage:string; source:Message}>();
   get completion() { return this.work; }
   get activity() {
@@ -114,7 +116,7 @@ export class UnansweredReplies {
     this.active.get(chatId)?.abort.abort();
   }
   run() {
-    if (this.work) return this.work;
+    if (this.work) { this.pool.wake(); return this.work; }
     this.work = this.scan().finally(()=>{this.work=undefined;});
     return this.work;
   }
@@ -128,12 +130,12 @@ export class UnansweredReplies {
     const current=()=>w.s.account?.username===owner && w.controller.project===p && p.controller===c && c.enabled && !w.s.paused;
     const concurrency=c.replyConcurrency ?? 3;
     const visited=new Set<string>();
-    let rounds=0;
-    const worker=async()=>{
-      while(rounds++<Math.max(8,concurrency) && current()) {
-        const candidate=this.candidates().find(m=>!visited.has(m.chatId));
-        if (!candidate) return;
-        visited.add(candidate.chatId);
+    const take=()=>{
+      const candidate=this.candidates().find(m=>!visited.has(m.id));
+      if(candidate)visited.add(candidate.id);
+      return candidate;
+    };
+    const worker=async(candidate:Message, release:()=>void)=>{
         let seed:Message=candidate;
         let sources=this.sources(seed);
         const abort=new AbortController();
@@ -170,7 +172,7 @@ export class UnansweredReplies {
               await w.store.save();
             });
             const latest=this.candidates(seed.chatId).find(m=>m.chatId===seed.chatId);
-            if (!latest) continue;
+            if (!latest) return;
             seed=latest;sources=this.sources(seed);active.source=seed;
             beforeContext=this.contextVersion(seed);
           }
@@ -213,7 +215,7 @@ export class UnansweredReplies {
               for (const m of sources) state.checked[m.id] = { version: this.version(m), checkedAt: Date.now(), outcome: "insufficient_evidence", reason };
               await w.store.save();
             });
-            continue;
+            return;
           }
           if (sources.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
             throw Error("推荐回复的附件证据尚未完整读取");
@@ -264,8 +266,9 @@ export class UnansweredReplies {
             if(!prepared.length)w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered || !overlapsReply(r,sources.map(m=>m.id)));
             for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence};
             await w.store.save();
-            await w.flushAutomaticReplies();
           });
+          this.active.delete(seed.chatId); release();
+          await w.flushAutomaticReplies();
         } catch(error) {
           if(!current() || w.controllerSignal.aborted)return;
           // Preemption does not consume coverage. Other failures back off independently.
@@ -274,9 +277,8 @@ export class UnansweredReplies {
             for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome:"failed",retryAt:Date.now()+60000,error:error instanceof Error?error.message:"答复复核失败"};
             await w.store.save();
           });
-        } finally {this.active.delete(seed.chatId);}
-      }
+        } finally {if(this.active.get(seed.chatId)===active)this.active.delete(seed.chatId);}
     };
-    await Promise.all(Array.from({length:concurrency},()=>worker()));
+    await this.pool.run(concurrency,take,worker,()=>current()&&!c.pendingConfiguration);
   }
 }
