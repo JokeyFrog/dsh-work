@@ -1,6 +1,6 @@
 import type { Message, Reply, State } from "./types.js";
 import { digest } from "./digest.js";
-import { isTodoBlocked, isGroupMention, isBotMessage } from "./message-context.js";
+import { isTodoBlocked, isGroupMention, isBotMessage, todoReplyCounterpart } from "./message-context.js";
 
 export const replySnapshot = (s: State, chatId: string) => digest([
   s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading,...(m.quote ? [m.quote] : [])]),
@@ -35,14 +35,26 @@ export function latestReplyRequest(s: State, chatId: string) {
   return latestReplySource({messages:s.messages.filter(m=>m.chatId===chatId && isGroupMention(m,s.account?.username) && !isBotMessage(s,m))},chatId);
 }
 
+// Keep a peer request as the recipient anchor after the owner has answered.
+// Group follow-ups still require an explicit mention of the owner.
+export function latestRecommendationRequest(s: State, chatId: string) {
+  const latest=latestReplyRequest(s,chatId);
+  if (!latest?.own && latest?.senderId!==s.account?.username) return latest;
+  return latestReplySource({messages:s.messages.filter(m=>m.chatId===chatId && !m.own &&
+    m.senderId!==s.account?.username && !isBotMessage(s,m))},chatId);
+}
+
 // Routing refresh times and unrelated work are not evidence supplied to this reply.
-export function replyContextTodos(s: State, chatId: string, sourceIds?: string[]) {
+export function replyContextTodos(s: State, chatId: string, sourceIds?: string[], followup=false) {
+  const peer=s.messages.find(m=>sourceIds?.includes(m.id))?.senderId;
   return s.todos.filter(t=>t.chatId===chatId && !isTodoBlocked(s,t) && !["closed","dismissed"].includes(t.state) &&
-    (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id))))
+    (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id)) || followup && t.autoAdvance!==false &&
+      ["pending","tracking","failed","running"].includes(t.state) && todoReplyCounterpart(s,t)===peer &&
+      t.messageIds.some(id=>s.messages.some(m=>m.id===id && m.time>=replyCutoff()))))
     .map(({routingCheckedAt,catalogReview,...todo})=>todo);
 }
-export function replyContextVersion(s: State, chatId: string, sourceIds?: string[]) {
-  const todos=replyContextTodos(s,chatId,sourceIds);
+export function replyContextVersion(s: State, chatId: string, sourceIds?: string[], followup=false) {
+  const todos=replyContextTodos(s,chatId,sourceIds,followup);
   const group=s.chats.find(chat=>chat.id===chatId && chat.kind==="group");
   const context=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
   return digest(group ? [...context,[group.latestSeq,group.lastTime]] : context);
@@ -64,15 +76,16 @@ export function currentUnansweredReply(s: State, r: Reply) {
       recommendation.evidence?.some(binding => evidenceVersion(s,binding) !== binding.version))) return false;
   if (!source) return true;
   const latest = latestReplyMessage(s,r.chatId);
-  const request = latestReplyRequest(s,r.chatId);
+  const request = source.kind==="followup" ? latestRecommendationRequest(s,r.chatId) : latestReplyRequest(s,r.chatId);
   return !!source.verifiedAt && !!latest && !!request && source.sourceIds.includes(request.id) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
     snapshot === source.snapshot &&
     unansweredSourceVersion(s,source.sourceIds) === source.sourceVersion &&
-    replyContextVersion(s,r.chatId,source.sourceIds) === source.contextVersion &&
+    replyContextVersion(s,r.chatId,source.sourceIds,source.kind==="followup") === source.contextVersion &&
     (s.outgoingMessages?.filter(m=>m.chatId===r.chatId).length ?? 0) === source.outgoingCount &&
     s.replies.filter(other=>other.chatId===r.chatId && other.state!=="draft").length === source.replyCount &&
     source.sourceIds.every(id=>s.messages.some(m=>m.id===id && m.chatId===r.chatId && !m.own && m.time>=Math.max(replyCutoff(),s.chatResumedAt?.[r.chatId]??0))) &&
-    !s.replies.some(other=>other.id!==r.id && other.state!=="draft" && overlapsReply(other,source.sourceIds));
+    !s.replies.some(other=>other.id!==r.id && other.state!=="draft" &&
+      (source.kind!=="followup" || other.state!=="sent") && overlapsReply(other,source.sourceIds));
 }
 
 // Source clarifications and Bot deliveries keep their dedicated sending paths.

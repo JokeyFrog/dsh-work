@@ -274,7 +274,7 @@ export interface Run {
 export interface Reply {
   recommendation?: {confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
 
-  unanswered?: { verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
+  unanswered?: { kind?: "followup"; verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
   automatic?: {evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};

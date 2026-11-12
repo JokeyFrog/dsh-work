@@ -6,6 +6,8 @@ updated: 2026-11-12
 
 2026-11-12 新建普通项目不再创建助理工作区，以[项目助理当前契约](../current/project-assistant.md)、[使用说明](../../../README.md#云端与持久数据)及[本地验收](../../../docs/verification/2026-11-12-project-assistant-workspaces.md)为准：项目记忆继续隔离保存，消息整理与 Bot 问答直接使用无工具模型；主控与旧助理会话保留。本次未重载真实 DSH。
 
+2026-11-12 近期对话补强与待办协助以[推荐契约](../../../docs/controller.md#近期对话补强与待办协助2026-11-12)、[当前摘要](../current/work-surface.md#近期对话补强与待办协助2026-11-12)和[本地验收](../../../docs/verification/2026-11-12-proactive-replies.md)为 current 来源：新增草稿周期复核、已回复后的人工确认补充、同会话相关待办和有界公平调度，替代旧“有效草稿及已回复来源永不再查”规则。已以 develop 的 2c508b4e562b 完成本机重载、唯一组件运行、原数据保留与实际推荐队列接续，见[部署验收](../../../docs/verification/2026-11-12-proactive-replies-deployment.md)；真实增量建议语义未验收。
+
 2026-11-12 合并请求名称和交付阶段以[推进契约](../../../docs/controller-progression.md#交付名称与审查阶段2026-11-12)、[样式契约](../../../docs/ui-style.md#合并请求的名称与阶段2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-mr-review-stages.md)为准：GitLab MR / GitHub PR，卡片和详情共用待审查、合入及实际版本验证阶段；真实宿主未重载。
 
 2026-11-12 历史读取、归档和 Work 加载优化以[上下文契约](../../../docs/controller-context.md#历史读取与工作台加载2026-11-12)、[加载规范](../../../docs/ui-style.md#加载与恢复2026-11-12)、[当前摘要](../current/controller-context.md#历史读取与工作台加载2026-11-12)、[本地验收](../../../docs/verification/2026-11-12-history-loading.md)和[发布验收](../../../docs/verification/2026-11-12-history-loading-deployment.md)为准。已合入 !33 并从 develop 的 a24e51bc6046 加载本机 DSH / SDK 0.2.2-rc.2；742 项合并版测试、45 个运行制品及原数据和 1692 份会话日志前缀保留通过，实际历史读取与更早记录正常，HikBot 在线。原生归档按安全门禁逐批执行，未清除原始历史；首次重建和完整归档追平不作为已完成项。
