@@ -1,4 +1,4 @@
-import { activeMergeSession, awaitsMergeReview, currentApproval, currentVerification, verifiedMerge } from "../src/merge-state.js";
+import { awaitsMergeReview, mergeProgress } from "../src/merge-state.js";
 import type { Todo } from "../src/types.js";
 import type { Snapshot } from "./ui.js";
 
@@ -30,31 +30,8 @@ export function todoStatus(t: Todo, s: Snapshot) {
     delegation: delegated ? "已交办" : t.autoAdvance === false ? "已暂停" : "自动跟进" };
   const status = (label: string, reason: string, tone = "amber") => ({ ...base, label, reason, tone,
     needsOwnerAction: !!ownerAction(t) });
-  if (t.state === "tracking") {
-    const session = activeMergeSession(t), verification = currentVerification(t);
-    if (session) return status(session.sessionState === "running" ? "合入执行中" : session.sessionState === "queued" ? "合入对话排队中" : "合入进展待核对",
-      t.autoAdvance === false ? "已启动的合入对话继续运行，后续跟进已暂停" : session.detail ?? "目标项目正在处理，等待执行与合入回执", "blue");
-    if (verification?.state === "running") return status("合入后验证中", "正在核对目标分支上的实际合入提交并运行本地检查", "blue");
-    if (t.autoAdvance === false) return status("跟进已暂停", "恢复后核对合入和部署记录");
-    if (!t.pullRequest) return status("跟踪关联修复","调查已完成，正在核对项目提交、MR 和部署记录","blue");
-    if (t.requestTracking?.state === "closed") return status("MR 已关闭", "等待更新或重新打开合并请求", "amber");
-    if (t.requestTracking?.state === "merged") {
-      const v=currentVerification(t);
-      if (!t.requestTracking.mergeCommit) return status("待合入提交","等待托管平台返回实际合入的版本");
-      if (v?.state==="queued" && v.retryAt) return status("等待自动重试", v.detail ?? "稍后重新核对合入版本");
-      if (v?.state==="failed") return status("合入验证未通过",v.detail ?? "查看验证记录后可重试", "amber");
-      return status("合入后验证中","正在核对目标分支上的实际合入提交并运行本地检查","blue");
-    }
-    const a=currentApproval(t);
-    if (a) {
-      if (a.state==="rejected") return status("合入受阻",a.detail ?? "请核对 MR 后重试", "amber");
-      if (a.state==="uncertain") return status("合入结果待核对",a.detail ?? "正在读取托管平台状态");
-      return status(a.state==="sent" ? "等待合入回执" : a.state==="sending" ? "启动合入对话中" : "合入排队中",a.detail ?? "已确认合入，等待目标项目处理此提交","blue");
-    }
-    return status("待确认合入", "审查任务分支后，点击确认合入", "blue");
-  }
-  if (t.state === "done" && verifiedMerge(t))
-    return status("合入验证通过","已在实际合入版本完成本地验证","green");
+  const merge = mergeProgress(t);
+  if (merge) return status(merge.label, merge.reason, merge.tone);
   if (t.state === "done") return status("本轮结束", (t.feedbackOnly ? t.progression?.nextStep : undefined) ?? t.progression?.summary ?? "查看详情中的结果与证据", "green");
   if (t.state === "closed") return status("已关闭", t.closure?.reason ?? "必要时可重开", "");
   if(t.coordinationReceipt && t.state==="pending" && !question && !ownerAction(t)) return status("已答复，观察中",t.coordinationReceipt.reason,"green");
@@ -92,5 +69,5 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (active.filter(r => r.todoIds.some(id => s.todos.some(todo => todo.id === id && todo.controllerId === controller.id))).length >= controller.controller.maxWorkers)
     return status("等待执行名额", "主控已达到并发上限，释放后继续");
   if (t.autoAdvance === false) return status("跟进已暂停", "再次交办后继续当前事项", "");
-  return status("待主控推进", "主控将调查、澄清并完成本地实现与验证，提交关联 PR 后等待审查", "green");
+  return status("待主控推进", "主控将调查、澄清并完成本地实现与验证，提交关联合并请求后等待审查", "green");
 }

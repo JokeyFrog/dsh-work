@@ -1,11 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { controllerTranscript, transcriptEntries } from "../src/controller-transcript.js";
+import { controllerTranscript, transcriptEntries, controllerSegments } from "../src/controller-transcript.js";
 import { DshHost } from "../src/dsh.js";
 import type { Workbench } from "../src/workbench.js";
 
 const event = (seq: number, type: string, data: unknown, surfaceOp = "append") => ({seq,type,data,surfaceOp,time:seq});
 const user = (text: string, rpcId = "user") => ({source:{kind:"user",rpcId},content:[{type:"text",text}]});
+test("historical directory pages keep stable cursors and omit archived checkpoint bodies",()=>{
+  const sessions=Array.from({length:100},(_,i)=>({id:"s"+i,startedAt:i,checkpoint:{summary:"large source"}}));
+  const w={requireLogin(){},s:{account:{username:"owner"}},controller:{project:{id:"p",controller:{context:{sessions}}}}} as unknown as Workbench;
+  let before:string|undefined;const seen:string[]=[];
+  do{const page=controllerSegments(w,before);assert.ok(page.sessions.length<=32);seen.push(...page.sessions.map(s=>s.id));before=page.nextBefore;}while(before);
+  assert.equal(new Set(seen).size,100);assert.equal(seen.length,100);
+  assert.ok(!JSON.stringify(controllerSegments(w)).includes("large source"));
+  assert.throws(()=>controllerSegments(w,"foreign"),/历史位置/);
+});
 test("display retains complete original turns through compaction, records and attachment-only messages", () => {
   const text = "原始长消息😀".repeat(5000);
   const rows = transcriptEntries("old",[
@@ -72,4 +81,13 @@ test("native transcript cache invalidates late archived replies, releases observ
   assert.equal((await host.controllerTranscript("old")).length,2);assert.equal(reads,2);
   fail=true;await assert.rejects(host.controllerTranscript("other"));fail=false;
   await host.controllerTranscript("other");assert.equal(disposes,3);
+});
+
+test("a complete forty-segment display page stays cached between history refreshes",async()=>{
+  let reads=0;
+  const host=new DshHost({on(){},sessionQuery:{observeSession:async()=>{
+    reads++;return {events:[event(1,"user/message",user("原始对话"))],[Symbol.dispose](){}};
+  }}},"unused","unused");
+  for(let pass=0;pass<2;pass++)for(let i=0;i<40;i++)await host.controllerTranscript("page-"+i);
+  assert.equal(reads,40,"refreshing a full page must not evict the same page's oldest segment repeatedly");
 });

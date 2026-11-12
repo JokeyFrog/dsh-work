@@ -376,7 +376,7 @@ export class DshHost implements Host {
     this.guardedDeliveries.add(agent.id);
     agent.ctx.tools.guard((execution:any)=>{
       const args=execution.arguments??{}, text=JSON.stringify(args);
-      if(/(?:\bgit\b|\bgh\b|\bglab\b|\.git(?:[\/\\"]|$)|git-receive-pack)/i.test(text))return "自动任务的 Git 提交、推送及 PR 由工作台执行，禁止合入 develop/main";
+      if(/(?:\bgit\b|\bgh\b|\bglab\b|\.git(?:[\/\\"]|$)|git-receive-pack)/i.test(text))return "自动任务的 Git 提交、推送及合并请求由工作台执行，禁止合入 develop/main";
       for(const key of ["path","file_path","cwd","workdir"])if(typeof args[key]==="string") {
         const path=resolve(delivery.path,args[key]);
         if(path!==delivery.path && !path.startsWith(delivery.path+sep) &&
@@ -705,6 +705,26 @@ export class DshHost implements Host {
     this.controllerSessions.add(id);
     this.contextProviders.set(id, provider);
   }
+  async controllerHistoryVersions(ids: string[]): Promise<Map<string,string>> {
+    const wanted=new Set(ids), versions=new Map<string,string>();
+    if(this.ctx.sessionPersistence){
+      const rows=await this.ctx.sessionPersistence.list({signal:AbortSignal.timeout(ASSISTANT_TIMEOUT_MS)});
+      for(const row of rows)if(wanted.has(row.header.id))versions.set(row.header.id,JSON.stringify(["history-v1",row.header.version,row.location,row.header.createdAt,row.revision]));
+    }
+    for(const id of ids){
+      const live=this.ctx.sessions?.get(id);
+      if(live)versions.set(id,JSON.stringify(["history-v1","live",live.header.version,live.header.createdAt,live.seq]));
+    }
+    return versions;
+  }
+  redactControllerHistory(entries:NativeEntry[]) {
+    return entries.map(entry=>({...entry,text:this.loginRedactions.mask(redactLogin(entry.text))}));
+  }
+  async archiveControllerSession(id:string) {
+    if(!this.ctx.workspaceRegistry?.archiveSession)return false;
+    await this.ctx.workspaceRegistry.archiveSession(id);
+    return true;
+  }
   async controllerHistory(id: string): Promise<NativeEntry[]> {
     const observation = await this.ctx.sessionQuery.observeSession(id, { signal: AbortSignal.timeout(ASSISTANT_TIMEOUT_MS), projectionMode: "none" });
     try {
@@ -738,7 +758,7 @@ export class DshHost implements Host {
       finally { observation[Symbol.dispose](); }
     })();
     this.transcripts.set(id, pending);
-    while(this.transcripts.size>32)this.transcripts.delete(this.transcripts.keys().next().value!);
+    while(this.transcripts.size>64)this.transcripts.delete(this.transcripts.keys().next().value!);
     try {
       const entries=await pending;
       if(entries.reduce((n,e)=>n+e.text.length,0)>256000 && this.transcripts.get(id)===pending)this.transcripts.delete(id);

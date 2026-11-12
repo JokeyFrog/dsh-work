@@ -791,7 +791,10 @@ with sync_playwright() as p:
         card = page.locator('.todo-card').filter(has=page.get_by_role('button', name='确认合入', exact=True))
         todo_id = card.get_attribute('data-todo-id')
         dialog = page.get_by_role('dialog',name='确认合入')
+        expect(card).to_contain_text('待审查')
         card.get_by_role('button',name='确认合入',exact=True).click()
+        expect(dialog).to_contain_text('待确认合入')
+        expect(dialog.get_by_role('link',name='查看 MR',exact=True)).to_be_visible()
         expect(dialog).to_contain_text('codex/work-fixture-excel → develop')
         expect(dialog).to_contain_text('a' * 40)
         expect(dialog.get_by_role('region',name='分支改动说明')).to_contain_text('优化 Excel 草稿导入')
@@ -1438,21 +1441,64 @@ with sync_playwright() as p:
         expect(page.get_by_label('自动推进')).to_contain_text('已发送，等待回复')
         fits('source clarification and handoff'); shot('source-clarification-handoff')
 
-        todo.update(state='tracking', questions=[], sourceQuestions=[], needsClarification=False,
+        next(p for p in snapshot['projects'] if p.get('controller'))['controller']['enabled'] = True
+        todo.update(state='tracking', projectId=project['id'], target=project['target'], questions=[], sourceQuestions=[], needsClarification=False,
                     deploymentNotice={'messageId':todo['messageIds'][0], 'quote':'生产部署后通知我'},
                     pullRequest={'url': 'https://example.test/project/-/merge_requests/42', 'branch': 'codex/work-fixture', 'targetBranch': 'develop', 'commit': 'abc123'},
-                    progression={'phase': 'verified', 'inputKey': 'fixture', 'summary': '本地实现与验证通过', 'nextStep': '等待 PR 审查'})
+                    progression={'phase': 'verified', 'inputKey': 'fixture', 'summary': '本地实现与验证通过', 'nextStep': 'MR 待审查'})
+        todo.pop('requestTracking', None)
         goto('todos')
-        expect(page.locator('.todo-card').filter(has=page.locator('.controller-turn'))).to_contain_text('待确认合入')
+        expect(page.locator('.todo-card').filter(has=page.locator('.controller-turn'))).to_contain_text('MR 状态待核对')
+        todo['requestTracking'] = dict(todo['pullRequest'], state='open', deployments=[], changeSummary='本地验证通过，等待本人审查')
+        goto('todos')
+        expect(page.locator('.todo-card').filter(has=page.locator('.controller-turn'))).to_contain_text('待审查')
         page.locator('.controller-turn > summary').click()
-        expect(page.get_by_role('link', name='查看 PR / MR')).to_have_attribute('href', todo['pullRequest']['url'])
-        expect(page.get_by_label('自动推进')).to_contain_text('等待用户确认合入')
+        expect(page.get_by_role('link', name='查看 MR', exact=True)).to_have_attribute('href', todo['pullRequest']['url'])
+        expect(page.get_by_label('代码交付')).to_contain_text('待审查')
+        expect(page.get_by_label('自动推进')).not_to_contain_text('已验证完成')
         expect(page.get_by_label('代码交付')).to_contain_text('codex/work-fixture → develop')
         notice = page.locator('details').filter(has=page.locator('summary', has_text='上线通知 · 等待部署证据')).last
         notice.locator('summary').click()
         expect(notice.get_by_text('生产部署后通知我')).to_be_visible()
         expect(page.get_by_role('button',name='直接执行',exact=True)).to_have_count(0)
         fits('linked pull request'); shot('linked-pull-request')
+
+        todo['pullRequest']['url'] = 'https://github.com/team/project/pull/42'
+        todo['requestTracking']['url'] = todo['pullRequest']['url']
+        goto('todos')
+        page.locator('.controller-turn > summary').click()
+        expect(page.get_by_role('link', name='查看 PR', exact=True)).to_be_visible()
+        page.locator('.todo-card').filter(has=page.locator('.controller-turn')).get_by_role('button',name='确认合入',exact=True).click()
+        dialog = page.get_by_role('dialog',name='确认合入')
+        expect(dialog.get_by_role('link',name='查看 PR',exact=True)).to_be_visible()
+        expect(dialog).to_contain_text('摘自当前 PR 的标题与描述')
+        dialog.get_by_role('button',name='取消',exact=True).click()
+
+        todo['pullRequest']['url'] = 'https://example.test/project/-/merge_requests/42'
+        todo['requestTracking']['url'] = todo['pullRequest']['url']
+        todo['requestTracking'].update(state='merged', mergeCommit='b'*40)
+        todo['mergeVerification'] = dict(projectId=todo['projectId'], url=todo['pullRequest']['url'], targetBranch='develop',
+                                         commit='b'*40, startedAt=1, attempts=1, state='queued', checks=[])
+        for state, label in [('queued','待合入验证'), ('running','合入验证中'), ('failed','合入验证未通过')]:
+            todo['mergeVerification']['state'] = state
+            goto('todos')
+            page.get_by_role('button',name='全部',exact=True).click()
+            card = page.locator('.todo-card').filter(has=page.locator('.controller-turn'))
+            expect(card.locator('summary').first).to_contain_text(label)
+            page.locator('.controller-turn > summary').click()
+            expect(page.get_by_label('代码交付')).to_contain_text(label)
+            expect(page.get_by_label('自动推进')).not_to_contain_text('已验证完成')
+            fits('merge stage ' + state); shot('merge-stage-' + state)
+            if state == 'queued':
+                page.emulate_media(color_scheme='dark')
+                shot('merge-stage-queued-dark')
+                page.emulate_media(color_scheme='light')
+                page.set_viewport_size({'width':390,'height':844})
+                fits('merge stage mobile'); shot('merge-stage-mobile')
+                page.set_viewport_size({'width':1920,'height':1080})
+        todo.pop('mergeVerification')
+        todo['requestTracking'].update(state='open')
+        todo['requestTracking'].pop('mergeCommit')
         todo['deploymentNotice']['replyId'] = 'deployment-notice'
         snapshot['replies'].append({'id':'deployment-notice','runId':'deployment-notice','chatId':todo['chatId'],'at':[todo['senderId']],'text':'生产已部署','state':'unknown'})
         goto('todos')
@@ -1694,6 +1740,13 @@ with sync_playwright() as p:
             route.fulfill(response=response, json=value)
         page.route('**/api/state', context_fixture)
         page.route('**/api/navigation', context_fixture)
+        def segments_fixture(route):
+            response = route.fetch()
+            value = response.json()
+            value.update(total=2, sessions=[{'id': pointer, 'startedAt': 3, 'ordinal': 2},
+                                           {'id': 'old-session', 'startedAt': 1, 'archivedAt': 2, 'ordinal': 1}], nextBefore=None)
+            route.fulfill(response=response, json=value)
+        page.route('**/api/controller/segments', segments_fixture)
         goto('controller')
         page.get_by_text('已记住的习惯（1）', exact=True).click()
         page.get_by_text('记忆变更与来源', exact=True).click()

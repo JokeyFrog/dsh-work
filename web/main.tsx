@@ -48,7 +48,7 @@ import type {
 import type { CloudCatalog } from "../src/cloud.js";
 import "./style.css";
 import { followHostTheme } from "./theme.js";
-import { api, WorkbenchConnectionError, type Snapshot, type Catalog } from "./ui.js";
+import { api, loadSnapshot, WorkbenchConnectionError, type SnapshotCache, type Snapshot, type Catalog } from "./ui.js";
 import { AttachmentCard } from "./attachments.js";
 import { Bots, ProjectSettings, ProjectBinding } from "./projects.js";
 import { WorkOverview } from "./work-overview.js";
@@ -226,6 +226,11 @@ function Login({
 }
 function App() {
   const [s, setS] = useState<Snapshot>();
+  const [,setClock]=useState(0);
+  useEffect(()=>{
+    const timer=setInterval(()=>{if(document.visibilityState!=="hidden")setClock(value=>value+1);},30000);
+    return ()=>clearInterval(timer);
+  },[]);
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
   const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
@@ -243,13 +248,16 @@ function App() {
   };
   const [catalogError, setCatalogError] = useState("");
   const stateRequest = useRef(0);
+  const snapshotCache = useRef<SnapshotCache>(undefined);
+  const currentView=useRef(view);
+  currentView.current=view;
   const refresh = useCallback(async () => {
-    const current = ++stateRequest.current;
+    const current = ++stateRequest.current, requestedView=currentView.current;
     try {
-      const snapshot = await api<Snapshot>("state");
-      if (stateRequest.current === current) { setS(snapshot); setStateError(""); }
+      const snapshot = await loadSnapshot(requestedView,snapshotCache.current);
+      if (stateRequest.current === current && currentView.current===requestedView) { snapshotCache.current=snapshot; setS(snapshot.value); setStateError(""); }
     } catch (e) {
-      if (stateRequest.current === current) setStateError(e instanceof Error ? e.message : "无法读取工作台状态");
+      if (stateRequest.current === current && currentView.current===requestedView) setStateError(e instanceof Error ? e.message : "无法读取工作台状态");
     }
   }, []);
   useEffect(() => {
@@ -261,7 +269,7 @@ function App() {
     };
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [refresh]);
+  }, [refresh,view]);
   const needsModelCatalog = !!binding || view === "controller" || view === "project-settings";
   useEffect(() => {
     if (!needsModelCatalog) return;
@@ -1618,4 +1626,9 @@ function ProjectRules({ s, p, run }: {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class WorkbenchBoundary extends React.Component<{children:ReactNode},{failed:boolean}> {
+  state={failed:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  render(){return this.state.failed ? <div className="loading"><p role="alert">工作台暂时无法显示，请重新加载。</p><button onClick={()=>location.reload()}>重新加载</button></div> : this.props.children;}
+}
+createRoot(document.getElementById("root")!).render(<WorkbenchBoundary><App /></WorkbenchBoundary>);

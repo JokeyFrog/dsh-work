@@ -1,4 +1,4 @@
-import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, type MergeTarget } from "../src/merge-state.js";
+import { currentApproval, currentVerification, matchesMergeTarget, canConfirmAgain, pullRequestName, type MergeTarget } from "../src/merge-state.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "../src/todo-tracking.js";
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
@@ -122,14 +122,15 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     {approval && <Modal title="确认合入" onClose={()=>setApproval(undefined)}>
       <div className="modal-body">
         <p><b>{status.project?.name} · {t.title}</b></p>
-        <p><a href={approval.url} target="_blank" rel="noreferrer">查看 PR / MR</a></p>
+        <p className="muted">待确认合入 · 请先审查改动与本地验证结果</p>
+        <p><a href={approval.url} target="_blank" rel="noreferrer">查看 {pullRequestName(approval.url)}</a></p>
         <p style={{overflowWrap:"anywhere"}}>{approval.branch} → <b>{approval.targetBranch}</b><br/>审查基线提交 <code>{approval.commit}</code></p>
         <section aria-label="分支改动说明"><b>分支改动说明</b>
-          <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{sameVersion ? mr?.changeSummary ?? "尚未读取到改动说明，请先查看 PR / MR 的修改内容。" : "版本已变化，请重新审查改动说明。"}</p>
-          {sameVersion && mr?.changeSummary && <p className="muted">摘自当前 PR / MR 的标题与描述；完整差异请查看上方链接。</p>}
+          <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{sameVersion ? mr?.changeSummary ?? `尚未读取到改动说明，请先查看 ${pullRequestName(approval.url)} 的修改内容。` : "版本已变化，请重新审查改动说明。"}</p>
+          {sameVersion && mr?.changeSummary && <p className="muted">摘自当前 {pullRequestName(approval.url)} 的标题与描述；完整差异请查看上方链接。</p>}
         </section>
         <p>同意后，将在 DSH 已打开的“{status.project?.name}”项目下新建对话，完成本次合入，并在合入后运行本地验证。对话可更新分支、解决冲突并提交必要修改；同项目的不同合入任务可并行处理。</p>
-        {!sameVersion && <p className="inline-error" role="status">MR 版本已变化，请关闭窗口并重新审查。</p>}
+        {!sameVersion && <p className="inline-error" role="status">{pullRequestName(approval.url)} 版本已变化，请关闭窗口并重新审查。</p>}
         {submitError && <p className="inline-error" role="alert">{submitError}</p>}
         <div className="modal-actions"><button disabled={busy} onClick={()=>setApproval(undefined)}>取消</button>
           <button className="primary" disabled={busy || !sameVersion || !canApprove} onClick={()=>run(async()=>{

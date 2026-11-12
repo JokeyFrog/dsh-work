@@ -126,7 +126,7 @@ async function fixture(t: any) {
     await rm(root, { recursive: true, force: true });
   });
   w.delivery={resume:async(_root,_target,_todo,_id,d)=>structuredClone(d),prepare:async(_root,_target,todo,runId)=>({path:root,branch:"codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8),targetBranch:"develop",remote:"git@example.test:team/repo.git",state:"prepared",checks:[{cwd:"",command:"test",args:[]}]}),
-    publish:async(d)=>{d.state="submitted";d.url="https://example.test/team/repo/merge_requests/1";return {url:d.url,branch:d.branch,targetBranch:d.targetBranch,commit:"verified-commit"};}};
+    publish:async(d)=>{d.state="submitted";d.url="https://example.test/team/repo/-/merge_requests/1";return {url:d.url,branch:d.branch,targetBranch:d.targetBranch,commit:"verified-commit"};}};
   await w.init();
   // Most fixtures exercise extraction with local context; remote expansion has a dedicated test.
   w.history = async () => [];
@@ -3250,13 +3250,14 @@ test("stable question IDs permit polite wording and malformed legacy reports get
   assert.equal(repairs,1);assert.equal(todo.progression?.phase,"waiting");assert.equal(todo.questionItems?.[0]?.id,"device-model");assert.match(w.s.replies[0]!.text,/麻烦确认设备型号/);
 });
 
-test("default high-match implementation ends with associated PR and never declares done before publication",async t=>{
+test("default high-match implementation delivers an MR for review and keeps the todo open",async t=>{
   const {w,host,local}=await fixture(t);const m=message("automatic-code");w.s.messages.push(m);
   host.control=async()=>({...empty(),items:[{...draft(m),action:"change",acceptance:["单深位为 null"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"ready",summary:"定位完成",questions:[],nextStep:"修改",evidence:["src/input.ts"],checks:[]})});
   await w.monitor();await w.controller.advance();assert.equal(todo.progression?.phase,"executing");assert.match(w.s.runs[0]!.delivery!.branch,/^codex\/work-/);
   host.observe=async()=>({state:"done",result:"AMR_RESULT\n"+JSON.stringify({status:"completed",summary:"完成",questions:[],nextStep:"提交",evidence:["test passed"],checks:[{criterion:"单深位为 null",passed:true,evidence:"tests pass"}]})});
   await w.observeRuns();assert.equal(todo.state,"pending");await w.completeDeliveries();assert.equal(todo.state,"tracking");assert.match(todo.pullRequest!.url,/merge_requests/);assert.equal(todo.pullRequest!.targetBranch,"develop");
+  assert.match(todo.progression!.nextStep!,/MR 待审查/);
 });
 
 test("lifecycle consumes replies received before source questions are sent and continues the same todo",async t=>{
@@ -5841,7 +5842,7 @@ for (const succeeds of [true,false]) test("an incomplete implementation reuses i
   await w.controller.advance();
   assert.equal(todo.runId,old.id);
   local.activity.unavailable=[];
-  local.activity.requests={[todo.id]:{state:"open",url:"https://example.test/team/repo/merge_requests/1",
+  local.activity.requests={[todo.id]:{state:"open",url:"https://example.test/team/repo/-/merge_requests/1",
     branch:old.delivery.branch,targetBranch:"develop",commit:"a".repeat(40),deployments:[]}};
   await w.controller.advance();
   assert.equal(todo.runId,old.id,"remote MR already exists");

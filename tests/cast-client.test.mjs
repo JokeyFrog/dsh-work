@@ -14,7 +14,7 @@ async function fixture(handle) {
   let panel = 'plugins';
   const React = {
     createElement:(type,props,...children)=>({type,props:props ?? {},children}),
-    useSyncExternalStore:(_subscribe,get)=>get(),useRef:current=>({current}),useEffect:()=>{},
+    useSyncExternalStore:(_subscribe,get)=>get(),useRef:current=>({current}),useEffect:()=>{},useState:value=>[value,()=>{}],
   };
   const ctx = {
     slots:{entries:name=>entries[name] ?? [],subscribe:()=>()=>{},provideRoot:()=>()=>{},inject:(_name,fn)=>fn(),register:(options,component)=>{registered.set(options.name,component);return ()=>{};}},

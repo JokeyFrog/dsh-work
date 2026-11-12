@@ -156,8 +156,34 @@ test("tracking cards distinguish merge queue, live session and verification even
   t.requestTracking = { ...mr, state: "merged", mergeCommit: "b".repeat(40) };
   t.mergeVerification = { projectId: t.projectId!, url: mr.url, targetBranch: mr.targetBranch, commit: "b".repeat(40), startedAt: 1, attempts: 1, checks: [], state: "running" };
   t.autoAdvance = false;
-  assert.equal(todoStatus(t, s).label, "合入后验证中");
+  assert.equal(todoStatus(t, s).label, "合入验证中");
   t.autoAdvance = true; t.mergeVerification.state = "failed";
   assert.equal(todoStatus(t, s).label, "合入验证未通过");
   assert.equal(todoStatus(t, s).needsOwnerAction, false, "合入异常不绕过 develop 的明确本人动作判据");
+});
+
+test("code delivery waits for review and actual merge validation before presenting completion", () => {
+  const { t, s } = fixture();
+  const request = { url: "https://fixture.test/team/project/-/merge_requests/1", branch: "codex/work-test", targetBranch: "develop", commit: "a".repeat(40) };
+  t.state = "tracking"; t.pullRequest = request;
+  assert.equal(todoStatus(t, s).label, "MR 状态待核对");
+  assert.equal(todoStatus(t, s).needsOwnerAction, false);
+  t.requestTracking = { ...request, state: "open", deployments: [] };
+  assert.equal(todoStatus(t, s).label, "待审查");
+  assert.match(todoStatus(t, s).reason, /MR.*develop/);
+  assert.equal(todoStatus(t, s).needsOwnerAction, true);
+  t.requestTracking.state = "merged";
+  assert.equal(todoStatus(t, s).label, "待核对合入提交");
+  t.requestTracking.mergeCommit = "b".repeat(40);
+  assert.equal(todoStatus(t, s).label, "待合入验证");
+  t.mergeVerification = { projectId: t.projectId!, url: request.url, targetBranch: "develop", commit: "b".repeat(40), startedAt: 1, attempts: 1, checks: [], state: "queued" };
+  assert.equal(todoStatus(t, s).label, "待合入验证");
+  t.mergeVerification.state = "running";
+  assert.equal(todoStatus(t, s).label, "合入验证中");
+  t.mergeVerification.state = "passed"; t.state = "done";
+  assert.equal(todoStatus(t, s).label, "合入验证待核对", "空验证记录不能展示事项完成");
+  t.mergeVerification.checks = [{ label: "pnpm test", passed: true }];
+  assert.equal(todoStatus(t, s).label, "合入验证通过");
+  t.mergeVerification.commit = "old";
+  assert.equal(todoStatus(t, s).label, "待合入验证", "旧版本的验证不能证明当前合入版本通过");
 });

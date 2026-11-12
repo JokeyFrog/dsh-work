@@ -1,16 +1,18 @@
 ---
 status: current
-updated: 2026-11-11
+updated: 2026-11-12
 ---
 # 本机 DSH 部署契约
 
-目标为当前用户 macOS arm64 上的 DeepSeek Harness，应用位于 `/Applications/DeepSeek Harness.app`。2026-11-10 只读核对应用和 SDK 均为 **0.2.2-rc.1**；此前 0.2.1-rc.5 是历史验收版本。本契约仅适用于本机桌面插件，容器生命周期和远端传输流程不适用；不包含平台服务、网关或远端环境部署。
+目标为当前用户 macOS arm64 上的 DeepSeek Harness，应用位于 `/Applications/DeepSeek Harness.app`。2026-11-12 只读核对应用和 SDK 均为 **0.2.2-rc.2**，见[历史加载验收](../verification/2026-11-12-history-loading.md)；此前 0.2.2-rc.1 和 0.2.1-rc.5 是历史验收版本。本契约仅适用于本机桌面插件，容器生命周期和远端传输流程不适用；不包含平台服务、网关或远端环境部署。
 
 2026-11-10 小时复盘时安装源为 `5f059bc`。模型接口修复使用 Agent.model.select/current，避免调用已移除接口及修改桌面默认模型。修复内容与原验收边界见[复盘验收](../verification/2026-11-10-controller-hour-review.md)。
 
 用户明确要求本机部署时，允许构建插件、正常重启 DSH、通过主控发送带验收标记的测试输入及验证中断恢复。保留模型、凭据、账号、项目、待办及全部历史会话；不凭此授权真实 worker 派发、对外消息或清理数据。
 
 ## 发布来源
+
+2026-11-12，本机 DSH / SDK 0.2.2-rc.2 已加载历史与 Work 加载优化的 !33 develop 合并提交 `a24e51bc6046`。742 项合并版测试、构建、四项安装 SDK、45 个运行制品及原 6 项目、191 待办、4975 消息、44 执行、37 回复、1692 份会话日志前缀核对通过。插件启用且唯一组件，真实历史及更早记录正常，HikBot 在线；十次稳定状态读取 36–56 ms。旧版本和完整停机备份保留。[发布验收与边界](../verification/2026-11-12-history-loading-deployment.md)。
 
 2026-11-11 19:12，本机 DSH 0.2.2-rc.1 已加载 !30 的 develop 合并提交 `3c58735171c7`。原生插件启用，工作台仅一个组件，HikBot 在线。重载前的 6 个项目、182 个事项、5172 条消息、43 次执行、36 条回复和 1378 份会话日志均通过保留核对。原安装目录 `.runtime/releases/2578d569f72c/` 和完整停机备份保留。[本机及原事项验收](../verification/2026-11-11-controller-history-recovery.md#合并版重载与原卡复核)。
 
