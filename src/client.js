@@ -443,7 +443,7 @@ window.__ModuleLoader__.load({
               items:[{id:"todos",label:"待办事项"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
               onSelect:id=>{setMenuOpen(false);show(id);},
               anchor:h("button",{className:"amr-project-icon", "aria-label":p.name+"项目菜单",onClick:()=>setMenuOpen(v=>!v)},h(IconEllipsisOutlineRegular))}),
-            h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
+            start && h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
               h("button",{className:"amr-project-icon","aria-label":"新建"+p.name+"工作对话",onClick:start},h(IconNewChatOutlineRegular)))));
         return h(HoverCard,{anchor,openDelayMs:800,grouped:true,disabled:menuOpen,
           content:h("div",{className:"amr-project-summary","aria-label":p.name+"项目概览"},
@@ -502,7 +502,8 @@ window.__ModuleLoader__.load({
               h(ProjectRow,{project:p,expanded,active:props.activeProject===p.id && props.panelActive,
                 toggle:()=>setCollapsed({...collapsed,[p.id]:expanded}),
                 show:view=>props.showProject(p,view),
-                start:()=>props.startSession(p.target.kind==="local"?p.target.workspaceId:p.assistant.workspaceId),
+                start:p.target.kind==="local" ? ()=>props.startSession(p.target.workspaceId)
+                  : p.assistant.workspaceId ? ()=>props.startSession(p.assistant.workspaceId) : undefined,
                 count:sessions.ids.filter(id=>ids.has(id) && !(workspaces.archivedSessionIds ?? []).includes(id)).length,
                 path:p.target.kind==="local" ? workspaces.items.find(w=>w.workspaceId===p.target.workspaceId)?.path : undefined}),
               expanded && h("div",{className:"amr-project-contents"},

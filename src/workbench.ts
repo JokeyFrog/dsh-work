@@ -17,7 +17,7 @@ import { isTodoBlocked, messageCutoff, conversationHistory, isBotChat, isBotMess
 import { Controller, matchesRule } from "./controller.js";
 import { pendingMessages, workProgress } from "./work-progress.js";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, copyFile, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { join, relative, isAbsolute, basename } from "node:path";
 import { Store, emptyState, migrateState } from "./store.js";
 import {
@@ -158,8 +158,10 @@ export class Workbench {
   }
   private async syncAssistantNames() {
     if (!this.s.account || !this.host.renameWorkspace) return;
+    const legacyProjects = this.s.projects.filter(p => !p.controller && p.assistant.workspaceId);
+    if (!legacyProjects.length) return;
     const workspaces = await this.host.projects();
-    for (const p of this.s.projects.filter(p => !p.controller)) {
+    for (const p of legacyProjects) {
       const workspace = workspaces.find(w => w.id === p.assistant.workspaceId && w.path === p.assistant.path);
       if (!workspace || workspace.name === p.assistant.name) continue;
       try { await this.host.renameWorkspace(workspace.id, p.assistant.name); }
@@ -460,7 +462,7 @@ export class Workbench {
     return this.serial(async () => {
       const project = this.project(id);
       await this.validateModel(provider, model, reasoningEffort);
-      if (this.host.renameWorkspace && project.assistant.name !== name)
+      if (project.assistant.workspaceId && this.host.renameWorkspace && project.assistant.name !== name)
         await this.host.renameWorkspace(project.assistant.workspaceId, name);
       project.assistant = { ...project.assistant, name, provider, model, reasoningEffort,
         followProjectName: name === defaultAssistantName(project.name) };
@@ -579,16 +581,8 @@ export class Workbench {
         .slice(0, 16);
       const path = join(this.store.root, "projects", account, input.id);
       await mkdir(path, { recursive: true, mode: 0o700 });
-      await copyFile(
-        join(this.packageRoot, "agent/AGENTS.md"),
-        join(path, "AGENTS.md"),
-      );
       const memory = `# ${projectName}\n\n执行目标：${targetName}\n\n仅记录本项目已确认的事实、待办和执行回执。\n`;
       await writeFile(join(path, "MEMORY.md"), memory, { mode: 0o600 });
-      const workspaceId = await this.host.openWorkspace(
-        path,
-        defaultAssistantName(projectName),
-      );
       const p: WorkProject = {
         id: input.id,
         name: projectName,
@@ -599,7 +593,6 @@ export class Workbench {
           reasoningEffort: input.reasoningEffort,
           name: defaultAssistantName(projectName),
           followProjectName: true,
-          workspaceId,
           path,
         },
         policies: [],
