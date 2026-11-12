@@ -1,5 +1,5 @@
 import { mergeConfirmation, confirmNotifiedMerge } from "./hikbot-merge.js";
-import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
+import { awaitsMergeReview, matchesMergeTarget, pullRequestName } from "./merge-state.js";
 import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
@@ -292,11 +292,11 @@ export class Workbench {
     if (!awaitsMergeReview(todo) || !this.controller.project?.controller?.enabled || this.controller.project.controller.autoProgress === "off") return;
     const target = { ...todo.pullRequest!, projectId: project.id, todoId: todo.id };
     this.queueControllerNotice("merge-review:" + digest(target), attentionNotice({
-      summary: `“${todo.title}”已提交合并请求，等待审查。`,
+      summary: `“${todo.title}”已提交 ${pullRequestName(target.url)}，等待审查。`,
       counterpart: todo.senderName || todo.senderId || "待确认",
       need: `审查提交到 ${target.targetBranch} 的改动。`,
       recommendation: ["打开合并请求，先核对改动范围和验证结果，再决定是否合入目标分支。"],
-      action: "同意当前版本请回复“确认合入”；有多条待审提醒时，请回复“确认合入 MR链接”。",
+      action: `同意当前版本请回复“确认合入”；有多条待审提醒时，请回复“确认合入 ${pullRequestName(target.url)}链接”。`,
       reason: `${project.name} · ${target.branch} → ${target.targetBranch} · 审查提交 ${target.commit.slice(0, 12)}。\n${target.url}`,
     }), false, target);
   }
@@ -1512,7 +1512,7 @@ export class Workbench {
           !matchesRule(rule, todo, this.s.messages))
       )
         throw new Error("派发规则已失效");
-      if(rule && ["change","test"].includes(todo.action))throw new Error("自动代码任务必须经独立工作副本、验证和 PR 流程推进");
+      if(rule && ["change","test"].includes(todo.action))throw new Error("自动代码任务必须经独立工作副本、验证和合并请求流程推进");
       const textOnly = !!rule && !rule.allowTools;
       if (
         textOnly &&
@@ -1821,8 +1821,8 @@ export class Workbench {
         };
         try {
           current();const pr=await this.delivery.publish(run.delivery!,todo,async()=>{current();await this.store.save();});
-          await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="tracking";todo.progression!.nextStep="实现与验证完成，等待 PR 审查："+pr.url;await this.store.save();});
-          this.recordControllerProgress("pr:"+run.id,`**PR 已提交**\n\n${todo.title}\n\n${pr.url}\n\n等待审查，未自动合并。`);
+          await this.serial(async()=>{current();todo.pullRequest=pr;todo.state="tracking";todo.progression!.nextStep=`实现与验证完成，${pullRequestName(pr.url)} 待审查：${pr.url}`;await this.store.save();});
+          this.recordControllerProgress("pr:"+run.id,`**${pullRequestName(pr.url)} 已提交 · 待审查**\n\n${todo.title}\n\n${pr.url}\n\n确认后合入 ${pr.targetBranch}，合入验证通过后事项完成。`);
         } catch(e){
           run.delivery!.state="failed";run.delivery!.error=e instanceof Error?e.message:"交付失败";
           await this.serial(async()=>{

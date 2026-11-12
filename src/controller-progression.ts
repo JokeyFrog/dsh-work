@@ -225,7 +225,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
       const prompt = handoff.prompt + (previous ? "\n\n接续同一任务分支。请核对已有改动、补齐实现与测试，并依据本次实测交回验收结果。" : "") + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
         "\n事实答复与上线通知交回主控，无需向用户再索取代发授权。";
       t.progression.evidencePending=false;
-      run.sessionId = await w.host.start(run.target, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及 PR 创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
+      run.sessionId = await w.host.start(run.target, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及合并请求创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
         run.sessionId = id; await w.store.save();
         signal.throwIfAborted();
         if (w.s.account?.username !== owner || w.s.paused || !c.enabled || w.isTodoBlocked(t) || t.autoAdvance === false ||
@@ -276,7 +276,7 @@ export function finishProgression(w: Workbench, run: Run) {
       t.state = "pending";
       t.progression.nextStep = "评估已验证，主控正在核对用户同意的实施范围";
     }
-    if(run.delivery && report.status==="completed")t.progression.nextStep="代码已完成，正在复核验证并创建 PR";
+    if(run.delivery && report.status==="completed")t.progression.nextStep="代码已完成，正在复核验证并创建合并请求";
   } catch (e) {
     t.state = "failed"; t.progression.phase = "review";
     t.progression.errorKind=run.state==="done"?"report":run.state==="unknown"?"uncertain":"execution";

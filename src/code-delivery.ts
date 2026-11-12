@@ -17,7 +17,7 @@ async function command(cwd:string, cmd:string, args:string[]) {
 }
 export function repository(remote:string) {
   const match=/^(?:git@([^:]+):|https:\/\/([^/@]+)\/)([\w./-]+?)(?:\.git)?$/.exec(remote);
-  if(!match) throw new Error("PR 提交只支持无内嵌凭据的 GitLab/GitHub SSH 或 HTTPS origin");
+  if(!match) throw new Error("合并请求提交只支持无内嵌凭据的 GitLab/GitHub SSH 或 HTTPS origin");
   return {host:match[1]??match[2]!,project:match[3]!.replace(/\.git$/,"")};
 }
 export async function prepareDelivery(root:string, target:Target, todo:Todo, runId:string, run=command):Promise<Delivery> {
@@ -28,7 +28,7 @@ export async function prepareDelivery(root:string, target:Target, todo:Todo, run
   for(const base of ["develop","main","master"]) {
     try {await run(target.path,"git",["rev-parse","--verify",`refs/remotes/origin/${base}`]);targetBranch=base;break;}catch{}
   }
-  if(!targetBranch)throw new Error("未找到 develop/main/master 基线，无法准备 PR");
+  if(!targetBranch)throw new Error("未找到 develop/main/master 基线，无法准备合并请求");
   const path=join(root,".runtime","code-delivery",runId),branch="codex/work-"+todo.id.slice(0,12)+"-"+runId.slice(0,8);
   await mkdir(join(root,".runtime","code-delivery"),{recursive:true,mode:0o700});
   await run(target.path,"git",["clone","--no-hardlinks","--no-checkout",target.path,path]);
@@ -105,7 +105,7 @@ export async function publishDelivery(delivery:Delivery,todo:Todo, persist:()=>P
   d.state="publishing";await persist();
   await run(d.path,"git",["push",d.remote,`HEAD:refs/heads/${d.branch}`]);
   await persist();
-  const repo=repository(d.remote),github=repo.host==="github.com";
+  const repo=repository(d.remote),github=repo.host==="github.com",name=github?"PR":"MR";
   const api=github?`repos/${repo.project}/pulls`:`projects/${encodeURIComponent(repo.project)}/merge_requests`;
   const args=["api","--hostname",repo.host,"--header","Content-Type: application/json"];
   const cli=github?"gh":"glab";
@@ -113,16 +113,16 @@ export async function publishDelivery(delivery:Delivery,todo:Todo, persist:()=>P
   const existing=JSON.parse(await run(d.path,cli,[...args,api+query]));
   let pr=existing[0];
   if(!pr) {
-    const body=`关联工作台事项：${todo.id}\n\n${todo.title}\n\n${todo.detail}\n\n本地验证：\n${d.checks.map(c=>`- ${c.command} ${c.args.join(" ")}：通过`).join("\n")}\n\n自动交付仅创建 PR，不自动合并。`;
+    const body=`关联工作台事项：${todo.id}\n\n${todo.title}\n\n${todo.detail}\n\n本地验证：\n${d.checks.map(c=>`- ${c.command} ${c.args.join(" ")}：通过`).join("\n")}\n\n${name} 待审查，确认后合入 ${d.targetBranch}。实际合入版本通过本地验证后，事项才完成。`;
     const file=join(d.path,"..",`pr-${todo.id}.json`);
     await writeFile(file,JSON.stringify(github?{title:todo.title,head:d.branch,base:d.targetBranch,body}:{title:todo.title,source_branch:d.branch,target_branch:d.targetBranch,description:body,remove_source_branch:false}),{mode:0o600});
     await persist();
     pr=JSON.parse(await run(d.path,cli,[...args,api,"--method","POST","--input",file]));
   }
   const head=github?pr.head?.ref:pr.source_branch,base=github?pr.base?.ref:pr.target_branch;
-  if(head!==d.branch || base!==d.targetBranch)throw new Error("PR 回执分支不匹配，请核对");
+  if(head!==d.branch || base!==d.targetBranch)throw new Error(`${name} 回执分支不匹配，请核对`);
   d.url=pr.web_url??pr.html_url;
-  if(typeof d.url!=="string" || !d.url.startsWith(`https://${repo.host}/`))throw new Error("PR 回执缺少有效链接");
+  if(typeof d.url!=="string" || !d.url.startsWith(`https://${repo.host}/`))throw new Error(`${name} 回执缺少有效链接`);
   d.state="submitted";await persist();
   return {url:d.url,branch:d.branch,commit:d.commit,targetBranch:d.targetBranch};
 }
