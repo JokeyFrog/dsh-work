@@ -34,4 +34,4 @@ updated: 2026-11-12
 - 没有重启/重载本机 DSH，没有修改现有账号、模型、项目、Bot 或会话；没有生产文件上传或对外消息实发。生产代理/隧道的具体配置未冒充已验收。
 - 用户提到的“大段空白”未取得其现场截图复现；已修正名称行及嵌入容器布局并做浏览器几何断言，不宣称所有原生私有布局都已实机复现。
 
-实现提交 1602c49；已将远端 develop 的 3e6d2ea 整合为 fc9bb7f 并推送任务分支。[MR !48](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/48) 的源/目标为 codex/browser-workspace-files-cast-20261112 → develop。整合后 783 项测试、构建、主控和通道 SDK 契约再次通过；图片和插件契约覆盖的路径未在整合中变化，沿用有效结果。代码图 bootstrap、文档严格审计与导出通过，0 本地引用缺口。最终合入记录在收尾补充。
+实现提交 1602c49；已将远端 develop 的 3e6d2ea 整合为 fc9bb7f 并推送任务分支。[MR !48](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/48) 的源/目标为 codex/browser-workspace-files-cast-20261112 → develop。整合后 783 项测试、构建、主控和通道 SDK 契约再次通过；图片和插件契约覆盖的路径未在整合中变化，沿用有效结果。代码图 bootstrap、文档严格审计与导出通过，0 本地引用缺口。远端最终合入状态以该 MR 记录为准；本机本轮代码未重载。
