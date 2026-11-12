@@ -12,6 +12,8 @@ updated: 2026-11-12
 
 ## 发布来源
 
+2026-11-12，主控非 JSON/DSML 输出修复已通过 [MR !45](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/45) 合入 develop，本机从 **9d6e74e01edf77b6d3a9dd5352cd77de6e25d560** 的独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。775 项发布测试、构建、四项 SDK 与 45 项制品通过；真实后台采样 8 份合法 JSON、无新解析失败，原 DeepSeek Anthropic 路由 3 次合成只读调用均首次输出合法 JSON。原 6 项目、191 事项、4979 消息、45 执行、35 回复、1747 份会话日志前缀和模型配置保留；旧版本和完整备份保留，见[本机验收](../verification/2026-11-12-controller-json-deployment.md)。
+
 2026-11-12，主控分工作模型与原生配置布局已通过 [MR !43](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/43) 合入 develop，本机 DSH / SDK 0.2.2-rc.2 从 **1e629894329c0f618ff73e03e53a8636ed078dfc** 的独立发布目录加载。765 项发布测试、构建、四项 SDK、45 项制品、真实五分类配置页及唯一原生插件实例验证通过。6 项目、191 事项、4984 消息、45 执行、35 回复及 1738 份会话日志前缀保留；原待生效模型配置按已保存值自动应用，宿主默认模型未改变。主控三路均恢复活动，HikBot 在线。旧发布和完整停机备份保留，见[部署验收](../verification/2026-11-12-controller-work-models-deployment.md)。
 
 2026-11-12，用户另外要求清理旧助理入口并保留项目记忆、历史会话。已用原生“删除工作区”移除当时剩余的两个旧登记“测试助理”和“amr-intellitest-platform-github · 助理”，目录和会话不删除；旧会话在“未分组”中实际打开，11 个记忆相关文件与 1,738 份会话日志原有内容通过保留核对。主控、业务项目登记和当前 4bb5acef0559 安装保持，未再次重载。[清理验收与恢复边界](../verification/2026-11-12-legacy-assistant-cleanup.md)。
