@@ -1,5 +1,18 @@
 import type { Workbench } from "./workbench.js";
 
+export function controllerSegments(w:Workbench,before?:string) {
+  w.requireLogin();
+  const project=w.controller.project;
+  if(!project)throw Error("请先配置主控 Agent");
+  const sessions=project.controller?.context?.sessions ?? [];
+  const end=before ? sessions.findIndex(s=>s.id===before) : sessions.length;
+  if(end<0)throw Error("历史位置已变化，请回到最新记录");
+  const start=Math.max(0,end-32);
+  return {owner:w.s.account!.username,projectId:project.id,total:sessions.length,
+    sessions:sessions.slice(start,end).map(({id,startedAt,archivedAt,nativeArchivedAt},i)=>({id,startedAt,archivedAt,nativeArchivedAt,ordinal:start+i+1})).reverse(),
+    nextBefore:start>0 ? sessions[start]!.id : undefined};
+}
+
 export interface TranscriptEntry {
   id: string;
   role: "user" | "assistant" | "record" | "internal";

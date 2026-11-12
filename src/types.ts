@@ -437,6 +437,9 @@ export interface Host {
   controllerBudget?(assistant: Assistant): Promise<number>;
   countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
+  controllerHistoryVersions?(sessionIds: string[]): Promise<Map<string,string>>;
+  redactControllerHistory?(entries: NativeEntry[]): NativeEntry[];
+  archiveControllerSession?(sessionId:string): Promise<boolean>;
   controllerTranscript?(sessionId: string): Promise<import("./controller-transcript.js").TranscriptEntry[]>;
   needsLoginRotation?(sessionId: string): boolean;
   clearLoginRedactions?(): void;

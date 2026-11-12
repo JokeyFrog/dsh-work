@@ -42,11 +42,48 @@ export class ControllerSessions {
     });
   }
   async history(persist = true) {
-    const rows: NativeEntry[] = [];
-    for (const session of contextState(this.p).sessions) {
-      rows.push(...await this.sessionHistory(session.id, persist));
+    const sessions=contextState(this.p).sessions;
+    const versions=await this.w.host.controllerHistoryVersions?.(sessions.map(s=>s.id));
+    const cached=versions?.size ? await this.archive.index.histories(versions) : new Map<string,NativeEntry[]>();
+    const changed:{id:string;revision:string;entries:NativeEntry[]}[]=[];
+    const rows:NativeEntry[][]=[];
+    // Cold rebuilds are bounded; warm preparations use one metadata listing and the derived index.
+    for(let offset=0;offset<sessions.length;offset+=4){
+      rows.push(...await Promise.all(sessions.slice(offset,offset+4).map(async session=>{
+        const saved=cached.get(session.id);
+        if(saved)return saved;
+        const entries=await this.sessionHistory(session.id,persist), revision=versions?.get(session.id);
+        if(revision)changed.push({id:session.id,revision,entries});
+        return entries;
+      })));
     }
-    return rows;
+    if(changed.length)await this.archive.index.rememberHistories(changed);
+    const result=this.w.host.redactControllerHistory?.(rows.flat()) ?? rows.flat();
+    if(persist)await this.archiveInactive(result);
+    return result;
+  }
+  private async archiveInactive(entries:NativeEntry[]) {
+    if(!this.w.host.archiveControllerSession)return;
+    const state=contextState(this.p), now=Date.now(),owner=this.w.s.account?.username;
+    const current=()=>!this.w.controllerSignal.aborted && this.w.controller.project===this.p && this.w.s.account?.username===owner && !this.w.s.paused;
+    const pending=new Set(entries.filter(e=>e.input && e.time>=(state.captureSince ?? Infinity) &&
+      !state.completedInputs?.includes("native:"+e.id) && !this.w.s.triaged.includes("native:"+e.id)).map(e=>e.id.slice(0,e.id.lastIndexOf(":"))));
+    const recent=new Set(state.sessions.slice(-32).map(s=>s.id));
+    const candidates=state.sessions.filter(s=>s.archivedAt && s.checkpoint && !s.nativeArchivedAt &&
+      s.archivedAt<now-86400000 && (s.nativeArchiveRetryAt ?? 0)<=now && s.id!==this.p.chatSessionId && !recent.has(s.id) && !pending.has(s.id)).slice(0,8);
+    let changed=false;
+    for(const segment of candidates){
+      if(!current())break;
+      try{
+        await this.verify(segment.checkpoint!);
+        if(!current())break;
+        // No forced stop: the native gate refuses running, queued and other active sessions.
+        if(!await this.w.host.archiveControllerSession(segment.id))break;
+        segment.nativeArchivedAt=Date.now();delete segment.nativeArchiveRetryAt;
+      }catch{segment.nativeArchiveRetryAt=Date.now()+60000;}
+      changed=true;
+    }
+    if(changed && current())await this.w.store.save();
   }
   private async sessionHistory(id: string, persist = true) {
     const stored = await this.archive.get<NativeEntry[]>("sessions", id) ?? [];

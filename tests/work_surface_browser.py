@@ -1694,6 +1694,13 @@ with sync_playwright() as p:
             route.fulfill(response=response, json=value)
         page.route('**/api/state', context_fixture)
         page.route('**/api/navigation', context_fixture)
+        def segments_fixture(route):
+            response = route.fetch()
+            value = response.json()
+            value.update(total=2, sessions=[{'id': pointer, 'startedAt': 3, 'ordinal': 2},
+                                           {'id': 'old-session', 'startedAt': 1, 'archivedAt': 2, 'ordinal': 1}], nextBefore=None)
+            route.fulfill(response=response, json=value)
+        page.route('**/api/controller/segments', segments_fixture)
         goto('controller')
         page.get_by_text('已记住的习惯（1）', exact=True).click()
         page.get_by_text('记忆变更与来源', exact=True).click()
