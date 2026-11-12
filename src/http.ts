@@ -1,4 +1,5 @@
 import { navigationProjects } from "./navigation.js";
+import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
 import { documentSpaces, listDocuments } from "./documents.js";
 import { binaryRoute, projectRoute } from "./project-http.js";
 import { randomUUID } from "node:crypto";
@@ -61,6 +62,7 @@ function sameOrigin(req: IncomingMessage) {
   }
 }
 export function createHandler(workbench: Workbench, packageRoot: string) {
+  const sendSnapshot=createSnapshotResponder();
   const previews = new Map<string, { args: string[]; expires: number }>();
   return async (req: IncomingMessage, res: ServerResponse) => {
     const requestUrl = new URL(req.url ?? "/", "http://localhost");
@@ -139,7 +141,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
         };
       else if (read && route === "state")
         result = {
-          ...(workbench.s.account ? workbench.s : emptyState()),
+          ...workSnapshot(workbench.s.account ? workbench.s : emptyState(),String(req.headers["x-hikwork-view"] ?? "todos")),
           workProgress: workbench.progress,
           backgroundActivity: workbench.controller.backgroundActivity,
           controllerActivities: workbench.controller.currentActivities,
@@ -160,7 +162,7 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
               workbench.bots.authenticated(workbench.s.account.username),
           ),
           downloads: workbench.s.account
-            ? await workbench.files.list(workbench.s.account.username)
+            ? await workbench.files.list(workbench.s.account.username, false)
             : [],
         };
       else if (read && route === "catalog")
@@ -381,7 +383,8 @@ export function createHandler(workbench: Workbench, packageRoot: string) {
           result = { error: "操作不存在" };
         }
       }
-      res.end(JSON.stringify(result));
+      if(read && ["state","navigation"].includes(route))sendSnapshot(req,res,result);
+      else res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode =
         e instanceof CastError

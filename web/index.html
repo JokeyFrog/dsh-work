@@ -4,10 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>amr-test-work · 智能测试工作台</title>
+    <style>
+      html,body{height:100%;margin:0;background:var(--dsw-alias-bg-layer-1,#fafafa);color:var(--dsw-alias-label-primary,#333);font:14px/1.6 system-ui,sans-serif}
+      .startup{min-height:100vh;display:grid;place-content:center;gap:12px;text-align:center}
+      .startup p{margin:0}.startup a{color:inherit;text-underline-offset:4px}
+      @media(prefers-color-scheme:dark){html,body{background:#191a1c;color:#ddd}}
+    </style>
     <link rel="stylesheet" href="./app.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="startup" role="status"><p>正在加载工作台…</p><a href="">重新加载</a><noscript>请启用 JavaScript 后重新加载。</noscript></div></div>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

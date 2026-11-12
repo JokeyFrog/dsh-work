@@ -705,6 +705,26 @@ export class DshHost implements Host {
     this.controllerSessions.add(id);
     this.contextProviders.set(id, provider);
   }
+  async controllerHistoryVersions(ids: string[]): Promise<Map<string,string>> {
+    const wanted=new Set(ids), versions=new Map<string,string>();
+    if(this.ctx.sessionPersistence){
+      const rows=await this.ctx.sessionPersistence.list({signal:AbortSignal.timeout(ASSISTANT_TIMEOUT_MS)});
+      for(const row of rows)if(wanted.has(row.header.id))versions.set(row.header.id,JSON.stringify(["history-v1",row.header.version,row.location,row.header.createdAt,row.revision]));
+    }
+    for(const id of ids){
+      const live=this.ctx.sessions?.get(id);
+      if(live)versions.set(id,JSON.stringify(["history-v1","live",live.header.version,live.header.createdAt,live.seq]));
+    }
+    return versions;
+  }
+  redactControllerHistory(entries:NativeEntry[]) {
+    return entries.map(entry=>({...entry,text:this.loginRedactions.mask(redactLogin(entry.text))}));
+  }
+  async archiveControllerSession(id:string) {
+    if(!this.ctx.workspaceRegistry?.archiveSession)return false;
+    await this.ctx.workspaceRegistry.archiveSession(id);
+    return true;
+  }
   async controllerHistory(id: string): Promise<NativeEntry[]> {
     const observation = await this.ctx.sessionQuery.observeSession(id, { signal: AbortSignal.timeout(ASSISTANT_TIMEOUT_MS), projectionMode: "none" });
     try {
@@ -738,7 +758,7 @@ export class DshHost implements Host {
       finally { observation[Symbol.dispose](); }
     })();
     this.transcripts.set(id, pending);
-    while(this.transcripts.size>32)this.transcripts.delete(this.transcripts.keys().next().value!);
+    while(this.transcripts.size>64)this.transcripts.delete(this.transcripts.keys().next().value!);
     try {
       const entries=await pending;
       if(entries.reduce((n,e)=>n+e.text.length,0)>256000 && this.transcripts.get(id)===pending)this.transcripts.delete(id);

@@ -133,10 +133,15 @@ window.__ModuleLoader__.load({
       function Panel() {
         const {view,account,addProject,mode,projectId,todoFilter,todoOpening} = useMode();
         const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
+        const frameKey=view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??"")+":"+(todoOpening??"");
+        const [ready,setReady]=React.useState(""),[attempt,setAttempt]=React.useState(0);
+        const loaded=ready===frameKey+":"+attempt;
         if (mode !== "amr" || activePanel !== "amr-test-work") return null;
-        return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0}},
+        return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0,position:"relative"}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??"")+":"+(todoOpening??""),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,border:0}}));
+          h("iframe",{key:frameKey+":"+attempt,onLoad:()=>setReady(frameKey+":"+attempt),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,visibility:loaded?"visible":"hidden",border:0}}),
+          !loaded && h("div",{role:"status",style:{position:"absolute",inset:"48px 0 0",display:"grid",placeContent:"center",gap:12,textAlign:"center",color:"var(--dsw-alias-label-primary,#333)"}},
+            h("span",null,"正在加载工作台…"),h("button",{onClick:()=>setAttempt(value=>value+1)},"重新加载")));
       }
       function CastDialog() {
         const {cast} = useMode(), dialog = React.useRef(null), primary = React.useRef(null);

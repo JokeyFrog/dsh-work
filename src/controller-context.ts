@@ -49,7 +49,7 @@ export interface ControllerContextState {
   captureSince?: number;
   completedInputs?: string[];
   styleProcessed?: string[];
-  sessions: { id: string; startedAt: number; archivedAt?: number; checkpoint?: ContextCheckpoint }[];
+  sessions: { id: string; startedAt: number; archivedAt?: number; checkpoint?: ContextCheckpoint; nativeArchivedAt?:number; nativeArchiveRetryAt?:number }[];
   checkpoint?: ContextCheckpoint;
   summaryProgress?: { id: string; offset: number; total: number; updatedAt: number };
   rotation?: { id: string; from: string; to: string; checkpoint: ContextCheckpoint; stage: "prepared" | "created" };
