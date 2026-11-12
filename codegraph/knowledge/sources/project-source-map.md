@@ -4,6 +4,8 @@ updated: 2026-11-12
 ---
 # 项目源映射
 
+2026-11-12 滚动调度已通过 !49 合入，并从 **ec92e6c76505** 正常重载本机 DSH / SDK 0.2.2-rc.2，固定版本、802 项发布回归、四项 SDK、45 项制品、唯一运行插件及全部原数据/模型配置保留以[部署验收](../../../docs/verification/2026-11-12-controller-rolling-deployment.md)为准。消息和推荐恢复两路，实际消息整理与推荐检查已接纳；自然窗口的完整三回合时间见证缺口保留，不能将其说成真实吞吐测量已通过。
+
 2026-11-12 主控滚动补位以[消息调度](../../../docs/controller-message-turn.md#滚动补位与短状态提交2026-11-12)、[主控契约](../../../docs/controller.md#滚动并发与等待隔离2026-11-12)、[启动与发送](../../../docs/controller-progression.md#并发启动与发送2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-rolling-scheduling.md)为当前实现来源：消息/复核/推荐持续补位、评分及职责提炼有界并行，同步、启动和发送移出共享状态队列。802 项、构建及四项安装 SDK 通过；历史诊断仅说明旧版本，本机固定版本另按部署契约核对。
 
 2026-11-12 网页目录、文件与独立投屏以[接口契约](../../../docs/browser-files-and-cast.md)、[界面规范](../../../docs/ui-style.md#网页目录与文件操作2026-11-12)、[投屏摘要](../current/meeting-cast.md)及[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)为准：Work 目录使用当前原生工作区标题/顺序，附件由当前客户端保存；网页只下载独立 Windows EXE。后台认证、中转和缓存保留，安装路由复用原生 owner Peer 准入；Windows 实机和物理投屏由用户验证，本机未重载。
