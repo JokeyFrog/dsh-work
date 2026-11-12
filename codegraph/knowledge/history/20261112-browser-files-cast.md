@@ -4,7 +4,7 @@ updated: 2026-11-12
 ---
 # 网页目录、文件与独立投屏
 
-用户先要求评估网页目录不一致/留白、文件操作跑在 DSH 主机及网页投屏的修改风险，随后明确授权全部实现，并确认允许 DSH 认证及中转，Windows 由其自行验证。实现起点为 develop 的 1e629894329c0f618ff73e03e53a8636ed078dfc，任务分支 codex/browser-workspace-files-cast-20261112；提交及合入记录在交付时补充。
+用户先要求评估网页目录不一致/留白、文件操作跑在 DSH 主机及网页投屏的修改风险，随后明确授权全部实现，并确认允许 DSH 认证及中转，Windows 由其自行验证。实现起点为 develop 的 1e629894329c0f618ff73e03e53a8636ed078dfc，任务分支 codex/browser-workspace-files-cast-20261112；实现提交 1602c49，整合远端 develop 的 3e6d2ea 后为 fc9bb7f，已推送；[MR !48](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/48) 目标 develop，最终合入状态见验收记录。
 
 Work 本地项目显示名/顺序从原生 workspace 快照投影，图标/名称列固定，子会话使用原生语义工具栏标记和限定缩进。原生查看偏好、业务项目、Bot 和历史不迁移。文件新增原始字节读取，保留缓存与读图语义；父客户端验证 iframe 后调用原生 fileActions，网页选择/保存发生于用户电脑。普通局域网 HTTP 补齐 UUID v4 请求标识。
 
