@@ -392,7 +392,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       if (!(error instanceof ZodError) && !(error instanceof SyntaxError) || round >= expansionLimit || correctedFormat) throw error;
       correctedFormat = true;
       input.validationFeedback = error instanceof ZodError ? controllerFormatFeedback(error) :
-        ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown，保留已读取证据和未解决问题。"];
+        ["上一份响应不是完整有效的 JSON；本轮尚未提交。请重新输出完整 JSON 对象，不带 Markdown、DSML/XML 或工具调用。需要补读时使用 contextRequests 数组，保留已读取证据和未解决问题。"];
       continue;
     }
     assertCurrent();

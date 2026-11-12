@@ -134,11 +134,39 @@ try {
       registerAdapter:(_routes,value)=>{adapter=value;return {replace(){}};}}},
     ModelConfig({providers:{fixture:{api:'openai-responses',baseURL:'https://fixture.invalid/v1',apiKeyEnv:'FIXTURE_API_KEY',transport:'sse',
       models:[64000,32768].map(maxTokens=>({id:'configured-'+maxTokens,contextWindow:1000000,maxTokens,
-        reasoningEfforts:maxTokens===64000?{low:'low',high:'high'}:false}))}}}));
+        reasoningEfforts:maxTokens===64000?{low:'low',high:'high'}:false}))},
+      'anthropic-fixture':{api:'anthropic-messages',baseURL:'https://fixture.invalid',apiKeyEnv:'FIXTURE_API_KEY',
+        models:[{id:'configured-anthropic',contextWindow:131072,maxTokens:32768,reasoningEfforts:false}]}}}));
   const originalFetch=globalThis.fetch, wireLimits=[], wireEfforts=[];
+  let anthropicCalls=0;
   globalThis.fetch=async(url,options)=>{
+    const requestUrl=typeof url?.url==='string'?url.url:String(url);
+    if(new URL(requestUrl).pathname==='/v1/messages') {
+      assert.equal(new URL(requestUrl).origin,'https://fixture.invalid');
+      const request=JSON.parse(options?.body ?? await url.text());anthropicCalls++;
+      assert.match(JSON.stringify(request.system),/JSON.*DSML/,'Anthropic routes must receive the system JSON protocol');
+      assert.ok(!request.tools?.length,'DSML is response data, never an executable tool declaration');
+      const dsml='<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="todo">\n<｜｜DSML｜｜ parameter name="id" string="true">fixture-wire-todo</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
+      if(anthropicCalls===2) {
+        assert.match(JSON.stringify(request.messages),/fixture-anthropic-evidence/);
+        assert.match(JSON.stringify(request.messages),/fixture-wire-todo/);
+      }
+      const text=anthropicCalls===1 ? dsml : JSON.stringify({answer:'读取原事项',items:[],memories:[],contextRequests:[{kind:'todo',id:'fixture-wire-todo'}]});
+      const events=[
+        {type:'message_start',message:{id:'msg_anthropic',type:'message',role:'assistant',model:'configured-anthropic',content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:100,output_tokens:0}}},
+        {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+        {type:'content_block_delta',index:0,delta:{type:'text_delta',text}},
+        {type:'content_block_stop',index:0},
+        {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:20}},
+        {type:'message_stop'},
+      ];
+      return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+    }
     assert.equal(String(url),'https://fixture.invalid/v1/responses');
     const request=JSON.parse(options.body);wireLimits.push(request.max_output_tokens);wireEfforts.push(request.reasoning?.effort);
+    const systemText=request.instructions ?? (request.input ?? []).filter(item=>['system','developer'].includes(item.role))
+      .flatMap(item=>typeof item.content==='string'?[item.content]:item.content.map(block=>block.text ?? '')).join('\n');
+    assert.match(systemText,/JSON.*DSML/,'structured JSON instructions must reach the actual provider wire at system priority');
     const text='{"answer":"configured output","items":[],"memories":[]}';
     const part={type:'output_text',text,annotations:[]};
     const item={id:'msg_fixture',type:'message',phase:'final_answer',role:'assistant',status:'completed',content:[part]};
@@ -175,6 +203,11 @@ try {
     }
     assert.deepEqual(wireLimits,[64000,32768]);
     assert.deepEqual(wireEfforts,['high',undefined]);
+    const corrected=await configuredHost.control({provider:'anthropic-fixture',model:'configured-anthropic'},
+      '{"source":"fixture-anthropic-evidence"}',new AbortController().signal);
+    assert.deepEqual(corrected.contextRequests,[{kind:'todo',id:'fixture-wire-todo'}]);
+    assert.equal(anthropicCalls,2,'the real Anthropic adapter must retain the same one-correction bound');
+    console.log('PASS: installed Anthropic Messages adapter sends the system JSON protocol and corrects a normally finished DSML candidate once, retaining evidence and zero tools');
   } finally {globalThis.fetch=originalFetch;}
   const worker=Session.create('investigation-token-contract');
   worker.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:evidence}]}),{surfaceOp:'append'});

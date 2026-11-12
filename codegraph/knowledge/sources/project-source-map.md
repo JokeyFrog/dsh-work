@@ -4,6 +4,8 @@ updated: 2026-11-12
 ---
 # 项目源映射
 
+2026-11-12 主控非 JSON 输出修复以[结构化输出契约](../../../docs/controller.md#结构化输出与格式恢复2026-11-12)、[上下文摘要](../current/controller-context.md)和[本地验收](../../../docs/verification/2026-11-12-controller-json-output.md)为准：独立系统协议、有界语法纠正、取证循环和宿主的单一纠正归属；DSML 仍不执行为工具。本机实际加载另行验收。
+
 2026-11-12 主控三类工作独立模型及简约配置以[主控契约](../../../docs/controller.md#按工作配置模型2026-11-12)、[界面规范](../../../docs/ui-style.md#主控配置2026-11-12)、[当前摘要](../current/work-surface.md#主控分工作模型与简约配置2026-11-12)及[本地验收](../../../docs/verification/2026-11-12-controller-work-models.md)为准。旧单模型配置自动回退；新配置待当前批次完成后生效。已通过 MR !43 合入并从 1e629894329c 重载本机 DSH 0.2.2-rc.2，真实五分类、单实例及原数据保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-work-models-deployment.md)。
 
 2026-11-12 本机旧助理入口清理以[本机环境](../../../docs/environments/local-dsh.md#发布来源)、[当前项目助理摘要](../current/project-assistant.md)和[清理验收](../../../docs/verification/2026-11-12-legacy-assistant-cleanup.md)为准：按用户授权移除当时剩余的两个原生登记，保留内部记忆目录和全部历史会话；旧会话实际从“未分组”打开。安装代码及主控保持。
