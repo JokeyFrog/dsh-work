@@ -32,7 +32,8 @@ try {
     throw Error("本地投屏程序与发布清单不一致，请先运行 build:cast。");
   await copyFile(source,"dist/"+castManifest.fileName);
 } catch(error) {if(error.code!=="ENOENT") throw error;}
-if (process.platform === "darwin")
+if (process.platform === "darwin") {
+  execFileSync("xcrun", ["swiftc", "native/HiklinkKeychain.swift", "-o", "lib/hiklink-keychain", "-framework", "Security", "-framework", "LocalAuthentication"], {stdio:"inherit"});
   execFileSync(
     "xcrun",
     [
@@ -47,4 +48,5 @@ if (process.platform === "darwin")
     ],
     { stdio: "inherit" },
   );
+}
 console.log("Built DSH host, client module and amr-test-work interface.");

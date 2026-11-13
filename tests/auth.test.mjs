@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { isTokenExpired } from "../vendor/hiklink-cli/src/auth.mjs";
+import { isTokenExpired, readSystemCredentialPassword } from "../vendor/hiklink-cli/src/auth.mjs";
 import { main } from "../vendor/hiklink-cli/src/cli.mjs";
 
 const jwt = (exp) =>
@@ -24,7 +24,7 @@ test("opaque credentials do not trigger repeated Keychain reads; JWT expiry rema
   );
 });
 
-async function authFixture(t, { token, systemToken = jwt(1), denied = false, platform = "darwin", status = 200, errcode = 40030 } = {}) {
+async function authFixture(t, { token, systemToken = jwt(1), savedPassword, renewedToken, denied = false, helperMissing = false, platform = "darwin", status = 200, errcode = 40030 } = {}) {
   await mkdir(resolve(".runtime"), { recursive: true });
   const root = await mkdtemp(resolve(".runtime/auth-keychain-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -56,33 +56,98 @@ async function authFixture(t, { token, systemToken = jwt(1), denied = false, pla
   const configFile = join(process.env.HIKLINK_CONFIG_DIR, "config.json");
   await writeFile(configFile, JSON.stringify({ username: "test-user", accessToken: token }));
   t.mock.method(os, "homedir", () => root);
-  t.mock.method(fs, "existsSync", () => true);
-  const spawns = [], requests = [];
+  t.mock.method(fs, "existsSync", path => !(helperMissing && String(path).endsWith("/hiklink-keychain")));
+  const spawns = [], requests = [], inputs = [];
+  let loggedIn = false;
   t.mock.method(childProcess, "spawn", (file, args, options) => {
     spawns.push({ file, args, options });
     const child = new EventEmitter();
     child.stdin = new PassThrough();
+    child.stdin.on("data", chunk => inputs.push(chunk.toString()));
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
     child.kill = () => true;
     process.nextTick(() => {
       const credentialRead = file === "/usr/bin/security" || file === "powershell";
       if (credentialRead && !denied) child.stdout.write(JSON.stringify({ token: systemToken }));
+      const silentRead = file.endsWith("/hiklink-keychain");
+      let value;
+      if (silentRead && !denied) {
+        if (args.at(-1).startsWith("pwd-")) value = savedPassword;
+        else value = savedPassword === undefined && !args.includes("--interactive") ? undefined : JSON.stringify({ token: loggedIn ? renewedToken || systemToken : systemToken });
+        if (value !== undefined) child.stdout.write(value);
+      }
+      if (!credentialRead && !silentRead) loggedIn = true;
       child.stdout.end();
       child.stderr.end();
-      child.emit("close", credentialRead && denied ? 1 : 0);
+      child.emit("close", credentialRead && denied || silentRead && value === undefined ? 1 : 0);
     });
     return child;
   });
   syncBuiltinESMExports();
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push({ url: String(url), options });
+    if (renewedToken && options.headers.Authorization === renewedToken)
+      return Response.json({errcode:0, data:[]});
     return Response.json({ errcode, errmsg: errcode ? "token expired" : "ok", data: [] }, { status });
   });
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "error", () => {});
   const call = () => main(["im", "chat-list", "--base-url=http://hiklink.invalid"]);
-  return { spawns, requests, call, config: async () => JSON.parse(await readFile(configFile, "utf8")) };
+  return { spawns, requests, inputs, call, config: async () => JSON.parse(await readFile(configFile, "utf8")) };
+}
+
+test("a valid stored login does not read any system credential", async t => {
+  const {call, spawns} = await authFixture(t, {token:jwt(4102444800), errcode:0});
+  assert.equal(await call(), 0);
+  assert.equal(spawns.length, 0);
+});
+
+test("a failed renewal invokes the official login only once per command", async t => {
+  const {call, spawns} = await authFixture(t, {token:jwt(1), savedPassword:"synthetic-password"});
+  assert.equal(await call(), 1);
+  assert.equal(spawns.filter(s => /HikLink-cli-darwin-/.test(s.file)).length, 1);
+});
+
+test("a missing macOS helper fails without falling back to interactive readers", async t => {
+  const {call, spawns} = await authFixture(t, {token:jwt(1), helperMissing:true});
+  assert.equal(await call(), 1);
+  assert.equal(spawns.length, 0);
+});
+
+for (const [stored, expected] of [
+  ["123456", "123456"], [" p@ss中文 ", " p@ss中文 "],
+  [JSON.stringify({password:"synthetic-password"}), "synthetic-password"],
+  [JSON.stringify("synthetic-password"), "synthetic-password"],
+  [JSON.stringify({token:"synthetic-token"}), null], ["unsafe\ninput", null],
+]) {
+  test(`macOS saved password preserves its format (${JSON.stringify(expected)})`, async t => {
+    await authFixture(t, {savedPassword:stored});
+    assert.equal(await readSystemCredentialPassword("test-user"), expected);
+  });
+}
+
+test("macOS password lookup never falls back to another OA identity", async t => {
+  const {spawns} = await authFixture(t, {savedPassword:"synthetic-password"});
+  assert.equal(await readSystemCredentialPassword("unknown-user"), null);
+  assert.equal(spawns.length, 0);
+});
+
+for (const [name, token] of [["local expiry", jwt(1)], ["server invalidation before expiry", jwt(4102444800)]]) {
+  test(`macOS uses the existing OA Keychain password after ${name}`, async t => {
+    const renewedToken = jwt(4102444900);
+    const {spawns, inputs, call, config, requests} = await authFixture(t,
+      {token, systemToken:token, savedPassword:"synthetic-saved-password", renewedToken});
+    assert.equal(await call(), 0, "expired login must recover using the saved OA password");
+    assert.equal((await config()).accessToken, renewedToken);
+    assert.equal(requests.at(-1).options.headers.Authorization, renewedToken);
+    assert.equal(spawns.filter(s => /HikLink-cli-darwin-/.test(s.file)).length, 1);
+    assert.ok(spawns.some(s => s.args[0] === "pwd-Global-test-user5098"));
+    assert.deepEqual(inputs, ["synthetic-saved-password\n"]);
+    assert.ok(spawns.every(s => s.file !== "/usr/bin/security"), "background recovery must not open Keychain UI");
+    assert.ok(spawns.every(s => !s.args.join(" ").includes("synthetic-saved-password")));
+    assert.ok(spawns.every(s => s.options.env?.HIKLINK_PASSWORD === undefined));
+  });
 }
 
 for (const [name, options] of [
@@ -91,33 +156,35 @@ for (const [name, options] of [
   ["server rejection before local JWT expiry", { token: jwt(4102444800) }],
   ["denied Keychain access", { token: jwt(1), denied: true }],
 ]) {
-  test(`macOS automatic recovery never opens Keychain after ${name}`, async t => {
+  test(`macOS automatic recovery never prompts for Keychain access after ${name}`, async t => {
     const { spawns, call } = await authFixture(t, options);
     for (let attempt = 0; attempt < 3; attempt++) assert.equal(await call(), 1);
-    assert.equal(spawns.length, 0, "repeated background probes must not start an interactive credential reader");
+    assert.ok(spawns.length > 0);
+    assert.ok(spawns.every(s => s.file.endsWith("/hiklink-keychain") && !s.args.includes("--interactive")), "background probes must only use the reader with system UI disabled");
   });
 }
 
 test("macOS missing credentials fail without opening Keychain", async t => {
   const { spawns, call } = await authFixture(t);
   await assert.rejects(call(), /未登录|登录态已失效/);
-  assert.equal(spawns.length, 0);
+  assert.ok(spawns.every(s => s.file.endsWith("/hiklink-keychain") && !s.args.includes("--interactive")));
 });
 
 test("explicit macOS login can read the matching Keychain token and resume API calls", async t => {
   const token = jwt(4102444800);
   const { spawns, requests, call, config } = await authFixture(t, { systemToken: token, errcode: 0 });
   assert.equal(await main(["login", "--username=test-user"]), 0);
-  assert.equal(spawns.length, 2);
+  assert.equal(spawns.length, 3);
   assert.match(spawns[0].file, /HikLink-cli-darwin-/);
   assert.deepEqual(spawns[0].args, ["login", "-u", "test-user"]);
   assert.equal(spawns[0].options.env.HIKLINK_PASSWORD, undefined);
-  assert.equal(spawns[1].file, "/usr/bin/security");
-  assert.deepEqual(spawns[1].args, ["find-generic-password", "-s", "HikLink-cli", "-a", "Global-test-user5098", "-w"]);
+  assert.ok(spawns[1].file.endsWith("/hiklink-keychain"));
+  assert.deepEqual(spawns[1].args, ["--interactive", "Global-test-user5098"]);
+  assert.deepEqual(spawns[2].args, ["--interactive", "pwd-Global-test-user5098"]);
   assert.equal((await config()).accessToken, token);
   assert.equal(await call(), 0);
   assert.equal(requests[0].options.headers.Authorization, token);
-  assert.equal(spawns.length, 2, "valid stored credentials must not read Keychain again");
+  assert.equal(spawns.length, 3, "valid stored credentials must not read Keychain again");
 });
 
 test("denying explicit macOS login does not allow background Keychain prompts later", async t => {
@@ -126,7 +193,7 @@ test("denying explicit macOS login does not allow background Keychain prompts la
   assert.equal((await config()).accessToken, jwt(1));
   const loginSpawns = spawns.length;
   for (let attempt = 0; attempt < 3; attempt++) assert.equal(await call(), 1);
-  assert.equal(spawns.length, loginSpawns);
+  assert.ok(spawns.slice(loginSpawns).every(s => s.file.endsWith("/hiklink-keychain") && !s.args.includes("--interactive")));
 });
 
 test("MOA authentication never falls back to HikLink Keychain", async t => {
