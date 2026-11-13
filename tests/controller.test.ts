@@ -7682,3 +7682,13 @@ if(!rows[endpoint]){process.stderr.write('HTTP 404');process.exit(1);}process.st
   const copy=new Store(root);await copy.load();assert.equal(copy.state.todos[0]!.closure?.projectMerge?.criteria[0]?.text,"重连恢复");
   reconcileLifecycle(w.s,p,()=>false,Date.now()+86400000);assert.equal(nextLifecycleEvent(p),undefined);
 });
+
+for(const lifecycle of [false,true])test(`legacy blocked round deadline resumes once without erasing attempts: lifecycle=${lifecycle}`,async()=>{
+ const {resumeRecoverableRetry}=await import('../src/controller-retries.js');
+ const retry={attempts:12,sameVersionAttempts:3,blocked:true,failureKind:'evidence' as const,error:'主控回合取证超过 30 分钟，入口保留待处理',nextAttemptAt:999999,recoveryVersion:'decision-evidence-v11'};
+ assert.equal(resumeRecoverableRetry(retry,1000,lifecycle),true);
+ assert.equal(retry.blocked,false);assert.equal(retry.failureKind,'transient');assert.equal(retry.nextAttemptAt,1000);assert.equal(retry.attempts,12);
+ retry.nextAttemptAt=31000;assert.equal(resumeRecoverableRetry(retry,2000,lifecycle),false);assert.equal(retry.nextAttemptAt,31000);
+ const evidence={...retry,blocked:true,failureKind:'evidence' as const,error:'取证覆盖检查缺少本轮有效来源'};
+ assert.equal(resumeRecoverableRetry(evidence,1000,lifecycle),false);assert.equal(evidence.blocked,true);
+});

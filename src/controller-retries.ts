@@ -15,6 +15,7 @@ export interface EvidenceRetry {
 
 // Identifies the repair capability for earlier controller failures.
 const RECOVERY_VERSION = 'decision-evidence-v11';
+const roundDeadline = (message: string | undefined) => /^主控回合取证超过 \d+ 分钟，入口保留待处理$/.test(message ?? '');
 
 function formatFailure(error: unknown) {
   if (error instanceof ZodError || error instanceof SyntaxError) return true;
@@ -30,6 +31,17 @@ function formatFailure(error: unknown) {
 // Resume old formatting suspensions and failures that the new reader can repair.
 // Start one bounded window while preserving the cumulative attempt history.
 export function resumeRecoverableRetry(retry: { blocked?: boolean; error?: string; nextAttemptAt: number; failureKind?: EvidenceRetry['failureKind']; recoveryVersion?: string; sameVersionAttempts?: number }, now = Date.now(), lifecycle = false, correctingResolution = false) {
+  // Earlier releases froze repeated transport deadlines as missing evidence.
+  // Repair that specific legacy state once; retain cumulative attempts and all
+  // other evidence freezes. A new transient failure keeps its normal backoff.
+  if (retry.blocked && roundDeadline(retry.error)) {
+    retry.blocked = false;
+    retry.failureKind = 'transient';
+    retry.sameVersionAttempts = 0;
+    retry.recoveryVersion = RECOVERY_VERSION;
+    retry.nextAttemptAt = now;
+    return true;
+  }
   const format = retry.failureKind === 'format' || !retry.failureKind && formatFailure(retry.error);
   const previousReaderCanRetry = retry.recoveryVersion !== 'decision-evidence-v8' ||
     !!retry.blocked && /推进引用了未读取的项目记录|事项复核缺少当前事实依据|事项复核超出原范围/.test(retry.error ?? '');
@@ -65,7 +77,7 @@ export function evidenceRetry(error: unknown, previous: EvidenceRetry | undefine
   const attempts = (previous?.attempts ?? 0) + 1;
   const sameVersionAttempts = previous?.version === version ? (previous.sameVersionAttempts ?? 0) + 1 : 1;
   const failureKind = formatFailure(error) ? 'format' :
-    /^主控回合取证超过 \d+ 分钟，入口保留待处理$/.test(message) ? 'transient' :
+    roundDeadline(message) ? 'transient' :
     /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|进展答复必须关联原事项|尚未完整读取|格式无效|本人提醒超出原事项|事项复核超出原范围/.test(message) ? 'evidence' : 'transient';
   const delay = failureKind === 'format' && sameVersionAttempts >= 3
     ? 30 * 60000 * 2 ** Math.min(sameVersionAttempts - 3, 6)
