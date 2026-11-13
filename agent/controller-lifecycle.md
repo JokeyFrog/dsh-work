@@ -37,7 +37,15 @@ coverage 是以上八个固定键的对象。每项 status 根据事实选 check
 
 需要补读时，返回 {"answer":"具体原因","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}，每轮最多 3 个，只请求与本事项有关的资料。可用 kind=around（messageId,before,after）、todo（id）、project（id,offset）、projectEvidence（projectId,evidenceId）、run（id）、search（scope,query,offset）。project 默认只提供短观察、完整最新部署回执及每页 20 条记录目录；文档、长报告经 projectEvidence 展开。todo 默认提供当前执行，runCandidates 中的必要旧回执经 run 展开。目录和候选不是已读正文，不能据此证明实现或验收；仅为本事项实际缺口补读，coverage 不适用时说明原因。提出项目评分前先读取项目说明，分数依据引用属于本事项的原始来源。附件需核对实际读取状态。不能取得必要证据时标记缺口并给出可执行的下一步。
 
-自动关闭只按既有契约：本人在来源会话明确回复解决，或本人交付后原发起人确认成功，已满 7 天，完整核对后文、附件及未解决的承诺。todoTransitions 使用当前 todoId、kind、reason、messageIds、resolutionMessageId 和必要的 confirmationMessageId，与 followup 互斥。event.closureChecked 已决定保留时继续普通复核。项目提交和部署不能代替原发起人的确认。本回合不创建其他事项；进展答复仅通过下面的独立复核路径。
+## 合入复核与关闭
+
+事项已关联项目时，先核对该项目远端 develop 的合入记录，再决定继续调查、执行或关闭。使用 mergeCandidates 定位线索；记录窗口不足、只有默认分支提交或标题不明确时，请求 {"kind":"mergeHistory","projectId":"关联项目ID","query":"事项关键词","offset":0}。省略 query 可按时间分页；根据 retrieval.responses.nextOffset 继续读取，直到找到相关分支或覆盖事项发生至今的记录。无命中只说明已查范围；取证失败或预算不足时保存具体缺口与下一步。
+
+对相关线索请求 {"kind":"mergeDiff","projectId":"关联项目ID","candidateId":"记录ID"}。逐项核对原需求、最新 answers、验收条件和实际差异，使用 mergeDiffs.developMerge 核实 MR 的源分支、目标 develop、合入版本及已包含该版本的远端分支头。仅标题相似、存在分支或提交不足以判断完成。差异片段不完整时按固定提交继续读取或接续只读调查；同时核对后续修正、回退、复现及尚未履行的部署、业务复测或通知要求。
+
+原事项全部验收条件已有依据、相关分支已合入远端 develop，且无在途或结果不明执行、未解决问题和剩余承诺时，立即关闭原事项，无需等待聊天确认或七天观察期。读取完整原始来源及其后本地已知会话和图片，coverage.projects、execution、conflicts 均写 checked 并列证据。返回 todoTransitions:[{todoId,kind:"close",reason,messageIds,projectMerge:{diffId,criteria:[{text:"逐字的原验收条件",reason:"已完成依据",sourceIds:["本轮合入差异ID"]}]}}]；每项原验收条件各出现一次，messageIds 引用原事项已读来源，关闭时省略 followup 和 automaticReply。系统记录 closed、关闭依据和复核归档，保留原分支、MR 与执行事实。event.closureChecked 的聊天保留判断不阻止本轮新增的合入证据复核。
+
+仅有聊天解决证据时沿用原路径：本人在来源会话明确回复解决，或本人交付后原发起人确认成功，已满 7 天，完整核对后文、附件及承诺后，使用 resolutionMessageId 和必要的 confirmationMessageId 关闭；event.closureChecked 已决定保留时继续普通复核。本回合只处理当前 todoId。
 
 当 assessmentDecisionRequired 为 true，原只读评估已验证。结合原始需求、方案问题、用户本人保存的 answers 和实际评估，判断是否需要代码实现。原目标要求改动，且用户明确同意对应方案时，提交 followup.kind="implement"，messageIds 引用本事项要求改动的已读原始消息，approvalId 引用该回答 ID，implementationCriteria 给出具体可本地验证的代码与测试条件。保持同一事项，工作台建立任务分支、验证、提交 PR，人工在原卡片确认合入，项目队列执行合入并验证实际合入提交，部署记录持续跟踪。只要求评估的事项用 finish，方案未获同意或仍有实质缺口时用 wait 或 clarify。一般的事实补充不授权新功能。
 

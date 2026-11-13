@@ -18,7 +18,7 @@ updated: 2026-11-13
 
 沿既有公开入口 Controller.drain、UnansweredReplies.run、DshHost.control/controllerBudget 及真实浏览器 WorkOverview 验证，没有将生产业务替换为测试数据。
 
-新增 **22 项**自动回归，原有 802 项合计 **824 项**。覆盖三路到期失败在慢任务旁补位、三路无需巡检的到期唤醒、三路全部空闲的自主唤醒和暂停恢复；历史/上下文无响应时截止释放且拒绝迟到证据；超时和业务证据失败分别退避；模型元信息、开流、等待输出、关闭流与预算读取取消；同模型及跨模型未结束回执的数量保护和恢复。
+新增 **22 项**自动回归，原有 802 项合计 **824 项**。整合并行合入的 MR !52（origin/develop 8d4b767）后，共 **848 项通过**；双方源码和回归均保留。既有提交后释放回归改为等待四次后处理已进入，避免把内存 triaged 标记提前当成已保存完成。覆盖三路到期失败在慢任务旁补位、三路无需巡检的到期唤醒、三路全部空闲的自主唤醒和暂停恢复；历史/上下文无响应时截止释放且拒绝迟到证据；超时和业务证据失败分别退避；模型元信息、开流、等待输出、关闭流与预算读取取消；同模型及跨模型未结束回执的数量保护和恢复。
 
 最初运行的对应场景分别捕获 `independent ready work did not occupy the free slot`、`cancelled model still occupies the caller`、`budget lookup holds cancelled caller`、`idle retry must not depend on another completion or supervision`。浏览器旧版显示“已用 0 分钟”和“2 项排队 · 2 项待重试”，与构造的十分钟活动、一个可排队、一个退避、两个冻结不符。修复后全部通过。
 
@@ -26,7 +26,7 @@ updated: 2026-11-13
 
 | 检查 | 结果 |
 | --- | --- |
-| npm test | 824/824，通过 |
+| npm test | 原基线 824/824；整合最新 develop 后 848/848，通过 |
 | pnpm run build（含 tsc --noEmit） | 通过 |
 | 安装的 DSH SDK：controller / channel / image / plugin 四项契约 | 全部通过；隔离 profile 与合成模型 |
 | FIXTURE_CONTROLLER=1、FIXTURE_PORT=4346 的既有 test:browser 服务；work_surface_browser.py --message-activity-only | 5 项浏览器检查通过，1920×1080，合成账号 |

@@ -53,7 +53,38 @@ export async function mergeIncludedInDeployment(project: WorkProject, candidate:
 export async function readMergeDiff(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal): Promise<MergeDiff> {
   const { api, revision } = await candidateApi(project, candidate, signal);
   const excerpt = await readCommitExcerpt(api, revision, signal);
-  return {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
+  const result: MergeDiff = {id:"gitlab-diff:"+digest([candidate.id,revision,excerpt]),projectId:project.id,candidateId:candidate.id,revision,excerpt};
+  if (candidate.merge?.targetBranch === "develop") {
+    const row = await api("/merge_requests/" + candidate.id.split("/").at(-1));
+    if (row?.web_url !== candidate.id.slice("gitlab-merge:".length) || row.state !== "merged" ||
+        row.target_branch !== "develop" || row.source_branch !== candidate.merge.sourceBranch || row.source_branch === "develop" ||
+        !Number.isSafeInteger(row.source_project_id) || row.source_project_id !== row.target_project_id ||
+        (row.merge_commit_sha || row.squash_commit_sha) !== revision || !Number.isFinite(Date.parse(row.merged_at)))
+      throw Error("合入记录已变化");
+    const branch = await api("/repository/branches/develop");
+    if (branch?.name !== "develop" || !fullRevision(branch.commit?.id) || !await includesRevision(api,false,revision,branch.commit.id))
+      throw Error("远端 develop 尚未包含该合入版本");
+    result.developMerge = {url:row.web_url,sourceBranch:row.source_branch,targetBranch:"develop",commit:revision,targetHead:branch.commit.id,mergedAt:row.merged_at};
+  }
+  return result;
+}
+
+export async function readDevelopMergeHistory(project: WorkProject, signal: AbortSignal, offset = 0, query?: string) {
+  if (project.target.kind !== "local" || !Number.isSafeInteger(offset) || offset < 0 || offset > 5000 || offset % 50 ||
+      query !== undefined && (!query.trim() || query.length > 200)) throw Error("合入历史范围无效");
+  const run = projectCommand(project.target.path,signal);
+  const repo = repository(await run("git",["remote","get-url","origin"]));
+  if (repo.host === "github.com") throw Error("develop 合入历史当前支持 GitLab 项目");
+  return developMergeHistory(repo,repositoryApi(repo,run),offset,query);
+}
+
+async function developMergeHistory(repo: ReturnType<typeof repository>, api:(endpoint:string)=>Promise<any>, offset = 0, query?:string) {
+  const rows = await api("/merge_requests?scope=all&state=merged&target_branch=develop&order_by=updated_at&sort=desc&per_page=50&page=" +
+    (offset / 50 + 1) + (query ? "&search=" + encodeURIComponent(query) : ""));
+  if (!Array.isArray(rows) || rows.length > 50) throw Error("合入历史格式无效");
+  if (rows.length===50 && offset===5000) throw Error("合入历史范围已满，请按事项关键词缩小查询");
+  return {items:mergedGitLabCandidates(repo,rows,50).filter(row=>row.merge?.targetBranch==="develop"),
+    nextOffset:rows.length===50 && offset<5000 ? offset+50 : undefined};
 }
 
 export async function readRemoteCommitEvidence(project: WorkProject, candidate: ProjectEvidence, signal: AbortSignal, selection?:{file:string;offset?:number;query?:string;checkDefaultBranch?:boolean}): Promise<ProjectEvidence> {
@@ -256,7 +287,8 @@ export async function readProjectActivity(path: string, previous: ProjectActivit
   await Promise.all([
     ...(repo && !github ? [read("mergeCandidates", async () => {
       observed = await recentRequests(false, api);
-      return mergedGitLabCandidates(repo, observed);
+      const develop = await developMergeHistory(repo,api);
+      return [...new Map([...develop.items,...mergedGitLabCandidates(repo, observed)].map(row=>[row.id,row])).values()];
     })] : []),
     read("local", async () => {
       const log = await run("git", ["log", "-16", "--format=%x1e%H%x1f%cs%x1f%s", "--name-only", "HEAD"]);

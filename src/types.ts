@@ -210,7 +210,8 @@ export interface Todo {
   deploymentNoticeHistory?: DeploymentNotice[];
   questionResolutions?: {text:string; reason:string; sourceIds:string[]; at:number; previous?:{reason:string;sourceIds:string[];at:number}[]}[];
   answers?: { id: string; text: string; at: number; questions: string[] }[];
-  closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string };
+  closure?: { at: number; reason: string; messageIds: string[]; actor: "controller" | "user"; resolutionMessageId?: string; confirmationMessageId?: string;
+    projectMerge?: NonNullable<ControllerResult["todoTransitions"]>[number]["projectMerge"] };
   transitions?: { kind: "close" | "reopen"; at: number; reason: string; messageIds: string[]; actor: "controller" | "user" }[];
   questionItems?: {id:string; text:string; sourceText?:string}[];
   assessmentReviewedRunId?: string;

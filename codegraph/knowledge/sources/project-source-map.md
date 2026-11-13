@@ -4,7 +4,9 @@ updated: 2026-11-13
 ---
 # 项目源映射
 
-2026-11-13 到期重试、取消和排队计时的当前源码契约见[主控](../../../docs/controller.md#到期重试取消收尾与计时2026-11-13)、[消息](../../../docs/controller-message-turn.md#失败重试的到期补位2026-11-13)、[生命周期](../../../docs/controller-lifecycle.md#到期失败事件和取消2026-11-13)与[样式](../../../docs/ui-style.md#工作概览排队与计时2026-11-13)：三路失败重入及全空闲唤醒、有界取消收尾、blocked 分类和独立时钟。824 项、构建、四项 SDK 及五项浏览器检查的源码证据见[本地验收](../../../docs/verification/2026-11-13-controller-retry-timeouts.md)；部署状态另以环境记录为准。
+2026-11-13 的 develop 合入复核与事项收尾见[当前推进摘要](../current/controller-progression.md)、[生命周期契约](../../../docs/controller-lifecycle.md#develop-合入复核与关闭2026-11-13)及[验证记录](../../../docs/verification/2026-11-13-develop-merge-closure.md)。本地验证和真实只读查询通过，运行中的 DSH 尚未重载。
+
+2026-11-13 到期重试、取消和排队计时的当前源码契约见[主控](../../../docs/controller.md#到期重试取消收尾与计时2026-11-13)、[消息](../../../docs/controller-message-turn.md#失败重试的到期补位2026-11-13)、[生命周期](../../../docs/controller-lifecycle.md#到期失败事件和取消2026-11-13)与[样式](../../../docs/ui-style.md#工作概览排队与计时2026-11-13)：三路失败重入及全空闲唤醒、有界取消收尾、blocked 分类和独立时钟。原基线 824 项、整合最新 develop 后 848 项、构建、四项 SDK 及五项浏览器检查的源码证据见[本地验收](../../../docs/verification/2026-11-13-controller-retry-timeouts.md)；部署状态另以环境记录为准。
 
 2026-11-13 的[持续运行观察](../../../docs/verification/2026-11-13-controller-live-observation.md)补充 ec92e6c76505 的真实运行边界：复核两路在途、推荐实际轮换，消息仍出现单路活动和已到期候选；隔离调度复现同版本失败重试受整轮 attempted 排除影响。该观察时缺口尚未修复；原发布回归通过不能替代这一新场景。队列数与共享计时的展示口径一并记录，本轮没有部署。
 

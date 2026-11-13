@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7375,12 +7376,12 @@ for (const lane of ["messages", "review", "replies"] as const) test(`a lone slow
 
 test("committed message work releases model capacity before slow postprocessing",{timeout:5000},async t=>{
   const {w,p,host}=await fixture(t);p.controller!.messageConcurrency=1;
-  const release=deferred(),seen:string[]=[];
-  w.controller.advance=async()=>{await release.promise;};
+  const release=deferred(),seen:string[]=[];let postprocessing=0;
+  w.controller.advance=async()=>{postprocessing++;await release.promise;};
   for(let i=0;i<4;i++){const id="postprocess-"+i;w.s.chats.push({...w.s.chats[0]!,id});w.s.messages.push({...message(id,id),time:Date.now()-10000-i});}
   host.control=async(_a,json)=>{seen.push(JSON.parse(json).newMessages[0].id);return empty();};
   const work=w.controller.drain();
-  try{await waitForScheduling(()=>w.s.triaged.length===4);assert.equal(seen.length,4);assert.equal(w.controller.currentActivities.filter(a=>a.kind==="messages").length,0);}
+  try{await waitForScheduling(()=>postprocessing===4);assert.equal(w.s.triaged.length,4);assert.equal(seen.length,4);assert.equal(w.controller.currentActivities.filter(a=>a.kind==="messages").length,0);}
   finally{release.resolve();await work;}
 });
 
@@ -7638,4 +7639,46 @@ for(const lane of ['messages','review','replies']as const)test(`idle ${lane} ret
  try{await run();w.s.paused=true;t.mock.timers.tick(60000);await realDelay(10);assert.equal(calls,1);
   w.s.paused=false;await run();assert.equal(calls,2);t.mock.timers.tick(60000);await realDelay(10);assert.equal(calls,2);
  }finally{t.mock.timers.reset();}
+});
+
+test("lifecycle reads older develop merges and closes the original todo with persisted evidence",async t=>{
+  const {w,p,local,host,root,starts}=await fixture(t);
+  const repo=join(root,"repo"),bin=join(root,"bin");await mkdir(repo);await mkdir(bin);
+  execFileSync("git",["init","-q"],{cwd:repo});execFileSync("git",["remote","add","origin","git@example.test:team/repo.git"],{cwd:repo});
+  local.target={kind:"local",workspaceId:"local",path:repo,name:"本地测试"};
+  host.projects=async()=>[{id:"local",name:"本地测试",path:repo}];
+  const oldPath=process.env.PATH;process.env.PATH=bin+":"+oldPath;t.after(()=>{process.env.PATH=oldPath;});
+  const sha="a".repeat(40),head="b".repeat(40),candidateId="gitlab-merge:https://example.test/team/repo/-/merge_requests/1";
+  const row={iid:1,web_url:candidateId.slice(13),state:"merged",title:"修复重连",source_branch:"human/reconnect",target_branch:"develop",source_project_id:1,target_project_id:1,merge_commit_sha:sha,merged_at:"2026-11-13T00:00:00Z"};
+  const rows={
+    ["/merge_requests?scope=all&state=merged&target_branch=develop&order_by=updated_at&sort=desc&per_page=50&page=2&search="+encodeURIComponent("重连")]: [row],
+  };
+  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+const endpoint=process.argv[5].slice('projects/team%2Frepo'.length);
+const rows=${JSON.stringify(rows)};
+rows['/merge_requests/1']=${JSON.stringify(row)};
+rows['/repository/branches/develop']={name:'develop',commit:{id:'${head}'}};
+rows['/repository/merge_base?refs%5B%5D=${sha}&refs%5B%5D=${head}']={id:'${sha}'};
+rows['/repository/commits/${sha}/diff?per_page=12']=[{new_path:'src/reconnect.ts',diff:'+reconnect()'}];
+if(!rows[endpoint]){process.stderr.write('HTTP 404');process.exit(1);}process.stdout.write(JSON.stringify(rows[endpoint]));
+`,{mode:0o700});
+  const todo=addLifecycleTodo(w,p,"merge-completed");todo.projectId=local.id;todo.target=structuredClone(local.target);todo.acceptance=["重连恢复"];w.s.lastSync=Date.now();
+  local.activity={checkedAt:Date.now(),version:"observed",unavailable:[],sources:{mergeCandidates:[]}};
+  let calls=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);calls++;
+    if(!input.retrieval.responses.some((r:any)=>r.request.kind==="mergeHistory"))return {...empty(),contextRequests:[{kind:"mergeHistory",projectId:local.id,query:"重连",offset:50}]};
+    if(!input.mergeDiffs.length)return {...empty(),contextRequests:[{kind:"mergeDiff",projectId:local.id,candidateId}]};
+    const diff=input.mergeDiffs[0];assert.equal(diff.developMerge.targetHead,head);
+    const r=lifecycleResult(input);r.lifecycleReview!.needsAttention=false;r.lifecycleReview!.nextStep="已关闭";
+    for(const aspect of ["projects","execution","conflicts"] as const)r.coverage![aspect]={status:"checked",reason:"逐项核对已合入实现和原需求，无剩余义务",sourceIds:[diff.id,todo.id]};
+    r.todoTransitions=[{todoId:todo.id,kind:"close",reason:"重连修复已合入 develop，原验收条件全部完成",messageIds:[todo.messageIds[0]!],projectMerge:{diffId:diff.id,criteria:[{text:"重连恢复",reason:"变更实现重连",sourceIds:[diff.id]}]}}];
+    return r;
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  event.closureChecked={at:Date.now(),reason:"聊天中没有本人解决回复"};
+  await w.controller.run(undefined,undefined,undefined,event);
+  assert.equal(calls,3);assert.equal(todo.state,"closed");assert.equal(starts.length,0);
+  const copy=new Store(root);await copy.load();assert.equal(copy.state.todos[0]!.closure?.projectMerge?.criteria[0]?.text,"重连恢复");
+  reconcileLifecycle(w.s,p,()=>false,Date.now()+86400000);assert.equal(nextLifecycleEvent(p),undefined);
 });
