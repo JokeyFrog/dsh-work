@@ -23,3 +23,5 @@ updated: 2026-11-13
 ## 文档与交付
 
 严格引用审计仍有一处基线缺口：[本机 DSH 契约](../environments/local-dsh.md)引用的 HikLink 官方认证程序目录未补入当前克隆，相同引用已存在于基线。本次新增文档引用已核对；文档图导出完成，代码索引重建流程在文档门禁因该缺口返回非零，不记作全部通过。未补齐该运行资产或验收发布制品。
+
+实现提交 `0573262b44e66a05092b4f1e29c424c07981c01d` 已推送至 `codex/develop-merge-closure-20261113`，通过 [MR !52](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/52) 交付 develop；实际合入以远端 MR 及分支为准。
