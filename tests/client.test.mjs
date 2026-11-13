@@ -14,14 +14,14 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
   const slotListeners = new Map();
   let renderedSidebar = native;
   const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
-  const registered = new Map(), cleanup=[], messages={}, queue=[], timers=[], frames=[];
+  const registered = new Map(), panelIcons = new Map(), cleanup=[], messages={}, queue=[], timers=[], frames=[];
   const eventHandlers=new Map();
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
     slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
     provideRoot:()=>{publishRoot();return publishRoot;},inject:(_name,fn)=>{cleanup.push(fn());},register:(options,component)=>{
       assert.ok(options.name);assert.notEqual(options.name,'sidebar','native child-slot ownership must not be duplicated');
-      registered.set(options.name,component);return ()=>{};
+      if(options.name==='sidebar.panellist')panelIcons.set(options.id,component);else registered.set(options.name,component);return ()=>{};
     }},
     layout:{panelInfo:{subscribe:()=>()=>{},getSnapshot:()=>({activePanelId:panel})},selectPanel:id=>{panel=id;}},
     uiWorkspace:{selection:{getSnapshot:()=>selection},openSession:id=>{selection={sessionId:id};panel=null;},replaceMain:id=>{selection={sessionId:id};},clearMain:()=>{selection={};}},
@@ -30,7 +30,7 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>{if(!eventHandlers.has(name))eventHandlers.set(name,new Set());eventHandlers.get(name).add(fn);messages[name]=event=>Promise.all([...eventHandlers.get(name)].map(fn=>fn(event)));},removeEventListener:(name,fn)=>eventHandlers.get(name)?.delete(fn)},fetch:async()=>({ok:true,json:fetchState,headers:{get:()=>"attachment; filename*=UTF-8''report.txt"},blob:async()=>new Blob(['original fixture bytes'])}),location:{origin:'dsh-app://app',href:'dsh-app://app/'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},setTimeout,clearTimeout,AbortController,AbortSignal,URL});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
-  return {ctx,entries,registered,messages,queue,tabs,cleanup,native,workspace,timers,frames,
+  return {ctx,entries,registered,panelIcons,messages,queue,tabs,cleanup,native,workspace,timers,frames,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
     get renderedSidebar(){return renderedSidebar;},get selection(){return selection;},get panel(){return panel;}};
 }
@@ -218,13 +218,13 @@ test('Work uses native menu icons at the requested size and forwards DSH slot se
   const f=fixture();f.queue[0]();await tick();
   const calls=[], renderSlot=(...args)=>{calls.push(args);return 'native';};
   let sidebar=f.entries.sidebar[0].component({...props,renderSlot});
-  const icon = sidebar.props.renderSlot('sidebar.panellist',{size:16},{only:'messages'});
+  const icon = f.panelIcons.get('messages')({size:16});
   assert.equal(icon.type,'IconQueueOutlineRegular');
   assert.equal(icon.props.size,16);
   sidebar.props.renderSlot('sidebar.brand.mark',{size:24},{fallback:'brand'});
   assert.deepEqual(calls[0],['sidebar.brand.mark',{size:24},{fallback:'brand'}]);
   sidebar=f.entries.sidebar[0].component({...props,collapsed:true,renderSlot});
-  const collapsedIcon = sidebar.props.renderSlot('sidebar.panellist',{size:18},{only:'messages'});
+  const collapsedIcon = f.panelIcons.get('messages')({size:18});
   assert.equal(collapsedIcon.type,icon.type);
   assert.equal(collapsedIcon.props.size,18);
   f.tabs()[0].props.onClick();
@@ -251,7 +251,7 @@ test('Work add project opens the existing target picker and DSH restores the nat
 test('native menu renders the unseen count on its right without replacing its text label',async()=>{
   const f=fixture(async()=>({...snapshot,newTodos:12}));f.queue[0]();await tick();
   const sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>null});
-  const badge=sidebar.props.renderSlot('sidebar.panellist',{}, {only:'todos'});
+  const badge=f.panelIcons.get('todos')({size:16});
   assert.equal(badge.children.at(-1).children[0],12);
   assert.equal(badge.children.at(-1).props.style.right,8);
   assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'待办事项');
@@ -326,4 +326,14 @@ test('opening Work defaults to todos on every entry and pending shortcuts retain
   f.entries.sidebar[0].component(props).props.selectPanel('messages');
   f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
   assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');
+});
+
+test('DSH 0.2.2 icon factories find registered Work glyphs without the SidebarRoot renderSlot override',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  for(const id of ['messages','todos','memory']){
+    const Icon=f.panelIcons.get(id);assert.equal(typeof Icon,'function');
+    for(const size of [16,18]){const glyph=Icon({size,active:true});assert.equal(glyph.props['data-amr-navigation-icon'],id);assert.equal(glyph.props.size,size);}
+  }
+  f.tabs()[0].props.onClick();
+  assert.equal(f.panelIcons.get('messages')({size:16}),null);
 });

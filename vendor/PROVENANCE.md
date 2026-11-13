@@ -28,3 +28,5 @@ Git 忽略二进制，但本机打包会包含它们。从源码恢复时，从�
 2026-11-13 后续：主动 OA 登录补齐 macOS 已有密码条目的更新，使用同一 `hiklink-keychain` 组件执行原位写入与后续读取，避免不同写入进程改变 Keychain partition 后拒绝已授权读取。仅更新 `pwd-Global-<uid><accountId>` 已有项，不新增密码条目；密码经标准输入传入，不更改系统 ACL 或全局设置。验证见[密码更新记录](../docs/verification/2026-11-13-hiklink-keychain-password-update.md)。
 
 2026-11-13：DSH 宿主认证在 `src/oa-auth.ts` 使用官方 CLI 1.2.0 的公开 RSA 密钥与加密表单协议，密码由宿主的独立系统凭据条目管理；`src/cli.mjs` 的 host 模式禁止调用官方凭据恢复。二进制未修改，协议来源与实际验证边界见[独立认证验证](../docs/verification/2026-11-13-dsh-owned-oa-autologin.md)。
+
+2026-11-13 最终修订：用户明确选择仅使用 DSH 原生凭据服务。此前有关官方系统条目、Windows PowerShell、macOS 辅助程序的补丁均已退役；`src/auth.mjs` 只保留 JWT 到期判断，CLI 失效直接交由宿主处理，命令行 login 提示使用 DSH 表单。原始公司二进制摘要仅作为协议来源和旧发布追溯，当前发布不再复制或调用这些文件。新实现与迁移见[原生凭据及界面验收](../docs/verification/2026-11-13-dsh-native-credentials-settings.md)。

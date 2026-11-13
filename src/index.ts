@@ -8,6 +8,8 @@ import { DshHost } from "./dsh.js";
 import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
+import { OaAuth } from "./oa-auth.js";
+import { dshCredentialEntries } from "./dsh-credential-store.js";
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
@@ -24,18 +26,21 @@ export const inject = [
   "llm",
   "attachments",
   "tools",
+  "credentials",
 ];
 export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
   const host = new DshHost(ctx, root, packageRoot);
+  const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(
     store,
-    new Hiklink(join(root, "hiklink"), packageRoot),
+    new Hiklink(join(root, "hiklink"), packageRoot, undefined, new OaAuth(join(root, "hiklink"), fetch, credentials)),
     host,
     new Cloud(root),
     packageRoot,
+    credentials,
   );
   host.memoryTools = new MemoryTools(workbench, ctx);
   ctx.effect(() => () => host.memoryTools?.dispose());

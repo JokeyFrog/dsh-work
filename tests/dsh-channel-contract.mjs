@@ -24,8 +24,10 @@ try {
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
+  const {default:LocalCredentialProvider}=await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-credentials-local/lib/index.js')));
+  const nativeCredentials=await runtime.plugin(LocalCredentialProvider,{path:join(root,'native-credentials.yaml'),watch:false});
   const services=await runtime.plugin({name:'contract-services',apply(provider){
-    for(const name of new Set([...inject,'sessions'])) provider.provide(name,ctx[name]??{});
+    for(const name of new Set([...inject,'sessions'])) if(name!=='credentials')provider.provide(name,ctx[name]??{});
   }});
   // Exercise the actual bundled entrypoint: a disposed Cordis scope must stop
   // Workbench timers, not merely make its injected service proxies inactive.
@@ -97,6 +99,6 @@ try {
   assert.equal(projected.afterSeq,restored.snapshotEvents().at(-1).seq);
   assert.ok(restored.deriveMessages().some(m=>m.content.some(b=>b.text==='DSH-PRIVATE-CONTRACT')),'private input remains in local native history');
   await reloaded.dispose();
-  await services.dispose();
+  await services.dispose();await nativeCredentials.dispose();
   console.log('PASS: real Cordis dependency recovery, append/flush, idempotent reload, private DSH input retained locally and excluded from channel');
 } finally { await rm(root,{recursive:true,force:true}); }

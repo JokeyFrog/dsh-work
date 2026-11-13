@@ -54,6 +54,21 @@
       "path": "src/reply-suggestion.ts",
       "reason": "2026-11-10 最新事项推荐直接构建并复核，删除历史二次润色实现；旧验收仅保留历史引用。",
       "evidence": "docs/verification/2026-11-10-latest-reply-recommendations.md"
+    },
+    {
+      "path": "src/system-credential-store.ts",
+      "reason": "2026-11-13 用户明确改用 DSH 原生凭据服务；自定义系统凭据适配、钥匙串辅助程序及旧验收入口退役。",
+      "evidence": "docs/verification/2026-11-13-dsh-native-credentials-settings.md"
+    },
+    {
+      "path": "native/HiklinkKeychain.swift",
+      "reason": "2026-11-13 用户明确改用 DSH 原生凭据服务；自定义系统凭据适配、钥匙串辅助程序及旧验收入口退役。",
+      "evidence": "docs/verification/2026-11-13-dsh-native-credentials-settings.md"
+    },
+    {
+      "path": "tests/system-credential-store.mjs",
+      "reason": "2026-11-13 用户明确改用 DSH 原生凭据服务；自定义系统凭据适配、钥匙串辅助程序及旧验收入口退役。",
+      "evidence": "docs/verification/2026-11-13-dsh-native-credentials-settings.md"
     }
   ],
   "external_scopes": [

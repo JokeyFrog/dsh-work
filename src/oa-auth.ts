@@ -1,7 +1,7 @@
 import { constants, createHash, publicEncrypt } from "node:crypto";
 import { arch, cpus, hostname, platform } from "node:os";
 import { resolve } from "node:path";
-import { systemCredentialEntry } from "./system-credential-store.js";
+import { unavailableCredentialEntry } from "./dsh-credential-store.js";
 
 // Public encryption keys and form protocol from the bundled official CLI 1.2.0.
 const PRODUCTION_KEY = `-----BEGIN PUBLIC KEY-----
@@ -38,22 +38,22 @@ export class OaAuth {
   constructor(
     private root: string,
     private fetcher: typeof fetch = fetch,
-    private entry: (service: string, account: string) => OaPasswordEntry = systemCredentialEntry,
+    private entry: (service: string, account: string) => OaPasswordEntry = unavailableCredentialEntry,
   ) {}
   private passwordEntry(username: string, network: string) {
     return this.entry("dsh-amr-test-work.oa.v1", oaCredentialAccount(this.root, username, network));
   }
   async password(username: string, network: string) {
     try { return await this.passwordEntry(username, network).getPassword(); }
-    catch { throw new OaLoginError("DSH 无法读取已保存的 OA 密码，请重新登录"); }
+    catch { throw new OaLoginError("DSH 无法读取原生凭据中的 OA 密码，请重新登录"); }
   }
   async save(username: string, network: string, password: string) {
     try { await this.passwordEntry(username, network).setPassword(password); }
-    catch { throw new OaLoginError("OA 认证成功，但密码未能保存到 DSH 钥匙串，请重试登录"); }
+    catch { throw new OaLoginError("OA 认证成功，但密码未能保存到 DSH 原生凭据，请重试登录"); }
   }
   async forget(username: string, network: string) {
     try { await this.passwordEntry(username, network).deletePassword(); }
-    catch { throw new OaLoginError("DSH 钥匙串中的 OA 密码未能删除，请重试退出登录"); }
+    catch { throw new OaLoginError("DSH 原生凭据中的 OA 密码未能删除，请重试退出登录"); }
   }
   async token(username: string, password: string, network: string) {
     if (!username || !password || !["blue", "red", "test-blue", "test-red", "moa", "moa-test"].includes(network))

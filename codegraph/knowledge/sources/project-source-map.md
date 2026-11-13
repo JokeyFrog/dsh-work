@@ -91,7 +91,7 @@ updated: 2026-11-13
 | 范围 | 来源 | 状态与边界 |
 |---|---|---|
 | 功能、安装、现有限制 | [README](../../../README.md)、[本机部署契约](../../../docs/environments/local-dsh.md)、[插件列表验收](../../../docs/verification/2026-11-04-plugin-list.md) | current；插件 bundle 安装与原生列表已验证，真实联调边界按其中说明 |
-| HikLink 登录与发布认证组件 | [独立认证契约](../../../docs/hiklink-auth.md)、[当前恢复能力](../current/hiklink-auth.md)、[本轮验证](../../../docs/verification/2026-11-13-dsh-owned-oa-autologin.md) | current 源码使用 DSH 专属密码条目及官方加密协议；真实首次保存、续登和安装版本以验收及环境契约核对 |
+| HikLink 登录与发布认证组件 | [独立认证契约](../../../docs/hiklink-auth.md)、[当前恢复能力](../current/hiklink-auth.md)、[本轮验证](../../../docs/verification/2026-11-13-dsh-owned-oa-autologin.md) | current 源码使用 DSH 原生 grant 及官方加密协议；存储选择、迁移和实际安装以最终原生验收及环境契约核对 |
 | 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md)、[侧栏初始化验证](../../../docs/verification/2026-11-03-sidebar-initialization.md)、[本机设置与页签验收](../../../docs/verification/2026-11-05-project-preferences-desktop.md)、[设置、思考等级与断连验证](../../../docs/verification/2026-11-05-project-preferences.md)、[菜单与主控图标验证](../../../docs/verification/2026-11-04-sidebar-icons.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；侧栏缓存修复经两次真实 DSH 重启及模式往返验证；图标更新经本机 SDK 导出核对和本地浏览器验证，未重载真实宿主 |
@@ -139,4 +139,8 @@ updated: 2026-11-13
 
 HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、[消息样式](../../../docs/ui-style.md)及[引用消息验收](../../../docs/verification/2026-11-11-hiklink-quotes.md)为准，运行环境生效另行验收。
 
-2026-11-13 本机最终加载 `3e6862c40790`，来源、893 项检查、单次授权与完整后台续登上游限制以[本机更新](../../../docs/verification/2026-11-13-hiklink-upgrade-deployment.md)和[当前认证能力](../current/hiklink-auth.md)为准。Mac 持续授权针对稳定程序与现有条目，不能把一次“始终允许”解释为跨官方重建记录仍有效。
+2026-11-13 此前发布加载 `3e6862c40790`，来源、893 项检查、单次授权与完整后台续登上游限制以[本机更新](../../../docs/verification/2026-11-13-hiklink-upgrade-deployment.md)和[当前认证能力](../current/hiklink-auth.md)为准。Mac 持续授权针对稳定程序与现有条目，不能把一次“始终允许”解释为跨官方重建记录仍有效。
+
+2026-11-13 本机当前加载 !75 的 `33394c092251`，DSH 专属密码及直接认证以[当前契约](../../../docs/hiklink-auth.md)和[发布验收](../../../docs/verification/2026-11-13-dsh-owned-oa-autologin.md)为准；真实首次保存与完整续登待用户完成新 OA 表单后补验。
+
+2026-11-13 原生凭据、设置去重及侧栏图标以[最终验收](../../../docs/verification/2026-11-13-dsh-native-credentials-settings.md)和[界面规范](../../../docs/ui-style.md#账号连接与侧栏图标2026-11-13)为准。原系统条目阶段的三次真实续登已通过，最终原生迁移另行核对。

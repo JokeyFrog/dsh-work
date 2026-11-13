@@ -4,14 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { imageSize } from "image-size";
-import { stdin as input, stdout as output } from "node:process";
 
 import {
   applyQuery,
   boundedBytes,
-  findAccessToken,
   isApiFailure,
-  isTokenInvalidOrExpired,
   joinApi,
   requestApi,
 } from "./client.mjs";
@@ -30,13 +27,7 @@ import {
   resolveHikkeBaseUrl,
   saveConfig,
 } from "./config.mjs";
-import {
-  isTokenExpired,
-  readSystemCredentialPassword,
-  readSystemCredentialToken,
-  saveSystemCredentialPassword,
-  vendorLogin,
-} from "./auth.mjs";
+import { isTokenExpired } from "./auth.mjs";
 
 const COMMANDS = [
   {
@@ -567,7 +558,7 @@ function help() {
     "密码只用于当次登录请求，不写入配置。",
     "",
     "登录:",
-    "  hiklink login --username <账号> [--password <密码>] [--network blue|red|test-blue|test-red|moa|moa-test]",
+    "  OA 登录与密码保存请使用 DSH 的“更新 OA 密码”",
     "  hiklink logout",
     "  hiklink status",
     "",
@@ -588,38 +579,6 @@ function help() {
     "配置文件只保存网络、base URL 和 accessToken。",
   );
   return lines.join("\n");
-}
-
-async function promptSecret(label) {
-  if (!input.isTTY) throw new Error(`请通过参数或环境变量提供${label}`);
-  output.write(`${label}: `);
-  input.setRawMode(true);
-  input.resume();
-  input.setEncoding("utf8");
-  let value = "";
-  return new Promise((resolve, reject) => {
-    const onData = (chunk) => {
-      if (chunk === "\u0003") {
-        input.setRawMode(false);
-        reject(new Error("已取消"));
-        return;
-      }
-      if (chunk === "\r" || chunk === "\n" || chunk === "\u0004") {
-        input.setRawMode(false);
-        input.pause();
-        input.off("data", onData);
-        output.write("\n");
-        resolve(value);
-        return;
-      }
-      if (chunk === "\u007f" || chunk === "\b") {
-        value = value.slice(0, -1);
-        return;
-      }
-      value += chunk;
-    };
-    input.on("data", onData);
-  });
 }
 
 async function sendFileMessage(flags, config) {
@@ -827,154 +786,21 @@ async function listMeetings(flags, config) {
   return isApiFailure(listed) ? 1 : 0;
 }
 
-async function resolveActiveToken(config, flags = {}, recovery = {}) {
-  let token = process.env.HIKLINK_TOKEN || config.accessToken;
-
-  if (process.env.HIKLINK_AUTH_SCOPE === "moa") {
-    if (!token) throw new Error("MOA 登录态已失效，请重新登录");
-    return token;
-  }
-  // DSH owns password storage and renewal in its signed host process. Its CLI
-  // subprocess must never read or recreate the official application's records.
-  if (process.env.HIKLINK_AUTH_RECOVERY === "host") {
-    if (!token || isTokenExpired(token)) throw new Error("HikLink 登录态已失效");
-    return token;
-  }
-
-  // 1. Check if token is present and not expired
-  if (token && !isTokenExpired(token)) {
-    return token;
-  }
-
-  // 2. Token is missing or expired, attempt to auto-sync from system Credential Manager
-  try {
-    const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
-    const sysToken = await readSystemCredentialToken(username);
-    if (sysToken && !isTokenExpired(sysToken)) {
-      // Sync back to config.json
-      await saveConfig({
-        ...config,
-        accessToken: sysToken,
-        username: username || config.username,
-      });
-      return sysToken;
-    }
-  } catch {}
-
-  // 3. Token expired and no valid sysToken, attempt silent auto-relogin using saved system credential password
-  try {
-    const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
-    const savedPassword = await readSystemCredentialPassword(username);
-    if (savedPassword && !recovery.loginAttempted) {
-      recovery.loginAttempted = true;
-      if (flags.verbose === "true") console.error(`[HikLink] 检测到登录态已过期，正在使用本地系统凭据钥匙串中的密码静默续期认证: ${username}...`);
-      await vendorLogin(username, savedPassword);
-      const renewedToken = await readSystemCredentialToken(username);
-      if (renewedToken && !isTokenExpired(renewedToken)) {
-        await saveConfig({
-          ...config,
-          accessToken: renewedToken,
-          username: username || config.username,
-        });
-        if (flags.verbose === "true") console.error("[HikLink] 静默续期成功，已同步新 Token。");
-        return renewedToken;
-      }
-    }
-  } catch (reloginErr) {
-    if (flags.verbose === "true") console.error("[HikLink] 静默续期认证失败:", reloginErr.message);
-  }
-
-  // 4. Fallback to existing token if available
-  if (token) return token;
-
-  throw new Error("尚未登录或登录态已失效。请执行 hiklink login --username <账号>");
+async function resolveActiveToken(config) {
+  const token = process.env.HIKLINK_TOKEN || config.accessToken;
+  if (!token || process.env.HIKLINK_AUTH_SCOPE !== "moa" && isTokenExpired(token))
+    throw new Error("HikLink 登录态已失效，请在 DSH 中重新登录");
+  return token;
 }
 
 function requireToken(config) {
   const token = process.env.HIKLINK_TOKEN || config.accessToken;
-  if (!token) throw new Error("尚未登录。请先执行 hiklink login --username <账号>");
+  if (!token) throw new Error("HikLink 登录态已失效，请在 DSH 中重新登录");
   return token;
 }
 
-async function login(flags, config) {
-  const username = flags.username || process.env.HIKLINK_USERNAME;
-  if (!username) throw new Error("缺少 --username");
-  const password =
-    flags.password ||
-    process.env.HIKLINK_PASSWORD ||
-    (await promptSecret("密码"));
-  const baseUrl = resolveBaseUrl(config, flags);
-
-  // 优先通过内置安全认证引擎完成登录，规避前置 OpenResty 网关设备特征校验
-  try {
-    if (flags.verbose === "true") console.error(`正在通过内置安全引擎认证登录: ${username}...`);
-    await vendorLogin(username, password);
-
-    // 只有用户主动登录允许弹出系统凭据授权；后台恢复使用默认的非交互读取。
-    const token = await readSystemCredentialToken(username, { interactive: true });
-    if (token) {
-      // The user just supplied this password. Do not read the old Keychain
-      // password here: that would cause a second, unnecessary permission prompt.
-      // 登录成功后同时持久化密码到本地系统凭据安全存储，以便后续 Token 到期时自动静默刷新
-      await saveSystemCredentialPassword(username, password).catch(() => {});
-
-      const file = await saveConfig({
-        ...config,
-        username,
-        network: flags.network || config.network || "blue",
-        baseUrl,
-        hikkeBaseUrl: flags["hikke-base-url"] || config.hikkeBaseUrl,
-        accessToken: token,
-        authorizationPrefix: config.authorizationPrefix ?? "",
-      });
-      console.log(JSON.stringify({ errcode: 0, errmsg: "登录成功", username }, null, 2));
-      console.error(`已保存登录态：${file}`);
-      return 0;
-    }
-  } catch (vendorErr) {
-    if (flags.verbose === "true") console.error("内置安全引擎登录失败，回退直连网关通道:", vendorErr.message);
-    if (!flags["login-path"]) {
-      throw vendorErr;
-    }
-  }
-
-  // macOS must not fall back to sending an OA password to an unverified login
-  // transport just because Keychain access was denied.
-  if (process.platform === "darwin" && !flags["login-path"]) {
-    throw new Error("认证程序已完成，但未取得系统钥匙串中的登录态。请允许本次钥匙串读取后重试。");
-  }
-  // 回退通道：直连网关登录通道
-  const url = joinApi(baseUrl, flags["login-path"] || "/login/cli");
-  const json = {
-    username,
-    password,
-    ...pairs(flags.field),
-  };
-  if (flags.json) Object.assign(json, JSON.parse(flags.json));
-  if (flags.verbose === "true") console.error(`POST ${url.href}`);
-  const result = await requestApi({ method: "POST", url, json });
-  return finishLogin(result, { config, flags, baseUrl, username });
-}
-
-async function finishLogin(result, context) {
-  printResult(result);
-  if (isApiFailure(result)) return 1;
-  const token = findAccessToken(result.payload);
-  if (!token) {
-    console.error("响应里没有 accessToken/token，未保存登录态。");
-    return 1;
-  }
-  const file = await saveConfig({
-    ...context.config,
-    username: context.username,
-    network: context.flags.network || context.config.network || "blue",
-    baseUrl: context.baseUrl,
-    hikkeBaseUrl: context.flags["hikke-base-url"] || context.config.hikkeBaseUrl,
-    accessToken: token,
-    authorizationPrefix: context.config.authorizationPrefix ?? "",
-  });
-  console.error(`已保存登录态：${file}`);
-  return 0;
+async function login() {
+  throw new Error("请在 DSH 的“更新 OA 密码”中登录；内置 CLI 仅使用宿主管理的令牌");
 }
 
 function printResult(result) {
@@ -987,8 +813,7 @@ function printResult(result) {
 }
 
 async function runCommand(command, flags, config) {
-  const recovery = {};
-  let token = await resolveActiveToken(config, flags, recovery);
+  let token = await resolveActiveToken(config);
   const base =
     command.host === "hikke"
       ? resolveHikkeBaseUrl(config, flags)
@@ -1047,37 +872,6 @@ async function runCommand(command, flags, config) {
     expect: command.downloadUrl ? "json" : expect,
   });
 
-  // 如果遇到 401 或 Token 过期，自动尝试从系统凭据管理器或保存的密码重新刷新 Token 并静默重试一次
-  if (process.env.HIKLINK_AUTH_SCOPE !== "moa" && process.env.HIKLINK_AUTH_RECOVERY !== "host" && isTokenInvalidOrExpired(result)) {
-    try {
-      const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
-      let refreshedToken = await readSystemCredentialToken(username);
-      if (!refreshedToken || refreshedToken === token || isTokenExpired(refreshedToken)) {
-        const savedPassword = await readSystemCredentialPassword(username);
-        if (savedPassword && !recovery.loginAttempted) {
-          recovery.loginAttempted = true;
-          if (flags.verbose === "true") console.error("[HikLink] 接口 401/失效，正在使用本地凭据钥匙串密码静默重登续期...");
-          await vendorLogin(username, savedPassword);
-          refreshedToken = await readSystemCredentialToken(username);
-        }
-      }
-      if (refreshedToken && refreshedToken !== token && !isTokenExpired(refreshedToken)) {
-        token = refreshedToken;
-        await saveConfig({ ...config, accessToken: token, username });
-        if (flags.verbose === "true") console.error("已获取最新有效 Token，正在自动重试请求...");
-        result = await requestApi({
-          method: command.method,
-          url,
-          token,
-          authorizationPrefix: config.authorizationPrefix ?? "",
-          json: form || urlencoded || command.queryEncoded ? undefined : hasJson && command.method !== "GET" ? json : undefined,
-          urlencoded,
-          form,
-          expect: command.downloadUrl ? "json" : expect,
-        });
-      }
-    } catch {}
-  }
   if (command.downloadUrl && !isApiFailure(result)) {
     const attUrl = result.payload?.data?.attUrl;
     if (!attUrl) throw new Error("响应里没有 attUrl");

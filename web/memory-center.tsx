@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Boxes, FileText, Puzzle, Search, Check, FolderOpen } from 'lucide-react';
+import { BookOpen, Boxes, FileText, Puzzle, Search, Check, FolderOpen, Cloud, RefreshCw } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { knowledgeTree, knowledgeLink, type KnowledgeNode } from './memory-knowledge.js';
@@ -159,9 +159,33 @@ export function MemoryCenterPanel({ s }: { s: Snapshot }) {
       {status?.requests?.length > 0 && <section className="memory-history" aria-label="安装进度"><h4>安装进度</h4>{status.requests.slice(0,10).map((r: InstallRequest) => <div key={r.id} className="memory-receipt"><b>{labels[r.state]}</b><p>{r.projects.map(p => p.name).join('、')}</p>{r.dispatchError && <p>{r.dispatchError}</p>}{r.jobs?.map(job => <div key={job.projectId}>{job.error && <small>{job.error}</small>}<button className="secondary" onClick={() => window.parent.postMessage({type:'amr-test-work/open-session',sessionId:job.sessionId},window.location.origin)}>查看{r.projects.find(p => p.id === job.projectId)?.name}安装对话</button></div>)}{r.results?.map((item: any,i: number) => <small key={i}>{item.kind === 'skill' ? '技能' : 'MCP'} {item.id} · {item.status === 'failed' ? item.error : item.activation === 'pending' ? '已配置，待验证连接' : item.status === 'already_installed' ? '已存在' : '已安装，下轮对话可用'}</small>)}</div>)}</section>}
     </div></Modal>}</section>;
 }
-export function PlatformConnections() {
+export function PlatformConnections({workbenchControls}: {workbenchControls?: React.ReactNode}) {
   const [platforms,setPlatforms] = useState<any[]>([]), [error,setError] = useState('');
-  const load = () => api('platforms').then(v => setPlatforms(v.platforms)).catch(e => setError(e.message));
+  const [loading,setLoading] = useState(false), [connecting,setConnecting] = useState(false);
+  const load = async () => {
+    setLoading(true); setError('');
+    try { const value = await api('platforms'); setPlatforms(value.platforms); }
+    catch (e) { setError(e instanceof Error ? e.message : '无法读取连接状态'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); }, []);
-  return <section className="card"><div className="memory-install-title"><h3>平台连接</h3><button className="secondary" onClick={() => void load()}>刷新状态</button></div><p className="muted">使用同一 OA 身份管理云端 Agent、知识和技能，自动复用或创建本人的个人凭据。</p>{error && <p role="alert">{error}</p>}<div className="memory-platforms">{platforms.map(p => <article key={p.id}><b>{p.name}</b><span>{p.connected ? '已连接' : '待连接'} · {p.username}</span><small>{p.base}</small><p>{p.capabilities.join(' · ')}</p>{p.error && <p role="alert">{p.error}</p>}{p.id === 'memory' && <button className="secondary" onClick={() => { void api('memory/connect',{force:true}).then(load).catch(e => setError(e.message)); }}>重新关联账号</button>}</article>)}</div></section>;
+  const connect = async () => {
+    setConnecting(true);setError('');
+    try { await api('memory/connect',{force:true}); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : '账号关联失败'); }
+    finally { setConnecting(false); }
+  };
+  return <section className="platform-connections" aria-labelledby="platform-connections-title">
+    <div className="settings-section-heading"><Cloud size={18} aria-hidden="true" /><h2 id="platform-connections-title">平台连接</h2><button className="secondary" disabled={loading} onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" />{loading ? '刷新中…' : '刷新状态'}</button></div>
+    <p className="settings-section-description">使用当前 OA 账号连接工作台与记忆中心。</p>
+    {error && <p role="alert" className="platform-connection-error">{error}</p>}
+    {!platforms.length && loading && <p role="status" className="muted">正在读取连接状态…</p>}
+    <div className="memory-platforms">{platforms.map(p => <article className="platform-connection-card" key={p.id} aria-label={p.name}>
+      <div className="platform-connection-heading"><span className="platform-connection-icon" aria-hidden="true">{p.id === 'memory' ? <BookOpen size={20} /> : <Cloud size={20} />}</span><h3>{p.name}</h3><span className="connection-status" data-connected={p.connected}>{p.connected ? '已连接' : '待连接'}</span></div>
+      <p className="platform-connection-address">{p.base}</p>
+      <p className="platform-connection-capabilities">{p.capabilities.join(' · ')}</p>
+      {p.error && <p role="alert" className="platform-connection-error">{p.error}</p>}
+      <div className="platform-connection-controls">{p.id === 'workbench' ? workbenchControls : p.id === 'memory' && <button className="secondary" disabled={connecting} onClick={() => void connect()}>{connecting ? '正在关联…' : p.connected ? '重新关联账号' : '关联账号'}</button>}</div>
+    </article>)}</div>
+  </section>;
 }

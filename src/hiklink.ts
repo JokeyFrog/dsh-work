@@ -271,7 +271,6 @@ export class Hiklink implements HiklinkPort {
             ELECTRON_RUN_AS_NODE: "1",
             HIKLINK_CONFIG_DIR: this.root,
             ...env,
-            HIKLINK_AUTH_RECOVERY: "host",
           },
           stdio: ["ignore", "pipe", "pipe"],
           shell: false,

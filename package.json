@@ -60,7 +60,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@napi-rs/keyring": "2.1.2",
     "image-size": "2.0.4",
     "lucide-react": "1.14.0",
     "react": "19.2.5",

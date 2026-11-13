@@ -3965,7 +3965,7 @@ test("a plugin disabled during asynchronous initialization cannot later restart 
   t.after(()=>Object.assign(Workbench.prototype,original));
   Workbench.prototype.init=async function(){entered.resolve();await resume.promise;};
   Workbench.prototype.start=function(){starts++;};Workbench.prototype.stop=function(){stops++;return Promise.resolve(undefined);};
-  const ctx={on(){},effect(fn:()=>unknown){const cleanup=fn();if(typeof cleanup==='function')disposers.push(cleanup as ()=>unknown);return cleanup;},webServer:{register(){registered++;return ()=>{};}}};
+  const ctx={credentials:{readRecord:async()=>undefined,modifyRecord:async()=>undefined,deleteRecord:async()=>{}},on(){},effect(fn:()=>unknown){const cleanup=fn();if(typeof cleanup==='function')disposers.push(cleanup as ()=>unknown);return cleanup;},webServer:{register(){registered++;return ()=>{};}}};
   const pending=apply(ctx,{dataDir:root});await entered.promise;
   for(const stop of disposers)await stop();resume.resolve();await pending;
   assert.equal(starts,0);assert.equal(registered,0);assert.ok(stops>0);
@@ -4318,7 +4318,7 @@ test("native SSH credential admission masks the password and retrieves the exact
   const old = second.sshLogin!.ref;
   await w.store.load();
   const after = w.project(local.id);
-  assert.match(await step("two","/ssh-credential " + after.name),/已从系统凭据库读取/);
+  assert.match(await step("two","/ssh-credential " + after.name),/已从DSH 原生凭据读取/);
   assert.equal(await credentials.passwordFor(after),secret);
   await step("two",`更新 ${after.name} 192.0.2.11 用户名 ops 密码 new@'42`);
   assert.equal(await credentials.passwordFor(after),"new@'42");
@@ -4328,7 +4328,7 @@ test("native SSH credential admission masks the password and retrieves the exact
   assert.ok(!internal.includes(secret)); assert.equal(await credentials.passwordFor(after),"new@'42");
   w.s.account!.username = "other";
   await assert.rejects(credentials.passwordFor(after),/不可用/);
-  assert.doesNotMatch(await step("two","/ssh-credential " + after.name),/已从系统凭据库读取/);
+  assert.doesNotMatch(await step("two","/ssh-credential " + after.name),/已从DSH 原生凭据读取/);
 });
 
 test("legacy SSH import requires an active owner's native memory and masks historic model evidence", async t => {
@@ -4368,18 +4368,9 @@ test("legacy SSH import requires an active owner's native memory and masks histo
   assert.ok(mask.inSession([{content:[{text:"口令为 " + secret}]}]));
 });
 
-test("system SSH credentials select the packaged native store for the desktop process", async () => {
-  const {credentialBinding} = await import("../src/system-credential-store.js");
-  const lock = JSON.parse(await readFile("package-lock.json","utf8"));
-  for (const [platform,architectures] of [["darwin",["x64","arm64"]],["win32",["x64","ia32","arm64"]]] as const) {
-    for (const arch of architectures) {
-      const target = lock.packages["node_modules/" + credentialBinding(platform,arch)];
-      assert.deepEqual(target.os,[platform]);
-      assert.deepEqual(target.cpu,[arch]);
-      assert.equal(target.version,lock.packages["node_modules/@napi-rs/keyring"].version);
-    }
-  }
-  assert.throws(() => credentialBinding("linux","x64"),/不支持/);
+test("the desktop plugin explicitly requires DSH's native credential service", async () => {
+  const {inject} = await import("../src/index.js");
+  assert.ok(inject.includes("credentials"));
 });
 
 test("SSH admission fails closed for an ambiguous target, incomplete password or locked vault", async t => {
