@@ -12,7 +12,7 @@ import type { Assistant, Host, Message, Model, Run, Target, WorkerImage } from "
 import { ownerAttentionReviewSchema, controllerFormatFeedback, controllerResultCandidate, replyVerificationSchema, controllerResultSchema } from "./controller-schema.js";
 import { draftSchema } from "./validation.js";
 import { z } from "zod";
-import { memoryToolName } from './memory-tools.js';
+import { controllerMemoryToolName } from './memory-tools.js';
 type Result = { state: Run["state"]; result?: string; error?: string };
 function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
   return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
@@ -112,7 +112,7 @@ export class DshHost implements Host {
           return { ...decision, messages };
         }
         agent.ctx.tools.restrict({ allow: [] });
-        agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
+        agent.ctx.tools.guard((execution: any) => controllerMemoryToolName(execution.name) ? undefined : "主控仅使用记忆中心查询，业务派发由工作台执行");
         const inputs = [];
         for (const message of decision.messages) {
           if (message.source?.kind !== "user") { inputs.push(message); continue; }
@@ -123,7 +123,6 @@ export class DshHost implements Host {
             const text: string = !internal && this.prepareInput
               ? await this.prepareInput(agent.id, block.text, agent.id + ":" + message.id + ":" + content.length)
               : redactLogin(block.text);
-            if (!internal) this.memoryTools?.input(agent.id, text);
             content.push({ ...block, text: this.loginRedactions.mask(text) });
           }
           inputs.push({ ...message, content });
@@ -176,7 +175,7 @@ export class DshHost implements Host {
           if (event.type === "turn/end") {
             const texts = this.nativeInputs.get(session.id) ?? [];
             this.nativeInputs.delete(session.id);
-            if (event.data.reason?.kind === "completed") texts.forEach((text, index) => { if (!this.memoryTools?.consume(session.id, text)) this.controllerListener?.(session.id, text, this.nativeIds.get(session.id)?.[index]); });
+            if (event.data.reason?.kind === "completed") texts.forEach((text, index) => this.controllerListener?.(session.id, text, this.nativeIds.get(session.id)?.[index]));
             this.nativeIds.delete(session.id);
           }
         }
@@ -301,7 +300,7 @@ export class DshHost implements Host {
     agent.model.select(model);
     if (textOnly) {
       agent.ctx.tools.restrict({ allow: [] });
-      agent.ctx.tools.guard((execution: any) => this.controllerSessions.has(sessionId) && memoryToolName(execution.name) ? undefined : "amr-test-work 自动文本任务禁止工具执行");
+      agent.ctx.tools.guard((execution: any) => this.controllerSessions.has(sessionId) && controllerMemoryToolName(execution.name) ? undefined : "amr-test-work 自动文本任务禁止工具执行");
     }
     this.owned.add(sessionId);
     this.results.set(sessionId, { state: "queued" });
@@ -422,7 +421,7 @@ export class DshHost implements Host {
       if ("error" in resolved) throw resolved.error;
       const agent = resolved.agent;
       agent.ctx.tools.restrict({ allow: [] });
-      agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
+      agent.ctx.tools.guard((execution: any) => controllerMemoryToolName(execution.name) ? undefined : "主控仅使用记忆中心查询，业务派发由工作台执行");
       agent.model.select(await this.sessionModel(assistant));
       this.owned.add(id);
       this.results.set(id, { state: "queued" });
@@ -856,7 +855,7 @@ export class DshHost implements Host {
     if (!this.controllerSessions.has(id)) {
       await this.ctx.sessionController.rename({ sessionId: id, title: "主控 Agent" });
       resolved.agent.ctx.tools.restrict({ allow: [] });
-      resolved.agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
+      resolved.agent.ctx.tools.guard((execution: any) => controllerMemoryToolName(execution.name) ? undefined : "主控仅使用记忆中心查询，业务派发由工作台执行");
       this.controllerSessions.add(id);
     }
     resolved.agent.model.select(await this.sessionModel(assistant));

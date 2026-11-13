@@ -43,7 +43,7 @@ try {
   const signal = new AbortController().signal;
   await bridge.bind(controller, signal); await bridge.bind(projectAgent, signal);
   const main = registry.definitions(controller), projectTools = registry.definitions(projectAgent);
-  assert.equal(main.length, 5); assert.ok(main.every(tool => tool.name !== 'bash'));
+  assert.deepEqual(main.map(tool => tool.name), ['mcp__amr-memory-wiki__query', 'mcp__amr-memory-skills__query']);
   assert.equal(registry.definitions().length, 1, 'controller registrations must never enter the global plane');
   assert.deepEqual(registry.definitions(other).map(t => t.name), ['bash']);
   assert.equal(projectTools.filter(t => t.name.startsWith('mcp__amr-memory-')).length, 1);
@@ -69,6 +69,8 @@ try {
   assert.equal(result.results[0].result.isError,false); assert.equal(installed,1);
   const denied = await registry.execute({ agent: other, signal, calls: [{type:'tool-call',id:'other-install',name:'amr_memory_install',arguments:JSON.stringify({request_id:requestId})}] });
   assert.equal(denied.results[0].result.isError,true); assert.equal(installed,1);
+  const controllerDenied = await registry.execute({ agent: controller, signal, calls: [{type:'tool-call',id:'controller-install',name:'amr_memory_install',arguments:JSON.stringify({request_id:requestId})}] });
+  assert.equal(controllerDenied.results[0].result.isError,true); assert.equal(installed,1);
   const hostFile = join(root,'host.mjs');
   await build({ entryPoints:['src/dsh.ts'],outfile:hostFile,bundle:true,platform:'node',format:'esm',packages:'external' });
   const { DshHost } = await import(pathToFileURL(hostFile));

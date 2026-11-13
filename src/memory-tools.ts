@@ -2,12 +2,12 @@ import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Workbench } from './workbench.js';
-import { selectionSchema, memoryPaused } from './memory-center.js';
+import { memoryPaused } from './memory-center.js';
 import { projectPath } from './memory-install.js';
 
-export const memoryToolName = (name: string) => name.startsWith('amr_memory_') || name.startsWith('mcp__amr-memory-');
+export const controllerMemoryToolName = (name: string) => name === 'mcp__amr-memory-wiki__query' || name === 'mcp__amr-memory-skills__query';
 const wikiTools = ['wiki_get_guide', 'wiki_catalog', 'wiki_lines', 'wiki_overview', 'wiki_search', 'wiki_list', 'wiki_read', 'wiki_status'];
-const skillTools = ['skill_list', 'skill_catalog', 'skill_search', 'skill_read', 'mcp_list_available', 'mcp_install_plan', 'skill_check_updates'];
+const skillTools = ['skill_list', 'skill_catalog', 'skill_search', 'skill_read', 'mcp_list_available', 'skill_check_updates'];
 const querySchema = z.object({ tool: z.string().min(1), arguments: z.record(z.string(), z.unknown()).default({}) }).strict();
 const queryParameters = { type: 'object', properties: { tool: { type: 'string' }, arguments: { type: 'object', additionalProperties: true } }, required: ['tool'], additionalProperties: false };
 function definition(name: string, description: string, parameters: object, execute: (args: any, exec: any) => Promise<unknown>) {
@@ -17,13 +17,9 @@ function definition(name: string, description: string, parameters: object, execu
 /** Registrations belong to each native Agent scope; the controller's empty global allow-list remains effective. */
 export class MemoryTools {
   private agents = new Map<string, { key: string; dispose: (() => void)[] }>();
-  private human = new Map<string, string>();
-  private handledInputs = new Map<string, string>();
   constructor(private w: Workbench, private ctx: any) {}
-  input(id: string, text: string) { this.human.set(id, text); }
-  consume(id: string, text: string) { const handled = this.handledInputs.get(id) === text; if (handled) this.handledInputs.delete(id); return handled; }
   private controller(agent: any) {
-    if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心安装仅能由当前主控对话执行');
+    if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心查询仅能由当前主控对话执行');
   }
   async finished(id: string) { await this.w.memory.finishConversation(id); }
   async bind(agent: any, signal: AbortSignal, projectAllowed = true) {
@@ -60,16 +56,6 @@ export class MemoryTools {
             if (q.tool === 'tools/list') { const result = await this.w.memory.rpc(path, 'tools/list', {}, exec.signal); return { tools: result.tools.filter((t: any) => (names as readonly string[]).includes(t.name)) }; }
             if (!(names as readonly string[]).includes(q.tool)) throw Error('主控只能使用该 MCP 的查询能力');
             return this.w.memory.call(path, q.tool, q.arguments, exec.signal); }));
-      definitions.push(definition('amr_memory_catalog', '查看记忆中心完整技能/MCP目录和当前已关联项目，用于安装前确定准确标识。', { type: 'object', properties: {}, additionalProperties: false },
-        async (_, exec) => { this.controller(exec.agent); return { ...await this.w.memory.catalog(), projects: this.w.s.projects.filter(p => !p.controller).map(p => ({ id: p.id, name: p.name, target: p.target })) }; }));
-      definitions.push(definition('amr_memory_plan_install', '用户在当前主控发言中明确要求向指定项目安装具名资源时创建安装请求；含糊指代需要先澄清。随后调用 amr_memory_install 在指定项目新建独立安装对话。',
-        { type: 'object', properties: { projectIds: { type: 'array', items: { type: 'string' } }, skillIds: { type: 'array', items: { type: 'string' } }, mcpIds: { type: 'array', items: { type: 'string' } } }, required: ['projectIds', 'skillIds', 'mcpIds'], additionalProperties: false },
-        async (input, exec) => { this.controller(exec.agent); const human = this.human.get(exec.agent.id); if (!human) throw Error('缺少当前用户安装指令');
-          const request = await this.w.memory.prepare(selectionSchema.parse(input), human); this.handledInputs.set(exec.agent.id, human); return request; }));
-      definitions.push(definition('amr_memory_install', '为本人已明确选择的请求在目标项目创建独立安装对话，由项目安装对话完成安装；主控不写项目目录。',
-        { type: 'object', properties: { request_id: { type: 'string' } }, required: ['request_id'], additionalProperties: false },
-        async (input, exec) => { this.controller(exec.agent); const { request_id } = z.object({ request_id: z.string().uuid() }).strict().parse(input);
-          return this.w.memory.submit(request_id); }));
     } else {
       let cwd: string;
       try { cwd = await realpath(await this.ctx.workingDirectory.ensure(agent, signal)); } catch { return; }
@@ -97,5 +83,5 @@ export class MemoryTools {
     this.agents.get(agent.id)?.dispose.forEach(dispose => dispose());
     this.agents.set(agent.id, { key, dispose: definitions.map(d => agent.ctx.tools.register(d)) });
   }
-  dispose() { for (const row of this.agents.values()) row.dispose.forEach(fn => fn()); this.agents.clear(); this.human.clear(); }
+  dispose() { for (const row of this.agents.values()) row.dispose.forEach(fn => fn()); this.agents.clear(); }
 }
