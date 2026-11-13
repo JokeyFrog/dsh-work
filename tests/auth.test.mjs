@@ -197,18 +197,18 @@ test("explicit macOS login can read the matching Keychain token and resume API c
   const token = jwt(4102444800);
   const { spawns, requests, call, config } = await authFixture(t, { systemToken: token, errcode: 0 });
   assert.equal(await main(["login", "--username=test-user"]), 0);
-  assert.equal(spawns.length, 4);
+  assert.equal(spawns.length, 3);
   assert.match(spawns[0].file, /HikLink-cli-darwin-/);
   assert.deepEqual(spawns[0].args, ["login", "-u", "test-user"]);
   assert.equal(spawns[0].options.env.HIKLINK_PASSWORD, undefined);
   assert.ok(spawns[1].file.endsWith("/hiklink-keychain"));
   assert.deepEqual(spawns[1].args, ["--interactive", "Global-test-user5098"]);
-  assert.deepEqual(spawns[2].args, ["--interactive", "pwd-Global-test-user5098"]);
-  assert.deepEqual(spawns[3].args,["--write-password","pwd-Global-test-user5098"]);
+  assert.deepEqual(spawns[2].args,["--write-password","pwd-Global-test-user5098"]);
+  assert.equal(spawns.filter(s => s.args.includes("--interactive")).length, 1, "explicit login only needs token consent; it must not reread the submitted OA password");
   assert.equal((await config()).accessToken, token);
   assert.equal(await call(), 0);
   assert.equal(requests[0].options.headers.Authorization, token);
-  assert.equal(spawns.length, 4, "valid stored credentials must not read Keychain again");
+  assert.equal(spawns.length, 3, "valid stored credentials must not read Keychain again");
 });
 
 test("denying explicit macOS login does not allow background Keychain prompts later", async t => {
