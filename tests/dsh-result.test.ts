@@ -124,3 +124,63 @@ test("misplaced deployment request needs one matching item and preserves the exa
   }
   assert.equal(parse({...candidate,deploymentNotice:false}).success,false);
 });
+
+test('model cancellation returns before an unresponsive stream and ignores late output',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'model-cancel-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let enter!:()=>void,release!:()=>void;const entered=new Promise<void>(r=>enter=r),gate=new Promise<void>(r=>release=r);
+ const abort=new AbortController();const output:string[]=[];
+ const host=new DshHost({on(){},tokenMeter:{estimateMessage:()=>1},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){enter();await gate;yield{type:'text-delta',text:'{"answer":"late","items":[],"memories":[]}'};yield{type:'finish',reason:{kind:'stop'}};}}},root,root);
+ const work=host.control({provider:'test',model:'test'}as any,'{}',abort.signal,'fixture',text=>output.push(text));
+ const rejected=assert.rejects(work,/取消/);await entered;abort.abort();
+ try{await Promise.race([rejected,new Promise((_,reject)=>setTimeout(()=>reject(Error('cancelled model still occupies the caller')),100))]);}
+ finally{release();await rejected;}
+ await new Promise(r=>setImmediate(r));assert.deepEqual(output,[]);
+ await assert.rejects(readFile(join(root,'.runtime/model-responses/latest.json')));
+});
+
+test('cancelled model requests stay bounded and recover when their receipts settle',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'model-cancel-bound-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let release!:()=>void;const gate=new Promise<void>(r=>release=r);let calls=0;
+ const host=new DshHost({on(){},tokenMeter:{estimateMessage:()=>1},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(request:any){calls++;if(request.model==='blocked'&&calls<=2)await gate;yield{type:'text-delta',text:'{"answer":"ok","items":[],"memories":[]}'};yield{type:'finish',reason:{kind:'stop'}};}}},root,root);
+ const invoke=(model:string,signal=new AbortController().signal)=>host.control({provider:'test',model}as any,'{}',signal,'fixture');
+ try{for(let n=1;n<=2;n++){const abort=new AbortController(),work=assert.rejects(invoke('blocked',abort.signal),/取消/);while(calls<n)await new Promise(r=>setImmediate(r));abort.abort();await work;}
+  await assert.rejects(invoke('blocked'),/取消仍在收尾/);assert.equal(calls,2);
+  assert.equal((await invoke('independent')).answer,'ok','other models retain their own capacity');
+ }finally{release();}
+ for(let n=0;n<10;n++)await new Promise(r=>setImmediate(r));
+ assert.equal((await invoke('blocked')).answer,'ok');assert.equal(calls,4);
+});
+
+test('model budget lookup respects cancellation before its metadata returns',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'model-budget-cancel-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let enter!:()=>void,release!:()=>void;const entered=new Promise<void>(r=>enter=r),gate=new Promise<void>(r=>release=r);const abort=new AbortController();
+ const host=new DshHost({on(){},llm:{resolveModelInfo:async()=>{enter();await gate;return{context:{contextWindow:131072}};}}},root,root);
+ const work=(host.controllerBudget as any)({provider:'test',model:'test'},abort.signal);
+ const rejected=assert.rejects(work,/取消|abort/i);await entered;abort.abort();
+ try{await Promise.race([rejected,new Promise((_,reject)=>setTimeout(()=>reject(Error('budget lookup holds cancelled caller')),100))]);}
+ finally{release();await rejected.catch(()=>{});}
+});
+
+for(const stage of ['metadata','opening','closing'] as const)test(`cancellation releases a model waiting on ${stage}`,async t=>{
+ const root=await mkdtemp(join(tmpdir(),'model-cancel-stage-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let enter!:()=>void,release!:()=>void;const entered=new Promise<void>(r=>enter=r),gate=new Promise<void>(r=>release=r);const abort=new AbortController();
+ const host=new DshHost({on(){},tokenMeter:{estimateMessage:()=>1},llm:{resolveModelInfo:async()=>{if(stage==='metadata'){enter();await gate;}return{context:{contextWindow:131072}};},stream:async()=>{
+  if(stage==='opening'){enter();await gate;}
+  return(async function*(){yield{type:'text-delta',text:'{"answer":"ok","items":[],"memories":[]}'};yield{type:'finish',reason:{kind:'stop'}};if(stage==='closing'){enter();await gate;}})();
+ }}},root,root);
+ const work=host.control({provider:'test',model:'test'}as any,'{}',abort.signal,'fixture');
+ const rejected=assert.rejects(work,/取消/);await entered;abort.abort();
+ try{await Promise.race([rejected,new Promise((_,reject)=>setTimeout(()=>reject(Error(stage+' cancellation did not return')),100))]);}
+ finally{release();await rejected;}
+});
+
+test('changing models cannot bypass the global cancellation receipt bound',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'model-cancel-global-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let release!:()=>void;const gate=new Promise<void>(r=>release=r);let calls=0;
+ const host=new DshHost({on(){},tokenMeter:{estimateMessage:()=>1},llm:{resolveModelInfo:async()=>({context:{contextWindow:131072}}),stream:async function*(){calls++;await gate;yield{type:'finish',reason:{kind:'stop'}};}}},root,root);
+ try{for(let n=1;n<=8;n++){const abort=new AbortController(),work=assert.rejects(host.control({provider:'test',model:'route-'+n}as any,'{}',abort.signal,'fixture'),/取消/);while(calls<n)await new Promise(r=>setImmediate(r));abort.abort();await work;}
+  assert.equal(host.modelCancellationPending,true);
+  await assert.rejects(host.control({provider:'test',model:'new-route'}as any,'{}',new AbortController().signal,'fixture'),/取消仍在收尾/);assert.equal(calls,8);
+ }finally{release();}
+ for(let n=0;n<15;n++)await new Promise(r=>setImmediate(r));assert.equal(host.modelCancellationPending,false);
+});

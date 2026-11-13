@@ -7468,3 +7468,174 @@ test("startup focus fills a second configured review slot while the focused mode
   try{await waitForScheduling(()=>!!other.review);assert.ok(!focused.review);assert.equal(seen.filter(id=>id===focused.id).length,1);}
   finally{release.resolve();await work;}
 });
+
+test('due failed message refills beside a slow chat without ending the drain', {timeout:5000}, async t=>{
+  const {w,p,host}=await fixture(t);p.controller!.messageConcurrency=2;
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  for(const [i,id]of ['retry-slow','retry-due'].entries()){
+    w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-10000-i*1000});
+  }
+  const release=deferred(),calls:string[]=[];
+  host.control=async(_a,json)=>{const id=JSON.parse(json).newMessages[0].id;calls.push(id);
+    if(id==='retry-slow')await release.promise;
+    if(id==='retry-due'&&calls.filter(x=>x===id).length===1)throw Error('temporary transport failure');
+    return empty();
+  };
+  const work=w.controller.drain();
+  try{
+    await waitForScheduling(()=>!!contextState(p).messageRetries?.['retry-due']);
+    const retry=contextState(p).messageRetries!['retry-due']!;
+    void w.controller.drain();await new Promise(r=>setImmediate(r));
+    assert.equal(calls.filter(x=>x==='retry-due').length,1,'retry must respect its backoff');
+    now=retry.nextAttemptAt+1;void w.controller.drain();
+    await waitForScheduling(()=>w.s.triaged.includes('retry-due'));
+    assert.ok(!w.s.triaged.includes('retry-slow'));
+    assert.equal(calls.filter(x=>x==='retry-due').length,2);
+  }finally{release.resolve();await work;}
+});
+
+test('due failed review refills beside a slow review in the same drain', {timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const [slow,retry]=['review-retry-slow','review-retry-due'].map(id=>addSchedulingTodo(w,p,id));
+ const state=reconcileLifecycle(w.s,p,()=>false);state.pending[slow!.id]!.nextAttemptAt=0;state.pending[retry!.id]!.nextAttemptAt=1;
+ const release=deferred(),calls:string[]=[];
+ host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.event.todoId;calls.push(id);
+  if(id===slow!.id)await release.promise;
+  if(id===retry!.id&&calls.filter(x=>x===id).length===1)throw Error('temporary review transport failure');
+  return lifecycleResult(input);
+ };
+ const work=w.controller.drain();
+ try{await waitForScheduling(()=>state.pending[retry!.id]!.attempts===1);
+  void w.controller.drain();await new Promise(r=>setImmediate(r));assert.equal(calls.filter(x=>x===retry!.id).length,1);
+  now=state.pending[retry!.id]!.nextAttemptAt+1;void w.controller.drain();
+  await waitForScheduling(()=>!!retry!.review);assert.ok(!slow!.review);
+  assert.equal(calls.filter(x=>x===retry!.id).length,2);
+ }finally{release.resolve();await work;}
+});
+
+test('due failed recommendation refills while another recommendation is slow', {timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.replyConcurrency=2;
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ for(const [i,id]of ['reply-retry-slow','reply-retry-due'].entries()){
+  w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-10000-i*1000});
+ }
+ const release=deferred(),calls:string[]=[];
+ host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.newMessages[0].id;calls.push(id);
+  if(id==='reply-retry-slow')await release.promise;
+  if(id==='reply-retry-due'&&calls.filter(x=>x===id).length===1)throw Error('temporary reply transport failure');
+  return {...empty(),replyReview:[{messageIds:[id],reason:'本轮无需回复',confidence:1}]};
+ };
+ const work=w.controller.unanswered.run();
+ try{await waitForScheduling(()=>!!p.controller!.replyReview?.checked['reply-retry-due']?.retryAt);
+  void w.controller.unanswered.run();await new Promise(r=>setImmediate(r));assert.equal(calls.filter(x=>x==='reply-retry-due').length,1);
+  now=p.controller!.replyReview!.checked['reply-retry-due']!.retryAt!+1;void w.controller.unanswered.run();
+  await waitForScheduling(()=>calls.filter(x=>x==='reply-retry-due').length===2);
+  assert.equal(w.controller.unanswered.activity.running.some(a=>a.messageId==='reply-retry-slow'),true);
+ }finally{release.resolve();await work;}
+});
+
+test('retry deadline wakes a free message slot without a new poll', {timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.messageConcurrency=2;
+ for(const [i,id]of ['timer-slow','timer-retry'].entries()){
+  w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:Date.now()-10000-i*1000});
+ }
+ const release=deferred(),calls:string[]=[];
+ host.control=async(_a,json)=>{const id=JSON.parse(json).newMessages[0].id;calls.push(id);if(id==='timer-slow')await release.promise;
+  if(id==='timer-retry'&&calls.filter(x=>x===id).length===1)throw Error('temporary timer failure');return empty();};
+ const realDelay=(await import('node:timers/promises')).setTimeout;
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+ const work=w.controller.drain();
+ const until=async(ready:()=>boolean)=>{for(let n=0;n<300&&!ready();n++)await realDelay(2);assert.ok(ready());};
+ try{await until(()=>!!contextState(p).messageRetries?.['timer-retry']);await realDelay(10);assert.equal(calls.filter(x=>x==='timer-retry').length,1);
+  t.mock.timers.tick(29999);await realDelay(10);assert.equal(calls.filter(x=>x==='timer-retry').length,1);
+  t.mock.timers.tick(1);await until(()=>calls.filter(x=>x==='timer-retry').length===2);
+ }finally{release.resolve();t.mock.timers.reset();await work;}
+});
+
+test('recommendation deadline releases unresponsive history and rejects its late evidence', {timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.replyConcurrency=1;
+ const now=Date.now()-10000;for(const [i,id]of ['history-timeout','history-next'].entries()){
+  w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-i*1000});
+ }
+ const release=deferred(),entered=deferred();let deadline:AbortController|undefined;const realTimeout=AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal,'timeout',(ms:number)=>{if(ms!==180000)return realTimeout(ms);const c=new AbortController();deadline??=c;return c.signal;});
+ const calls:string[]=[];w.history=async chat=>{if(chat==='history-timeout'){entered.resolve();await release.promise;return[{...message('late-history',chat),time:now}];}return[];};
+ host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.newMessages[0].id;calls.push(id);return{...empty(),replyReview:[{messageIds:[id],reason:'无需回复',confidence:1}]};};
+ const work=w.controller.unanswered.run();
+ try{await entered.promise;deadline!.abort(new DOMException('fixture deadline','TimeoutError'));
+  await waitForScheduling(()=>calls.includes('history-next'));
+  assert.ok(!w.s.messages.some(m=>m.id==='late-history'));
+  assert.ok(p.controller!.replyReview!.checked['history-timeout']!.retryAt);
+ }finally{release.resolve();await work;}
+ await new Promise(r=>setImmediate(r));assert.ok(!w.s.messages.some(m=>m.id==='late-history'));
+});
+
+test('message retrieval deadline releases unresponsive context before the next chat', {timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.messageConcurrency=1;
+ const now=Date.now()-10000;for(const [i,id]of ['context-timeout','context-next'].entries()){
+  w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-i*1000});
+ }
+ const release=deferred(),entered=deferred();let deadline:AbortController|undefined;const realTimeout=AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal,'timeout',(ms:number)=>{if(ms!==30*60000)return realTimeout(ms);const c=new AbortController();deadline??=c;return c.signal;});
+ w.history=async chat=>{if(chat==='context-timeout'){entered.resolve();await release.promise;return[{...message('late-context',chat),time:now}];}return[];};
+ host.control=async(_a,json)=>{const input=JSON.parse(json),id=input.newMessages[0].id;return id==='context-timeout'?{...empty(),contextRequests:[{kind:'around',messageId:id,before:1,after:1}]}:empty();};
+ const work=w.controller.drain();
+ try{await entered.promise;deadline!.abort(new DOMException('fixture deadline','TimeoutError'));
+  await waitForScheduling(()=>w.s.triaged.includes('context-next'));assert.ok(!w.s.triaged.includes('context-timeout'));
+  assert.equal(w.controller.backgroundActivity!.cancellationPending,true);
+ }finally{release.resolve();await work;}
+ await new Promise(r=>setImmediate(r));assert.ok(!w.s.messages.some(m=>m.id==='late-context'));
+});
+
+test('deadline and cancellation cleanup failures retain timed retries instead of evidence freezes',async()=>{
+ const {evidenceRetry}=await import('../src/controller-retries.js');
+ for(const text of ['主控回合取证超过 30 分钟，入口保留待处理','前次请求取消仍在收尾，稍后自动重试']){
+  let retry:ReturnType<typeof evidenceRetry>|undefined;
+  for(let n=0;n<4;n++)retry=evidenceRetry(Error(text),retry,'same-evidence',300000);
+  assert.equal(retry!.failureKind,'transient');assert.equal(retry!.blocked,false);
+ }
+ assert.equal(evidenceRetry(Error('本人提醒超出原事项：业务标题包含超时案例'),undefined,'same',300000).failureKind,'evidence');
+});
+
+for(const lane of ['review','replies']as const)test(`retry deadline wakes ${lane} without a new poll`,{timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);p.controller!.reviewConcurrency=2;p.controller!.replyConcurrency=2;
+ const slow='wake-slow',retry='wake-retry',now=Date.now();
+ if(lane==='review'){[slow,retry].forEach(id=>addSchedulingTodo(w,p,id));const pending=reconcileLifecycle(w.s,p,()=>false).pending;pending[slow]!.nextAttemptAt=0;pending[retry]!.nextAttemptAt=1;}
+ else for(const [i,id]of [slow,retry].entries()){w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-10000-i*1000});}
+ const release=deferred(),calls:string[]=[];
+ host.control=async(_a,json)=>{const input=JSON.parse(json),id=lane==='review'?input.event.todoId:input.newMessages[0].id;calls.push(id);if(id===slow)await release.promise;
+  if(id===retry&&calls.filter(x=>x===retry).length===1)throw Error('temporary wake failure');
+  return lane==='review'?lifecycleResult(input):{...empty(),replyReview:[{messageIds:[id],reason:'无需答复',confidence:1}]};};
+ const realDelay=(await import('node:timers/promises')).setTimeout;t.mock.timers.enable({apis:['setTimeout','Date'],now});
+ const work=lane==='review'?w.controller.drain():w.controller.unanswered.run();
+ const failed=()=>lane==='review'?contextState(p).lifecycle?.pending[retry]?.attempts===1:!!p.controller!.replyReview?.checked[retry]?.retryAt;
+ const until=async(ready:()=>boolean)=>{for(let n=0;n<300&&!ready();n++)await realDelay(2);assert.ok(ready());};
+ try{await until(failed);await realDelay(10);t.mock.timers.tick((lane==='review'?30000:60000)-1);await realDelay(10);assert.equal(calls.filter(x=>x===retry).length,1);
+  t.mock.timers.tick(1);await until(()=>calls.filter(x=>x===retry).length===2);
+ }finally{release.resolve();t.mock.timers.reset();await work;}
+});
+
+for(const lane of ['messages','review','replies']as const)test(`an idle ${lane} lane wakes its due retry without another lane or poll`,{timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);const id='only-retry',now=Date.now();
+ if(lane==='review')addSchedulingTodo(w,p,id);
+ else{w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-10000});}
+ let calls=0;host.control=async(_a,json)=>{const input=JSON.parse(json);calls++;if(calls===1)throw Error('temporary idle failure');return lane==='review'?lifecycleResult(input):lane==='replies'?{...empty(),replyReview:[{messageIds:[id],reason:'无需答复',confidence:1}]}:empty();};
+ const realDelay=(await import('node:timers/promises')).setTimeout;t.mock.timers.enable({apis:['setTimeout','Date'],now});
+ const work=lane==='replies'?w.controller.unanswered.run():w.controller.drain();
+ try{await work;assert.equal(calls,1);
+  t.mock.timers.tick((lane==='replies'?60000:30000)-1);await realDelay(10);assert.equal(calls,1);
+  t.mock.timers.tick(1);for(let n=0;n<300&&calls<2;n++)await realDelay(2);assert.equal(calls,2,'idle retry must not depend on another completion or supervision');
+ }finally{t.mock.timers.reset();}
+});
+
+for(const lane of ['messages','review','replies']as const)test(`idle ${lane} retry timer preserves pause and resumes once`,{timeout:5000},async t=>{
+ const {w,p,host}=await fixture(t);const id='paused-retry',now=Date.now();
+ if(lane==='review')addSchedulingTodo(w,p,id);else{w.s.chats.push({...w.s.chats[0]!,id,name:id});w.s.messages.push({...message(id,id),time:now-10000});}
+ let calls=0;host.control=async(_a,json)=>{const input=JSON.parse(json);calls++;if(calls===1)throw Error('temporary pause failure');return lane==='review'?lifecycleResult(input):lane==='replies'?{...empty(),replyReview:[{messageIds:[id],reason:'无需答复',confidence:1}]}:empty();};
+ const realDelay=(await import('node:timers/promises')).setTimeout;t.mock.timers.enable({apis:['setTimeout','Date'],now});
+ const run=()=>lane==='replies'?w.controller.unanswered.run():w.controller.drain();
+ try{await run();w.s.paused=true;t.mock.timers.tick(60000);await realDelay(10);assert.equal(calls,1);
+  w.s.paused=false;await run();assert.equal(calls,2);t.mock.timers.tick(60000);await realDelay(10);assert.equal(calls,2);
+ }finally{t.mock.timers.reset();}
+});

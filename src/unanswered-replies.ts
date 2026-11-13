@@ -1,4 +1,5 @@
 import { WorkPool } from "./work-pool.js";
+import { AbortableCalls } from "./abortable-calls.js";
 import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply } from "./types.js";
@@ -27,6 +28,8 @@ confidence 是证据策略评分；证据足够才可达到0.9，只有明确低
 // Bounded reply workers run independently of history and lifecycle work.
 // Immediate turns take priority and can cancel this lane for their conversation.
 export class UnansweredReplies {
+  private requests = new AbortableCalls();
+  get cancellationPending() { return this.requests.cancelling > 0; }
   private work?: Promise<void>;
   private pool = new WorkPool<Message>();
   private active = new Map<string, {abort:AbortController; owner:string; controllerId:string; startedAt:number; stage:string; source:Message}>();
@@ -151,125 +154,133 @@ export class UnansweredReplies {
             replySnapshot(w.s,seed.chatId)!==before || this.contextVersion(seed)!==beforeContext || digest([controllerAssistant(p,"replies"),c.preferences,communicationStyle(c.memories),c.autoProgress])!==preferences)
             throw Error("未回复消息的会话或主控状态已变化");
         };
+        let saved=false;
         try {
-          if (w.s.chats.some(chat=>chat.id===seed.chatId && chat.kind==="group")) {
-            active.stage="补读上下文";
-            const history=await w.history(seed.chatId,seed.seq,{before:30,after:15});
-            const observedLatest=w.s.chats.find(chat=>chat.id===seed.chatId)!.latestSeq;
-            if(observedLatest>seed.seq+15)history.push(...await w.history(seed.chatId));
+          await this.requests.run(seed.chatId,signal,async()=>{
+            if (w.s.chats.some(chat=>chat.id===seed.chatId && chat.kind==="group")) {
+              active.stage="补读上下文";
+              const history=await w.history(seed.chatId,seed.seq,{before:30,after:15});
+              const observedLatest=w.s.chats.find(chat=>chat.id===seed.chatId)!.latestSeq;
+              if(observedLatest>seed.seq+15)history.push(...await w.history(seed.chatId));
+              await w.serial(async()=>{
+                assertCurrent();
+                const known=new Set(w.s.messages.map(m=>m.id));
+                const cutoff=Math.max(replyCutoff(),w.s.chatResumedAt?.[seed.chatId]??0);
+                for (const m of history) {
+                  const around=m.seq>=seed.seq-30 && m.seq<=seed.seq+15;
+                  const tail=observedLatest>seed.seq+15 && m.seq>=observedLatest-99 && m.seq<=observedLatest;
+                  if (m.chatId!==seed.chatId || !around && !tail || m.time<cutoff ||
+                    known.has(m.id) || isBotMessage(w.s,m)) continue;
+                  w.s.messages.push(m);known.add(m.id);
+                }
+                before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
+                await w.store.save();
+              });
+              const latest=this.candidates(seed.chatId).find(m=>m.chatId===seed.chatId);
+              if (!latest) return;
+              seed=latest;sources=this.sources(seed);active.source=seed;
+              beforeContext=this.contextVersion(seed);
+            }
+            const followup=this.followup(seed),draft=this.draft(seed);
+            const kind=followup ? "followup" : draft ? "refine" : "answer";
+            const recommendationReview:AutomaticReplySources["recommendationReview"]=kind==="answer" ? undefined : {kind,...(draft ? {existingDraft:{text:draft.text}} : {})};
+            const sessions=new ControllerSessions(w,p);
+            const limit=Math.min(16000,await sessions.budget(controllerAssistant(p,"replies"),signal)-sessions.count(instructions)-512);
+            assertCurrent();
+            const existingTodos=replyContextTodos(w.s,seed.chatId,sources.map(source=>source.id),followup);
+            const runs=w.s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
+            const workHistory=[...new Set(existingTodos.flatMap(t=>{
+              const current=runs.find(r=>r.id===t.runId && r.todoIds.includes(t.id)) ?? runs.find(r=>r.todoIds.includes(t.id));
+              return current?[current]:[];
+            }))];
+            const evidenceContext={existingTodos,workHistory,projectActivities:{},recommendationReview};
+            const cutoff = Math.max(replyCutoff(), w.s.chatResumedAt?.[seed.chatId] ?? 0);
+            const conversation = w.s.messages.filter(m => m.chatId === seed.chatId && m.time >= cutoff)
+              .sort((a,b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
+            const input={...evidenceContext,mode:"unanswered-replies",replyTask:{kind,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
+              communicationStyle:communicationStyle(c.memories),newMessages:sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
+            if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
+            assertCurrent();
+            const imageInputVersion=()=>{
+              const state={...w.s,messages:w.s.messages.map(originalMessage)};
+              return digest([replySnapshot(state,seed.chatId),replyContextVersion(state,seed.chatId,sources.map(source=>source.id),followup)]);
+            };
+            const imageInput=imageInputVersion();
+            active.stage="读取图片";
+            const imageContext=conversation.filter(m=>m.seq>=sources[0]!.seq-15 && m.seq<=sources.at(-1)!.seq+15);
+            await readControllerImages(w,controllerAssistant(p,"replies"),owner,sources,imageContext,signal,{remaining:8,bytesLeft:20*1024*1024,includeHistory:false});
+            if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
+            before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
+            assertCurrent();
+            const unsupported = sources.filter(m => m.attachment && m.attachment.kind !== "image");
+            if (unsupported.length) {
+              await w.serial(async () => {
+                assertCurrent();
+                const reason = "附件文档尚无可用正文，等待文档证据或新的文字说明：" +
+                  unsupported.map(m => m.attachment!.name).join("、");
+                for (const m of sources) state.checked[m.id] = { version: this.version(m), checkedAt: Date.now(), outcome: "insufficient_evidence", reason };
+                await w.store.save();
+              });
+              return;
+            }
+            if (sources.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
+              throw Error("推荐回复的附件证据尚未完整读取");
+            if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
+            active.stage="构建回复";
+            const result=controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(input),signal,instructions));
+            assertCurrent();
+            if(result.replyReview?.length!==1 || result.items.length || result.memories.length || result.automaticReply || result.contextRequests?.length ||
+              result.communicationStyles?.length || result.todoTransitions?.length || result.lifecycleReview || result.deferred)
+              throw Error("未回复消息复核格式无效");
+            const reviewed=result.replyReview.flatMap(row=>row.messageIds);
+            if(reviewed.length!==sources.length || new Set(reviewed).size!==sources.length || reviewed.some(id=>!sources.some(m=>m.id===id)))
+              throw Error("未回复消息来源覆盖不完整");
+            const prepared:Reply[]=[];
+            let outcome:"prepared"|"no_reply"|"insufficient_evidence"="no_reply",reason="",confidence=0;
+            for(const row of result.replyReview) {
+              reason=row.reason;confidence=row.confidence;
+              if(!row.text)continue;
+              outcome="insufficient_evidence";
+              if(!row.claims?.length || row.confidence<RECOMMENDATION_THRESHOLD)continue;
+              const id=(followup?"answer:followup:":"answer:")+digest(followup ? [owner,seed.chatId,[...row.messageIds].sort(),before,beforeContext] : [owner,seed.chatId,[...row.messageIds].sort()]);
+              if(row.claims?.some(claim=>claim.sourceIds.some(id=>!input.conversation.some(m=>m.id===id) && !workHistory.some(r=>r.id===id) && !existingTodos.some(t=>t.id===id))))
+                throw Error("回复建议引用了未读取的证据");
+              if(!w.host.verifyReply)throw Error("缺少推荐回复的独立证据复核能力");
+              active.stage="核对依据";
+              const automatic=await prepareAutomaticReply(w,{messageIds:row.messageIds,text:row.text,confidence:row.confidence,claims:row.claims,...(recommendationReview ? {delivery:"draft"} : {})},sources,input.conversation,signal,evidenceContext,true);
+              assertCurrent();
+              reason=automatic.reason;
+              if(automatic?.suppressed){outcome="no_reply";continue;}
+              if(automatic?.reply)prepared.push(automatic.reply);
+              else if(automatic.recommendable)prepared.push({id,runId:id,chatId:seed.chatId,at:[seed.senderId],text:row.text,state:"draft",unanswered:{
+                ...(followup ? {kind:"followup" as const} : {}),verifiedAt:Date.now(),contextVersion:beforeContext,sourceIds:row.messageIds,sourceVersion:unansweredSourceVersion(w.s,row.messageIds),snapshot:before,latestMessageId:latestReplyMessage(w.s,seed.chatId),
+                outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===seed.chatId).length??0,
+                replyCount:w.s.replies.filter(r=>r.chatId===seed.chatId && r.state!=="draft").length,
+              }});
+              if(prepared.length)outcome="prepared";
+            }
+            active.stage="保存结果";
             await w.serial(async()=>{
               assertCurrent();
-              const known=new Set(w.s.messages.map(m=>m.id));
-              const cutoff=Math.max(replyCutoff(),w.s.chatResumedAt?.[seed.chatId]??0);
-              for (const m of history) {
-                const around=m.seq>=seed.seq-30 && m.seq<=seed.seq+15;
-                const tail=observedLatest>seed.seq+15 && m.seq>=observedLatest-99 && m.seq<=observedLatest;
-                if (m.chatId!==seed.chatId || !around && !tail || m.time<cutoff ||
-                  known.has(m.id) || isBotMessage(w.s,m)) continue;
-                w.s.messages.push(m);known.add(m.id);
+              for(const reply of prepared) {
+                if(reply.automatic || reply.recommendation)recordPreparedReply(w,reply,followup);
+                else {
+                  w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || r.chatId!==seed.chatId || r.clarification);
+                  w.s.replies.push(reply);
+                }
               }
-              before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
+              if(!prepared.length)w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered || !overlapsReply(r,sources.map(m=>m.id)));
+              for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence};
               await w.store.save();
             });
-            const latest=this.candidates(seed.chatId).find(m=>m.chatId===seed.chatId);
-            if (!latest) return;
-            seed=latest;sources=this.sources(seed);active.source=seed;
-            beforeContext=this.contextVersion(seed);
-          }
-          const followup=this.followup(seed),draft=this.draft(seed);
-          const kind=followup ? "followup" : draft ? "refine" : "answer";
-          const recommendationReview:AutomaticReplySources["recommendationReview"]=kind==="answer" ? undefined : {kind,...(draft ? {existingDraft:{text:draft.text}} : {})};
-          const sessions=new ControllerSessions(w,p);
-          const limit=Math.min(16000,await sessions.budget(controllerAssistant(p,"replies"))-sessions.count(instructions)-512);
-          const existingTodos=replyContextTodos(w.s,seed.chatId,sources.map(source=>source.id),followup);
-          const runs=w.s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
-          const workHistory=[...new Set(existingTodos.flatMap(t=>{
-            const current=runs.find(r=>r.id===t.runId && r.todoIds.includes(t.id)) ?? runs.find(r=>r.todoIds.includes(t.id));
-            return current?[current]:[];
-          }))];
-          const evidenceContext={existingTodos,workHistory,projectActivities:{},recommendationReview};
-          const cutoff = Math.max(replyCutoff(), w.s.chatResumedAt?.[seed.chatId] ?? 0);
-          const conversation = w.s.messages.filter(m => m.chatId === seed.chatId && m.time >= cutoff)
-            .sort((a,b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
-          const input={...evidenceContext,mode:"unanswered-replies",replyTask:{kind,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
-            communicationStyle:communicationStyle(c.memories),newMessages:sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
-          if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
-          assertCurrent();
-          const imageInputVersion=()=>{
-            const state={...w.s,messages:w.s.messages.map(originalMessage)};
-            return digest([replySnapshot(state,seed.chatId),replyContextVersion(state,seed.chatId,sources.map(source=>source.id),followup)]);
-          };
-          const imageInput=imageInputVersion();
-          active.stage="读取图片";
-          const imageContext=conversation.filter(m=>m.seq>=sources[0]!.seq-15 && m.seq<=sources.at(-1)!.seq+15);
-          await readControllerImages(w,controllerAssistant(p,"replies"),owner,sources,imageContext,signal,{remaining:8,bytesLeft:20*1024*1024,includeHistory:false});
-          if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
-          before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
-          assertCurrent();
-          const unsupported = sources.filter(m => m.attachment && m.attachment.kind !== "image");
-          if (unsupported.length) {
-            await w.serial(async () => {
-              assertCurrent();
-              const reason = "附件文档尚无可用正文，等待文档证据或新的文字说明：" +
-                unsupported.map(m => m.attachment!.name).join("、");
-              for (const m of sources) state.checked[m.id] = { version: this.version(m), checkedAt: Date.now(), outcome: "insufficient_evidence", reason };
-              await w.store.save();
-            });
-            return;
-          }
-          if (sources.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
-            throw Error("推荐回复的附件证据尚未完整读取");
-          if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
-          active.stage="构建回复";
-          const result=controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(input),signal,instructions));
-          assertCurrent();
-          if(result.replyReview?.length!==1 || result.items.length || result.memories.length || result.automaticReply || result.contextRequests?.length ||
-            result.communicationStyles?.length || result.todoTransitions?.length || result.lifecycleReview || result.deferred)
-            throw Error("未回复消息复核格式无效");
-          const reviewed=result.replyReview.flatMap(row=>row.messageIds);
-          if(reviewed.length!==sources.length || new Set(reviewed).size!==sources.length || reviewed.some(id=>!sources.some(m=>m.id===id)))
-            throw Error("未回复消息来源覆盖不完整");
-          const prepared:Reply[]=[];
-          let outcome:"prepared"|"no_reply"|"insufficient_evidence"="no_reply",reason="",confidence=0;
-          for(const row of result.replyReview) {
-            reason=row.reason;confidence=row.confidence;
-            if(!row.text)continue;
-            outcome="insufficient_evidence";
-            if(!row.claims?.length || row.confidence<RECOMMENDATION_THRESHOLD)continue;
-            const id=(followup?"answer:followup:":"answer:")+digest(followup ? [owner,seed.chatId,[...row.messageIds].sort(),before,beforeContext] : [owner,seed.chatId,[...row.messageIds].sort()]);
-            if(row.claims?.some(claim=>claim.sourceIds.some(id=>!input.conversation.some(m=>m.id===id) && !workHistory.some(r=>r.id===id) && !existingTodos.some(t=>t.id===id))))
-              throw Error("回复建议引用了未读取的证据");
-            if(!w.host.verifyReply)throw Error("缺少推荐回复的独立证据复核能力");
-            active.stage="核对依据";
-            const automatic=await prepareAutomaticReply(w,{messageIds:row.messageIds,text:row.text,confidence:row.confidence,claims:row.claims,...(recommendationReview ? {delivery:"draft"} : {})},sources,input.conversation,signal,evidenceContext,true);
-            assertCurrent();
-            reason=automatic.reason;
-            if(automatic?.suppressed){outcome="no_reply";continue;}
-            if(automatic?.reply)prepared.push(automatic.reply);
-            else if(automatic.recommendable)prepared.push({id,runId:id,chatId:seed.chatId,at:[seed.senderId],text:row.text,state:"draft",unanswered:{
-              ...(followup ? {kind:"followup" as const} : {}),verifiedAt:Date.now(),contextVersion:beforeContext,sourceIds:row.messageIds,sourceVersion:unansweredSourceVersion(w.s,row.messageIds),snapshot:before,latestMessageId:latestReplyMessage(w.s,seed.chatId),
-              outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===seed.chatId).length??0,
-              replyCount:w.s.replies.filter(r=>r.chatId===seed.chatId && r.state!=="draft").length,
-            }});
-            if(prepared.length)outcome="prepared";
-          }
-          active.stage="保存结果";
-          await w.serial(async()=>{
-            assertCurrent();
-            for(const reply of prepared) {
-              if(reply.automatic || reply.recommendation)recordPreparedReply(w,reply,followup);
-              else {
-                w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || r.chatId!==seed.chatId || r.clarification);
-                w.s.replies.push(reply);
-              }
-            }
-            if(!prepared.length)w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered || !overlapsReply(r,sources.map(m=>m.id)));
-            for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence};
-            await w.store.save();
+            saved=true;
           });
+          if(!saved)return;
           this.active.delete(seed.chatId); release();
           await w.flushAutomaticReplies();
         } catch(error) {
+          if(saved)return;
+          visited.delete(candidate.id);
           if(!current() || w.controllerSignal.aborted)return;
           // Preemption does not consume coverage. Other failures back off independently.
           if(!abort.signal.aborted)await w.serial(async()=>{
@@ -279,6 +290,8 @@ export class UnansweredReplies {
           });
         } finally {if(this.active.get(seed.chatId)===active)this.active.delete(seed.chatId);}
     };
-    await this.pool.run(concurrency,take,worker,()=>current()&&!c.pendingConfiguration);
+    await this.pool.run(concurrency,take,worker,()=>current()&&!c.pendingConfiguration,
+      ()=>Math.min(...Object.values(state.checked).map(r=>r.retryAt??Infinity).filter(at=>at>Date.now())),
+      ()=>{void this.run().catch(()=>{});});
   }
 }

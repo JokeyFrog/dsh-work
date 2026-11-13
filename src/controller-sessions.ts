@@ -10,7 +10,9 @@ import { inputBudget, allocateTokens, contextComplexity } from "./context-budget
 export class ControllerSessions {
   constructor(private w: Workbench, private p: WorkProject) {}
   get archive() { return new ControllerArchive(this.p.assistant.path); }
-  async budget(assistant: Assistant = this.p.assistant) { return await this.w.host.controllerBudget?.(assistant) ?? inputBudget(); }
+  async budget(assistant: Assistant = this.p.assistant, signal = this.w.controllerSignal) {
+    return await this.w.host.controllerBudget?.(assistant, signal) ?? inputBudget();
+  }
   count = (value: unknown) => {
     if (!this.w.host.countTokens) throw new Error("当前宿主未提供 token 计量");
     return this.w.host.countTokens(value);

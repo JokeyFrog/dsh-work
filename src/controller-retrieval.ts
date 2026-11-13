@@ -1,4 +1,5 @@
 import { controllerAssistant } from "./controller-models.js";
+import { AbortableCalls } from "./abortable-calls.js";
 import { checkOwnerAttention } from "./controller-attention.js";
 import { applyFollowup, currentQuestionTarget } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
@@ -22,6 +23,8 @@ import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
 
 class EvidenceLookupError extends Error {}
+const activeReaders = new WeakMap<Workbench, AbortableCalls>();
+export const retrievalCancellationPending = (w: Workbench) => !!activeReaders.get(w)?.cancelling;
 
 // Resolve the same identity during evidence acquisition and again at publication.
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
@@ -42,7 +45,11 @@ export async function retrieveControllerRound(w: Workbench, p: WorkProject, mess
     (event.kind==="run_result" || event.investigationPriority || !!contextState(p).todoPriority?.includes(event.todoId));
   const minutes = 30;
   const deadline = AbortSignal.timeout(minutes*60000);
-  try { return await readRound(w, p, messages, AbortSignal.any([signal, deadline]), signal, focused ? 12 : 4, event); }
+  const bounded=AbortSignal.any([signal,deadline]);
+  let readers=activeReaders.get(w);
+  if(!readers){readers=new AbortableCalls();activeReaders.set(w,readers);}
+  const key=(event?'review:':'message:')+(event?event.todoId:messages[0]!.chatId);
+  try { return await readers.run(key,bounded,()=>readRound(w, p, messages, bounded, signal, focused ? 12 : 4, event)); }
   catch (error) {
     if (deadline.aborted && !signal.aborted) throw new Error(`主控回合取证超过 ${minutes} 分钟，入口保留待处理`, { cause: error });
     throw error;
@@ -90,7 +97,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
   const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
-  const ceiling = await sessions.budget(assistant) - sessions.count(instructions) - 512;
+  const ceiling = await sessions.budget(assistant, signal) - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
     authority: controllerAuthority,

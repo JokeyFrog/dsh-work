@@ -448,11 +448,52 @@ with sync_playwright() as p:
         page.keyboard.press('Escape')
         expect(panel).to_have_count(0)
         checks.append('light/dark desktop popovers fit viewport; keyboard close works')
+        clock_now = int(time.time()*1000)
+        selected = snapshot['controllerActivities'][-1]
+        selected.update(title='长期处理中的对话', startedAt=clock_now-600000)
+        controller['controller']['lastStartedAt'] = clock_now
+        controller['controller'].setdefault('context', {})['lifecycle'] = dict(pending={
+            'active': dict(todoId='pixel-review', nextAttemptAt=clock_now-1000),
+            'ready': dict(todoId='ready', nextAttemptAt=clock_now-1000),
+            'retry': dict(todoId='retry', nextAttemptAt=clock_now+60000),
+            'blocked': dict(todoId='blocked', blocked=True, nextAttemptAt=clock_now-1000),
+            'blocked-future': dict(todoId='blocked-future', blocked=True, nextAttemptAt=clock_now+60000),
+        })
+        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
+        expect(panel).to_contain_text('长期处理中的对话 · 已用 10 分钟')
+        expect(panel).to_contain_text('1 项复核中 · 1 项排队 · 1 项待重试 · 2 项待新证据')
+        checks.append('activity owns elapsed time; blocked reviews are distinct from ready work and backoff')
+        page.screenshot(animations='disabled', path=str(out / 'queue-clock-desktop.png'))
+        clock_now = int(time.time()*1000)
+        selected['startedAt'] = clock_now-55000
+        snapshot['replyActivity'] = dict(limit=2, waiting=0, running=[dict(messageId='clock-source', chatName='推荐演示', senderName='演示', text='合成资料', stage='构建回复', startedAt=clock_now-55000)])
+        snapshot['backgroundActivity']['cancellationPending'] = True
+        controller['controller']['context']['lifecycle']['pending']['retry']['nextAttemptAt'] = clock_now+2500
+        page.unroute('**/amr-test-work/api/state')
+        def unchanged_state(route):
+            if route.request.headers.get('if-none-match') == '"queue-clock"':
+                route.fulfill(status=304, headers={'ETag':'"queue-clock"'})
+            else:
+                route.fulfill(json=snapshot, headers={'ETag':'"queue-clock"'})
+        page.route('**/amr-test-work/api/state', unchanged_state)
+        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
+        expect(panel).to_contain_text('长期处理中的对话 · 已用 0 分钟')
+        expect(panel).to_contain_text('取消收尾')
+        expect(panel).to_contain_text('部分旧请求尚未结束')
+        expect(panel).to_contain_text('1 项排队 · 1 项待重试 · 2 项待新证据')
+        expect(panel).to_contain_text('2 项排队 · 2 项待新证据', timeout=8000)
+        expect(panel).to_contain_text('长期处理中的对话 · 已用 1 分钟', timeout=8000)
+        expect(panel).to_contain_text(re.compile(r'构建回复\s*· 已用 6\d 秒'))
+        checks.append('elapsed clock and due queues advance while state polls return 304')
+        page.unroute('**/amr-test-work/api/state')
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
         snapshot['controllerActivities'] = [second]
         page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
         expect(panel).to_contain_text('1 个对话处理中')
         expect(panel).not_to_contain_text('设备回归群')
         snapshot['controllerActivities'] = []
+        snapshot['replyActivity']['running'] = []
+        snapshot['backgroundActivity']['cancellationPending'] = False
         snapshot['backgroundActivity']['reviewIds'] = []
         snapshot['workProgress']['processingMessages'] = 0
         controller['controller']['phase'] = 'idle'
