@@ -12,6 +12,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，develop 合入关闭及实机发现的取证修复经 !52、!56–!58 合入。本机 DSH / SDK 0.2.2-rc.2 从 **4cdc376e50ec1d4759a26000fa81cca62ca1c739** 的干净独立发布目录正常重载。854 项、构建、四项 SDK、45 项制品、严格引用审计和唯一运行插件通过；原 6 项目、197 事项、4902 消息、59 执行、36 回复、1921 份会话日志前缀及模型配置保留。真实主控已提出 ilr_308 关闭建议，交接时原事项仍为 done；用户自行完成实际关闭验收。临时切换模型尚未执行，原 Lanz-Auto / High 保持，观察进程已停止、部署锁释放；历次发布和四份完整停机备份保留，见[本机验收](../verification/2026-11-13-develop-merge-closure-deployment.md)。
+
 2026-11-13，到期重试补位、取消等待与独立计时经 [MR !53](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/53)、旧超时误冻结兼容经 [MR !54](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/54) 合入 develop。本机从 **d5069a8191b101cb25dd9b437b9f965382100e90** 的干净独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。850 项发布回归、构建、四项 SDK、五项浏览器检查、45 项制品和唯一原生运行插件通过；原 6 项目、196 事项、4856 消息（含完整自然到期归档）、58 执行、36 回复、1900 份会话日志前缀及模型配置保留。1375 秒自然窗口取得复核与推荐的慢任务旁补位见证，新增消息自动进入处理；消息侧仅一个可处理会话，完整多会话见证和自然超时测量的缺口保留。旧误冻结实际自动解除且保留原事件与累计三次尝试。旧发布和两次完整停机备份保留，见[本机部署与自然观察](../verification/2026-11-13-controller-retry-deployment.md)。
 
 2026-11-12，主控滚动补位及等待隔离已通过 [MR !49](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/49) 合入，本机从 **ec92e6c76505d6237c6dfeb44f82ce9b68d89b5c** 的干净独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。802 项发布回归、构建、四项 SDK、45 项制品、唯一原生运行插件及原数据/模型配置保留通过；消息和推荐实际两路活动，HikBot 在线。152 秒自然窗口的三条消息、八次推荐接纳与完整三回合时间见证缺口分别记录，见[本机部署验收](../verification/2026-11-12-controller-rolling-deployment.md)。旧安装和完整停机备份保留。
