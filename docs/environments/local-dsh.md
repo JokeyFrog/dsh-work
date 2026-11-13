@@ -14,6 +14,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，最终图标经 [MR !77](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/77) 合入，本机从 **eb0b32cb531c7d7bfd4b39172d19640a7a79e73f** 的干净、锁定发布目录正常重载。886 项、构建、六项 SDK、Electron 16 项及 43 项运行制品通过；宿主与已验证原生版本完全一致，仅客户端图标制品变化。真实设置去重和管理连接、固定菜单、更多菜单的书本/机器人/投屏屏幕、侧栏收起后恢复均已核对。重启且旧系统项为零后，再次真实过期恢复通过（605ms，100 条只读会话），当前 verified、paused=false。原 7 项目、200 事项、4930 消息、59 执行、37 回复、1946 个会话前缀、模型和九份配置保留，一条自然到期消息完整归档；三条原生记录保留，当前完整停机备份 3,537,981,440 字节及所有旧发布保留。Windows 实机未执行，详见[最终验收](../verification/2026-11-13-dsh-native-credentials-settings.md)。
+
 2026-11-13，原生凭据和设置/侧栏修复经 [MR !76](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/76) 合入，本机从 **901cbeff6d47fca18f7f6963a5eae3fde7ea7c68** 正常重载。886 项、构建、六项 SDK、Electron 16 项、43 项制品、三项原生迁移及旧系统记录清理通过；两个真实过期和一次受控 401 通过原生密码换得可用令牌，无系统提示。原业务数据、模型、九份配置和 1945 个会话前缀保留，完整停机备份及旧发布保留。实际布局与固定图标已核对，语义图标补充继续验收，见[最终原生方案验收](../verification/2026-11-13-dsh-native-credentials-settings.md)。
 
 2026-11-13，DSH 独立 OA 密码与直接新令牌认证经 [MR !75](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/75) 合入 develop，本机从 **33394c09225178be3be27c5909007948abc3029c** 的干净、锁定发布目录正常重载。DSH / SDK 保持 0.2.2-rc.2；发布副本 901 项、构建、五项 SDK、Electron 32 项认证及 45 个制品通过。原 7 项目、199 事项、4961 消息、59 执行、38 回复、1943 个会话日志前缀、模型和九份配置保留；旧发布及本次 3,536,936,960 字节完整停机备份保留。新存储的合成跨进程创建/读取已通过且无系统提示；真实专属 OA 条目尚未首次建立，已打开新表单交由用户输入 OA 密码，完整真实续登仍待补验。见[独立认证发布与验收](../verification/2026-11-13-dsh-owned-oa-autologin.md)。
