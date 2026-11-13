@@ -91,7 +91,7 @@ updated: 2026-11-13
 | 范围 | 来源 | 状态与边界 |
 |---|---|---|
 | 功能、安装、现有限制 | [README](../../../README.md)、[本机部署契约](../../../docs/environments/local-dsh.md)、[插件列表验收](../../../docs/verification/2026-11-04-plugin-list.md) | current；插件 bundle 安装与原生列表已验证，真实联调边界按其中说明 |
-| HikLink 登录与发布认证组件 | [当前恢复能力](../current/hiklink-auth.md)、[本轮验证](../../../docs/verification/2026-11-13-hiklink-auth-recovery.md)、[develop 统一发布验收](../../../docs/verification/2026-11-09-keychain-develop.md) | current 源码补齐 macOS 已有 OA 密码自动重登；后台禁止交互，首次授权与实际自动登录尚未验收；本机运行源按环境契约核对 |
+| HikLink 登录与发布认证组件 | [独立认证契约](../../../docs/hiklink-auth.md)、[当前恢复能力](../current/hiklink-auth.md)、[本轮验证](../../../docs/verification/2026-11-13-dsh-owned-oa-autologin.md) | current 源码使用 DSH 专属密码条目及官方加密协议；真实首次保存、续登和安装版本以验收及环境契约核对 |
 | 初始设计 | [设计说明](../../../docs/design.md) | reference；实现以当前源码为准 |
 | 项目任务、Bot、消息 | [Workbench](../../../src/workbench.ts)、[Bot](../../../src/bots.ts)、[消息索引](../../../src/inbox.ts) | current 实现 |
 | 项目助理归属与界面 | [当前摘要](../current/project-assistant.md)、[原生项目与菜单验证](../../../docs/verification/2026-11-03-project-native-navigation.md)、[侧栏初始化验证](../../../docs/verification/2026-11-03-sidebar-initialization.md)、[本机设置与页签验收](../../../docs/verification/2026-11-05-project-preferences-desktop.md)、[设置、思考等级与断连验证](../../../docs/verification/2026-11-05-project-preferences.md)、[菜单与主控图标验证](../../../docs/verification/2026-11-04-sidebar-icons.md) | current；状态格式 v2，项目下普通会话、待办优先、悬停统计、原生更多菜单；侧栏缓存修复经两次真实 DSH 重启及模式往返验证；图标更新经本机 SDK 导出核对和本地浏览器验证，未重载真实宿主 |

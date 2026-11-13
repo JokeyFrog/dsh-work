@@ -834,6 +834,12 @@ async function resolveActiveToken(config, flags = {}, recovery = {}) {
     if (!token) throw new Error("MOA 登录态已失效，请重新登录");
     return token;
   }
+  // DSH owns password storage and renewal in its signed host process. Its CLI
+  // subprocess must never read or recreate the official application's records.
+  if (process.env.HIKLINK_AUTH_RECOVERY === "host") {
+    if (!token || isTokenExpired(token)) throw new Error("HikLink 登录态已失效");
+    return token;
+  }
 
   // 1. Check if token is present and not expired
   if (token && !isTokenExpired(token)) {
@@ -1042,7 +1048,7 @@ async function runCommand(command, flags, config) {
   });
 
   // 如果遇到 401 或 Token 过期，自动尝试从系统凭据管理器或保存的密码重新刷新 Token 并静默重试一次
-  if (process.env.HIKLINK_AUTH_SCOPE !== "moa" && isTokenInvalidOrExpired(result)) {
+  if (process.env.HIKLINK_AUTH_SCOPE !== "moa" && process.env.HIKLINK_AUTH_RECOVERY !== "host" && isTokenInvalidOrExpired(result)) {
     try {
       const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
       let refreshedToken = await readSystemCredentialToken(username);
