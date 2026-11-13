@@ -24,6 +24,16 @@ test("opaque credentials do not trigger repeated Keychain reads; JWT expiry rema
   );
 });
 
+test("DSH host-managed recovery never reads official credentials or starts the vendor login", async t => {
+  for (const token of [jwt(1), jwt(Math.floor(Date.now() / 1000) + 3600)]) {
+    const f = await authFixture(t, { token, savedPassword: "synthetic-password" });
+    process.env.HIKLINK_AUTH_RECOVERY = "host";
+    try { await f.call(); } catch {}
+    assert.equal(f.spawns.length, 0);
+    assert.equal(f.requests.length, token === jwt(1) ? 0 : 1);
+  }
+});
+
 async function authFixture(t, { token, systemToken = jwt(1), savedPassword, renewedToken, denied = false, helperMissing = false, platform = "darwin", status = 200, errcode = 40030 } = {}) {
   await mkdir(resolve(".runtime"), { recursive: true });
   const root = await mkdtemp(resolve(".runtime/auth-keychain-"));

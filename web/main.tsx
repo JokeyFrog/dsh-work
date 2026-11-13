@@ -160,7 +160,7 @@ function Login({
       </div>
       <section className="login-form">
         <h2>OA 登录</h2>
-        <p className="muted">一次完成 HikLink 与 HikBot 认证。更新已有钥匙串密码以便自动登录，密码不写入插件文件。</p>
+        <p className="muted">一次完成 HikLink 与 HikBot 认证。OA 密码保存在 DSH 独立钥匙串中，登录过期后自动重新认证。</p>
         {cloudBase && <p className="muted">同时连接云端平台：{cloudBase}</p>}
         <form
           onSubmit={(e) => {
@@ -1329,9 +1329,9 @@ function Preferences({
             </dd>
           </dl>
           <div className="settings-actions">
-            {s.account?.status === "expired" && (
-              <button onClick={() => onSignIn("")}>重新登录</button>
-            )}
+            <button onClick={() => onSignIn("")}>
+              {s.account?.status === "expired" ? "重新登录" : "更新 OA 密码"}
+            </button>
             <button
               onClick={() =>
                 run(async () => {
@@ -1386,7 +1386,7 @@ function Preferences({
         <Modal title="退出 HikLink" onClose={() => setLogout(false)}>
           <div className="modal-body">
             <p>
-              将清除工作台登录态并暂停同步；公司认证程序的钥匙串凭据保留。执行中的任务结束后才能退出。
+              将清除工作台登录态、删除 DSH 保存的 OA 密码并暂停同步。执行中的任务结束后才能退出。
             </p>
             <div className="modal-actions">
               <button onClick={() => setLogout(false)}>取消</button>

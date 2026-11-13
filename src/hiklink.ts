@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile, rename, chmod } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import type { Attachment, Chat, Message, QuotedMessage } from "./types.js";
+import { OaAuth, OaLoginError } from "./oa-auth.js";
 
 function resolveNodeExecutable(execPath: string = process.execPath): string {
   if (process.platform === "win32") {
@@ -186,14 +187,76 @@ export function literalArgs(args: string[]): string[] {
 }
 export class Hiklink implements HiklinkPort {
   public node: string;
+  private authEpoch = 0;
+  private renewal?: Promise<boolean>;
+  private authWrites: Promise<unknown> = Promise.resolve();
   constructor(
     public root: string,
     public packageRoot: string,
     node = process.execPath,
+    private oa = new OaAuth(root),
   ) {
     this.node = resolveNodeExecutable(node);
   }
   async call(args: string[], env: Record<string, string> = {}) {
+    const before = await this.config();
+    const epoch = this.authEpoch;
+    try { return await this.callOnce(args, env); }
+    catch (error) {
+      if (!(error instanceof IntegrationError) || error.kind !== "auth" ||
+          env.HIKLINK_TOKEN || env.HIKLINK_AUTH_SCOPE === "moa" || !before.username ||
+          !await this.recover(before, epoch)) throw error;
+      return this.callOnce(args, env);
+    }
+  }
+  private async config(): Promise<Record<string, any>> {
+    try {
+      const value = JSON.parse(await readFile(join(this.root, "config.json"), "utf8"));
+      if (!value || typeof value !== "object" || Array.isArray(value) ||
+          ["username", "network", "accessToken"].some(k => value[k] !== undefined && typeof value[k] !== "string"))
+        throw new IntegrationError("HikLink 登录配置无效，请重新登录");
+      return value;
+    }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw error; }
+  }
+  private async recover(before: Record<string, any>, epoch: number) {
+    const current = await this.config();
+    if (epoch !== this.authEpoch || current.username !== before.username || current.network !== before.network) return false;
+    if (current.accessToken && current.accessToken !== before.accessToken) return true;
+    if (this.renewal) return this.renewal;
+    if (current.oaAutoLoginBlocked || current.oaRetryAfter > Date.now()) return false;
+    this.renewal = (async () => {
+      try {
+        const password = await this.oa.password(current.username, current.network);
+        if (!password) return false;
+        const token = await this.oa.token(current.username, password, current.network);
+        // An authentication response is not enough: verify the new token against
+        // the same read-only business API before committing it or retrying work.
+        await this.callOnce(["im", "chat-list"], { HIKLINK_TOKEN: token });
+        if (epoch !== this.authEpoch) return false;
+        return this.commitAuth(epoch, { ...current, accessToken: token, oaRetryAfter: undefined, oaAutoLoginBlocked: undefined });
+      } catch (error) {
+        await this.commitAuth(epoch, { ...current,
+          oaRetryAfter: Date.now() + 60000,
+          oaAutoLoginBlocked: error instanceof OaLoginError && error.rejected || undefined });
+        return false;
+      }
+    })().finally(() => { this.renewal = undefined; });
+    return this.renewal;
+  }
+  private commitAuth(epoch: number, config: object) {
+    return this.changeAuth(epoch, () => this.writeConfig(config));
+  }
+  private changeAuth(epoch: number, action: () => Promise<void>) {
+    const write = this.authWrites.then(async () => {
+      if (epoch !== this.authEpoch) return false;
+      await action();
+      return true;
+    });
+    this.authWrites = write.catch(() => {});
+    return write;
+  }
+  private async callOnce(args: string[], env: Record<string, string> = {}) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     return new Promise<any>((resolve, reject) => {
       const child = spawn(
@@ -208,6 +271,7 @@ export class Hiklink implements HiklinkPort {
             ELECTRON_RUN_AS_NODE: "1",
             HIKLINK_CONFIG_DIR: this.root,
             ...env,
+            HIKLINK_AUTH_RECOVERY: "host",
           },
           stdio: ["ignore", "pipe", "pipe"],
           shell: false,
@@ -315,17 +379,26 @@ export class Hiklink implements HiklinkPort {
     });
   }
   async login(username: string, password: string, network: string) {
-    await this.call(["login", "--username", username, "--network", network], {
-      HIKLINK_PASSWORD: password,
-    });
-    await this.call(["im", "chat-list"]);
+    const epoch = ++this.authEpoch;
+    const token = await this.oa.token(username, password, network);
+    await this.callOnce(["im", "chat-list", "--network", network], { HIKLINK_TOKEN: token });
+    if (epoch !== this.authEpoch) throw new IntegrationError("登录操作已取消", "auth");
+    if (!await this.changeAuth(epoch, async () => {
+      const before = await this.config();
+      await this.oa.save(username, network, password);
+      await this.writeConfig({ ...before, username, network, accessToken: token,
+        oaRetryAfter: undefined, oaAutoLoginBlocked: undefined });
+    })) throw new IntegrationError("登录操作已取消", "auth");
   }
   async importToken(username: string, token: string, network: string) {
+    const epoch = ++this.authEpoch;
     // Verify before replacing a previous login; never return the token through the API.
-    await this.call(["im", "chat-list", "--network", network], {
+    await this.callOnce(["im", "chat-list", "--network", network], {
       HIKLINK_TOKEN: token,
     });
-    await this.writeConfig({ username, network, accessToken: token });
+    if (epoch !== this.authEpoch) throw new IntegrationError("登录操作已取消", "auth");
+    if (!await this.commitAuth(epoch, { username, network, accessToken: token }))
+      throw new IntegrationError("登录操作已取消", "auth");
   }
   async writeConfig(config: object) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
@@ -335,7 +408,12 @@ export class Hiklink implements HiklinkPort {
     await chmod(p, 0o600);
   }
   async logout() {
-    await this.writeConfig({});
+    const epoch = ++this.authEpoch;
+    await this.changeAuth(epoch, async () => {
+      const current = await this.config();
+      if (current.username && current.network) await this.oa.forget(current.username, current.network);
+      await this.writeConfig({});
+    });
   }
   async configured() {
     try {
