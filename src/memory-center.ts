@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -77,29 +79,67 @@ export class MemoryCenter {
   }
   async rpc(path: '/mcp' | '/skill-mcp', method: string, params: unknown, signal?: AbortSignal, retried = false): Promise<any> {
     const access = await this.connect();
-    const response = await fetch(this.base + path, { method: 'POST', redirect: 'error',
-      headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000) });
-    this.current(access.username);
-    if (response.status === 401 && !retried) { this.access = undefined; await this.connect(true); return this.rpc(path, method, params, signal, true); }
-    if (!response.ok) throw Error(`记忆中心 MCP 请求失败（${response.status}）`);
-    if (!response.body) throw Error('记忆中心返回空响应');
-    const chunks: Buffer[] = []; let bytes = 0;
-    for await (const chunk of response.body as any) { bytes += chunk.length; if (bytes > 140 * 1024 * 1024) throw Error('记忆中心响应超过容量限制'); chunks.push(Buffer.from(chunk)); }
-    const raw = Buffer.concat(chunks).toString('utf8');
-    const messages = response.headers.get('content-type')?.includes('text/event-stream')
-      ? raw.split(/\r?\n\r?\n/).flatMap(event => { const data = event.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n'); return data ? [JSON.parse(data)] : []; })
-      : [JSON.parse(raw)];
-    const message = messages.find(m => m.result !== undefined || m.error);
-    if (!message || message.error || message.result?.isError) throw Error('记忆中心工具执行失败，请在服务页核对状态');
-    return message.result;
+    const bounded = signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000);
+    let unauthorized = false;
+    const transport = new StreamableHTTPClientTransport(new URL(this.base + path), {
+      requestInit: { headers: { Authorization: `Bearer ${access.token}` }, redirect: 'error' },
+      fetch: async (input, init) => {
+        const response = await fetch(input, { ...init, redirect: 'error', signal: init?.signal ? AbortSignal.any([bounded, init.signal]) : bounded });
+        const method = init?.method || (input instanceof Request ? input.method : 'GET');
+        if (response.status === 401 && method.toUpperCase() === 'POST') unauthorized = true;
+        if (!response.body) return response;
+        const reader = response.body.getReader(); let bytes = 0;
+        return new Response(new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const part = await reader.read();
+            if (part.done) { controller.close(); return; }
+            bytes += part.value.byteLength;
+            if (bytes > 140 * 1024 * 1024) { await reader.cancel(); controller.error(Error('MCP response exceeds limit')); return; }
+            controller.enqueue(part.value);
+          }, cancel: reason => reader.cancel(reason),
+        }), { status: response.status, statusText: response.statusText, headers: response.headers });
+      },
+    });
+    const client = new Client({ name: 'amr-test-work', version: '0.2.0' });
+    client.onerror = () => {}; // Provider diagnostics may contain credentials; public failures are sanitized below.
+    let result: unknown, failure: unknown;
+    try {
+      await client.connect(transport, { signal: bounded, timeout: 20000 });
+      if (method === 'tools/list') {
+        const tools: unknown[] = [], seen = new Set<string>(), names = new Set<string>(); let cursor: string | undefined;
+        do {
+          const page = await client.listTools(cursor ? { cursor } : {}, { signal: bounded, timeout: 60000 });
+          for (const tool of page.tools) { if (names.has(tool.name)) throw Error('工具目录包含重复名称'); names.add(tool.name); }
+          tools.push(...page.tools); if (tools.length > 10000) throw Error('工具目录超过容量限制');
+          cursor = page.nextCursor;
+          if (cursor) { if (seen.has(cursor) || seen.size > 1000) throw Error('工具目录分页无效'); seen.add(cursor); }
+        } while (cursor);
+        result = { tools };
+      } else if (method === 'tools/call') {
+        const request = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()).default({}) }).strict().parse(params);
+        const called = await client.callTool(request, undefined, { signal: bounded, timeout: 60000 });
+        if (called.isError) throw Error('工具执行失败');
+        result = called;
+      } else throw Error('不支持的 MCP 操作');
+      this.current(access.username);
+    } catch (error) { failure = error; }
+    finally {
+      if (transport.sessionId) await transport.terminateSession().catch(() => {});
+      await client.close().catch(() => {});
+    }
+    if (failure) {
+      if (unauthorized && !retried) { this.access = undefined; await this.connect(true); return this.rpc(path, method, params, signal, true); }
+      if (bounded.aborted) throw Error('记忆中心 MCP 请求已取消或超时');
+      throw Error('记忆中心 MCP 连接或工具执行失败，请在服务页核对状态');
+    }
+    return result;
   }
   async call(path: '/mcp' | '/skill-mcp', name: string, args: unknown, signal?: AbortSignal): Promise<any> {
     const result = await this.rpc(path, 'tools/call', { name, arguments: args }, signal);
     if (result.structuredContent) return result.structuredContent;
     const text = result.content?.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
-    try { return JSON.parse(text); } catch { return { text: text || '' }; }
+    if (!text) return result;
+    try { return JSON.parse(text); } catch { return { text }; }
   }
   async catalog() {
     const [skills, mcps] = await Promise.all([this.call('/skill-mcp', 'skill_list', {}), this.call('/skill-mcp', 'mcp_list_available', {})]);
