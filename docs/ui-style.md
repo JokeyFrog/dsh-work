@@ -155,4 +155,6 @@ MCP 列表以稳定资源 ID `platform-skills` 将平台技能管理 MCP 固定�
 
 设置页面按“账号与同步 / 平台连接”分区，账号状态和同步信息使用无外框的同一信息组，分区之间保留 32px 留白及细分隔线。智能测试工作台与原“云端测试平台”合并为唯一平台区域，连接地址和专用凭证编辑收进“管理连接”；记忆中心独立显示状态与关联操作。两个平台区域保持 20px 间距、统一标题/地址/能力/操作层级，避免相邻区域边框相贴。输入控件的标签、凭证清空和现有连接流程保留。
 
-侧栏沿用宿主同组线性图标：消息、待办、记忆、主控、记录、日历、文档、HikBot、投屏与设置。DSH 0.2.2 的 PanelIcon 使用独立 factory，插件通过真实 `sidebar.panellist` 注册提供各 id 的图标，而非只拦截 SidebarRoot 的 renderSlot。展开为 16px、收起为 18px；保留新增待办标记和 DSH 模式的原入口。模拟宿主按这一独立入口验证，真实渲染与来源以[本轮验收](verification/2026-11-13-dsh-native-credentials-settings.md)为准。
+侧栏采用与宿主一致的线性风格：消息、待办、记忆、主控、记录、日历、文档、HikBot、投屏与设置。DSH 0.2.2 的 PanelIcon 使用独立 factory，插件通过真实 `sidebar.panellist` 注册提供各 id 的图标，而非只拦截 SidebarRoot 的 renderSlot。展开为 16px、收起为 18px；保留新增待办标记和 DSH 模式的原入口。模拟宿主按这一独立入口验证，真实渲染与来源以[本轮验收](verification/2026-11-13-dsh-native-credentials-settings.md)为准。
+
+记忆中心采用展开书本、HikBot 采用机器人、会议室投屏采用屏幕与向上箭头，使用同一 currentColor、尺寸及线宽绘制，避免宿主缺失图标时误用文档图标。其他入口沿用宿主对应图标。
