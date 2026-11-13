@@ -8,6 +8,7 @@ const sdk = process.argv[2] ?? '/Applications/DeepSeek Harness.app/Contents/Reso
 const load = name => import(pathToFileURL(join(sdk, '@deepseek-ai', name, 'lib/index.js')));
 const { Context } = await load('cordis');
 const { ToolsService } = await load('dsh-tools');
+const { NativeToolExecutor } = await load('dsh-tool-executor-native');
 const { SkillRegistry } = await load('dsh-skill');
 const fileSkills = await load('dsh-skill-filesystem');
 const { createScope } = await load('dsh-scope');
@@ -18,7 +19,7 @@ try {
   await build({ entryPoints: ['src/memory-tools.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm', packages: 'external' });
   const { MemoryTools } = await import(pathToFileURL(bundle));
   const ctx = new Context(); ctx.provide('systemPrompt', { tools() {} });
-  const registry = new ToolsService(ctx);
+  const registry = new ToolsService(ctx); registry.setExecutor(new NativeToolExecutor(ctx));
   new SkillRegistry(ctx);
   await mkdir(join(root, '.git'));
   await mkdir(join(root, '.dsh/skills/native-skill'), { recursive: true });
@@ -37,7 +38,7 @@ try {
   let directory = root;
   const project = { id: 'project-one', name: '测试项目', target: { kind: 'local', path: root, workspaceId: 'workspace' } };
   const w = { s: { account: { username: 'tester' }, paused: false, projects: [project] }, controller: { project: { chatSessionId: controller.id } },
-    memory: { base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
+    memory: { installationSession: async () => undefined, base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
   const bridge = new MemoryTools(w, { workingDirectory: { ensure: async () => directory } });
   const signal = new AbortController().signal;
   await bridge.bind(controller, signal); await bridge.bind(projectAgent, signal);
@@ -54,8 +55,34 @@ try {
   assert.deepEqual(JSON.parse(await tool.execute({ tool: 'tools/list' }, { agent: projectAgent, signal })), { tools: [{ name: 'query' }] });
   directory = resolve(root, '..');
   await assert.rejects(tool.execute({ tool: 'tools/list' }, { agent: projectAgent, signal }), /项目或账号已变化/);
+  directory = root;
+  const installationAgent = { id: 'installation' };
+  const installationScope = createScope(ctx, installationAgent); installationAgent.ctx = installationScope.ctx;
+  const requestId = '41ff3a72-cf54-4dcb-949c-509d87985f23';
+  const binding = { request: { id: requestId }, job: { sessionId: installationAgent.id, state: 'running' }, project: { id: project.id, path: root } };
+  let installed = 0;
+  w.memory.installationSession = async id => id === installationAgent.id ? binding : undefined;
+  w.memory.install = async (id,_signal,projectId) => { assert.equal(id,requestId); assert.equal(projectId,project.id); installed++; return {state:'completed'}; };
+  await bridge.bind(installationAgent, signal);
+  assert.deepEqual(registry.definitions(installationAgent).map(t => t.name), ['amr_memory_install']);
+  const result = await registry.execute({ agent: installationAgent, signal, calls: [{type:'tool-call',id:'fixture-install',name:'amr_memory_install',arguments:JSON.stringify({request_id:requestId})}] });
+  assert.equal(result.results[0].result.isError,false); assert.equal(installed,1);
+  const denied = await registry.execute({ agent: other, signal, calls: [{type:'tool-call',id:'other-install',name:'amr_memory_install',arguments:JSON.stringify({request_id:requestId})}] });
+  assert.equal(denied.results[0].result.isError,true); assert.equal(installed,1);
+  const hostFile = join(root,'host.mjs');
+  await build({ entryPoints:['src/dsh.ts'],outfile:hostFile,bundle:true,platform:'node',format:'esm',packages:'external' });
+  const { DshHost } = await import(pathToFileURL(hostFile));
+  const createCalls = [], prompts = [], models = [], host = new DshHost({on(){},llm:{resolveCallConfig:async selection=>selection},
+    agents:{get:id=>id === installationAgent.id ? {...installationAgent,model:{select:value=>models.push(value)}} : undefined},
+    workingDirectory:{ensure:async()=>root},sessionController:{create:async input=>{createCalls.push(input);return {sessionId:input.sessionId};},prompt:async input=>{prompts.push(input);}}},root,resolve('.'));
+  host.memoryTools = bridge;
+  await host.memoryInstallConversation({provider:'fixture',model:'no-model-call'}, {id:project.id,name:project.name,path:root,workspaceId:'target-workspace'}, installationAgent.id,'fixture installation context',requestId,signal);
+  assert.deepEqual(createCalls,[{workspaceId:'target-workspace',sessionId:installationAgent.id}]);
+  assert.equal(prompts.length,1); assert.equal(prompts[0].sessionId,installationAgent.id); assert.equal(prompts[0].content[0].text,'fixture installation context');
+  assert.equal(models[0].model,'no-model-call');
+  await installationScope.dispose();
   bridge.dispose();
   assert.equal(registry.definitions(controller).length, 0);
   await Promise.all(scopes.map(scope => scope.dispose()));
-  console.log('PASS: installed DSH scoped registry, native project skill discovery, controller global-tool restriction, worker isolation, directory recheck and disposal');
+  console.log('PASS: installed DSH scoped tools, isolated installation executor, mocked project conversation creation, native skills, owner/directory isolation; no real model or profile');
 } finally { await rm(root, { recursive: true, force: true }); }

@@ -1,4 +1,4 @@
-import { memoryRoute, memoryProxy } from "./memory-http.js";
+import { memoryRoute } from "./memory-http.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
 import { documentSpaces, listDocuments } from "./documents.js";
@@ -96,10 +96,6 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       res.writeHead(403);
       res.end("Origin rejected");
       return;
-    }
-    if (requestUrl.pathname.startsWith("/amr-test-work/memory-ui/")) {
-      try { if (await memoryProxy(workbench, req, res, requestUrl)) return; }
-      catch (e) { res.statusCode = 502; res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end(e instanceof Error ? e.message : "记忆中心暂不可用"); return; }
     }
     if (!path.startsWith("/hikwork/api/")) {
       const asset =

@@ -162,6 +162,7 @@ export class DshHost implements Host {
     });
     ctx.on("session/event", (session: any, event: any) => {
         this.transcripts.delete(session.id);
+        if (event.type === 'turn/end') void this.memoryTools?.finished(session.id).catch(() => {});
         if (this.controllerSessions.has(session.id)) {
           if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
           const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
@@ -864,10 +865,19 @@ export class DshHost implements Host {
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
     await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明实际变更，只有仍需本人决策的问题才询问；已按规则完成的收尾直接告知。", signal, id, "amr-notice:" + randomUUID());
   }
-  controllerReady(id: string) { return !this.owned.has(id) && this.ctx.agents.get(id)?.status === 'idle'; }
-  async controllerInstall(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal, submitted?: () => Promise<void>) {
-    if (!this.controllerReady(id)) throw Object.assign(Error('主控正在处理其他事项，安装已排队'), { code: 'memory_controller_busy' });
-    await this.ask(assistant, text, signal, id, "amr-memory:" + requestId, submitted);
+  async memoryInstallConversation(assistant: Assistant, project: { id: string; name: string; workspaceId: string; path: string }, sessionId: string,
+    text: string, requestId: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!this.memoryTools) throw Error('安装工具尚未就绪');
+    const created = await this.ctx.sessionController.create({ workspaceId: project.workspaceId, sessionId });
+    if (created.sessionId !== sessionId) throw Error('宿主未使用指定安装对话标识');
+    const agent = this.ctx.agents.get(sessionId);
+    if (!agent || await realpath(await this.ctx.workingDirectory.ensure(agent, signal)) !== await realpath(project.path)) throw Error('安装对话目录不匹配');
+    agent.model.select(await this.sessionModel(assistant));
+    await this.memoryTools.bind(agent, signal);
+    // Admission is asynchronous. Completion is observed via native session events, never model prose.
+    await this.ctx.sessionController.prompt({ sessionId, requestId: 'memory-install:' + requestId + ':' + project.id,
+      mode: 'followup', clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text }] }, signal);
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
     const requestId = `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`;
