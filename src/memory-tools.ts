@@ -2,7 +2,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Workbench } from './workbench.js';
-import { selectionSchema } from './memory-center.js';
+import { selectionSchema, memoryPaused } from './memory-center.js';
 import { projectPath } from './memory-install.js';
 
 export const memoryToolName = (name: string) => name.startsWith('amr_memory_') || name.startsWith('mcp__amr-memory-');
@@ -23,10 +23,10 @@ export class MemoryTools {
   input(id: string, text: string) { this.human.set(id, text); }
   consume(id: string, text: string) { const handled = this.handledInputs.get(id) === text; if (handled) this.handledInputs.delete(id); return handled; }
   private controller(agent: any) {
-    if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || (this.w.s.paused && !this.w.s.authRecovery)) throw Error('记忆中心安装仅能由当前主控对话执行');
+    if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心安装仅能由当前主控对话执行');
   }
   async bind(agent: any, signal: AbortSignal, projectAllowed = true) {
-    if (!this.w.s.account || (this.w.s.paused && !this.w.s.authRecovery) || !agent?.ctx?.tools?.register) return;
+    if (!this.w.s.account || memoryPaused(this.w.s) || !agent?.ctx?.tools?.register) return;
     const owner = this.w.s.account.username;
     const isController = this.w.controller.project?.chatSessionId === agent.id;
     if (!isController && !projectAllowed) { this.agents.get(agent.id)?.dispose.forEach(fn => fn()); this.agents.delete(agent.id); return; }

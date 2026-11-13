@@ -157,3 +157,16 @@ test('memory installations honor explicit pause while remaining available during
   w.s.authRecovery = undefined;
   await assert.rejects(catalog.execute({}, { agent, signal: signal() }), /当前主控/); tools.dispose();
 });
+
+test('verified installation receipts survive a later controller conversation failure', async t => {
+  const { center, w } = await fixture(); t.after(() => center.stop());
+  w.controller.project!.controller = { enabled: true } as any;
+  let ready = false;
+  w.host = { controllerReady: () => ready, controllerInstall: async (_a: unknown, _s: string, _c: string, id: string) => { await center.install(id, signal()); throw Error('Model wrap-up failed'); } } as any;
+  center.call = async () => pkg;
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '930a0d2e-4bd8-4812-bbf5-e206947f4816');
+  await new Promise(resolve => setImmediate(resolve));
+  ready = true; await center.pump();
+  assert.equal(request.state, 'completed'); assert.match(request.dispatchError!, /安装回执已保存/);
+  assert.equal((request.results![0] as any).status, 'installed');
+});

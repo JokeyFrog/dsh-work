@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { systemCredentialEntry } from './system-credential-store.js';
 import type { Workbench } from './workbench.js';
+import type { State } from './types.js';
 import { installMemoryResources } from './memory-install.js';
 
 export const MEMORY_BASE = 'http://10.43.104.178:32125';
 export const MEMORY_PREFIX = '/amr-test-work/memory-ui';
+export const memoryPaused = (state: Pick<State, 'paused' | 'authRecovery'>) => state.paused && !state.authRecovery;
 export const selectionSchema = z.object({ projectIds: z.array(z.string().min(1)).min(1).max(50),
   skillIds: z.array(z.string().min(1).max(256)).max(100), mcpIds: z.array(z.string().min(1).max(256)).max(50) }).strict()
   .refine(v => v.skillIds.length + v.mcpIds.length > 0, '请选择技能或 MCP')
@@ -213,7 +215,7 @@ export class MemoryCenter {
       const request = [...this.requests.values()].find(r => r.owner === this.w.s.account?.username && r.state === 'queued' && r.dispatchState === 'queued');
       if (!request) return;
       const controller = this.w.controller.project;
-      if (!controller?.controller?.enabled || !controller.chatSessionId || (this.w.s.paused && !this.w.s.authRecovery) || !this.w.host.controllerInstall || this.w.host.controllerReady?.(controller.chatSessionId) === false) return;
+      if (!controller?.controller?.enabled || !controller.chatSessionId || memoryPaused(this.w.s) || !this.w.host.controllerInstall || this.w.host.controllerReady?.(controller.chatSessionId) === false) return;
       request.dispatchState = 'sending'; request.sessionId = controller.chatSessionId; await this.save();
       try {
         await this.w.host.controllerInstall(controller.assistant, controller.chatSessionId, request.command, request.id, this.w.controllerSignal, async () => {
@@ -221,7 +223,9 @@ export class MemoryCenter {
         });
         if (request.state === 'queued') { request.state = 'partial'; request.dispatchError = '主控已收到安装请求，尚未取得完整安装回执，请查看原对话'; }
       } catch (error) {
-        if ((error as { code?: string }).code === 'memory_controller_busy') request.dispatchState = 'queued';
+        if (request.state === 'completed' || request.state === 'partial' || request.state === 'failed') {
+          request.dispatchError = '安装回执已保存，主控对话结束异常；以逐项安装回执为准';
+        } else if ((error as { code?: string }).code === 'memory_controller_busy') request.dispatchState = 'queued';
         else { request.dispatchState = 'unknown'; request.state = 'partial'; request.dispatchError = '主控交接结果尚未确认，请在原对话核对'; }
       }
       await this.save();

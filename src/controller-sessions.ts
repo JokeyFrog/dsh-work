@@ -6,6 +6,7 @@ import type { Assistant, Message, WorkProject } from "./types.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { assembleContext, contextState, digest, relevance, type NativeEntry, type ContextCheckpoint } from "./controller-context.js";
 import { inputBudget, allocateTokens, contextComplexity } from "./context-budget.js";
+import { memoryPaused } from "./memory-center.js";
 
 export class ControllerSessions {
   constructor(private w: Workbench, private p: WorkProject) {}
@@ -27,7 +28,7 @@ export class ControllerSessions {
     const state = contextState(this.p);
     if (!state.sessions.some(s => s.id === id)) state.sessions.push({ id, startedAt: Date.now() });
     this.w.host.bindControllerContext?.(id, async (query, available) => {
-      if (owner !== this.w.s.account?.username || this.w.s.paused) throw new Error("账号或主控状态已变化");
+      if (owner !== this.w.s.account?.username || memoryPaused(this.w.s)) throw new Error("账号或主控状态已变化");
       const limit = available?.limit ?? await this.budget();
       const entries = await this.history(false);
       query ||= entries.slice(-2).map(e=>e.text).join("\n");
