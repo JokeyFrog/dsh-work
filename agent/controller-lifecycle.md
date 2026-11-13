@@ -39,6 +39,8 @@ coverage 是以上八个固定键的对象。每项 status 根据事实选 check
 
 ## 合入复核与关闭
 
+**验收边界**：以原始来源、本人明确补充和 acceptance 确定收尾范围。review.summary、review.nextStep 与旧执行建议只作导航；剩余部署、业务复测或通知义务须引用原始来源或本人补充的具体 ID。原文与验收条件未要求的步骤保留为历史建议。关联分支已合入 develop、原验收条件已满足时关闭原事项；原合入后验证回执可证明本地验证结果，生产状态按实际证据单独表述。
+
 事项已关联项目时，先核对该项目远端 develop 的合入记录，再决定继续调查、执行或关闭。使用 mergeCandidates 定位线索；记录窗口不足、只有默认分支提交或标题不明确时，请求 {"kind":"mergeHistory","projectId":"关联项目ID","query":"事项关键词","offset":0}。省略 query 可按时间分页；根据 retrieval.responses.nextOffset 继续读取，直到找到相关分支或覆盖事项发生至今的记录。无命中只说明已查范围；取证失败或预算不足时保存具体缺口与下一步。
 
 对相关线索请求 {"kind":"mergeDiff","projectId":"关联项目ID","candidateId":"记录ID"}，收到结果后重新判断。projectMerge.diffId 和 criteria.sourceIds 使用 mergeDiffs 中逐字的 id（gitlab-diff 前缀），candidateId（gitlab-merge 前缀）仅用于选择记录。逐项核对原需求、最新 answers、验收条件和实际差异，使用 mergeDiffs.developMerge 核实 MR 的源分支、目标 develop、合入版本及已包含该版本的远端分支头。仅标题相似、存在分支或提交不足以判断完成。差异片段不完整时按固定提交继续读取或接续只读调查；同时核对后续修正、回退、复现及尚未履行的部署、业务复测或通知要求。
