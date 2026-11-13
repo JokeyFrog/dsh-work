@@ -4,6 +4,8 @@ updated: 2026-11-13
 ---
 # 主控高匹配度持续推进
 
+2026-11-13，本机真实复核发现合入记录与差异编号混用，取证循环已补齐关闭前的差异/完整后文读取及一次有界纠正，发布继续复验。源码与验证见[本地记录](../../../docs/verification/2026-11-13-develop-merge-closure.md#首次真实复核暴露的证据衔接缺口)，实际重载和关闭结果见[本机验收](../../../docs/verification/2026-11-13-develop-merge-closure-deployment.md)。
+
 2026-11-13，已关联项目的事项复核新增 develop 合入历史分页与逐项验收关闭协议，规则以[生命周期契约](../../../docs/controller-lifecycle.md#develop-合入复核与关闭2026-11-13)及[运行指令](../../../agent/controller-lifecycle.md#合入复核与关闭)为准。826 项本地回归、构建及本仓真实 GitLab 只读核验通过；真实业务自动关闭与 DSH 重载未验收，见[本地记录](../../../docs/verification/2026-11-13-develop-merge-closure.md)。
 
 2026-11-12，自动代码交付按平台显示 GitLab MR / GitHub PR。卡片和详情共用实际阶段：开放请求待审查，确认窗口待确认合入，确认后进入既有队列与原生对话；实际合入后区分待验证、验证中、失败与通过。空检查及其他提交的验证不展示完成。原合入权限和持久协议保持不变。当前规则见[推进契约](../../../docs/controller-progression.md#交付名称与审查阶段2026-11-12)，源码及本地验证见[验收](../../../docs/verification/2026-11-12-mr-review-stages.md)；真实 DSH 未重载。

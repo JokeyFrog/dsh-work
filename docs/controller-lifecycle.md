@@ -49,7 +49,7 @@ updated: 2026-11-13
 
 ## develop 合入复核与关闭（2026-11-13）
 
-已关联项目的事项复核先读取远端 develop 合入记录。周期采样补充最近 50 条已合入 develop 的 GitLab MR，按需取证使用 mergeHistory（projectId、可选 query、offset，以 50 递增，最大 5000）读取更早历史；响应返回 nextOffset。目录和标题用于导航，mergeDiff 读取差异并重新核对 MR、目标分支及合入版本到远端 develop 分支头的祖先关系。查询使用登记仓库的只读 API。
+已关联项目的事项复核先读取远端 develop 合入记录。周期采样补充最近 50 条已合入 develop 的 GitLab MR，按需取证使用 mergeHistory（projectId、可选 query、offset，以 50 递增，最大 5000）读取更早历史；响应返回 nextOffset。目录和标题用于导航，mergeDiff 读取差异并重新核对 MR、目标分支及合入版本到远端 develop 分支头的祖先关系。查询使用登记仓库的只读 API。关闭建议引用目录编号时，取证循环自动补读对应 mergeDiff；本地后文缺失时补读仅限当前事项的 closureHistory，再让主控结合实际正文重判。projectMerge.diffId 取 mergeDiffs 中的 id，仍有无效引用时在原有一次证据纠正预算内返回具体已读编号；串行发布再次校验。
 
 主控逐项核对原验收条件、完整来源及后文、最新回答、运行回执与未履行承诺。全部完成时提交 todoTransitions.projectMerge，包含本轮 diffId 及逐条原文 criteria（text、reason、sourceIds）；每项引用已读差异。程序校验关联项目、develop 版本证据、条件覆盖、消息同步与图片完整性，并阻止在途/不确定执行、未解决问题、待复测、待通知及暂停事项关闭。此路径允许 pending、failed、tracking 和 done 转为 closed，保留分支、MR、原始需求和执行事实；关闭依据与取证归档持久化。聊天观察规则独立保留，合入证据充分时即时收尾。
 
