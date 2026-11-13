@@ -1,18 +1,17 @@
 ---
 status: current
-updated: 2026-11-09
+updated: 2026-11-13
 ---
 # HikLink 登录恢复能力
 
-适用于工作台 0.2.0 当前内置 CLI。钥匙串修复已合入 develop 的 `fc63cb2`。本机 DSH 已从该提交的干净发布目录启动，认证代码完整来自 develop。实际安装模块在 Node 和 Electron 各 10 项测试通过，3 个独立过期 CLI 探针未启动凭据进程；当前账号只读检查 errcode 为 0。见[集成与部署验收](../../../docs/verification/2026-11-09-keychain-develop.md)。
+适用于工作台 0.2.0 当前内置 CLI。2026-11-13 修复与验证见[本轮验收](../../../docs/verification/2026-11-13-hiklink-auth-recovery.md)。以下为当前源码能力，本机仍运行原版本，实际加载以环境契约为准。
 
-- [CLI](../../../vendor/hiklink-cli/src/cli.mjs) 的 resolveActiveToken 在令牌缺失或本地判定过期时尝试非交互系统凭据同步；runCommand 收到认证失效后同样只作非交互同步，取得不同且未过期的令牌时重试一次。MOA scope 不采用此系统同步分支。
-- [系统凭据适配](../../../vendor/hiklink-cli/src/auth.mjs) 默认不允许交互。macOS 默认直接返回空，不启动会弹窗的 `security find-generic-password`；只有用户主动 `login` 在官方认证成功后显式传入 `interactive: true`，按账号读取 HikLink-cli 钥匙串。拒绝本次授权后，后台不会继续请求钥匙串。Windows 原有系统凭据同步路径保留，本轮仅模拟验证。
-- JWT 使用 60 秒缓冲，opaque token 由服务端验证。macOS 旧令牌失效后需主动重新登录，或等待插件配置中已有令牌被正常更新；不再通过定时探针自动导入 macOS 系统钥匙串令牌。
-- 以上复用已有新令牌，不延长旧令牌有效期；当前路径没有定时 refresh-token 续期。系统无有效新令牌时需要重新登录。
-- [Workbench](../../../src/workbench.ts) 同步收到 auth 错误后标记 expired 并暂停业务处理，保存 authRecovery 检查时间；约每分钟仅调用会话列表验证凭据。macOS 此检查不读取系统钥匙串。成功后清除恢复状态并恢复原同步流程。检查失败继续等待，普通网络失败不会开启认证恢复。
-- 手动暂停和退出登录清除恢复状态；恢复标记保存在状态文件，重启保留。旧版只有 paused/expired 的状态不自动推断恢复意图，需手动恢复同步或重新登录一次。设置显示等待状态、停止自动恢复与重新登录入口。
-- HikBot / MOA 是独立身份，不能用 HikLink 令牌替代；它失效仍需统一 OA 登录。
+- [CLI](../../../vendor/hiklink-cli/src/cli.mjs) 在令牌缺失、本地到期或服务端返回认证失效时，先同步当前 OA 用户的系统令牌；无有效新令牌时读取该用户已有 OA 密码，调用原始官方认证程序。服务端拒绝与系统相同但本地尚未到期的令牌时也可重新认证。每次业务命令至多自动登录一次，成功后重试一次请求；没有 refresh-token 续期路径。
+- [系统适配](../../../vendor/hiklink-cli/src/auth.mjs) 依据官方 `user-info.json` 中匹配 uid 的 accountId，定位 `HikLink-cli` 服务的 `Global-<uid><accountId>` 令牌与 `pwd-Global-<uid><accountId>` 密码，不扫描或借用其他账号。密码只传入官方进程的标准输入，不另存于插件配置。
+- [macOS 读取组件](../../../native/HiklinkKeychain.swift) 随构建进入 `lib/hiklink-keychain`。后台同时禁用传统 Keychain 交互和 LAContext 交互，最多等待 5 秒；缺组件、缺凭据、拒绝访问均返回空，不启动 `/usr/bin/security`。主动登录才允许系统授权，并读取令牌与密码以建立后续后台访问权限。官方钥匙串条目的访问控制仍由 macOS 执行。
+- [Workbench](../../../src/workbench.ts) 在认证错误后持久化 expired、paused 和 authRecovery，约每分钟验证一次会话列表；服务验证通过才恢复原同步流程。手动暂停或退出登录清除恢复意图，网络失败不新建恢复状态。
+- HikBot / MOA 是独立身份，不使用 HikLink 系统凭据自动恢复。Windows 保留原有凭据管理器路径；本轮为模拟回归，没有 Windows 实机验收。
+- 实机已确认原令牌到期、接口返回 `40030 / invalid_token`，并且 OA 密码条目的访问控制未信任新读取组件。无交互真实读取返回拒绝；尚未获得首次系统授权，没有将模拟成功认定为真实自动登录成功。
 
 原修复的[验证记录](../../../docs/verification/2026-11-08-hiklink-keychain.md)覆盖本地过期、HTTP 401、服务端提前失效、钥匙串拒绝、缺失凭据、主动重新登录及独立身份边界；模拟系统调用断言直接检查凭据读取进程数量，不将无 UI 弹窗的人工观测当作已验证。
 

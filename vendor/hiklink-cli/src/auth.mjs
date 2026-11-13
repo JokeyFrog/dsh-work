@@ -107,14 +107,14 @@ export async function vendorLogin(username, password) {
 }
 
 /**
- * Read a system token without prompting unless the user explicitly starts login.
- * macOS security(1) can display Keychain UI even with stdin ignored, so automatic
- * recovery must leave the stored token alone and wait for an explicit login.
+ * Background reads use a helper which disables Keychain interaction. Only an
+ * explicit login may ask the helper to request access through system UI.
  */
 export async function readSystemCredentialToken(username, { interactive = false } = {}) {
   if (process.platform === "darwin") {
-    if (!interactive) return null;
-    return readMacCredentialToken(username);
+    const account = await macCredentialAccount(username);
+    if (!account) return null;
+    return tokenFromCredential(await readMacCredential(account, {interactive}));
   }
   if (process.platform === "win32") {
     return readWindowsCredentialToken(username);
@@ -125,26 +125,42 @@ export async function readSystemCredentialToken(username, { interactive = false 
 // Compatibility patch: scope every lookup to the supplied OA identity. The upstream
 // CLI stores the credential under Global-<uid><accountId>, even when user-info
 // reports the calling desktop application as its agent.
-async function readMacCredentialToken(username) {
+async function macCredentialAccount(username) {
   if (!username) return null;
   let users;
   try { users = JSON.parse(await fs.promises.readFile(path.join(os.homedir(), ".HikLink-cli", "user-info.json"), "utf8")); }
   catch { return null; }
   if (!Array.isArray(users)) return null;
   const user = users.find(item => item.uid === username);
-  if (!user || !Number.isSafeInteger(Number(user.accountId))) return null;
+  if (!user || !Number.isSafeInteger(Number(user.accountId)) || Number(user.accountId) < 1) return null;
+  return `Global-${username}${user.accountId}`;
+}
+
+function tokenFromCredential(text) {
+  try {
+    const value = JSON.parse(text);
+    const token = value?.token || value?.accessToken;
+    return typeof token === "string" && token ? token : null;
+  } catch { return null; }
+}
+
+function readMacCredential(account, {interactive = false} = {}) {
+  const helper = path.resolve(__dirname, "../../../lib/hiklink-keychain");
+  if (!fs.existsSync(helper)) return Promise.resolve(null);
   return new Promise(resolve => {
-    const child = spawn("/usr/bin/security", ["find-generic-password", "-s", "HikLink-cli", "-a", `Global-${username}${user.accountId}`, "-w"], { stdio: ["ignore", "pipe", "ignore"] });
-    let out = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), 120000);
-    child.stdout.on("data", chunk => { if (out.length < 65536) out += chunk; });
-    child.once("error", () => { clearTimeout(timer); resolve(null); });
-    child.once("close", code => {
-      clearTimeout(timer);
-      if (code !== 0) return resolve(null);
-      try { const value = JSON.parse(out.trim()); resolve(value.token || value.accessToken || null); }
-      catch { resolve(null); }
+    const env = {...process.env};
+    delete env.HIKLINK_PASSWORD;
+    const child = spawn(helper, [...(interactive ? ["--interactive"] : []), account], {env, stdio:["ignore", "pipe", "ignore"]});
+    const chunks = [];
+    let bytes = 0;
+    const timer = setTimeout(() => child.kill("SIGKILL"), interactive ? 120000 : 5000);
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > 65536) child.kill("SIGKILL");
+      else chunks.push(chunk);
     });
+    child.once("error", () => {clearTimeout(timer); resolve(null);});
+    child.once("close", code => {clearTimeout(timer); resolve(code === 0 && bytes > 0 && bytes <= 65536 ? Buffer.concat(chunks).toString("utf8") : null);});
   });
 }
 
@@ -250,7 +266,21 @@ exit 1
 /**
  * Read saved password from Windows Credential Manager or system storage
  */
-export async function readSystemCredentialPassword(username) {
+export async function readSystemCredentialPassword(username, {interactive = false} = {}) {
+  if (process.platform === "darwin") {
+    const account = await macCredentialAccount(username);
+    if (!account) return null;
+    const text = await readMacCredential(`pwd-${account}`, {interactive});
+    if (!text) return null;
+    // Support raw passwords and legacy JSON wrappers without exposing either.
+    let value;
+    try {
+      const parsed = JSON.parse(text);
+      value = typeof parsed === "string" ? parsed : parsed && typeof parsed === "object" ? parsed.password : text;
+    }
+    catch { value = text; }
+    return typeof value === "string" && value && !/[\r\n\0]/.test(value) ? value : null;
+  }
   if (process.platform === "win32") {
     return readWindowsCredentialPassword(username);
   }

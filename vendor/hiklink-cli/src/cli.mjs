@@ -827,7 +827,7 @@ async function listMeetings(flags, config) {
   return isApiFailure(listed) ? 1 : 0;
 }
 
-async function resolveActiveToken(config, flags = {}) {
+async function resolveActiveToken(config, flags = {}, recovery = {}) {
   let token = process.env.HIKLINK_TOKEN || config.accessToken;
 
   if (process.env.HIKLINK_AUTH_SCOPE === "moa") {
@@ -859,7 +859,8 @@ async function resolveActiveToken(config, flags = {}) {
   try {
     const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
     const savedPassword = await readSystemCredentialPassword(username);
-    if (savedPassword) {
+    if (savedPassword && !recovery.loginAttempted) {
+      recovery.loginAttempted = true;
       if (flags.verbose === "true") console.error(`[HikLink] 检测到登录态已过期，正在使用本地系统凭据钥匙串中的密码静默续期认证: ${username}...`);
       await vendorLogin(username, savedPassword);
       const renewedToken = await readSystemCredentialToken(username);
@@ -906,6 +907,10 @@ async function login(flags, config) {
     // 只有用户主动登录允许弹出系统凭据授权；后台恢复使用默认的非交互读取。
     const token = await readSystemCredentialToken(username, { interactive: true });
     if (token) {
+      // Explicit login is the only opportunity to grant this helper access to
+      // the official binary's saved OA password for future background renewal.
+      if (process.platform === "darwin")
+        await readSystemCredentialPassword(username, {interactive:true}).catch(() => {});
       // 登录成功后同时持久化密码到本地系统凭据安全存储，以便后续 Token 到期时自动静默刷新
       await saveSystemCredentialPassword(username, password).catch(() => {});
 
@@ -978,7 +983,8 @@ function printResult(result) {
 }
 
 async function runCommand(command, flags, config) {
-  let token = await resolveActiveToken(config, flags);
+  const recovery = {};
+  let token = await resolveActiveToken(config, flags, recovery);
   const base =
     command.host === "hikke"
       ? resolveHikkeBaseUrl(config, flags)
@@ -1042,9 +1048,10 @@ async function runCommand(command, flags, config) {
     try {
       const username = flags.username || config.username || process.env.HIKLINK_USERNAME;
       let refreshedToken = await readSystemCredentialToken(username);
-      if (!refreshedToken || isTokenExpired(refreshedToken)) {
+      if (!refreshedToken || refreshedToken === token || isTokenExpired(refreshedToken)) {
         const savedPassword = await readSystemCredentialPassword(username);
-        if (savedPassword) {
+        if (savedPassword && !recovery.loginAttempted) {
+          recovery.loginAttempted = true;
           if (flags.verbose === "true") console.error("[HikLink] 接口 401/失效，正在使用本地凭据钥匙串密码静默重登续期...");
           await vendorLogin(username, savedPassword);
           refreshedToken = await readSystemCredentialToken(username);
