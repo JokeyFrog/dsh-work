@@ -439,7 +439,8 @@ export interface Host {
   controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
   onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;
-  controllerBudget?(assistant: Assistant): Promise<number>;
+  controllerBudget?(assistant: Assistant, signal?: AbortSignal): Promise<number>;
+  readonly modelCancellationPending?: boolean;
   countTokens?(value: unknown): number;
   controllerHistory?(sessionId: string): Promise<NativeEntry[]>;
   controllerHistoryVersions?(sessionIds: string[]): Promise<Map<string,string>>;

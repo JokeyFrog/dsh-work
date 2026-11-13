@@ -59,6 +59,14 @@ function StatusRow({ title, children, active = false }: { title: string; childre
 
 export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies }: { s: Snapshot; onPendingTodos: () => void; onOwnerTodos: () => void; onPendingReplies: () => void }) {
   const [activeStage, setActiveStage] = useState<string>();
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    if (activeStage !== "triage") return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeStage]);
+  const now = activeStage === "triage" ? clock : Date.now();
   const runs = s.runs.filter(r => r.state === "running" || r.state === "queued");
   const sending = s.replies.filter(r => r.state === "sending").length + (s.outgoingMessages ?? []).filter(m => m.state === "sending").length;
   const runningRuns = runs.filter(r => r.state === "running").length;
@@ -76,7 +84,9 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
   const controller = s.projects.find(project => project.controller)?.controller;
   const activeReviews = new Set(s.backgroundActivity?.reviewIds ?? (activity?.todoId ? [activity.todoId] : []));
   const pendingReviews = Object.values(controller?.context?.lifecycle?.pending ?? {}).filter(e => !activeReviews.has(e.todoId));
-  const retryingReviews = pendingReviews.filter(e => e.nextAttemptAt > Date.now()).length;
+  const blockedReviews = pendingReviews.filter(e => e.blocked).length;
+  const retryingReviews = pendingReviews.filter(e => !e.blocked && e.nextAttemptAt > now).length;
+  const readyReviews = pendingReviews.length - blockedReviews - retryingReviews;
   const background = s.backgroundActivity;
   const checks = [background?.supervising && "巡检", background?.advancing && "事项推进", background?.catalog && "项目匹配"].filter(Boolean);
   const merges = s.todos.filter(t => t.state === "tracking" && isRunningTodo(t));
@@ -105,11 +115,12 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
           <StatusRow title="收件箱">{s.inboxError ? "扫描待重试" : s.inboxPending ? `${s.inboxPending} 个会话待扫描` : "暂无待扫描会话"}</StatusRow></dl>
         {s.syncStatus === "error" && <p className="pixel-popover-warning">{s.lastError || "同步异常，请检查网络或登录状态。"}</p>}</> },
     { title: "助理整理", kind: "triage", detail: replying ? "正在准备回复" : triageState, active: replying || running || p.processingMessages > 0, error: controller?.phase === "error",
-      content: <><p>{activity?.title ?? triageState}{running && controller?.lastStartedAt ? ` · 已用 ${Math.max(0, Math.floor((Date.now() - controller.lastStartedAt) / 60000))} 分钟` : ""}</p>
+      content: <><p>{activity?.title ?? triageState}{activity ? ` · 已用 ${Math.max(0, Math.floor((now - activity.startedAt) / 60000))} 分钟` : ""}</p>
         <dl className="pixel-status-list">
           <StatusRow title="消息队列" active={conversations.size > 0}>{number.format(conversations.size)} 个对话处理中 · {p.waitingMessages} 条待整理</StatusRow>
-          <StatusRow title="待办复核" active={activeReviews.size > 0}>{activeReviews.size > 0 && `${activeReviews.size} 项复核中 · `}{pendingReviews.length - retryingReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}</StatusRow>
+          <StatusRow title="待办复核" active={activeReviews.size > 0}>{activeReviews.size > 0 && `${activeReviews.size} 项复核中 · `}{readyReviews} 项排队{retryingReviews > 0 && ` · ${retryingReviews} 项待重试`}{blockedReviews > 0 && ` · ${blockedReviews} 项待新证据`}</StatusRow>
           {background?.maintenance && <StatusRow title="会话维护" active>处理中</StatusRow>}
+          {background?.cancellationPending && <StatusRow title="取消收尾">部分旧请求尚未结束</StatusRow>}
         </dl>
         <span className="pixel-popover-label">正在处理的对话 · {number.format(conversations.size)} 个</span>
         {[...conversations].map(([id, conversation]) => <div className="pixel-current-message" key={id}>
@@ -132,7 +143,7 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
         {replies && <div className="pixel-reply-activity">
           <span className="pixel-popover-label">推荐回复</span>
           <p>{replies.running.length} 个会话处理中 · {replies.waiting} 个等待 · 并发上限 {replies.limit}</p>
-          {replies.running.map(r=><div className="pixel-current-message" key={r.messageId}><strong>{r.chatName} · {r.senderName}</strong><p>{r.stage} · 已用 {Math.max(0,Math.floor((Date.now()-r.startedAt)/1000))} 秒</p><p>{r.text || "核对最新消息的附件"}</p></div>)}
+          {replies.running.map(r=><div className="pixel-current-message" key={r.messageId}><strong>{r.chatName} · {r.senderName}</strong><p>{r.stage} · 已用 {Math.max(0,Math.floor((now-r.startedAt)/1000))} 秒</p><p>{r.text || "核对最新消息的附件"}</p></div>)}
           {!replying && <p className="pixel-popover-muted">{s.paused ? "已暂停" : controller?.enabled ? "只处理近七天的最新事项；依据不足时不推荐。" : "启用主控后处理推荐回复。"}</p>}
         </div>}
         {controller?.error && !running && <p className="pixel-popover-warning">本轮整理未完成：{controller.error}。{retrying ? `将按 ${controller.intervalSeconds} 秒间隔自动重试。` : "恢复自动整理后继续。"}</p>}

@@ -13,7 +13,7 @@ import { readClosureReview } from "./controller-closure-review.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
-import { controllerItemSource, matchingTodo, retrieveControllerRound } from "./controller-retrieval.js";
+import { controllerItemSource, matchingTodo, retrieveControllerRound, retrievalCancellationPending } from "./controller-retrieval.js";
 import { advanceTodo, availableProjects, refreshProjectProfiles, highMatch, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, newTodoNotice } from "./controller-output.js";
 import { ControllerSessions } from "./controller-sessions.js";
@@ -448,6 +448,7 @@ export class Controller {
       catalog: !!this.catalogWork,
       advancing: !!this.advancing,
       maintenance: !!this.maintenance,
+      cancellationPending: !!this.w.host.modelCancellationPending || this.unanswered.cancellationPending || retrievalCancellationPending(this.w),
     };
   }
   private draining?: Promise<void>;
@@ -586,8 +587,12 @@ export class Controller {
           try {
             const answer = await this.withReplyChats(chat ? [chat] : [], () => this.eventTurn(event, signal, commit => this.publish(signal, commit, recoveringNativeInputs), done));
             firstAnswer ??= answer;
+          } catch (error) {
+            if (refill) attempted.delete(event.id);
+            throw error;
           } finally { done(); }
-        }, current);
+        }, current, () => Math.min(...Object.values(state.pending)
+          .filter(e => !e.blocked && e.nextAttemptAt > Date.now()).map(e => e.nextAttemptAt)), () => { void this.drain().catch(() => {}); });
         signal.throwIfAborted();
         return firstAnswer;
       } finally { this.reviewGroupActive = false; }
@@ -646,6 +651,9 @@ export class Controller {
               const previous = retries[message.id];
               const retry = evidenceRetry(error, previous, messageRetryVersion(this.w.s, message), 300000);
               retries[message.id] = retry;
+              // Failed inputs become eligible through their persisted backoff,
+              // even while another chat keeps this drain alive.
+              attempted.delete(message.id);
               if (retry.blocked && !previous?.blocked) this.w.event("triage", "消息处理等待新证据", `${message.id} · ${retry.error}`, p.id);
               if (retry.failureKind === 'format' && retry.sameVersionAttempts! >= 3)
                 this.w.event('triage', '消息处理等待自动恢复', `${message.id} · 输出格式校验失败，${new Date(retry.nextAttemptAt).toLocaleString()} 自动重试；${retry.error}`, p.id);
@@ -654,7 +662,8 @@ export class Controller {
           }
           throw error;
         } finally { done(); }
-      }, current);
+      }, current, () => Math.min(...Object.values(p ? contextState(p).messageRetries ?? {} : {})
+        .filter(r => !r.blocked && r.nextAttemptAt > Date.now()).map(r => r.nextAttemptAt)), () => { void this.drain().catch(() => {}); });
       signal.throwIfAborted();
       return firstAnswer;
     });

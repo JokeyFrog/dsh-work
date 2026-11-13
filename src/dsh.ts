@@ -1,4 +1,5 @@
 import { LoginRedactions, redactLogin } from "./controller-credentials.js";
+import { AbortableCalls } from "./abortable-calls.js";
 import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema, todoIdentityReviewSchema } from "./controller-schema.js";
 import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
@@ -57,6 +58,8 @@ export class DshHost implements Host {
   private internalPrompts = new Set<string>();
   private controllerListener?: (id: string, text: string, sourceId?: string) => void;
   private loginRedactions = new LoginRedactions();
+  private modelCalls = new AbortableCalls();
+  get modelCancellationPending() { return this.modelCalls.cancelling > 0; }
   needsLoginRotation(id: string) {
     return this.loginRedactions.inSession(this.ctx.agents?.get(id)?.session?.deriveMessages() ?? []);
   }
@@ -612,88 +615,91 @@ export class DshHost implements Host {
     const bounded = AbortSignal.any([signal, timeout]);
     bounded.throwIfAborted();
     try {
-      const { maxTokens, inputTokens, reasoningEffort } = await this.modelLimits(assistant, bounded);
-      const blocks = content.map(block => "text" in block && typeof block.text === "string"
-        ? { ...block, text: this.loginRedactions.document(block.text) } : block);
-      const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content: blocks };
-      const protocol = {role:"system",content:[{type:"text",text:JSON_OUTPUT_PROTOCOL}]};
-      if (this.ctx.tokenMeter.estimateMessage(message) + this.ctx.tokenMeter.estimateMessage(protocol) > inputTokens)
-        throw new Error("主控整理输入超过 token 预算");
-      for await (const chunk of await this.ctx.llm.stream({
-        provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens, reasoningEffort,
-        system: JSON_OUTPUT_PROTOCOL, messages: [message],
-      })) {
+      return await this.modelCalls.run(JSON.stringify([assistant.provider, assistant.model]), bounded, async () => {
+        const { maxTokens, inputTokens, reasoningEffort } = await this.modelLimits(assistant, bounded);
         bounded.throwIfAborted();
-        if (chunk.type === "text-delta") textBlocks.set(chunk.index ?? 0,(textBlocks.get(chunk.index ?? 0) ?? "")+chunk.text);
-        // DSH's completed block is authoritative; Responses providers can revise
-        // provisional deltas when output_item.done arrives.
-        if (chunk.type === "block-end" && chunk.block.type === "text") {
-          textBlocks.set(chunk.index ?? 0,chunk.block.text);
-          completedText.set(chunk.index ?? 0,chunk.block.text);
-        }
-        answer=[...textBlocks].sort(([a],[b])=>a-b).map(([,text])=>text).join("");
-        // Only visible text blocks are shared; reasoning and tool events stay private.
-        if (chunk.type === "text-delta" || chunk.type === "block-end" && chunk.block.type === "text") onOutput?.(answer.slice(-1000));
-        if (answer.length > 1000000) throw new Error("主控返回内容过长");
-        if (chunk.type === "finish") {
-          if (chunk.reason.kind !== "stop") {
-            const failure = chunk.reason.failure;
-            const detail = String(failure?.message ?? "").replace(/(?:Bearer\s+|(?:api[_-]?key|token|password)[=:]\s*)\S+/gi,"<已隐藏凭据>").slice(0,500);
-            throw new Error(`主控整理未正常完成（${failure?.code ?? chunk.reason.kind}）${detail ? "："+detail : ""}`);
+        const blocks = content.map(block => "text" in block && typeof block.text === "string"
+          ? { ...block, text: this.loginRedactions.document(block.text) } : block);
+        const message = { id: randomUUID(), role: "user", source: { kind: "user" }, content: blocks };
+        const protocol = {role:"system",content:[{type:"text",text:JSON_OUTPUT_PROTOCOL}]};
+        if (this.ctx.tokenMeter.estimateMessage(message) + this.ctx.tokenMeter.estimateMessage(protocol) > inputTokens)
+          throw new Error("主控整理输入超过 token 预算");
+        for await (const chunk of await this.ctx.llm.stream({
+          provider: assistant.provider, model: assistant.model, signal: bounded, tools: [], maxTokens, reasoningEffort,
+          system: JSON_OUTPUT_PROTOCOL, messages: [message],
+        })) {
+          bounded.throwIfAborted();
+          if (chunk.type === "text-delta") textBlocks.set(chunk.index ?? 0,(textBlocks.get(chunk.index ?? 0) ?? "")+chunk.text);
+          // DSH's completed block is authoritative; Responses providers can revise
+          // provisional deltas when output_item.done arrives.
+          if (chunk.type === "block-end" && chunk.block.type === "text") {
+            textBlocks.set(chunk.index ?? 0,chunk.block.text);
+            completedText.set(chunk.index ?? 0,chunk.block.text);
           }
-          finished = true;
+          answer=[...textBlocks].sort(([a],[b])=>a-b).map(([,text])=>text).join("");
+          // Only visible text blocks are shared; reasoning and tool events stay private.
+          if (chunk.type === "text-delta" || chunk.type === "block-end" && chunk.block.type === "text") onOutput?.(answer.slice(-1000));
+          if (answer.length > 1000000) throw new Error("主控返回内容过长");
+          if (chunk.type === "finish") {
+            if (chunk.reason.kind !== "stop") {
+              const failure = chunk.reason.failure;
+              const detail = String(failure?.message ?? "").replace(/(?:Bearer\s+|(?:api[_-]?key|token|password)[=:]\s*)\S+/gi,"<已隐藏凭据>").slice(0,500);
+              throw new Error(`主控整理未正常完成（${failure?.code ?? chunk.reason.kind}）${detail ? "："+detail : ""}`);
+            }
+            finished = true;
+          }
         }
-      }
-      bounded.throwIfAborted();
-      if (!finished) throw new Error("主控整理未收到完成回执");
-      // Responses can emit commentary text before the final answer. DSH exposes
-      // these as separate indexed blocks; structured extraction uses the last
-      // completed text block, never a concatenation with the preparation text.
-      if(completedText.size)answer=completedText.get(Math.max(...completedText.keys()))!;
-      const raw=answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
-      // Some models emit literal newlines inside quoted strings. Escape only
-      // those control characters; incomplete syntax still fails normal parsing.
-      let json="", quoted=false, escaped=false;
-      for (const char of raw) {
-        if (quoted && !escaped && char.charCodeAt(0)<32) {
-          json+="\\u"+char.charCodeAt(0).toString(16).padStart(4,"0");
-          continue;
+        bounded.throwIfAborted();
+        if (!finished) throw new Error("主控整理未收到完成回执");
+        // Responses can emit commentary text before the final answer. DSH exposes
+        // these as separate indexed blocks; structured extraction uses the last
+        // completed text block, never a concatenation with the preparation text.
+        if(completedText.size)answer=completedText.get(Math.max(...completedText.keys()))!;
+        const raw=answer.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
+        // Some models emit literal newlines inside quoted strings. Escape only
+        // those control characters; incomplete syntax still fails normal parsing.
+        let json="", quoted=false, escaped=false;
+        for (const char of raw) {
+          if (quoted && !escaped && char.charCodeAt(0)<32) {
+            json+="\\u"+char.charCodeAt(0).toString(16).padStart(4,"0");
+            continue;
+          }
+          json+=char;
+          if (escaped) { escaped=false; continue; }
+          if (quoted && char==="\\") escaped=true;
+          else if (char==='"') quoted=!quoted;
         }
-        json+=char;
-        if (escaped) { escaped=false; continue; }
-        if (quoted && char==="\\") escaped=true;
-        else if (char==='"') quoted=!quoted;
-      }
-      try {
-        let value: unknown, formatRecovery: string | undefined;
-        try { value=JSON.parse(json); }
+        try {
+          let value: unknown, formatRecovery: string | undefined;
+          try { value=JSON.parse(json); }
+          catch (error) {
+            // A normally finished object may omit its last delimiter. Add only
+            // that one delimiter; incomplete strings, fields and arrays still fail.
+            if (!(error instanceof SyntaxError) || !json.startsWith('{') || quoted || escaped) throw error;
+            try { value=JSON.parse(json+'}'); formatRecovery='missing-final-object-end'; }
+            catch { throw error; }
+          }
+          try {
+            const folder=join(this.packageRoot,".runtime","model-responses");
+            await mkdir(folder,{recursive:true,mode:0o700});
+            const file=join(folder,randomUUID()+".tmp");
+            await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,response:value,formatRecovery,syntaxRetried}),{mode:0o600});
+            await rename(file,join(folder,"latest.json"));
+          } catch { /* Diagnostics are optional and never change a successful result. */ }
+          return value;
+        }
         catch (error) {
-          // A normally finished object may omit its last delimiter. Add only
-          // that one delimiter; incomplete strings, fields and arrays still fail.
-          if (!(error instanceof SyntaxError) || !json.startsWith('{') || quoted || escaped) throw error;
-          try { value=JSON.parse(json+'}'); formatRecovery='missing-final-object-end'; }
-          catch { throw error; }
+          try {
+            const folder=join(this.packageRoot,".runtime","model-failures");
+            await mkdir(folder,{recursive:true,mode:0o700});
+            const file=join(folder,randomUUID()+".tmp");
+            await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,error:String(error),response:answer,textBlocks:[...textBlocks]}),{mode:0o600});
+            await rename(file,join(folder,"latest.json"));
+          } catch { /* Diagnostic storage must not replace the original model failure. */ }
+          if (error instanceof SyntaxError) throw new ModelJsonSyntaxError(answer, error);
+          throw error;
         }
-        try {
-          const folder=join(this.packageRoot,".runtime","model-responses");
-          await mkdir(folder,{recursive:true,mode:0o700});
-          const file=join(folder,randomUUID()+".tmp");
-          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,response:value,formatRecovery,syntaxRetried}),{mode:0o600});
-          await rename(file,join(folder,"latest.json"));
-        } catch { /* Diagnostics are optional and never change a successful result. */ }
-        return value;
-      }
-      catch (error) {
-        try {
-          const folder=join(this.packageRoot,".runtime","model-failures");
-          await mkdir(folder,{recursive:true,mode:0o700});
-          const file=join(folder,randomUUID()+".tmp");
-          await writeFile(file,JSON.stringify({at:Date.now(),provider:assistant.provider,model:assistant.model,error:String(error),response:answer,textBlocks:[...textBlocks]}),{mode:0o600});
-          await rename(file,join(folder,"latest.json"));
-        } catch { /* Diagnostic storage must not replace the original model failure. */ }
-        if (error instanceof SyntaxError) throw new ModelJsonSyntaxError(answer, error);
-        throw error;
-      }
+      });
     } catch (e) {
       if (signal.aborted) throw new Error("主控整理已取消", { cause: e });
       if (timeout.aborted) throw new Error("主控整理请求超过 30 分钟，已取消本轮处理", { cause: e });
@@ -732,8 +738,11 @@ export class DshHost implements Host {
     const maxTokens = info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS;
     return { maxTokens, reasoningEffort: supportedEffort(info.reasoning, assistant.reasoningEffort), inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens) };
   }
-  async controllerBudget(assistant: Assistant) {
-    return (await this.modelLimits(assistant)).inputTokens;
+  async controllerBudget(assistant: Assistant, signal?: AbortSignal) {
+    const bounded=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(ASSISTANT_TIMEOUT_MS)]);
+    return this.modelCalls.run(JSON.stringify([assistant.provider,assistant.model]),bounded,async()=>{
+      const limits=await this.modelLimits(assistant,bounded);bounded.throwIfAborted();return limits.inputTokens;
+    });
   }
   bindControllerContext(id: string, provider: ContextProvider) {
     this.controllerSessions.add(id);

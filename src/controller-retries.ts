@@ -65,6 +65,7 @@ export function evidenceRetry(error: unknown, previous: EvidenceRetry | undefine
   const attempts = (previous?.attempts ?? 0) + 1;
   const sameVersionAttempts = previous?.version === version ? (previous.sameVersionAttempts ?? 0) + 1 : 1;
   const failureKind = formatFailure(error) ? 'format' :
+    /^主控回合取证超过 \d+ 分钟，入口保留待处理$/.test(message) ? 'transient' :
     /取证|未读取|来源无效|来源覆盖|来源会话|缺少.*证据|问题消解|参与者证据|进展答复必须关联原事项|尚未完整读取|格式无效|本人提醒超出原事项|事项复核超出原范围/.test(message) ? 'evidence' : 'transient';
   const delay = failureKind === 'format' && sameVersionAttempts >= 3
     ? 30 * 60000 * 2 ** Math.min(sameVersionAttempts - 3, 6)
