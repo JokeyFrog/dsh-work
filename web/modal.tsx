@@ -5,11 +5,15 @@ export function Modal({ title, children, onClose }: { title: string; children: R
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
+    const trigger = document.activeElement;
     dialog?.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
   }, []);
   return <dialog ref={ref} aria-label={title} onCancel={onClose}>
-    <div className="modal-head"><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={onClose}><X size={19}/></button></div>
+    <div className="modal-head"><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={onClose}><X size={19} aria-hidden="true"/></button></div>
     {children}
   </dialog>;
 }
