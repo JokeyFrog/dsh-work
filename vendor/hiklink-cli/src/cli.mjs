@@ -907,10 +907,8 @@ async function login(flags, config) {
     // 只有用户主动登录允许弹出系统凭据授权；后台恢复使用默认的非交互读取。
     const token = await readSystemCredentialToken(username, { interactive: true });
     if (token) {
-      // Explicit login is the only opportunity to grant this helper access to
-      // the official binary's saved OA password for future background renewal.
-      if (process.platform === "darwin")
-        await readSystemCredentialPassword(username, {interactive:true}).catch(() => {});
+      // The user just supplied this password. Do not read the old Keychain
+      // password here: that would cause a second, unnecessary permission prompt.
       // 登录成功后同时持久化密码到本地系统凭据安全存储，以便后续 Token 到期时自动静默刷新
       await saveSystemCredentialPassword(username, password).catch(() => {});
 
