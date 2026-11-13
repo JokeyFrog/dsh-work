@@ -4,6 +4,8 @@ updated: 2026-11-13
 ---
 # 记忆中心接入验证
 
+本文保留初始嵌入页面及主控交接的历史验证。用户后续修订需求后的实现及当前结果见[原生资源与项目安装验收](2026-11-13-memory-native-resources.md)。
+
 开发基线 origin/develop `bd23f2870f929cc48a28aa3c1e9f150deaddab6b`，任务分支 `codex/memory-center-integration-20261113`。完整验收定义见[当前契约](../memory-center.md)。
 
 - 完整 Node 回归：867/867 通过，包含新安装边界、身份隔离及完整页面代理 13 项。

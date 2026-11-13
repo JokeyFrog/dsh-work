@@ -25,4 +25,14 @@ updated: 2026-11-13
 
 记忆中心服务端的 OA 连接能力已在环境 Helm revision 84 部署，沿用源 `19481d3f333f2e0b56b0589c4b7dbb56a1f84c90`；本轮前端与项目安装改造不需要再改平台服务端。服务端证据归[记忆中心仓库部署验收](https://iris.hikvision.com.cn/chenzhijie5/TencentDB-Agent-Memory/-/blob/241876f/deploy/postgres/verification-20261113-19481d3-dsh.md)，其中记录当时真实身份、服务读取、PostgreSQL 和组件保留结果。
 
-本机插件加载状态在发布后补充；上述浏览器结果为隔离预览，不冒充本机已生效。
+## 本机实际加载
+
+实现通过 [MR !66](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/66) 以 merge commit 合入 develop；源码提交 `0e21ea963ef984fbaab6fb6db95fced5d1e2fddc`，选定发布源为 `53d591ebd8025b2e2c7ad76f9d989dc7cbd70028`。独立发布工作区为 `worktrees/workbench/memory-center-release-53d591e`，Git 干净，依赖按锁完整安装、审计 0 漏洞，构建和 880 项发布回归通过。
+
+正常退出 DSH 后完整备份 desktop profile、hikwork 和原生 sessions（3,465,912,320 字节，SHA-256 `47f1910a38583f25d1f213270e6b4cb2da9e985d31d79ab4a39c3b181dc2f50b`），仅替换原项目安装链接并运行安装脚本，保留上一版 94eb2b2 及所有备份。源码/依赖锁与 11 个构建、指令、原生认证文件摘要绑定；运行 DSH / SDK 保持 0.2.2-rc.2。
+
+真实应用已打开新知识树/正文、91 个技能及正文、12 个 MCP 服务和工具目录、196 个文件及存储服务。当前页面停留在知识树；没有点击安装、调用模型或创建验收对话。原生插件管理器显示 installed/enabled，组合配置只有一个本插件组件，安装链接与选定发布目录一致。
+
+重载前后 7 个项目、198 个事项、4942 条消息、59 条执行、36 条回复全部 ID 保留；1929 个原生压缩会话日志前缀、7 份项目 MEMORY.md、项目模型、其余 profile 配置及原记忆安装请求文件摘要均一致。无活动 worker 被中断。HikLink 仍处于原有自动认证恢复状态；记忆中心已用独立平台身份证明实际连接，没有为验收修改账号或模型。
+
+停机备份、来源清单、原生管理器核对和前后保留结果位于忽略目录 `.runtime/memory-center/native-deployment/`。此处真实应用读取与前面的隔离浏览器证据分别记录；真实主控和安装对话验收继续等待用户确认。
