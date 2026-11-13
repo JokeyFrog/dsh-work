@@ -103,12 +103,14 @@ export async function readRemoteCommitEvidence(project: WorkProject, candidate: 
     if(response.encoding!=='base64' || typeof response.content!=='string' || response.content.length>350000 ||
       !Number.isSafeInteger(response.size) || response.size<0 || response.size>256*1024)throw Error('提交文件不可读取');
     const text=Buffer.from(response.content,'base64').toString('utf8');
-    if(text.includes('\0') || privateSourceText.test(text))throw Error('提交文件不可读取');
+    if(text.includes('\0'))throw Error('提交文件不可读取');
     const lines=text.split(/\r?\n/),hit=query===undefined?-1:lines.findIndex(line=>line.toLowerCase().includes(query.toLowerCase()));
     if(query!==undefined && hit<0)throw Error('提交文件未找到查询文本，不能据此推断其他版本');
     const start=hit<0?offset:Math.max(0,hit-20);
     if(start>=lines.length)throw Error('提交文件范围超出正文');
-    const excerpt=lines.slice(start,start+80).map((line,i)=>(start+i+1)+': '+line).join('\n').slice(0,6000);
+    const window=lines.slice(start,start+80);
+    if(privateSourceText.test(window.join('\n')))throw Error('提交文件不可读取');
+    const excerpt=window.map((line,i)=>(start+i+1)+': '+line).join('\n').slice(0,6000);
     let branchEvidence = '';
     if (selection.checkDefaultBranch) {
       try {

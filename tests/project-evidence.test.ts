@@ -269,6 +269,17 @@ test('source windows reject private content and unavailable literal searches wit
   await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,offset:-1}),/文件范围/);
 });
 
+test('source windows read public code without exposing private content elsewhere in the file',async t=>{
+  const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js'),file='src/server.py';
+  const text=Array.from({length:600},(_,i)=>i===96?'def ilr_input_schema(schema):':i===525?'api_key = PRIVATE_VALUE':'# source '+i).join('\n');
+  f.rows['/repository/files/'+encodeURIComponent(file)+'?ref='+f.snapshot]={encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64'),commit_id:f.snapshot,file_path:file};await f.poll();
+  const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject,candidate={id:'origin:'+f.snapshot,summary:'source'};
+  const row=await readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'ilr_input_schema'});
+  assert.match(row.summary,/97: def ilr_input_schema/);assert.doesNotMatch(row.summary,/PRIVATE_VALUE|api_key/);
+  for(const selection of [{file,query:'api_key'},{file,offset:500}])
+    await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,selection),/不可读取/);
+});
+
 test('GitHub source windows bind the registered repository and SHA and reject symlink responses',async t=>{
   const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js'),sha='f'.repeat(40),file='src/server.py';
   f.git('remote','set-url','origin','git@github.com:team/algo.git');
