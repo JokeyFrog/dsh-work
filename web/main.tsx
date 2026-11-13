@@ -160,7 +160,7 @@ function Login({
       </div>
       <section className="login-form">
         <h2>OA 登录</h2>
-        <p className="muted">一次完成 HikLink 与 HikBot 认证，不保存密码。</p>
+        <p className="muted">一次完成 HikLink 与 HikBot 认证。更新已有钥匙串密码以便自动登录，密码不写入插件文件。</p>
         {cloudBase && <p className="muted">同时连接云端平台：{cloudBase}</p>}
         <form
           onSubmit={(e) => {
