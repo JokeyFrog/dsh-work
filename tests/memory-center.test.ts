@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, mkdir, symlink, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryCenter } from '../src/memory-center.js';
@@ -20,17 +20,18 @@ async function fixture() {
   let secret = '';
   const center = new MemoryCenter(w, 'http://memory.test', () => ({ getPassword: async () => secret || null, setPassword: async value => { secret = value; } }));
   w.memory = center;
+  center.rpc = async () => ({ tools: [] });
   center.catalog = async () => ({ skills: [{ id: 'skill-one', name: 'demo-skill', description: 'Demo' }], mcps: [{ id: 'service-one', name: '查询服务', description: 'Query', installable: true }] });
   return { root, w, project, center, secret: () => secret };
 }
 test('skills preserve all binary bytes, reject conflicts and recognize repeat installation', async () => {
   const { root } = await fixture();
   assert.equal((await placeSkill(root, pkg, signal())).status, 'installed');
-  assert.deepEqual(await readFile(join(root, '.agents/skills/demo-skill/assets/icon.bin')), Buffer.from([0,1,2,3]));
+  assert.deepEqual(await readFile(join(root, '.dsh/skills/demo-skill/assets/icon.bin')), Buffer.from([0,1,2,3]));
   assert.equal((await placeSkill(root, pkg, signal())).status, 'already_installed');
   assert.equal((await placeSkill(root, { ...pkg, name: 'Demo-Skill', install_targets: { agents: '.agents/skills/demo-skill' } }, signal())).status, 'already_installed');
   await assert.rejects(placeSkill(root, { ...pkg, files: [{ path: 'SKILL.md', encoding: 'utf-8', content: 'changed' }] }, signal()), /已有同名/);
-  assert.match(await readFile(join(root, '.agents/skills/demo-skill/SKILL.md'), 'utf8'), /Run the project/);
+  assert.match(await readFile(join(root, '.dsh/skills/demo-skill/SKILL.md'), 'utf8'), /Run the project/);
 });
 test('skill packages reject traversal, duplicate names, malformed binary and symlink targets', async () => {
   const { root } = await fixture();
@@ -49,6 +50,16 @@ test('installation plans bind to currently linked and opened local projects', as
   await assert.rejects(center.prepare({ ...input, projectIds: ['other'] }), /本地项目/);
   w.localProjects = async () => [];
   await assert.rejects(center.prepare(input), /当前关联/);
+});
+test('new skills use the native DSH project root when generic skills are shared, preserving the shared tree', async () => {
+  const { root } = await fixture(); const shared = await mkdtemp(join(tmpdir(), 'memory-shared-skills-'));
+  await mkdir(join(root, '.agents')); await symlink(shared, join(root, '.agents/skills'));
+  const result = await placeSkill(root, pkg, signal());
+  assert.equal(result.path, join(await realpath(root), '.dsh/skills/demo-skill'));
+  await assert.rejects(readFile(join(shared, 'demo-skill/SKILL.md')), { code: 'ENOENT' });
+  await mkdir(join(shared, 'existing')); await writeFile(join(shared, 'existing/SKILL.md'), 'original');
+  await assert.rejects(placeSkill(root, { ...pkg, name: 'existing' }, signal()), /同名共享/);
+  assert.equal(await readFile(join(shared, 'existing/SKILL.md'), 'utf8'), 'original');
 });
 test('natural language installation requires the project and every requested resource in the current human instruction', async () => {
   const { center } = await fixture(); const input = { projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] };

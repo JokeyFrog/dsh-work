@@ -8,6 +8,8 @@ const sdk = process.argv[2] ?? '/Applications/DeepSeek Harness.app/Contents/Reso
 const load = name => import(pathToFileURL(join(sdk, '@deepseek-ai', name, 'lib/index.js')));
 const { Context } = await load('cordis');
 const { ToolsService } = await load('dsh-tools');
+const { SkillRegistry } = await load('dsh-skill');
+const fileSkills = await load('dsh-skill-filesystem');
 const { createScope } = await load('dsh-scope');
 await mkdir('.runtime/memory-center', { recursive: true });
 const root = await mkdtemp(resolve('.runtime/memory-center/sdk-'));
@@ -17,12 +19,20 @@ try {
   const { MemoryTools } = await import(pathToFileURL(bundle));
   const ctx = new Context(); ctx.provide('systemPrompt', { tools() {} });
   const registry = new ToolsService(ctx);
+  new SkillRegistry(ctx);
+  await mkdir(join(root, '.git'));
+  await mkdir(join(root, '.dsh/skills/native-skill'), { recursive: true });
+  await writeFile(join(root, '.dsh/skills/native-skill/SKILL.md'), '---\nname: native-skill\ndescription: Native project skill discovery\n---\nUse the project resources.\n');
+  fileSkills.apply(ctx, { dshHome: join(root, 'user-dsh'), agentsHome: join(root, 'user-agents'), watch: false });
+  const discovered = await ctx.skills.list({ cwd: root });
+  assert.ok(discovered.some(skill => skill.name === 'native-skill' && skill.source === 'project-dsh'));
+  assert.equal((await ctx.skills.get('native-skill', { cwd: root })).resourceBase.path, join(root, '.dsh/skills/native-skill'));
   ctx.tools.register({ name: 'bash', description: 'fixture global executor', parameters: { type: 'object', properties: {} },
     output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] }, execute: async () => 'fixture' });
   const controller = { id: 'controller' }, projectAgent = { id: 'project' }, other = { id: 'other' };
   const scopes = [controller, projectAgent, other].map(agent => { const scope = createScope(ctx, agent); agent.ctx = scope.ctx; return scope; });
   controller.ctx.tools.restrict({ allow: [] });
-  await mkdir(join(root, '.dsh'));
+  await mkdir(join(root, '.dsh'), { recursive: true });
   await writeFile(join(root, '.dsh/memory-center.json'), JSON.stringify({ version: 1, servers: [{ id: 'query', alias: 'query', url: 'http://memory.test/query-mcp' }] }));
   let directory = root;
   const project = { id: 'project-one', name: '测试项目', target: { kind: 'local', path: root, workspaceId: 'workspace' } };
@@ -47,5 +57,5 @@ try {
   bridge.dispose();
   assert.equal(registry.definitions(controller).length, 0);
   await Promise.all(scopes.map(scope => scope.dispose()));
-  console.log('PASS: installed DSH scoped registry, controller global-tool restriction, project isolation, directory recheck and disposal');
+  console.log('PASS: installed DSH scoped registry, native project skill discovery, controller global-tool restriction, worker isolation, directory recheck and disposal');
 } finally { await rm(root, { recursive: true, force: true }); }

@@ -54,7 +54,9 @@
     "test:browser": "node --import tsx tests/browser-fixture.ts",
     "test:copy": "python3 tests/portal_copy.py",
     "uninstall:dsh": "node scripts/uninstall.mjs",
-    "test:ui": "python3 tests/work_surface_browser.py"
+    "test:ui": "python3 tests/work_surface_browser.py",
+    "test:memory-live": "node --import tsx tests/memory-live.ts",
+    "test:memory-ui": "python3 tests/memory_live_browser.py"
   },
   "dependencies": {
     "@napi-rs/keyring": "2.1.2",

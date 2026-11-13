@@ -204,7 +204,7 @@ export class MemoryCenter {
     if (!['suggested', 'queued'].includes(request.state)) return request;
     request.state = 'running'; await this.save();
     try { request.results = await installMemoryResources(this, request, signal);
-      request.state = request.results.every((r: any) => r.status !== 'failed') ? 'completed' : 'partial';
+      request.state = request.results.every((r: any) => r.status !== 'failed' && r.connection !== 'failed') ? 'completed' : 'partial';
     } catch (e) { request.state = 'failed'; request.results = [{ status: 'failed', error: e instanceof Error ? e.message : '安装失败' }]; }
     await this.save(); return request;
   }

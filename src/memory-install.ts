@@ -9,7 +9,7 @@ export async function projectPath(root: string, part: string) {
   let current = base;
   for (const segment of relative(base, destination).split(sep)) {
     current = join(current, segment);
-    try { if ((await lstat(current)).isSymbolicLink()) throw Error('安装路径包含符号链接，请先核对项目配置'); }
+    try { if ((await lstat(current)).isSymbolicLink()) throw Object.assign(Error('安装路径包含符号链接，请先核对项目配置'), { code: 'memory_project_symlink' }); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   }
   return destination;
@@ -39,16 +39,26 @@ export async function placeSkill(root: string, pkg: any, signal: AbortSignal) {
     files.set(file.path.toLowerCase(), data);
   }
   if (!pkg.files.some((f: any) => f.path === 'SKILL.md')) throw Error('技能包缺少 SKILL.md');
-  const relativeDir = pkg.install_targets?.agents || '.agents/skills/' + pkg.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
-  if (typeof relativeDir !== 'string' || !/^\.agents\/skills\/[a-z0-9_-]{1,100}$/.test(relativeDir)) throw Error('技能目录无效');
-  const destination = await projectPath(root, relativeDir);
-  if (await exists(destination)) {
-    const actual = await fileInventory(destination);
+  const genericDir = pkg.install_targets?.agents || '.agents/skills/' + pkg.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  if (typeof genericDir !== 'string' || !/^\.agents\/skills\/[a-z0-9_-]{1,100}$/.test(genericDir)) throw Error('技能目录无效');
+  const checkExisting = async (directory: string) => {
+    const actual = await fileInventory(directory);
     if (actual.length !== pkg.files.length || !(await Promise.all(pkg.files.map(async (f: any) => {
-      try { return (await readFile(join(destination, f.path))).equals(files.get(f.path.toLowerCase())!); } catch { return false; }
+      try { return (await readFile(join(directory, f.path))).equals(files.get(f.path.toLowerCase())!); } catch { return false; }
     }))).every(Boolean)) throw Error('已有同名技能内容不同，已保留原文件；请在项目核对后更新');
-    return { status: 'already_installed', path: destination };
+    return { status: 'already_installed', path: directory };
+  };
+  let generic: string | undefined;
+  try { generic = await projectPath(root, genericDir); }
+  catch (error) {
+    if ((error as { code?: string }).code !== 'memory_project_symlink') throw error;
+    if (await exists(join(root, genericDir))) throw Error('项目已有同名共享技能，已保留原链接和版本');
   }
+  if (generic && await exists(generic)) return checkExisting(generic);
+  // DSH reads this native project root without touching shared Home or generic client roots.
+  const relativeDir = genericDir.replace(/^\.agents\//, '.dsh/');
+  const destination = await projectPath(root, relativeDir);
+  if (await exists(destination)) return checkExisting(destination);
   signal.throwIfAborted(); await mkdir(dirname(destination), { recursive: true });
   const stage = join(dirname(destination), '.memory-install-' + randomUUID());
   await mkdir(stage, { mode: 0o700 });
@@ -116,6 +126,13 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
         await current(project); await projectPath(project.path, '.dsh/memory-center.json');
         await mkdir(dirname(file), { recursive: true });
         const temp = file + '.' + randomUUID() + '.tmp'; await writeFile(temp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 }); await rename(temp, file);
+        for (const result of results.filter(r => r.projectId === project.id && r.kind === 'mcp' && r.status !== 'failed')) {
+          const server = config.servers.find((s: any) => s.id === result.id);
+          try { const discovery = await center.rpc(new URL(server.url).pathname as '/mcp', 'tools/list', {}, signal);
+            if (!Array.isArray(discovery.tools)) throw Error('服务未返回工具目录');
+            result.connection = 'verified'; result.tools = discovery.tools.length; result.activation = 'next_turn';
+          } catch { result.connection = 'failed'; result.activation = 'pending'; result.error = '配置已保存，服务连接尚未验证通过'; }
+        }
       } catch (e) { for (const id of request.mcpIds) results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: e instanceof Error ? e.message : '安装失败' }); }
       request.results = [...results]; await center.save();
     }

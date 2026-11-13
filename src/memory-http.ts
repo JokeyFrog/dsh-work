@@ -30,7 +30,7 @@ export async function memoryProxy(w: Workbench, req: IncomingMessage, res: Serve
     || !/^\/(?:$|assets\/|api\/v1\/|file-transfer\/|preview\/|download\/|favicon\.)/.test(part) || part.includes('..') || part.includes('\\')) throw Error('记忆中心页面路径无效');
   if (!['GET', 'HEAD'].includes(req.method!)) {
     const origin = req.headers.origin;
-    if (!origin || new URL(origin).host !== req.headers.host) throw Error('记忆中心操作必须来自当前工作台');
+    if (!origin || origin !== 'dsh-app://app' && new URL(origin).host !== req.headers.host) throw Error('记忆中心操作必须来自当前工作台');
   }
   const target = new URL(part + url.search, w.memory.base);
   const headers: Record<string, string> = { Cookie: `tdai_sso_session=${access.cookie}`, Origin: w.memory.base };
