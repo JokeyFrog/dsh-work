@@ -36,7 +36,7 @@ export async function recentRequests(github: boolean, api: Api): Promise<any[]> 
 }
 
 // Candidates are read-only investigation leads. They never populate Todo.pullRequest.
-export function mergedGitLabCandidates(repo: {host:string; project:string}, rows: any[]): ProjectEvidence[] {
+export function mergedGitLabCandidates(repo: {host:string; project:string}, rows: any[], limit = 8): ProjectEvidence[] {
   const candidates: ProjectEvidence[] = [];
   for (const row of rows) {
     const commit = row?.merge_commit_sha || row?.squash_commit_sha;
@@ -47,8 +47,8 @@ export function mergedGitLabCandidates(repo: {host:string; project:string}, rows
         !Number.isFinite(Date.parse(row.merged_at))) continue;
     candidates.push({ id: "gitlab-merge:" + row.web_url, summary: [String(row.title ?? "").slice(0,180),
       row.source_branch.slice(0,160) + " → " + row.target_branch.slice(0,160), "已合入 " + commit, row.merged_at].join(" · "),
-      mergeCommit: commit });
-    if (candidates.length === 8) break;
+      mergeCommit: commit, merge:{sourceBranch:row.source_branch,targetBranch:row.target_branch,mergedAt:row.merged_at} });
+    if (candidates.length === limit) break;
   }
   return candidates;
 }

@@ -5,7 +5,7 @@ import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { replyHistory } from "./reply-feedback.js";
 import { ZodError } from "zod";
-import { readMergeDiff, readRemoteCommitEvidence } from "./project-evidence.js";
+import { readMergeDiff, readRemoteCommitEvidence, readDevelopMergeHistory } from "./project-evidence.js";
 import { availableEvidence, currentMergeDiff, type MergeDiff, type ProjectActivity } from "./project-activity.js";
 import type { LifecycleEvent } from "./controller-lifecycle.js";
 import { readFile } from "node:fs/promises";
@@ -158,7 +158,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw new Error("取证来源的屏蔽状态已变化");
     for (const diff of input.mergeDiffs) {
       const activity = w.s.projects.find(project => project.id === diff.projectId)?.activity;
-      if (!currentMergeDiff(activity, diff))
+      if (!currentMergeDiff(activity, diff) && !currentMergeDiff(input.projectActivities[diff.projectId],diff))
         throw Error("取证使用的合入线索已变化");
     }
     const live = new Map(w.s.messages.map(m => [m.id,m]));
@@ -271,6 +271,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       const run=w.s.runs.find(run=>run.id===q.id && input.existingTodos.some(todo=>run.todoIds.includes(todo.id)));
       if(!run)throw new EvidenceLookupError("执行记录不存在或尚未读取关联事项");
       input.workHistory=[...input.workHistory.filter(row=>row.id!==run.id),structuredClone(run)];runSnapshots.set(run.id,digest(run));count=1;
+    } else if (q.kind === "mergeHistory") {
+      const activity = input.projectActivities[q.projectId];
+      const project = w.s.projects.find(p=>p.id===q.projectId && !p.controller);
+      if (!activity || !project || !input.projects.some(p=>p.id===project.id && p.description) || todo && todo.projectId!==project.id ||
+          !(await availableProjects(w)).some(p=>p.id===project.id)) throw new EvidenceLookupError("需先读取关联项目资料");
+      let page;
+      try { page=await readDevelopMergeHistory(project,signal,q.offset,q.query); }
+      catch { signal.throwIfAborted(); throw new EvidenceLookupError("develop 合入历史暂不可读或范围超限，保留缺口；可按事项关键词缩小查询"); }
+      activity.unavailable=activity.unavailable.filter(source=>source!=="mergeCandidates");
+      activity.sources.mergeCandidates=[...new Map([...(activity.sources.mergeCandidates??[]),...page.items].map(row=>[row.id,row])).values()];
+      count=page.items.length; nextOffset=page.nextOffset;
     } else if (q.kind === "mergeDiff") {
       const activity = input.projectActivities[q.projectId];
       const candidate = availableEvidence(activity, "mergeCandidates").find(row => row.id === q.candidateId);
@@ -458,6 +469,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         return unknown.length ? [`coverage.${aspect} 引用了未读取的来源：${JSON.stringify(unknown)}`]
           : check.status === "checked" && !check.sourceIds.length ? [`coverage.${aspect} 标为 checked 但没有来源；请引用本轮实际证据，不适用时说明理由并使用 not_needed`] : [];
       });
+      for (const decision of result.todoTransitions ?? []) for (const criterion of decision.projectMerge?.criteria ?? []) {
+        if (criterion.sourceIds.some(id=>!ids.has(id))) invalid.push("合入验收条件引用了未读取的来源");
+      }
       if (catalog.length && coverage.projects.status !== "not_needed" &&
           (coverage.projects.status === "needs_clarification" || result.items.some(item => item.needsClarification) || result.lifecycleReview?.needsAttention) &&
           !input.projects.some(project => project.description) &&
@@ -561,7 +575,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       try {
         let reviewedTodo:Todo|undefined;
         if (event) {
-          if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close"))
+          if (event.closureChecked && result.todoTransitions?.some(d => d.kind === "close" && !d.projectMerge))
             throw new Error("同一事项版本的关闭专项已决定保留，继续普通复核");
           if (result.todoTransitions?.some(d => d.todoId !== todo!.id) || (result.todoTransitions?.length && result.lifecycleReview?.followup))
             throw new Error("事项复核只能关闭当前事项，不能同时推进或修改其他事项");
@@ -645,6 +659,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         assertCurrent();
         if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
         if (result.communicationStyles?.length) throw new Error("消息回合不采集历史表达样本");
+        if (!event && result.todoTransitions?.some(d=>d.projectMerge)) throw Error("项目合入关闭须在原事项生命周期复核中提交");
         const summary = result.handoff ?? result.answer;
         if (!summary.trim() || summary.length > 1200 || sessions.count(summary) > 1200) throw new Error("本回合缺少有效交接摘要");
         return { result, input, history: input.history, versions, summary, clearRetrieval, assertCurrent: () => {

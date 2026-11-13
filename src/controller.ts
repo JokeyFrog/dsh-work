@@ -711,7 +711,8 @@ export class Controller {
           current(); round.assertCurrent();
           if(automatic?.reply && !currentPreparedReply(w,automatic.reply))throw new Error("进展答复证据已变化");
           const matches = review.projectMatches;
-          const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()));
+          const transitions = validateTodoTransitions(w, round.result, round.history, new Set(round.versions.keys()), Date.now(), undefined,
+            "mergeDiffs" in round.input ? round.input.mergeDiffs : []);
           if (matches && (new Set(matches.map(m => m.projectId)).size !== matches.length || matches.some(m =>
             m.messageIds.some(id => !todo!.messageIds.includes(id) || !round.history.some(message => message.id === id)))))
             throw new Error("事项项目推荐缺少已读取的原始来源");

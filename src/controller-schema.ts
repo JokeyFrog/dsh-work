@@ -40,6 +40,7 @@ export const contextRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind:z.literal("projectEvidence"),projectId:z.string().min(1),evidenceId:z.string().min(1).max(1000),file:z.string().min(1).max(500).optional(),offset:z.number().int().min(0).max(100000).optional(),query:z.string().trim().min(1).max(80).optional() }).strict(),
   z.object({ kind:z.literal("run"),id:z.string().min(1) }).strict(),
   z.object({ kind: z.literal("mergeDiff"), projectId:z.string().min(1), candidateId:z.string().min(1).max(1000) }).strict(),
+  z.object({ kind: z.literal("mergeHistory"), projectId:z.string().min(1), query:z.string().trim().min(1).max(200).optional(), offset:z.number().int().min(0).max(5000).multipleOf(50).optional() }).strict(),
 ]);
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 export const evidenceAspects = ["conversation", "history", "todos", "projects", "execution", "preferences", "attachments", "conflicts"] as const;
@@ -85,6 +86,10 @@ export const todoTransitionSchema = z.object({
   messageIds: z.array(z.string().min(1)).min(1).max(30),
   resolutionMessageId: z.string().min(1).optional(),
   confirmationMessageId: z.string().min(1).optional(),
+  projectMerge: z.object({
+    diffId:z.string().min(1),
+    criteria:z.array(z.object({text:z.string().min(1).max(1000),reason:z.string().min(1).max(1000),sourceIds:z.array(z.string().min(1)).min(1).max(8)}).strict()).min(1).max(20),
+  }).strict().optional(),
 }).strict();
 export const controllerResultSchema = z
   .object({
