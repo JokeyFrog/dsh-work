@@ -2,7 +2,7 @@ import type { State, Todo } from "./types.js";
 import { noticePending } from "./todo-tracking.js";
 import type { TrackedRequest } from "./pull-request-tracking.js";
 
-export const EVIDENCE_READ_VERSION='decision-evidence-v6';
+export const EVIDENCE_READ_VERSION='decision-evidence-v7';
 
 export interface DevelopMerge {
   url: string;

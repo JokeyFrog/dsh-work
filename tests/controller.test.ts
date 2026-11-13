@@ -7641,7 +7641,8 @@ for(const lane of ['messages','review','replies']as const)test(`idle ${lane} ret
  }finally{t.mock.timers.reset();}
 });
 
-test("lifecycle reads older develop merges and closes the original todo with persisted evidence",async t=>{
+for (const mode of ["explicit","candidate","stale-citation","tail"]) test(`lifecycle reads older develop merges and closes the original todo with persisted evidence; mode=${mode}`,async t=>{
+  const candidateAsDiff=mode!=="explicit";
   const {w,p,local,host,root,starts}=await fixture(t);
   const repo=join(root,"repo"),bin=join(root,"bin");await mkdir(repo);await mkdir(bin);
   execFileSync("git",["init","-q"],{cwd:repo});execFileSync("git",["remote","add","origin","git@example.test:team/repo.git"],{cwd:repo});
@@ -7664,12 +7665,15 @@ if(!rows[endpoint]){process.stderr.write('HTTP 404');process.exit(1);}process.st
 `,{mode:0o700});
   const todo=addLifecycleTodo(w,p,"merge-completed");todo.projectId=local.id;todo.target=structuredClone(local.target);todo.acceptance=["重连恢复"];w.s.lastSync=Date.now();
   local.activity={checkedAt:Date.now(),version:"observed",unavailable:[],sources:{mergeCandidates:[]}};
+  if(mode==="tail")for(let i=0;i<30;i++)w.s.messages.push({...message("closure-tail-"+i),seq:i+2});
   let calls=0;
   host.control=async(_a,json)=>{
     const input=JSON.parse(json);calls++;
     if(!input.retrieval.responses.some((r:any)=>r.request.kind==="mergeHistory"))return {...empty(),contextRequests:[{kind:"mergeHistory",projectId:local.id,query:"重连",offset:50}]};
-    if(!input.mergeDiffs.length)return {...empty(),contextRequests:[{kind:"mergeDiff",projectId:local.id,candidateId}]};
-    const diff=input.mergeDiffs[0];assert.equal(diff.developMerge.targetHead,head);
+    if(!input.mergeDiffs.length && !candidateAsDiff)return {...empty(),contextRequests:[{kind:"mergeDiff",projectId:local.id,candidateId}]};
+    const loaded=input.mergeDiffs[0];if(loaded)assert.equal(loaded.developMerge.targetHead,head);
+    const diff=!loaded || mode==="stale-citation" && !input.validationFeedback.length ? {id:candidateId} : loaded;
+    if(mode==="tail" && loaded)assert.equal(input.history.length,31);
     const r=lifecycleResult(input);r.lifecycleReview!.needsAttention=false;r.lifecycleReview!.nextStep="已关闭";
     for(const aspect of ["projects","execution","conflicts"] as const)r.coverage![aspect]={status:"checked",reason:"逐项核对已合入实现和原需求，无剩余义务",sourceIds:[diff.id,todo.id]};
     r.todoTransitions=[{todoId:todo.id,kind:"close",reason:"重连修复已合入 develop，原验收条件全部完成",messageIds:[todo.messageIds[0]!],projectMerge:{diffId:diff.id,criteria:[{text:"重连恢复",reason:"变更实现重连",sourceIds:[diff.id]}]}}];
@@ -7678,7 +7682,7 @@ if(!rows[endpoint]){process.stderr.write('HTTP 404');process.exit(1);}process.st
   const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
   event.closureChecked={at:Date.now(),reason:"聊天中没有本人解决回复"};
   await w.controller.run(undefined,undefined,undefined,event);
-  assert.equal(calls,3);assert.equal(todo.state,"closed");assert.equal(starts.length,0);
+  assert.equal(calls,mode==="stale-citation"?4:3);assert.equal(todo.state,"closed");assert.equal(starts.length,0);
   const copy=new Store(root);await copy.load();assert.equal(copy.state.todos[0]!.closure?.projectMerge?.criteria[0]?.text,"重连恢复");
   reconcileLifecycle(w.s,p,()=>false,Date.now()+86400000);assert.equal(nextLifecycleEvent(p),undefined);
 });

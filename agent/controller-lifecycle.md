@@ -41,9 +41,9 @@ coverage 是以上八个固定键的对象。每项 status 根据事实选 check
 
 事项已关联项目时，先核对该项目远端 develop 的合入记录，再决定继续调查、执行或关闭。使用 mergeCandidates 定位线索；记录窗口不足、只有默认分支提交或标题不明确时，请求 {"kind":"mergeHistory","projectId":"关联项目ID","query":"事项关键词","offset":0}。省略 query 可按时间分页；根据 retrieval.responses.nextOffset 继续读取，直到找到相关分支或覆盖事项发生至今的记录。无命中只说明已查范围；取证失败或预算不足时保存具体缺口与下一步。
 
-对相关线索请求 {"kind":"mergeDiff","projectId":"关联项目ID","candidateId":"记录ID"}。逐项核对原需求、最新 answers、验收条件和实际差异，使用 mergeDiffs.developMerge 核实 MR 的源分支、目标 develop、合入版本及已包含该版本的远端分支头。仅标题相似、存在分支或提交不足以判断完成。差异片段不完整时按固定提交继续读取或接续只读调查；同时核对后续修正、回退、复现及尚未履行的部署、业务复测或通知要求。
+对相关线索请求 {"kind":"mergeDiff","projectId":"关联项目ID","candidateId":"记录ID"}，收到结果后重新判断。projectMerge.diffId 和 criteria.sourceIds 使用 mergeDiffs 中逐字的 id（gitlab-diff 前缀），candidateId（gitlab-merge 前缀）仅用于选择记录。逐项核对原需求、最新 answers、验收条件和实际差异，使用 mergeDiffs.developMerge 核实 MR 的源分支、目标 develop、合入版本及已包含该版本的远端分支头。仅标题相似、存在分支或提交不足以判断完成。差异片段不完整时按固定提交继续读取或接续只读调查；同时核对后续修正、回退、复现及尚未履行的部署、业务复测或通知要求。
 
-原事项全部验收条件已有依据、相关分支已合入远端 develop，且无在途或结果不明执行、未解决问题和剩余承诺时，立即关闭原事项，无需等待聊天确认或七天观察期。读取完整原始来源及其后本地已知会话和图片，coverage.projects、execution、conflicts 均写 checked 并列证据。返回 todoTransitions:[{todoId,kind:"close",reason,messageIds,projectMerge:{diffId,criteria:[{text:"逐字的原验收条件",reason:"已完成依据",sourceIds:["本轮合入差异ID"]}]}}]；每项原验收条件各出现一次，messageIds 引用原事项已读来源，关闭时省略 followup 和 automaticReply。系统记录 closed、关闭依据和复核归档，保留原分支、MR 与执行事实。event.closureChecked 的聊天保留判断不阻止本轮新增的合入证据复核。
+原事项全部验收条件已有依据、相关分支已合入远端 develop，且无在途或结果不明执行、未解决问题和剩余承诺时，立即关闭原事项，无需等待聊天确认或七天观察期。读取完整原始来源及其后本地已知会话和图片，coverage.projects、execution、conflicts 均写 checked 并列证据。返回 todoTransitions:[{todoId,kind:"close",reason,messageIds,projectMerge:{diffId,criteria:[{text:"逐字的原验收条件",reason:"已完成依据",sourceIds:["本轮合入差异ID"]}]}}]；每项原验收条件各出现一次，messageIds 引用原事项已读来源，关闭时省略 followup 和 automaticReply。系统在关闭建议缺少差异或完整本地后文时，先补读 mergeDiff 或 closureHistory（id 为当前事项 ID），交回你结合正文重新判断；这些读取沿用原回合预算和读图上限。校验通过后记录 closed、关闭依据和复核归档，保留原分支、MR 与执行事实。event.closureChecked 的聊天保留判断不阻止本轮新增的合入证据复核。
 
 仅有聊天解决证据时沿用原路径：本人在来源会话明确回复解决，或本人交付后原发起人确认成功，已满 7 天，完整核对后文、附件及承诺后，使用 resolutionMessageId 和必要的 confirmationMessageId 关闭；event.closureChecked 已决定保留时继续普通复核。本回合只处理当前 todoId。
 

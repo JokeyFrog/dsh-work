@@ -21,6 +21,7 @@ import { controllerMessagePolicy, groupMessageCutoff, isBotMessage, originalMess
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
+import {validateTodoTransitions} from "./controller-closure.js";
 
 class EvidenceLookupError extends Error {}
 const activeReaders = new WeakMap<Workbench, AbortableCalls>();
@@ -242,6 +243,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         if (linked) includeProfile(linked);
       }
       count = 1;
+    } else if (q.kind === "closureHistory") {
+      if (!event || q.id!==todo?.id || !versions.has(q.id)) throw new EvidenceLookupError("关闭后文只读取本轮复核原事项");
+      const originals=w.s.messages.filter(m=>todo!.messageIds.includes(m.id) && m.chatId===todo!.chatId);
+      if (!originals.length) throw new EvidenceLookupError("原事项来源不完整");
+      const since=Math.min(...originals.map(m=>m.time)),before=input.history.length;
+      await addMessages(w.s.messages.filter(m=>todo!.messageIds.includes(m.id) || m.chatId===todo!.chatId && m.time>=since));
+      count=input.history.length-before;
     } else if (q.kind === "project") {
       const project = (await availableProjects(w)).find(p => p.id === q.id);
       if (!project) throw new EvidenceLookupError("项目不存在或已关闭");
@@ -421,6 +429,20 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       // A cited record may be visible only in the index. Use the normal read
       // path so its selector is replayable after interruption.
       const projectReads: ContextRequest[] = [];
+      const closureReads: ContextRequest[] = [];
+      const closing=result.todoTransitions?.find(d=>d.todoId===todo?.id && d.kind==="close" && d.projectMerge);
+      if (event && todo?.projectId && closing?.projectMerge) {
+        const candidate=availableEvidence(input.projectActivities[todo.projectId],"mergeCandidates").find(row=>row.id===closing.projectMerge!.diffId);
+        if (candidate && !input.mergeDiffs.some(diff=>diff.candidateId===candidate.id && diff.projectId===todo.projectId)) {
+          const q:ContextRequest={kind:"mergeDiff",projectId:todo.projectId,candidateId:candidate.id};
+          if (!requested.has(JSON.stringify(q))) closureReads.push(q);
+        }
+        const originals=w.s.messages.filter(m=>todo.messageIds.includes(m.id) && m.chatId===todo.chatId);
+        const since=Math.min(...originals.map(m=>m.time));
+        const history:ContextRequest={kind:"closureHistory",id:todo.id};
+        if (w.s.messages.some(m=>(todo.messageIds.includes(m.id) || m.chatId===todo.chatId && m.time>=since) && !input.history.some(read=>read.id===m.id)) &&
+            !requested.has(JSON.stringify(history))) closureReads.push(history);
+      }
       const followup = result.lifecycleReview?.followup;
       if (todo?.projectId && followup?.projectEvidenceIds?.length) {
         const activity = input.projectActivities[todo.projectId];
@@ -434,6 +456,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       }
       if(unread.length)result={answer:"",items:[],memories:[],contextRequests:unread.slice(0,3).map(project=>({kind:"project",id:project.id}))};
       else if(unreadRuns.length)result={answer:"",items:[],memories:[],contextRequests:unreadRuns.slice(0,3).map(run=>({kind:"run",id:run.id}))};
+      else if(closureReads.length && round<expansionLimit)
+        result={answer:"",items:[],memories:[],contextRequests:closureReads.slice(0,3)};
       else if(projectReads.length && round < expansionLimit)
         result = {answer: "", items: [], memories: [], contextRequests: projectReads.slice(0, 3)};
       else if(catalog.length && result.coverage.projects.status!=="not_needed" &&
@@ -637,6 +661,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           reviewedTodo=structuredClone(todo!);
           applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep, result.lifecycleReview?.summary);
           if(todo!.resolutionCheck && reviewedTodo.resolutionCheck)throw Error("待核对的原结论尚未按固定版本来源完成复核");
+          if (result.todoTransitions?.some(d=>d.projectMerge)) {
+            try { validateTodoTransitions(w,result,input.history,new Set(versions.keys()),Date.now(),undefined,input.mergeDiffs); }
+            catch (error) {
+              const ids=input.mergeDiffs.filter(diff=>diff.projectId===todo!.projectId).map(diff=>diff.id);
+              throw Error((error instanceof Error?error.message:"合入关闭校验失败")+(ids.length?"；projectMerge.diffId 与 criteria.sourceIds 应引用已读差异的 id："+JSON.stringify(ids):"；先用 mergeDiff 读取合入线索，目录编号不能代替差异编号"));
+            }
+          }
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
         if (messages.length > 1) {
           const decisions = result.messageDecisions ?? [];
