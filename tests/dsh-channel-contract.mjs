@@ -18,9 +18,9 @@ try {
   const {inject,apply:applyWorkbench}=await import(pathToFileURL(pluginFile));
   const {DshHost}=await import(pathToFileURL(outfile));
   const session=Session.create('channel-contract');
-  let flushed=0;
+  let flushed=0, persistenceLists=0;
   let handler;
-  const ctx={on(){},connection:{admit(req){return req.headers.authorization==='fixture-owner' ? {peer:{principal:{kind:'owner'}}} : req.headers.authorization==='fixture-guest' ? {peer:{principal:{kind:'guest'}}} : {rejection:401};}},webServer:{register(route){handler=route.handler;return ()=>{handler=undefined;};}},sessions:{async flush(){flushed++;}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
+  const ctx={on(){},connection:{admit(req){return req.headers.authorization==='fixture-owner' ? {peer:{principal:{kind:'owner'}}} : req.headers.authorization==='fixture-guest' ? {peer:{principal:{kind:'guest'}}} : {rejection:401};}},webServer:{register(route){handler=route.handler;return ()=>{handler=undefined;};}},sessions:{async flush(){flushed++;},get(id){return id===session.id?session:undefined;}},sessionPersistence:{async list(){persistenceLists++;return [{header:session.header,location:"fixture",revision:"fixture-revision"}];}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
@@ -59,10 +59,17 @@ try {
   assert.equal(session.deriveMessages().length,1,'the original failure happens after append but before flush');
   assert.equal(flushed,0);
   await missingDependency.dispose();
+  let noPersistence;
+  const missingPersistence=await runtime.plugin({name:'missing-history-persistence-injection',inject:inject.filter(name=>name!=='sessionPersistence'),apply(scoped){
+    noPersistence=new DshHost(scoped,root,resolve('.'));
+  }});
+  await assert.rejects(noPersistence.controllerHistoryVersions([session.id]),/cannot get property "sessionPersistence" without inject/);
+  await missingPersistence.dispose();
   let host;
   const consumer=await runtime.plugin({name:'contract-workbench',inject,apply(scoped){
     host=new DshHost(scoped,root,resolve('.'));
   }});
+  const versions=await host.controllerHistoryVersions([session.id]);assert.ok(versions.has(session.id));assert.equal(persistenceLists,1);
   await host.controllerRecord(session.id,'主控执行完成：实际记录','run:1');
   await host.controllerRecord(session.id,'主控执行完成：实际记录','run:1');
   assert.equal(session.deriveMessages().length,1);

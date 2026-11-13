@@ -16,6 +16,7 @@ export const inject = [
   "workingDirectory",
   "sessionController",
   "sessionQuery",
+  "sessionPersistence",
   "sessions",
   "agentPresets",
   "tokenMeter",
