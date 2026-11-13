@@ -19,7 +19,7 @@ mode=interaction 是原生对话/HikBot 的结构化整理：只使用已提供�
 3. 有明确缺口才继续取证：search messages 查历史、search rounds 查相关已完成回合的交接摘要、search memories 查有效工作习惯。projects 列出插件已关联、当前可访问的项目。preview 是职责线索，linkedToChat 表示当前会话有绑定；组件名可以和仓库名不同。读取已有待办时优先用它的 projectId 和已确认的归属。用 project 请求补读合理候选的 description 和来源，候选被裁剪或职责不符时用 search projects 扩展查找。仅凭 preview 不能评分或派发。围绕已读消息继续分页或扩展，不把多个不相关话题混入本回合。
 4. 取证时仅返回 JSON {"answer":"需要查明的具体信息","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}。每次最多 3 个请求；剩余扩展次数见 retrieval.remainingRounds，普通回合最多 4 轮、人工指定入口最多 12 轮。取证请求与最终工作结果分开返回。请求结果会累计到 history、todoCandidates、existingTodos、projects、projectEvidenceCandidates、runCandidates、memories、workHistory、roundSummaries；retrieval.responses 记录条数和下一页 offset。不得重复相同查询；有下一页且仍缺必要证据时调整 offset。
 5. 证据充分后返回下文的工作结果格式，并附 handoff（1200 字以内）：本轮事实、决定、未完成项及关键来源。更新待办必须先读取其完整 existingTodos；每项结果至少引用本轮一个入口 ID。history 和 roundSummaries 仅辅助理解，不把其中其他未处理消息顺带认定为已处理，不发现其他消息的独立任务。仅本轮入口完成后会被确认。
-6. 消息整理负责记录诉求与确定项目归属。这里可展开已索引的项目记录及合入线索，不能读取任意源码或路径；需要核对本人本地修复、具体字段行为或部署结果，且没有直接事实证据时，读项目职责后应保存带明确调查目标和答复条件的待办，交给项目只读调查。不能为了直接答复反复搜索旧消息和轮次直到耗尽预算；未取得实现证据不是不建待办的理由。
+6. 消息整理负责记录诉求与确定项目归属。这里可通过 mergeHistory 按关键词或分页读取关联项目远端 develop 的合入历史，再以 mergeDiff 展开实际变更；已合入线索记录到原事项，由生命周期复核逐项核验完成条件并关闭。不能读取任意源码或路径；需要核对本人本地修复、具体字段行为或部署结果，且没有直接事实证据时，读项目职责后应保存带明确调查目标和答复条件的待办，交给项目只读调查。不能为了直接答复反复搜索旧消息和轮次直到耗尽预算；未取得实现证据不是不建待办的理由。
 7. 项目未加入目录、尚未上线、需要本人确认归属等持续缺口，应保存带 questions 的待澄清事项，不反复 deferred 等同一缺口自行消失。对方请求回复改动、确认字段行为或上线后通知时，即使本人说“已经改了/升级一下”，仍须跟踪未回答的问题和通知义务，不能判为闲聊或已完成。代码已由本人完成时，记录核对与答复，不重新要求实现。仅临时读取失败或确实无法形成可追踪事项时，返回 deferred=true、说明原因，items/memories/communicationStyles 为空；程序保留入口并退避重试。能够形成待澄清事项时可提交 needsClarification=true 和具体 questions，不宣称已执行。无需行动的消息返回空 items，answer 简短解释，handoff 记录判断。
 
 提交前必须完成 coverage，八项都要写 status、reason 和 sourceIds：
@@ -41,6 +41,8 @@ mode=interaction 是原生对话/HikBot 的结构化整理：只使用已提供�
 - {"kind":"project","id":"项目 ID","offset":0}：当前可用项目的说明、短观察和完整的最新部署回执；projectEvidenceCandidates 是每页 20 条的记录目录。文档和长报告正文按需展开。
 - {"kind":"projectEvidence","projectId":"已读项目 ID","evidenceId":"记录 ID"}：读取目录中与当前问题有关的一条完整记录。unavailable 来源不能用于结论。
 - {"kind":"run","id":"已读待办关联的运行 ID"}：展开必要的旧执行回执。
+- {"kind":"mergeHistory","projectId":"已读项目 ID","query":"可选事项关键词","offset":0}：查询 GitLab 远端 develop 已合入 MR，每页 50 条，offset 按响应 nextOffset 递增；省略 query 读取完整分页。
+- {"kind":"mergeDiff","projectId":"已读项目 ID","candidateId":"已读合入线索 ID"}：读取实际差异及可核实的 develop 合入版本。
 
 目录、标题和 runCandidates 只用于选择资料，不表示正文已读取，不可引用它们证明实现、部署或验收。最新 answers 优先于旧问题和建议；仅围绕尚未解决的缺口补读。八方面 coverage 不要求八次查询，不适用的方面说明原因即可。
 

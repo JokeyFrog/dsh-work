@@ -2,7 +2,16 @@ import type { State, Todo } from "./types.js";
 import { noticePending } from "./todo-tracking.js";
 import type { TrackedRequest } from "./pull-request-tracking.js";
 
-export const EVIDENCE_READ_VERSION='decision-evidence-v5';
+export const EVIDENCE_READ_VERSION='decision-evidence-v6';
+
+export interface DevelopMerge {
+  url: string;
+  sourceBranch: string;
+  targetBranch: "develop";
+  commit: string;
+  targetHead: string;
+  mergedAt: string;
+}
 
 export interface MergeDiff {
   id: string;
@@ -10,12 +19,14 @@ export interface MergeDiff {
   candidateId: string;
   revision: string;
   excerpt: string;
+  developMerge?: DevelopMerge;
 }
 
 export interface ProjectEvidence {
   id: string;
   summary: string;
   mergeCommit?: string;
+  merge?: {sourceBranch: string; targetBranch: string; mergedAt: string};
   deployment?: { environment: string; revision: string; status: string; at: string; tier?: string };
   document?: { path: string; commit: string; excerpt: true; role?: "policy" | "report" };
 }

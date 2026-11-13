@@ -86,6 +86,7 @@ process.stdout.write(JSON.stringify(row));
   const rows:Record<string,any>={
     "/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc&per_page=50":[],
     "/repository/commits?per_page=24":[],"/deployments?per_page=8&order_by=updated_at&sort=desc":[],
+    "/merge_requests?scope=all&state=merged&target_branch=develop&order_by=updated_at&sort=desc&per_page=50&page=1":[],
     [contract]:blob({state_root:"ops"}),[tree]:[{type:"blob",mode:"100644",path:file}],
     [record]:blob({schema_version:"environment-evidence.v1",status:"passed",source_revision:revision,deployed_at:"2026-11-06T09:00:00Z",credential:"private-raw-secret"}),
   };
@@ -171,6 +172,8 @@ test("an arbitrary human branch supplies an immutable diff and deployment ancest
   const sha="4".repeat(40), list="/merge_requests?scope=all&state=all&order_by=updated_at&sort=desc&per_page=50";
   const row={iid:17,web_url:"https://example.test/team/algo/-/merge_requests/17",source_branch:"alice/wiki-weight",target_branch:"develop",
     source_project_id:2,target_project_id:2,title:"wiki 字段权重",state:"merged",merge_commit_sha:sha,merged_at:"2026-11-05T08:00:00Z"};
+  f.rows["/merge_requests/17"]=row;
+  f.rows["/repository/branches/develop"]={name:"develop",commit:{id:sha}};
   f.rows[list]=[row,{...row,iid:18,web_url:row.web_url+"8",source_project_id:3},{...row,state:"opened"}];
   const diff="/repository/commits/"+sha+"/diff?per_page=12";
   f.rows[diff]=[{new_path:"src/search.ts",diff:"-weight=1\n+weight=3"},
@@ -279,4 +282,39 @@ process.stdout.write(${JSON.stringify(JSON.stringify(body))});
   const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject,candidate={id:'origin:'+sha,summary:'source'};
   assert.match((await readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'interval'})).summary,/float\(0.5\)/);
   body.type='symlink';await set();await assert.rejects(readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file}),/版本或路径/);
+});
+
+
+test("develop history pages beyond the default window and verifies the current remote branch before closure",async t=>{
+  const f=await remoteFixture(t);
+  const {readDevelopMergeHistory,readMergeDiff}=await import("../src/project-evidence.js");
+  const project={id:"test",target:{kind:"local",path:f.repo}} as import("../src/types.js").WorkProject;
+  const sha="8".repeat(40),head="9".repeat(40);
+  const row={iid:1,web_url:"https://example.test/team/algo/-/merge_requests/1",source_branch:"human/fix",target_branch:"develop",
+    source_project_id:2,target_project_id:2,title:"修复重连",state:"merged",merge_commit_sha:sha,merged_at:"2026-11-12T08:00:00Z"};
+  const key="/merge_requests?scope=all&state=merged&target_branch=develop&order_by=updated_at&sort=desc&per_page=50&page=";
+  f.rows[key+"1"]=Array.from({length:50},(_,i)=>({...row,iid:i+1,web_url:row.web_url.replace(/1$/u,String(i+1))}));
+  f.rows[key+"2&search="+encodeURIComponent("重连")]=[row];
+  await f.poll();
+  const first=await readDevelopMergeHistory(project,new AbortController().signal);
+  assert.equal(first.items.length,50);assert.equal(first.nextOffset,50);
+  const next=await readDevelopMergeHistory(project,new AbortController().signal,50,"重连");
+  assert.equal(next.items.length,1);assert.equal(next.nextOffset,undefined);
+  f.rows["/merge_requests/1"]=row;
+  f.rows["/repository/branches/develop"]={name:"develop",commit:{id:head}};
+  f.rows["/repository/merge_base?refs%5B%5D="+sha+"&refs%5B%5D="+head]={id:sha};
+  f.rows["/repository/commits/"+sha+"/diff?per_page=12"]=[{new_path:"src/reconnect.ts",diff:"+retry()"}];
+  await f.poll();
+  const diff=await readMergeDiff(project,next.items[0]!,new AbortController().signal);
+  assert.equal(diff.developMerge?.targetHead,head);assert.equal(diff.developMerge?.sourceBranch,"human/fix");
+  for(const scenario of ["not-contained","open","other-target","changed-sha"]){
+    f.rows["/merge_requests/1"]={...row};
+    f.rows["/repository/merge_base?refs%5B%5D="+sha+"&refs%5B%5D="+head]={id:scenario==="not-contained"?head:sha};
+    if(scenario==="open")f.rows["/merge_requests/1"].state="opened";
+    if(scenario==="other-target")f.rows["/merge_requests/1"].target_branch="main";
+    if(scenario==="changed-sha")f.rows["/merge_requests/1"].merge_commit_sha=head;
+    await f.poll();
+    await assert.rejects(readMergeDiff(project,next.items[0]!,new AbortController().signal));
+  }
+  assert.equal(f.git("status","--porcelain"),"");
 });

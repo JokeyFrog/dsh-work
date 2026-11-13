@@ -4,6 +4,8 @@ updated: 2026-11-13
 ---
 # 项目源映射
 
+2026-11-13 的 develop 合入复核与事项收尾见[当前推进摘要](../current/controller-progression.md)、[生命周期契约](../../../docs/controller-lifecycle.md#develop-合入复核与关闭2026-11-13)及[验证记录](../../../docs/verification/2026-11-13-develop-merge-closure.md)。本地验证和真实只读查询通过，运行中的 DSH 尚未重载。
+
 2026-11-13 的[持续运行观察](../../../docs/verification/2026-11-13-controller-live-observation.md)补充 ec92e6c76505 的真实运行边界：复核两路在途、推荐实际轮换，消息仍出现单路活动和已到期候选；隔离调度复现同版本失败重试受整轮 attempted 排除影响。该缺口尚未修复；原发布回归通过不能替代这一新场景。队列数与共享计时的展示口径一并记录，本轮没有部署。
 
 2026-11-12 滚动调度已通过 !49 合入，并从 **ec92e6c76505** 正常重载本机 DSH / SDK 0.2.2-rc.2，固定版本、802 项发布回归、四项 SDK、45 项制品、唯一运行插件及全部原数据/模型配置保留以[部署验收](../../../docs/verification/2026-11-12-controller-rolling-deployment.md)为准。消息和推荐恢复两路，实际消息整理与推荐检查已接纳；自然窗口的完整三回合时间见证缺口保留，不能将其说成真实吞吐测量已通过。
