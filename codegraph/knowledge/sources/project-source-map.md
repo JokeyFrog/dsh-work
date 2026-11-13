@@ -4,6 +4,8 @@ updated: 2026-11-13
 ---
 # 项目源映射
 
+2026-11-13 首次重载后的[兼容恢复验收](../../../docs/verification/2026-11-13-controller-timeout-recovery.md)补充一项历史误冻结的实际发现：累计三次整回合超时被旧版冻结，现仅对自有超时错误恢复一次，保留累计次数及真正的证据冻结。新增两项回归，整合后完整 850 项；最终安装版本与自然观察仍以部署记录为准。
+
 2026-11-13 的 develop 合入复核与事项收尾见[当前推进摘要](../current/controller-progression.md)、[生命周期契约](../../../docs/controller-lifecycle.md#develop-合入复核与关闭2026-11-13)及[验证记录](../../../docs/verification/2026-11-13-develop-merge-closure.md)。本地验证和真实只读查询通过，运行中的 DSH 尚未重载。
 
 2026-11-13 到期重试、取消和排队计时的当前源码契约见[主控](../../../docs/controller.md#到期重试取消收尾与计时2026-11-13)、[消息](../../../docs/controller-message-turn.md#失败重试的到期补位2026-11-13)、[生命周期](../../../docs/controller-lifecycle.md#到期失败事件和取消2026-11-13)与[样式](../../../docs/ui-style.md#工作概览排队与计时2026-11-13)：三路失败重入及全空闲唤醒、有界取消收尾、blocked 分类和独立时钟。原基线 824 项、整合最新 develop 后 848 项、构建、四项 SDK 及五项浏览器检查的源码证据见[本地验收](../../../docs/verification/2026-11-13-controller-retry-timeouts.md)；部署状态另以环境记录为准。
