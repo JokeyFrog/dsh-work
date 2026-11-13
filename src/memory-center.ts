@@ -236,7 +236,7 @@ export class MemoryCenter {
     request.clientRequestId = clientRequestId;
     return this.submit(request.id);
   }
-  async submit(id: string) {
+  private async submit(id: string) {
     await this.history(); const request = this.requests.get(id);
     if (!request || request.owner !== this.owner()) throw Error('安装请求不属于当前账号');
     if (request.state !== 'suggested') return request;
@@ -295,7 +295,7 @@ export class MemoryCenter {
     request.state = request.jobs.every(j => j.state === 'completed') ? 'completed'
       : request.jobs.some(j => ['queued', 'creating', 'running'].includes(j.state)) ? 'running' : 'partial';
   }
-  async prepare(input: unknown, human?: string) {
+  private async prepare(input: unknown) {
     const selection = selectionSchema.parse(input), owner = this.owner();
     const available = await this.w.localProjects();
     const projects = selection.projectIds.map(id => {
@@ -308,34 +308,32 @@ export class MemoryCenter {
     const catalog = await this.catalog(); this.current(owner);
     const skills = selection.skillIds.map(id => { const s = catalog.skills.find((s: any) => s.id === id); if (!s) throw Error('所选技能已不可用'); return s; });
     const mcps = selection.mcpIds.map(id => { const s = catalog.mcps.find((s: any) => s.id === id); if (!s?.installable) throw Error('所选 MCP 需要额外配置或当前不可用'); return s; });
-    if (human && (!/安装|装入|接入/.test(human) || /[?？]|如何|怎么|教程|示例|假设|假如|不要|不必|无需|禁止|取消|停止|别安装/.test(human) || !projects.every(p => human.includes(p.name) || human.includes(p.id))
-      || ![...skills, ...mcps].every(s => human.includes(s.name) || human.includes(s.id))))
-      throw Error('请在对话明确安装项目和资源名称，或在记忆中心勾选安装');
     await this.history();
     const id = randomUUID();
     const command = `请执行记忆中心安装请求 ${id}。在项目 ${projects.map(p => p.name).join('、')} 中安装${skills.length ? '技能 ' + skills.map((s: any) => s.name).join('、') : ''}${skills.length && mcps.length ? '，以及' : ''}${mcps.length ? ' MCP ' + mcps.map((s: any) => s.name).join('、') : ''}。保留已有配置，逐项反馈安装与生效状态。`;
     const request: InstallRequest = { ...selection, id, owner, createdAt: Date.now(), projects, command, state: 'suggested' };
     this.requests.set(id, request); await this.save(); return request;
   }
-  install(id: string, signal: AbortSignal, projectId?: string): Promise<InstallRequest> {
+  install(id: string, signal: AbortSignal, projectId: string): Promise<InstallRequest> {
     const next = this.installTail.catch(() => {}).then(() => this.performInstall(id, signal, projectId)); this.installTail = next; return next;
   }
-  private async performInstall(id: string, signal: AbortSignal, projectId?: string) {
+  private async performInstall(id: string, signal: AbortSignal, projectId: string) {
     await this.history(); const request = this.requests.get(id);
     if (!request || request.owner !== this.owner()) throw Error('安装请求不属于当前账号');
     const job = request.jobs?.find(j => j.projectId === projectId);
-    if (request.jobs && (!job || !['creating', 'running'].includes(job.state))) throw Error('安装对话或目标项目不匹配');
-    if (!request.jobs && !['suggested', 'queued'].includes(request.state)) return request;
+    if (!job) throw Error('安装对话或目标项目不匹配');
+    if (job.state === 'completed') return request;
+    if (!['creating', 'running'].includes(job.state)) throw Error('安装对话或目标项目不匹配');
     request.state = 'running'; await this.save();
-    const scoped = projectId ? { ...request, projects: request.projects.filter(p => p.id === projectId), results: undefined } : request;
+    const scoped = { ...request, projects: request.projects.filter(p => p.id === projectId), results: undefined };
     try {
       const results = await installMemoryResources(this, scoped, signal, async results => {
-        request.results = [...(request.results ?? []).filter((r: any) => !projectId || r.projectId !== projectId), ...results]; await this.save();
+        request.results = [...(request.results ?? []).filter((r: any) => r.projectId !== projectId), ...results]; await this.save();
       });
-      request.results = [...(request.results ?? []).filter((r: any) => !projectId || r.projectId !== projectId), ...results];
+      request.results = [...(request.results ?? []).filter((r: any) => r.projectId !== projectId), ...results];
       const complete = results.every((r: any) => r.status !== 'failed' && r.connection !== 'failed');
-      if (job) job.state = complete ? 'completed' : 'partial'; else request.state = complete ? 'completed' : 'partial';
-    } catch { if (job) { job.state = 'partial'; job.error = '安装未完成，请核对逐项回执'; } else request.state = 'failed'; }
+      job.state = complete ? 'completed' : 'partial';
+    } catch { job.state = 'partial'; job.error = '安装未完成，请核对逐项回执'; }
     this.aggregate(request); await this.save(); return request;
   }
 }

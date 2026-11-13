@@ -44,12 +44,13 @@ test('skill packages reject traversal, duplicate names, malformed binary and sym
 });
 test('installation plans bind to currently linked and opened local projects', async () => {
   const { center, w, root } = await fixture();
+  center.stop(); w.host = { memoryInstallConversation: async () => {} } as any;
   const input = { projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] };
-  const plan = await center.prepare(input); assert.match(plan.command, /测试项目/); assert.equal(plan.state, 'suggested');
+  const plan = await center.enqueue(input, 'selection'); assert.match(plan.command, /测试项目/); assert.equal(plan.state, 'queued');
   assert.doesNotMatch(await readFile(join(root, 'memory-installs.json'), 'utf8'), /Bearer|personal_token/);
-  await assert.rejects(center.prepare({ ...input, projectIds: ['other'] }), /本地项目/);
+  await assert.rejects(center.enqueue({ ...input, projectIds: ['other'] }, 'invalid-project'), /本地项目/);
   w.localProjects = async () => [];
-  await assert.rejects(center.prepare(input), /当前关联/);
+  await assert.rejects(center.enqueue(input, 'closed-project'), /当前关联/);
 });
 test('new skills use the native DSH project root when generic skills are shared, preserving the shared tree', async () => {
   const { root } = await fixture(); const shared = await mkdtemp(join(tmpdir(), 'memory-shared-skills-'));
@@ -61,11 +62,17 @@ test('new skills use the native DSH project root when generic skills are shared,
   await assert.rejects(placeSkill(root, { ...pkg, name: 'existing' }, signal()), /同名共享/);
   assert.equal(await readFile(join(shared, 'existing/SKILL.md'), 'utf8'), 'original');
 });
-test('natural language installation requires the project and every requested resource in the current human instruction', async () => {
-  const { center } = await fixture(); const input = { projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] };
-  await assert.rejects(center.prepare(input, '请查看技能目录'), /明确安装项目/);
-  await assert.rejects(center.prepare(input, '请在测试项目安装别的技能'), /明确安装项目/);
-  assert.equal((await center.prepare(input, '请在测试项目安装 demo-skill')).state, 'suggested');
+test('legacy controller requests remain history and cannot execute installation without a project conversation', async () => {
+  const { center, root, project } = await fixture();
+  const legacy = { id: 'legacy-request', owner: 'tester', createdAt: 1, command: '旧主控安装请求', state: 'suggested',
+    projectIds: [project.id], skillIds: ['skill-one'], mcpIds: [],
+    projects: [{ id: project.id, name: project.name, workspaceId: project.target.workspaceId, path: root }] };
+  await writeFile(join(root, 'memory-installs.json'), JSON.stringify([legacy]));
+  center.call = async () => pkg;
+  assert.equal((await center.history())[0].id, legacy.id);
+  await assert.rejects(center.install(legacy.id, signal(), project.id), /安装对话/);
+  assert.equal((await center.history())[0].state, 'suggested');
+  await assert.rejects(readFile(join(root, '.dsh/skills/demo-skill/SKILL.md')), { code: 'ENOENT' });
 });
 test('automatic identity linkage stores credentials only in the protected credential entry', async t => {
   const { center, secret, root } = await fixture(); let calls = 0;
@@ -81,26 +88,31 @@ test('account changes during linkage never attach the old account credentials to
     { headers: { 'Set-Cookie': 'tdai_sso_session=private-cookie' } }); });
   await assert.rejects(center.connect(), /账号已变化/); assert.equal(secret(), '');
 });
-test('controller tools are scoped and expose only query and approved installation capabilities', async () => {
+test('controller exposes only the two read-only memory queries; installation belongs to project conversations', async () => {
   const { w } = await fixture(); const registered: any[] = [];
   const tools = new MemoryTools(w, {}); const agent = { id: 'controller-one', ctx: { tools: { register: (d: unknown) => { registered.push(d); return () => {}; } } } };
-  await tools.bind(agent, signal()); assert.equal(registered.length, 5);
+  await tools.bind(agent, signal());
+  assert.deepEqual(registered.map(t => t.name), ['mcp__amr-memory-wiki__query', 'mcp__amr-memory-skills__query']);
   const query = registered.find(t => t.name.includes('skills__query'));
   await assert.rejects(query.execute({ tool: 'skill_publish', arguments: {} }, { agent, signal: signal() }), /查询能力/);
-  await assert.rejects(registered.find(t => t.name === 'amr_memory_install').execute({ request_id: 'bad' }, { agent: { id: 'other' }, signal: signal() }), /当前主控/);
+  await assert.rejects(query.execute({ tool: 'mcp_install_plan' }, { agent, signal: signal() }), /查询能力/);
+  await assert.rejects(query.execute({ tool: 'skill_list' }, { agent: { id: 'other' }, signal: signal() }), /当前主控/);
   tools.dispose();
 });
 test('project MCP config merges entries, contains no secrets and preserves conflicting registrations', async () => {
-  const { center, root } = await fixture();
+  const { center, w, root } = await fixture();
+  center.stop(); w.host = { memoryInstallConversation: async () => {} } as any;
   center.call = async (_path, name) => name === 'mcp_install_plan' ? { items: [{ id: 'service-one', alias: 'query', url: 'http://memory.test/query-mcp', status: 'ready', installable: true }] } : {};
-  const plan = await center.prepare({ projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] });
-  assert.equal((await center.install(plan.id, signal())).state, 'completed');
+  const plan = await center.enqueue({ projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] }, 'mcp-first');
+  plan.jobs![0].state = 'running';
+  assert.equal((await center.install(plan.id, signal(), 'project-one')).state, 'completed');
   const file = join(root, '.dsh/memory-center.json'), text = await readFile(file, 'utf8');
   assert.match(text, /memory-center\/current-oa-user/); assert.doesNotMatch(text, /Bearer|proof|mcp_personal_/);
-  assert.equal((await center.install(plan.id, signal())).state, 'completed');
+  assert.equal((await center.install(plan.id, signal(), 'project-one')).state, 'completed');
   await writeFile(file, JSON.stringify({ version: 1, retained: true, servers: [{ id: 'other', alias: 'query', url: 'http://memory.test/other' }] }));
-  const conflict = await center.prepare({ projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] });
-  assert.equal((await center.install(conflict.id, signal())).state, 'partial');
+  const conflict = await center.enqueue({ projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] }, 'mcp-conflict');
+  conflict.jobs![0].state = 'running';
+  assert.equal((await center.install(conflict.id, signal(), 'project-one')).state, 'partial');
   assert.equal(JSON.parse(await readFile(file, 'utf8')).retained, true);
 });
 test('install creates a project conversation without a controller and deduplicates repeated clicks', async t => {
@@ -168,11 +180,6 @@ test('manual pause defers project conversations independently of controller avai
   const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, 'pause');
   await center.pump(); assert.equal(calls,0); assert.equal(request.state,'queued');
   w.s.authRecovery = { nextAttemptAt: Date.now()+100000 }; await center.pump(); assert.equal(calls,1);
-});
-test('negative, hypothetical and how-to instructions cannot authorize a controller installation request', async () => {
-  const { center } = await fixture();
-  for (const text of ['不要在测试项目安装 demo-skill','如何在测试项目安装 demo-skill','假如在测试项目安装 demo-skill','测试项目安装 demo-skill 吗？'])
-    await assert.rejects(center.prepare({projectIds:['project-one'],skillIds:['skill-one'],mcpIds:[]},text),/明确安装项目/);
 });
 test('platform resource access owns the session headers and rejects account changes without exposing upstream diagnostics', async t => {
   const { center, w } = await fixture(); const calls: any[] = [];
