@@ -14,6 +14,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，记忆中心紧凑布局与技能管理 MCP 置顶已由 [MR !68](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/68) 合入 develop，并按用户“合入 develop 并在 DSH 生效”的明确指令，从 **faead7d1404ed390897c3845463eb03416e5f603** 的干净独立发布目录正常重载。本机 DSH / SDK 保持 0.2.2-rc.2；880 项发布回归、构建、五项隔离 SDK、21 个运行制品和唯一启用插件通过。真实应用已核对紧凑顶部、91 个技能卡片及详情、12 个 MCP 卡片及技能管理 MCP 首位、知识库/文件页无安装入口；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆、账号及模型/profile 保留，暂停状态保持。完整停机备份及旧 53d591e 发布保留，详见[本轮生效验收](../verification/2026-11-13-memory-center-layout-deployment.md)。真实主控和安装对话仍未执行。
+
 2026-11-13，记忆中心原生页面与独立项目安装对话经 [MR !66](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/66) 合入，本机 DSH / SDK 0.2.2-rc.2 从 **53d591ebd8025b2e2c7ad76f9d989dc7cbd70028** 的干净发布 worktree 重载。880 项发布回归、构建、隔离 SDK、1920×1080 浏览器及真实原生四页读取通过；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆及模型/profile 保留。用户限定真实主控和安装对话验收待确认，本轮未执行。旧 94eb2b2 安装与完整停机备份保留，见[本轮发布](../verification/2026-11-13-memory-native-resources.md#本机实际加载)。
 
 2026-11-13，develop 合入关闭及实机发现的取证修复经 !52、!56–!58 合入。本机 DSH / SDK 0.2.2-rc.2 从 **4cdc376e50ec1d4759a26000fa81cca62ca1c739** 的干净独立发布目录正常重载。854 项、构建、四项 SDK、45 项制品、严格引用审计和唯一运行插件通过；原 6 项目、197 事项、4902 消息、59 执行、36 回复、1921 份会话日志前缀及模型配置保留。真实主控已提出 ilr_308 关闭建议，交接时原事项仍为 done；用户自行完成实际关闭验收。临时切换模型尚未执行，原 Lanz-Auto / High 保持，观察进程已停止、部署锁释放；历次发布和四份完整停机备份保留，见[本机验收](../verification/2026-11-13-develop-merge-closure-deployment.md)。
