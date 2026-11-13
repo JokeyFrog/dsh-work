@@ -4,7 +4,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { systemCredentialEntry } from './system-credential-store.js';
 import type { Workbench } from './workbench.js';
 import type { State } from './types.js';
 import { installMemoryResources } from './memory-install.js';
@@ -31,7 +30,7 @@ export class MemoryCenter {
   private writes = Promise.resolve();
   private loaded = false;
   private failure = '';
-  private credentialStorage: 'system' | 'session' = 'system';
+  private credentialStorage: 'native' | 'session' = 'native';
   private lastAttempt = 0;
   private dispatching = false;
   private installTail: Promise<unknown> = Promise.resolve();
@@ -39,7 +38,7 @@ export class MemoryCenter {
   private stopped = false;
   private dispatchTimer?: ReturnType<typeof setTimeout>;
   constructor(readonly w: Workbench, readonly base = MEMORY_BASE,
-    private entry: (owner: string) => Credential = owner => systemCredentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex')),
+    private entry: (owner: string) => Credential = owner => w.credentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex')),
     private credentialWaitMs = 1500) {}
   private async credential<T>(work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,7 +65,7 @@ export class MemoryCenter {
           this.current(owner);
           if (stored) {
             const value = JSON.parse(stored) as MemoryAccess;
-            if (value.username === owner && value.expiresAt > Date.now() + 60000 && value.token && value.cookie) { this.credentialStorage = 'system'; return this.access = value; }
+            if (value.username === owner && value.expiresAt > Date.now() + 60000 && value.token && value.cookie) { this.credentialStorage = 'native'; return this.access = value; }
           }
         }
         const proof = this.w.cloud.identityProof();
@@ -81,7 +80,7 @@ export class MemoryCenter {
         this.current(owner);
         const access = { username: owner, token: value.token, cookie, expiresAt: value.expires_at };
         const saved = await this.credential(() => this.entry(owner).setPassword(JSON.stringify(access)));
-        this.credentialStorage = saved.ok ? 'system' : 'session';
+        this.credentialStorage = saved.ok ? 'native' : 'session';
         this.current(owner); this.failure = ''; this.panelIdentity = undefined; return this.access = access;
       } catch (error) { this.failure = error instanceof Error ? error.message : '记忆中心连接失败'; throw Error(this.failure); }
     })();

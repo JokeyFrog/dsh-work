@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
-import { mkdir, copyFile, readFile, writeFile } from "node:fs/promises";
+import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 await mkdir("lib", { recursive: true });
+await rm("lib/hiklink-keychain", { force: true });
 await mkdir("dist", { recursive: true });
 await build({
   entryPoints: ["src/index.ts"],
@@ -33,7 +34,6 @@ try {
   await copyFile(source,"dist/"+castManifest.fileName);
 } catch(error) {if(error.code!=="ENOENT") throw error;}
 if (process.platform === "darwin") {
-  execFileSync("xcrun", ["swiftc", "native/HiklinkKeychain.swift", "-o", "lib/hiklink-keychain", "-framework", "Security", "-framework", "LocalAuthentication"], {stdio:"inherit"});
   execFileSync(
     "xcrun",
     [

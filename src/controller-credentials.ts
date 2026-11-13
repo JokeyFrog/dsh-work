@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { systemCredentialEntry } from "./system-credential-store.js";
+import type { CredentialEntry as StoredCredential } from "./dsh-credential-store.js";
 import { isIP } from "node:net";
 import type { Workbench } from "./workbench.js";
 import type { WorkProject } from "./types.js";
@@ -87,20 +87,17 @@ export class LoginRedactions {
   }
 }
 
-type CredentialEntry = Pick<ReturnType<typeof systemCredentialEntry>, "setPassword" | "getPassword" | "deleteCredential">;
-
-async function systemEntry(owner: string, ref: string): Promise<CredentialEntry> {
-  return systemCredentialEntry(service, hash([owner, ref]));
-}
+type CredentialEntry = Pick<StoredCredential, "setPassword" | "getPassword" | "deleteCredential">;
 
 export class ControllerCredentials {
-  constructor(private w: Workbench, private entry: (owner: string, ref: string) => Promise<CredentialEntry> = systemEntry) {}
+  constructor(private w: Workbench, private entry: (owner: string, ref: string) => Promise<CredentialEntry> =
+    async (owner, ref) => w.credentialEntry(service, hash([owner, ref]))) {}
   async passwordFor(project: WorkProject) {
     const owner = this.w.s.account?.username, login = project.sshLogin;
     if (!owner || !login || !this.w.s.projects.includes(project) || this.w.s.paused) throw Error("当前项目没有可读取的 SSH 凭据");
     let password;
     try { password = await (await this.entry(owner, login.ref)).getPassword(); }
-    catch { throw Error("系统凭据库暂时不可读取"); }
+    catch { throw Error("DSH 原生凭据暂时不可读取"); }
     if (!password || this.w.s.account?.username !== owner || project.sshLogin !== login || !this.w.s.projects.includes(project) || this.w.s.paused)
       throw Error("当前项目 SSH 凭据不可用");
     return password;
@@ -117,7 +114,7 @@ export class ControllerCredentials {
       try { await this.passwordFor(project); }
       catch { return "工作台核验：该项目的 SSH 密码当前不可读取。"; }
       const {host,port,username} = project.sshLogin;
-      return `工作台核验：${project.name} 的 SSH 密码已从系统凭据库读取，连接入口为 ${username}@${host}:${port}。本次仅核验本地凭据。`;
+      return `工作台核验：${project.name} 的 SSH 密码已从DSH 原生凭据读取，连接入口为 ${username}@${host}:${port}。本次仅核验本地凭据。`;
     }
     if (!hasLoginFields(text) || safe === text) return safe;
     if (!/^(?:请)?(?:记住|保存|更新|替换)/.test(text.trim()) || /(?:不要|别|禁止)(?:记住|保存|更新|替换)/.test(text)) return safe;
@@ -148,7 +145,7 @@ export class ControllerCredentials {
           const vault = await this.entry(owner, ref);
           await vault.setPassword(password);
           if (await vault.getPassword() !== password) throw Error();
-        } catch { throw Error("SSH 密码未确认保存，请检查系统凭据库及本机原生组件后重试"); }
+        } catch { throw Error("SSH 密码未确认保存，请检查DSH 原生凭据服务后重试"); }
         if (!current()) throw Error("当前账号或项目已变化");
         const previous = selected.map(p => p.sshLogin);
         for (const project of selected) project.sshLogin = {host,port,username,ref};
@@ -164,7 +161,7 @@ export class ControllerCredentials {
           if (old && !this.w.s.projects.some(p => p.sshLogin?.ref === old)) await (await this.entry(owner, old)).deleteCredential();
         }
       }
-      return safe + "\n工作台回执：已为" + targets.map(p => p.name).join("、") + "登记 SSH 凭据，密码由系统凭据库保管。";
+      return safe + "\n工作台回执：已为" + targets.map(p => p.name).join("、") + "登记 SSH 凭据，密码由DSH 原生凭据保管。";
     });
   }
 
@@ -230,7 +227,7 @@ export class ControllerCredentials {
         let receipt: string;
         try { receipt = await this.prepare(msg.text, id, true); }
         catch {
-          this.w.event("triage", "项目 SSH 凭据迁移待重试", "请确认系统凭据库可用后重试，原来源已保留。", controller.id);
+          this.w.event("triage", "项目 SSH 凭据迁移待重试", "请确认DSH 原生凭据可用后重试，原来源已保留。", controller.id);
           await this.w.store.save();
           continue;
         }

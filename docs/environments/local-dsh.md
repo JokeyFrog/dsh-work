@@ -14,6 +14,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，DSH 独立 OA 密码与直接新令牌认证经 [MR !75](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/75) 合入 develop，本机从 **33394c09225178be3be27c5909007948abc3029c** 的干净、锁定发布目录正常重载。DSH / SDK 保持 0.2.2-rc.2；发布副本 901 项、构建、五项 SDK、Electron 32 项认证及 45 个制品通过。原 7 项目、199 事项、4961 消息、59 执行、38 回复、1943 个会话日志前缀、模型和九份配置保留；旧发布及本次 3,536,936,960 字节完整停机备份保留。新存储的合成跨进程创建/读取已通过且无系统提示；真实专属 OA 条目尚未首次建立，已打开新表单交由用户输入 OA 密码，完整真实续登仍待补验。见[独立认证发布与验收](../verification/2026-11-13-dsh-owned-oa-autologin.md)。
+
 2026-11-13，HikLink 已有 OA 密码更新与单次授权分别由 !72、!73 合入，本机最终从 **3e6862c407906d1757be6a5ff9977adb40e4c270** 的干净独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。893 项、构建、五项 SDK、Electron 24 项认证、45 个运行文件、原 7 项目/199 事项及 1935 个会话前缀保留检查通过，真实账号 verified 且同步正常。单次登录只请求一次令牌授权，原生读写组件与上一版摘要一致；完整无交互续登仍受官方重建令牌 ACL/partition 限制，真实失败证据保留。四次完整停机备份与旧发布保留；真实主控和项目安装对话未执行。见[本机更新及认证边界](../verification/2026-11-13-hiklink-upgrade-deployment.md)。
 
 2026-11-13，记忆中心紧凑布局与技能管理 MCP 置顶已由 [MR !68](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/68) 合入 develop，并按用户“合入 develop 并在 DSH 生效”的明确指令，从 **faead7d1404ed390897c3845463eb03416e5f603** 的干净独立发布目录正常重载。本机 DSH / SDK 保持 0.2.2-rc.2；880 项发布回归、构建、五项隔离 SDK、21 个运行制品和唯一启用插件通过。真实应用已核对紧凑顶部、91 个技能卡片及详情、12 个 MCP 卡片及技能管理 MCP 首位、知识库/文件页无安装入口；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆、账号及模型/profile 保留，暂停状态保持。完整停机备份及旧 53d591e 发布保留，详见[本轮生效验收](../verification/2026-11-13-memory-center-layout-deployment.md)。真实主控和安装对话仍未执行。
@@ -104,7 +106,7 @@ updated: 2026-11-13
 |---|---|---|
 | 插件宿主 `lib/index.js` | 按选定提交重新构建 | SHA256、安装链接、新进程、实际行为 |
 | 客户端 `lib/client.js` 与 `dist/` | 随同宿主构建 | SHA256 与真实 Work 页面 |
-| HikLink 官方认证程序 `vendor/hiklink-cli/bin/vendor/` | 显式补入目标平台文件；Git 忽略项不会随 worktree 创建而复制 | 按 `vendor/PROVENANCE.md` 核对 SHA256、执行权限；在实际安装目录调用 `getVendorBinaryPath()` 和 `execVendor(['login', '--help'])` |
+| DSH 原生凭据服务 | 宿主显式注入 credentials，使用原生 grant 记录；不部署旧官方登录二进制或 hiklink-keychain | 真实 SDK 跨进程契约、记录迁移核对、真实账号自动续登 |
 | 指令 `agent/` | 与源码版本一致 | 启动复制至主控工作区 |
 | DSH 应用和 SDK | 保留安装版本 | 真实 SDK 契约测试 |
 | `~/.dsh/profiles/desktop` | 保留配置 | 配置摘要前后对比 |
@@ -129,7 +131,7 @@ updated: 2026-11-13
 
 组件按需安装到 `~/.dsh/hikwork/components/wondercast/2.3.0-win32`（自定义 dataDir 时相应改变），不写插件 vendor；官方 HikLink、DSH 配置和全部业务数据保留。实际下载和启动验证使用本工作树 Git 忽略的隔离目录；只清理该次拥有的投屏进程树，不按名称结束 DSH 或官方客户端。真实运行后端尚需正常重载，不能把 bundle 构建当作已生效。详见[在线投屏验收](../verification/2026-11-06-cast-online.md)。
 
-2026-11-06 登录故障确认：发布 worktree `66cad85888f9` 缺少被 Git 忽略的 macOS 认证二进制，旧令牌失效后首次重新认证才暴露；构建、单元测试和页面可用不能证明认证组件完整。以后每次发布须在切换安装链接前完成上表认证程序检查。用户明确授权后，仅补入与来源摘要一致的缺失文件，无需重启；用户重新登录成功且真实只读接口返回 errcode 0。见[认证程序补齐验收](../verification/2026-11-06-hiklink-login.md)。
+2026-11-06 登录故障确认：发布 worktree `66cad85888f9` 缺少被 Git 忽略的 macOS 认证二进制，旧令牌失效后首次重新认证才暴露；构建、单元测试和页面可用不能证明认证组件完整。这一要求适用于当时依赖官方二进制的旧发布；当前原生凭据与直接认证发布按上表新组件核对。用户明确授权后，仅补入与来源摘要一致的缺失文件，无需重启；用户重新登录成功且真实只读接口返回 errcode 0。见[认证程序补齐验收](../verification/2026-11-06-hiklink-login.md)。
 
 ## 已观测的桌面启动问题
 

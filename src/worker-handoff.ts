@@ -103,7 +103,7 @@ export async function workerHandoff(w:Workbench,todo:Todo,project:WorkProject,ph
   if(summary)sections.push("## 项目背景\n"+summary.slice(0,500));
   if(project.sshLogin && /生产|真实环境|SSH|服务器/i.test(todo.title+"\n"+todo.detail)){
     const {username,host,port}=project.sshLogin;let status="密码当前不可读取";
-    try{await w.credentials.passwordFor(project);status="已核验密码可从系统凭据库取用";}catch{}
+    try{await w.credentials.passwordFor(project);status="已核验密码可从DSH 原生凭据取用";}catch{}
     sections.push(`## 项目 SSH 连接\n${username}@${host}:${port}，${status}。此回执仅核验本地凭据，未连接服务器。`);
   }
   if(project.memory)sections.push("## 项目约定\n"+(project.memory.length<=700?project.memory:`开始工作前读取项目约定：${await reference("project-memory",project.memory)}`));

@@ -25,7 +25,6 @@ import {
   ArrowUpRight,
   Plus,
   Pause,
-  Cloud,
   FolderOpen,
   X,
   Check,
@@ -160,7 +159,7 @@ function Login({
       </div>
       <section className="login-form">
         <h2>OA 登录</h2>
-        <p className="muted">一次完成 HikLink 与 HikBot 认证。OA 密码保存在 DSH 独立钥匙串中，登录过期后自动重新认证。</p>
+        <p className="muted">一次完成 HikLink 与 HikBot 认证。OA 密码由 DSH 原生凭据服务保存，登录过期后自动重新认证。</p>
         {cloudBase && <p className="muted">同时连接云端平台：{cloudBase}</p>}
         <form
           onSubmit={(e) => {
@@ -514,7 +513,6 @@ function App() {
                   <ProjectRules s={s} p={project} run={run} />
                 </ProjectSettings>
               )}
-              {view === "settings" && <PlatformConnections />}
               {view === "settings" && (
                 <Preferences
                   onSignIn={setReauth}
@@ -1304,83 +1302,39 @@ function Preferences({
   const [logout, setLogout] = useState(false);
   return (
     <>
-      <div className="settings-grid">
-        <section className="settings-card">
-          <h2>
-            <UserRound size={18} />
-            账号与同步
-          </h2>
-          <dl>
-            <dt>HikLink 账号</dt>
-            <dd>{s.account?.username}</dd>
-            <dt>刷新间隔</dt>
-            <dd>10 秒；失败后 30 秒重试</dd>
-            <dt>会话范围</dt>
-            <dd>最近 15 天活跃会话</dd>
-            <dt>状态</dt>
-            <dd>
-              {s.authRecovery
-                ? "登录失效，正在等待有效凭据（每分钟检查）"
-                : s.paused
-                ? "已暂停"
-                : s.lastSync
-                  ? "最近同步 " + date(s.lastSync)
-                  : "尚未同步"}
-            </dd>
+      <div className="preferences-page">
+        <section className="account-settings-section" aria-labelledby="account-settings-title">
+          <div className="settings-section-heading"><UserRound size={18} aria-hidden="true" /><h2 id="account-settings-title">账号与同步</h2></div>
+          <div className="account-profile-row">
+            <div className="account-profile"><span className="account-initial" aria-hidden="true">{s.account?.username?.slice(0, 1).toUpperCase()}</span><div><strong>{s.account?.username}</strong><span>OA 账号 · HikLink 与 HikBot</span></div></div>
+            <span className="connection-status" data-connected={!s.paused && s.account?.status === "verified"}>{s.authRecovery ? "等待重新认证" : s.paused ? "同步已暂停" : "同步已开启"}</span>
+          </div>
+          <dl className="account-sync-details">
+            <div><dt>刷新间隔</dt><dd>10 秒；失败后 30 秒重试</dd></div>
+            <div><dt>会话范围</dt><dd>最近 15 天活跃会话</dd></div>
+            <div><dt>状态</dt><dd>{s.authRecovery ? "登录失效，每分钟尝试恢复" : s.paused ? "已暂停" : s.lastSync ? "最近同步 " + date(s.lastSync) : "尚未同步"}</dd></div>
           </dl>
           <div className="settings-actions">
-            <button onClick={() => onSignIn("")}>
-              {s.account?.status === "expired" ? "重新登录" : "更新 OA 密码"}
-            </button>
-            <button
-              onClick={() =>
-                run(async () => {
-                  await api("pause", { paused: !s.paused });
-                })
-              }
-            >
-              {s.paused ? "恢复同步" : "暂停同步"}
-            </button>
-            {s.authRecovery && (
-              <button onClick={() => run(async () => {
-                await api("pause", { paused: true });
-              })}>停止自动恢复</button>
-            )}
-            <button className="danger-text" onClick={() => setLogout(true)}>
-              <LogOut size={14} />
-              退出登录
-            </button>
+            <button onClick={() => onSignIn("")}>{s.account?.status === "expired" ? "重新登录" : "更新 OA 密码"}</button>
+            <button onClick={() => run(async () => { await api("pause", { paused: !s.paused }); })}>{s.paused ? "恢复同步" : "暂停同步"}</button>
+            {s.authRecovery && <button onClick={() => run(async () => { await api("pause", { paused: true }); })}>停止自动恢复</button>}
+            <button className="danger-text settings-logout" onClick={() => setLogout(true)}><LogOut size={14} aria-hidden="true" />退出登录</button>
           </div>
         </section>
-        <section className="settings-card">
-          <h2>
-            <Cloud size={18} />
-            云端测试平台
-            <Badge>{s.cloudConnected ? "已保存连接" : "尚未连接"}</Badge>
-          </h2>
-          <form
-            onSubmit={(e) => {
+        <PlatformConnections workbenchControls={
+          <details className="platform-connection-editor">
+            <summary>管理连接</summary>
+            <form onSubmit={e => {
               e.preventDefault();
-              if (pluginToken) run(async () => {
-                await api("cloud/connect", { base, token: pluginToken, auth: "bearer" });
-                setPluginToken("");
-              });
+              if (pluginToken) run(async () => { await api("cloud/connect", { base, token: pluginToken, auth: "bearer" }); setPluginToken(""); });
               else onSignIn(base);
-            }}
-          >
-            <label>
-              平台地址
-              <input
-                type="url"
-                value={base}
-                onChange={(e) => setBase(e.target.value)}
-                required
-              />
-            </label>
-            <label>DSH 专用凭证<input type="password" autoComplete="off" value={pluginToken} onChange={(e) => setPluginToken(e.target.value)} placeholder="在平台 HikBot 页面生成，填写后无需 SSO" /></label>
-            <button className="secondary">{pluginToken ? "使用凭证连接平台" : "登录云端平台"}</button>
-          </form>
-        </section>
+            }}>
+              <label>平台地址<input type="url" value={base} onChange={e => setBase(e.target.value)} required /></label>
+              <label>DSH 专用凭证<input type="password" autoComplete="off" value={pluginToken} onChange={e => setPluginToken(e.target.value)} placeholder="在平台 HikBot 页面获取" /></label>
+              <button className="secondary">{pluginToken ? "使用凭证连接平台" : "登录平台"}</button>
+            </form>
+          </details>
+        } />
       </div>
       {logout && (
         <Modal title="退出 HikLink" onClose={() => setLogout(false)}>

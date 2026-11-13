@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
     const menuIcons = {memory:IconDeliverDocRegular, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
       bots:IconApiOutlineRegular, cast:IconTvOutlineRegular ?? IconDeliverDocRegular, settings:IconSettingsOutlineRegular};
+    const workPanels = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "todos", projects: [], account: undefined }, previous;
@@ -16,6 +17,19 @@ window.__ModuleLoader__.load({
       let transcriptCache, controllerInput, historyScroll;
       const publish = patch => { state = {...state, ...patch}; for (const fn of listeners) fn(); };
       const useMode = () => React.useSyncExternalStore(fn => {listeners.add(fn);return () => listeners.delete(fn);}, () => state);
+      // DSH 0.2.2 renders panel glyphs through its own sidebar.panel.icon
+      // factory. Register the actual child entries instead of relying on the
+      // SidebarRoot renderSlot prop, which that factory never receives.
+      for (const [id,label] of workPanels) ctx.slots.inject("sidebar.panellist", () =>
+        ctx.slots.register({name:"sidebar.panellist",id,label}, function WorkNavigationIcon({size=16}) {
+          const {newTodos,mode}=useMode();
+          if(mode!=="amr") return null;
+          const icon=h(menuIcons[id],{size,"aria-hidden":true,"data-amr-navigation-icon":id,style:{width:size,height:size,flexShrink:0}});
+          if(id!=="todos" || !newTodos) return icon;
+          return h("span",{className:"amr-todo-marker",style:{display:"contents"}},
+            h("style",null,`button:has(.amr-todo-marker){position:relative;${size>16?"":"padding-right:48px!important"}}`),icon,
+            h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:size>16?-6:8,top:size>16?-6:"50%",transform:size>16?undefined:"translateY(-50%)",background:"var(--dsw-alias-state-error-primary,#de493e)",color:"#fff",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:12,lineHeight:"20px",textAlign:"center"}},newTodos));
+        }));
       const api = async (path, data) => {
         const readOnly = data === undefined || path === "controller/transcript";
         const body = data === undefined ? undefined : JSON.stringify(data);
@@ -440,9 +454,9 @@ window.__ModuleLoader__.load({
         function Sidebar(props) {
           const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
-          const entries = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
+          const entries = workPanels.map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
-            usePanels: selector=>selector(mode==="amr"?entries:panels),
+            usePanels: selector=>selector(mode==="amr"?entries:panels.filter(p=>!workPanels.some(([id])=>id===p.id))),
             useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>e.id):pins),
             useEntryActions: selector=>selector(mode==="amr"?true:actions),
             usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
@@ -450,13 +464,6 @@ window.__ModuleLoader__.load({
             selectPanel: mode==="amr"?showPage:props.selectPanel,
             renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist.actions"
               ? options.entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
-              : mode==="amr" && name==="sidebar.panellist"
-              ? (selection?.only === "todos" && newTodos > 0
-                ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},
-                    h("style",null,`button:has(.amr-todo-marker){position:relative;${props.collapsed ? "" : "padding-right:48px!important"}}`),
-                    h(IconChecklistOutlineRegular,{size:options.size ?? 16}),
-                    h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:props.collapsed?-6:8,top:props.collapsed?-6:"50%",transform:props.collapsed?undefined:"translateY(-50%)",background:"var(--dsw-alias-state-error-primary,#de493e)",color:"#fff",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:12,lineHeight:"20px",textAlign:"center"}},newTodos))
-                : menuIcons[selection?.only] ? h(menuIcons[selection.only],{size:options.size ?? 16}) : null)
               : mode==="amr" && name==="sidebar.settings" ? h("div",{className:"amr-account-actions",style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),

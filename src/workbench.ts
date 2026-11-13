@@ -2,6 +2,7 @@ import { WorkPool } from "./work-pool.js";
 import { mergeConfirmation, confirmNotifiedMerge } from "./hikbot-merge.js";
 import { awaitsMergeReview, matchesMergeTarget, pullRequestName } from "./merge-state.js";
 import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
+import { unavailableCredentialEntry, type CredentialEntryFactory } from "./dsh-credential-store.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
@@ -122,6 +123,7 @@ export class Workbench {
     public host: Host,
     public cloud: Cloud,
     public packageRoot: string,
+    public credentialEntry: CredentialEntryFactory = unavailableCredentialEntry,
   ) {
     this.inbox = new InboxScanner(cli);
     this.files = new FileTransfers(store.root, cli, (owner, args) =>

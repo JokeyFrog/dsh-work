@@ -39,6 +39,7 @@ let rootRevision = 0;
 const publishRoot = () => { rootRevision++; for (const fn of rootListeners) fn(); };
 const subscribeRoot = (fn: () => void) => { rootListeners.add(fn); return () => { rootListeners.delete(fn); }; };
 const registered = new Map<string, React.ComponentType>();
+const panelIcons = new Map<string, React.ComponentType<any>>();
 const entries: Record<string, { component: React.ComponentType<any> }[]> = {
   sidebar: [{ component: NativeSidebar }],
   "sidebar.workspaces": [{ component: NativeWorkspaces }],
@@ -109,7 +110,7 @@ const ctx = {
     subscribe: () => () => {},
     provideRoot: () => { publishRoot(); let live = true; return () => { if (live) { live = false; publishRoot(); } }; },
     inject: (_name: string, fn: () => unknown) => fn(),
-    register: (options: { name: string }, component: React.ComponentType) => { registered.set(options.name, component); notify(); return () => {}; },
+    register: (options: { name: string; id?: string }, component: React.ComponentType) => { if(options.name === "sidebar.panellist" && options.id) panelIcons.set(options.id,component); else registered.set(options.name, component); notify(); return () => {}; },
   },
   layout: { panelInfo: { subscribe, getSnapshot: () => ({ activePanelId: panel }) }, selectPanel: (id: string | null) => { panel = id; notify(); } },
   uiWorkspace: {
@@ -150,7 +151,11 @@ function WorkspaceRegion() {
     open={(id:string)=>ctx.uiWorkspace.openSession(id)} startSession={(id:string)=>ctx.uiWorkspace.openSession("new:"+id)}
     closeAddWorkspace={()=>{}} requestAddWorkspace={()=>{throw Error("native directory picker invoked");}} t={()=>"添加工作区"} />;
 }
-// The native PanelRow contract uses the third renderSlot argument as {only:id}.
+// DSH 0.2.2 owns the icon factory separately from SidebarRoot's renderSlot.
+function NativePanelIcon({id,size,active,renderSlot}:any) {
+  const Icon=panelIcons.get(id);
+  return Icon ? <Icon size={size} active={active}/> : renderSlot('sidebar.panellist',{size,active},{only:id});
+}
 function NativeSidebar(props: any) {
   const [moreOpen,setMoreOpen] = useState(false);
   const entries=props.usePanels((x:any)=>x), unpinned=props.useEntryPins((x:any)=>x);
@@ -161,7 +166,7 @@ function NativeSidebar(props: any) {
     <button onClick={props.startSession}>{props.t("session.new")}</button>
     <nav aria-label="工作导航" style={{ marginTop: 20 }}>
       {entries.filter((e:any)=>!unpinned.includes(e.id)).map(({ id, label }: any) => <button key={id} aria-label={label} onClick={() => props.selectPanel(id)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: 12, textAlign: "left", border: 0, background: "transparent" }}>
-        <span aria-hidden="true">{props.renderSlot("sidebar.panellist", { size: props.collapsed ? 18 : 16 }, { only: id })}</span>
+        <span aria-hidden="true">{<NativePanelIcon id={id} size={props.collapsed ? 18 : 16} active={false} renderSlot={(name:string,options:any,selection:any)=>h("svg",{"data-native-icon":selection.only,width:options.size,height:options.size},h("circle",{cx:8,cy:8,r:5}))}/>}</span>
         {!props.collapsed && <span>{label}</span>}
       </button>)}
       {props.useEntryActions((x:any)=>x) && <primitiveFixture.Menu open={moreOpen} anchor={<button aria-label="更多" aria-expanded={moreOpen} onClick={()=>setMoreOpen(v=>!v)}>更多</button>}>

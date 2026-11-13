@@ -1927,10 +1927,20 @@ with sync_playwright() as p:
         goto('settings')
         page.get_by_role('button', name='更新 OA 密码', exact=True).click()
         expect(page.get_by_role('heading', name='OA 登录', exact=True)).to_be_visible()
-        expect(page.get_by_text('OA 密码保存在 DSH 独立钥匙串中', exact=False)).to_be_visible()
+        expect(page.get_by_text('OA 密码由 DSH 原生凭据服务保存', exact=False)).to_be_visible()
         expect(page.get_by_label('OA 密码', exact=True)).to_have_attribute('type', 'password')
         shot('oa-owned-keychain-login'); fits('1920 OA password update')
         goto('settings')
+        expect(page.get_by_role('heading', name='云端测试平台', exact=True)).to_have_count(0)
+        expect(page.get_by_role('article', name='智能测试工作台', exact=True)).to_have_count(1)
+        account_box = page.locator('.account-settings-section').bounding_box()
+        platform_box = page.locator('.platform-connections').bounding_box()
+        assert platform_box['y'] - (account_box['y'] + account_box['height']) >= 28
+        cards = page.locator('.platform-connection-card')
+        assert cards.count() == 2
+        left, right = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
+        assert right['x'] - (left['x'] + left['width']) >= 18
+        page.get_by_text('管理连接', exact=True).click()
         field = page.get_by_label('DSH 专用凭证')
         expect(field).to_have_attribute('type', 'password')
         field.fill('hkplug_fixture-only')
@@ -2046,9 +2056,10 @@ with sync_playwright() as p:
             page.get_by_role('button', name='消息', exact=True).click()
             page.frame_locator('iframe').locator('.work-overview').wait_for()
             checks.append('cold mount %s: cached sidebar takes over without collapse; 3 mode round trips and message navigation pass' % restart)
-        for label in ['消息', '待办事项']:
+        for label in ['消息', '待办事项', '记忆中心']:
             icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
             expect(icon).to_be_visible()
+            expect(icon).to_have_attribute('data-amr-navigation-icon', {'消息':'messages','待办事项':'todos','记忆中心':'memory'}[label])
             assert icon.bounding_box()['width'] == 16
             expect(icon).to_have_attribute('aria-hidden', 'true')
         controller = page.locator('.amr-controller')
@@ -2075,9 +2086,10 @@ with sync_playwright() as p:
         expect(badge).to_be_visible(timeout=10000)
         expect(navigation.get_by_role('button', name='待办事项', exact=True).locator('svg')).to_be_visible()
         page.get_by_role('button', name='收起或展开侧栏').click()
-        for label in ['消息', '待办事项']:
+        for label in ['消息', '待办事项', '记忆中心']:
             icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
             expect(icon).to_be_visible()
+            expect(icon).to_have_attribute('data-amr-navigation-icon', {'消息':'messages','待办事项':'todos','记忆中心':'memory'}[label])
             assert icon.bounding_box()['width'] == 18
         expect(badge).to_be_visible()
         shot('sidebar-icons-collapsed')
