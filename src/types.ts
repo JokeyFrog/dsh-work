@@ -477,5 +477,6 @@ export interface Host {
     signal: AbortSignal,
   ): Promise<{ state: "read" | "recognition_failed"; detail: string }>;
   cloudSignIn?(base: string): Promise<string>;
-  controllerInstall?(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal): Promise<void>;
+  controllerReady?(id: string): boolean;
+  controllerInstall?(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal, submitted?: () => Promise<void>): Promise<void>;
 }

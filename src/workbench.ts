@@ -174,6 +174,7 @@ export class Workbench {
   }
   start() {
     this.stopped = false;
+    this.memory.start();
     this.schedule(1000);
     this.scheduleSupervision(1000);
     void this.controller.unanswered.run().catch(()=>{});
@@ -201,6 +202,7 @@ export class Workbench {
         });
   }
   stop() {
+    this.memory.stop();
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.supervisionTimer);

@@ -15,7 +15,8 @@ export const selectionSchema = z.object({ projectIds: z.array(z.string().min(1))
 export type InstallSelection = z.infer<typeof selectionSchema>;
 export type InstallRequest = InstallSelection & { id: string; owner: string; createdAt: number; command: string;
   projects: { id: string; name: string; workspaceId: string; path: string }[];
-  submittedAt?: number; dispatchError?: string; state: 'suggested' | 'running' | 'completed' | 'partial' | 'failed'; results?: unknown[] };
+  clientRequestId?: string; sessionId?: string; dispatchState?: 'queued' | 'sending' | 'accepted' | 'unknown';
+  submittedAt?: number; dispatchError?: string; state: 'suggested' | 'queued' | 'running' | 'completed' | 'partial' | 'failed'; results?: unknown[] };
 export interface MemoryAccess { username: string; token: string; cookie: string; expiresAt: number }
 type Credential = { getPassword(): Promise<string | null>; setPassword(value: string): Promise<unknown> };
 export class MemoryCenter {
@@ -26,6 +27,11 @@ export class MemoryCenter {
   private loaded = false;
   private failure = '';
   private lastAttempt = 0;
+  private dispatching = false;
+  private installTail: Promise<unknown> = Promise.resolve();
+  private enqueueTail: Promise<unknown> = Promise.resolve();
+  private stopped = false;
+  private dispatchTimer?: ReturnType<typeof setTimeout>;
   constructor(readonly w: Workbench, readonly base = MEMORY_BASE,
     private entry: (owner: string) => Credential = owner => systemCredentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex'))) {}
   private owner() { this.w.requireLogin(); return this.w.s.account!.username; }
@@ -97,14 +103,19 @@ export class MemoryCenter {
   }
   async catalog() {
     const [skills, mcps] = await Promise.all([this.call('/skill-mcp', 'skill_list', {}), this.call('/skill-mcp', 'mcp_list_available', {})]);
-    return { skills: skills.skills ?? skills.items ?? [], mcps: mcps.items ?? [] };
+    const resource = z.object({id:z.string().min(1).max(256),name:z.string().min(1).max(512),description:z.string().max(20000).optional().default('')}).passthrough();
+    return { skills: z.array(resource).max(10000).parse(skills.skills ?? skills.items ?? []), mcps: z.array(resource.extend({installable:z.boolean()})).max(1000).parse(mcps.items ?? []) };
   }
   async history() {
     if (!this.loaded) {
+      let recovered = false;
       try { for (const r of JSON.parse(await readFile(join(this.w.store.root, 'memory-installs.json'), 'utf8'))) {
-        if (r.state === 'running') r.state = 'partial'; this.requests.set(r.id, r);
+        if (r.state === 'running' || r.state === 'queued' && ['sending', 'accepted'].includes(r.dispatchState)) {
+          recovered = true; r.state = 'partial'; r.dispatchState = 'unknown'; r.dispatchError = '上次安装交接中断，请在原主控对话核对结果';
+        }
+        this.requests.set(r.id, r);
       } } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-      this.loaded = true;
+      this.loaded = true; if (recovered) await this.save();
     }
     return [...this.requests.values()].sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -115,6 +126,52 @@ export class MemoryCenter {
       await mkdir(this.w.store.root, { recursive: true, mode: 0o700 });
       await writeFile(file + '.tmp', snapshot, { mode: 0o600 }); await rename(file + '.tmp', file);
     }); this.writes = write; await write;
+  }
+  start() { this.stopped = false; this.scheduleDispatch(); }
+  stop() { this.stopped = true; clearTimeout(this.dispatchTimer); }
+  private scheduleDispatch() {
+    clearTimeout(this.dispatchTimer);
+    if (!this.stopped) { this.dispatchTimer = setTimeout(() => { void this.pump().catch(() => {}); }, 3000); this.dispatchTimer.unref?.(); }
+  }
+  enqueue(input: unknown, clientRequestId: string): Promise<InstallRequest> {
+    const next = this.enqueueTail.catch(() => {}).then(() => this.enqueueNow(input, clientRequestId));
+    this.enqueueTail = next; return next;
+  }
+  private async enqueueNow(input: unknown, clientRequestId: string) {
+    const selection = selectionSchema.parse(input), owner = this.owner();
+    const controller = this.w.controller.project;
+    if (!controller?.controller?.enabled || !controller.chatSessionId || !this.w.host.controllerInstall) throw Error('请先启用主控 Agent，随后可直接在此安装');
+    await this.history();
+    const existing = [...this.requests.values()].find(r => r.owner === owner && r.clientRequestId === clientRequestId);
+    if (existing) {
+      if (!(['projectIds', 'skillIds', 'mcpIds'] as const).every(k => JSON.stringify([...existing[k]].sort()) === JSON.stringify([...selection[k]].sort()))) throw Error('安装请求编号已用于其他资源选择');
+      return existing;
+    }
+    const request = await this.prepare(selection);
+    request.clientRequestId = clientRequestId; request.state = 'queued'; request.dispatchState = 'queued'; request.submittedAt = Date.now();
+    await this.save(); void this.pump().catch(() => {}); return request;
+  }
+  async pump() {
+    if (this.stopped || this.dispatching || !this.w.s.account) return;
+    this.dispatching = true;
+    try {
+      await this.history();
+      const request = [...this.requests.values()].find(r => r.owner === this.w.s.account?.username && r.state === 'queued' && r.dispatchState === 'queued');
+      if (!request) return;
+      const controller = this.w.controller.project;
+      if (!controller?.controller?.enabled || !controller.chatSessionId || this.w.s.paused || !this.w.host.controllerInstall || this.w.host.controllerReady?.(controller.chatSessionId) === false) return;
+      request.dispatchState = 'sending'; request.sessionId = controller.chatSessionId; await this.save();
+      try {
+        await this.w.host.controllerInstall(controller.assistant, controller.chatSessionId, request.command, request.id, this.w.controllerSignal, async () => {
+          request.dispatchState = 'accepted'; await this.save();
+        });
+        if (request.state === 'queued') { request.state = 'partial'; request.dispatchError = '主控已收到安装请求，尚未取得完整安装回执，请查看原对话'; }
+      } catch (error) {
+        if ((error as { code?: string }).code === 'memory_controller_busy') request.dispatchState = 'queued';
+        else { request.dispatchState = 'unknown'; request.state = 'partial'; request.dispatchError = '主控交接结果尚未确认，请在原对话核对'; }
+      }
+      await this.save();
+    } finally { this.dispatching = false; if ([...this.requests.values()].some(r => r.state === 'queued' && r.dispatchState === 'queued')) this.scheduleDispatch(); }
   }
   async prepare(input: unknown, human?: string) {
     const selection = selectionSchema.parse(input), owner = this.owner();
@@ -138,10 +195,13 @@ export class MemoryCenter {
     const request: InstallRequest = { ...selection, id, owner, createdAt: Date.now(), projects, command, state: 'suggested' };
     this.requests.set(id, request); await this.save(); return request;
   }
-  async install(id: string, signal: AbortSignal) {
+  install(id: string, signal: AbortSignal): Promise<InstallRequest> {
+    const next = this.installTail.catch(() => {}).then(() => this.performInstall(id, signal)); this.installTail = next; return next;
+  }
+  private async performInstall(id: string, signal: AbortSignal) {
     await this.history(); const request = this.requests.get(id);
     if (!request || request.owner !== this.owner()) throw Error('安装请求不属于当前账号');
-    if (request.state !== 'suggested') return request;
+    if (!['suggested', 'queued'].includes(request.state)) return request;
     request.state = 'running'; await this.save();
     try { request.results = await installMemoryResources(this, request, signal);
       request.state = request.results.every((r: any) => r.status !== 'failed') ? 'completed' : 'partial';

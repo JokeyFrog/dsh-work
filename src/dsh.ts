@@ -77,7 +77,7 @@ export class DshHost implements Host {
     private packageRoot: string,
   ) {
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
-      await this.memoryTools?.bind(agent, signal);
+      await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
       const provider = this.contextProviders.get(agent.id);
       if (decision.kind === "reject" || (provider && decision.messages.length === 0)) return decision;
@@ -406,6 +406,7 @@ export class DshHost implements Host {
     signal: AbortSignal,
     sessionId?: string,
     requestId = randomUUID() as string,
+    submitted?: () => Promise<void>,
   ) {
     signal.throwIfAborted();
     if (sessionId && this.owned.has(sessionId))
@@ -451,7 +452,7 @@ export class DshHost implements Host {
     void completion.catch(() => {});
     try {
       signal.throwIfAborted();
-      const request = this.prompt(id, prompt, requestId);
+      const request = this.prompt(id, prompt, requestId).then(() => submitted?.());
       const result = await Promise.race([completion, request.then(() => completion)]);
       if (result.state !== "done")
         throw new Error(result.error ?? "助理处理失败");
@@ -863,8 +864,10 @@ export class DshHost implements Host {
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
     await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明实际变更，只有仍需本人决策的问题才询问；已按规则完成的收尾直接告知。", signal, id, "amr-notice:" + randomUUID());
   }
-  async controllerInstall(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal) {
-    await this.ask(assistant, text, signal, id, "amr-memory:" + requestId);
+  controllerReady(id: string) { return !this.owned.has(id) && this.ctx.agents.get(id)?.status === 'idle'; }
+  async controllerInstall(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal, submitted?: () => Promise<void>) {
+    if (!this.controllerReady(id)) throw Object.assign(Error('主控正在处理其他事项，安装已排队'), { code: 'memory_controller_busy' });
+    await this.ask(assistant, text, signal, id, "amr-memory:" + requestId, submitted);
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
     const requestId = `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`;

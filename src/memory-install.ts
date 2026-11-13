@@ -25,7 +25,7 @@ async function fileInventory(root: string, prefix = ''): Promise<string[]> {
   return result.sort();
 }
 export async function placeSkill(root: string, pkg: any, signal: AbortSignal) {
-  if (!pkg || typeof pkg.name !== 'string' || !/^[a-z0-9_-]{1,100}$/.test(pkg.name) || !Array.isArray(pkg.files) || !pkg.files.length || pkg.files.length > 512
+  if (!pkg || typeof pkg.name !== 'string' || !pkg.name || pkg.name.length > 256 || !Array.isArray(pkg.files) || !pkg.files.length || pkg.files.length > 512
     || pkg.files_count !== undefined && pkg.files_count !== pkg.files.length)
     throw Error('技能包格式无效');
   const files = new Map<string, Buffer>(); let bytes = 0;
@@ -39,7 +39,9 @@ export async function placeSkill(root: string, pkg: any, signal: AbortSignal) {
     files.set(file.path.toLowerCase(), data);
   }
   if (!pkg.files.some((f: any) => f.path === 'SKILL.md')) throw Error('技能包缺少 SKILL.md');
-  const destination = await projectPath(root, '.agents/skills/' + pkg.name);
+  const relativeDir = pkg.install_targets?.agents || '.agents/skills/' + pkg.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  if (typeof relativeDir !== 'string' || !/^\.agents\/skills\/[a-z0-9_-]{1,100}$/.test(relativeDir)) throw Error('技能目录无效');
+  const destination = await projectPath(root, relativeDir);
   if (await exists(destination)) {
     const actual = await fileInventory(destination);
     if (actual.length !== pkg.files.length || !(await Promise.all(pkg.files.map(async (f: any) => {
@@ -53,7 +55,7 @@ export async function placeSkill(root: string, pkg: any, signal: AbortSignal) {
   try {
     for (const f of pkg.files) { signal.throwIfAborted(); const path = join(stage, f.path); await mkdir(dirname(path), { recursive: true });
       await writeFile(path, files.get(f.path.toLowerCase())!, { mode: f.path.endsWith('.sh') || f.path.startsWith('scripts/') ? 0o700 : 0o600 }); }
-    signal.throwIfAborted(); await projectPath(root, '.agents/skills/' + pkg.name);
+    signal.throwIfAborted(); await projectPath(root, relativeDir);
     if (await exists(destination)) throw Error('技能目录已由其他操作创建，请重新核对');
     await rename(stage, destination);
     return { status: 'installed', path: destination };
@@ -91,6 +93,7 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
       try { await current(project); const pkg = await loadSkillPackage(center, id, signal); await current(project);
         results.push({ projectId: project.id, kind: 'skill', id, ...await placeSkill(project.path, pkg, signal), activation: 'next_turn' });
       } catch (e) { results.push({ projectId: project.id, kind: 'skill', id, status: 'failed', error: e instanceof Error ? e.message : '安装失败' }); }
+      request.results = [...results]; await center.save();
     }
     if (request.mcpIds.length) {
       try {
@@ -114,6 +117,7 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
         await mkdir(dirname(file), { recursive: true });
         const temp = file + '.' + randomUUID() + '.tmp'; await writeFile(temp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 }); await rename(temp, file);
       } catch (e) { for (const id of request.mcpIds) results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: e instanceof Error ? e.message : '安装失败' }); }
+      request.results = [...results]; await center.save();
     }
   }
   return results;

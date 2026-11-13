@@ -10,14 +10,11 @@ def verify_memory_center(page, base, out):
         name = route.request.url.split('/api/')[-1]
         if name == 'memory/connect' or name == 'memory/status': data = status
         elif name == 'memory/catalog': data = resources
-        elif name == 'memory/prepare':
+        elif name == 'memory/install':
             body = route.request.post_data_json
             calls.append(body)
-            data = dict(body, id='fixture-install', owner='fixture', state='suggested', createdAt=1,
+            data = dict(body, id='fixture-install', owner='fixture', state='queued', createdAt=1,
                         command='请在设备接入回归项目中安装知识接入、接口测试和项目工具。', projects=[{'id': body['projectIds'][0], 'name': '设备接入回归'}])
-        elif name == 'memory/submit':
-            calls.append(route.request.post_data_json)
-            data = {'sessionId': 'controller-session', 'command': '安装指令'}
         else:
             data = {'platforms': [{'id': 'workbench', 'name': '智能测试工作台', 'base': 'http://workbench.fixture', 'connected': True, 'username': 'fixture', 'capabilities': ['云端项目', '云端 Agent']},
                                   dict(status, id='memory', name='记忆中心', capabilities=['知识库', 'MCP', '技能', '文件服务'])]}
@@ -43,15 +40,17 @@ def verify_memory_center(page, base, out):
     panel.get_by_role('button', name='MCP · 2', exact=True).click()
     expect(panel.get_by_role('checkbox', name='需配置服务', exact=False)).to_be_disabled()
     panel.get_by_role('checkbox', name='项目工具', exact=False).check()
-    panel.get_by_role('button', name='生成主控安装指令').click()
-    expect(panel.get_by_role('textbox', name='主控安装指令')).to_have_value('请在设备接入回归项目中安装知识接入、接口测试和项目工具。')
+    panel.get_by_role('button', name='安装', exact=True).click()
+    expect(panel.get_by_role('status')).to_contain_text('后台交给主控')
     assert calls[0]['skillIds'] == ['s1', 's2'] and calls[0]['mcpIds'] == ['m1'], calls
+    assert calls[0]['requestId']
+    assert len(calls) == 1, calls
+    expect(frame.get_by_role('heading', name='记忆中心', exact=True)).to_be_visible()
+    expect(panel.get_by_role('button', name='已排队，等待主控', exact=True)).to_be_disabled()
+    expect(panel.get_by_role('textbox', name='主控安装指令')).to_have_count(0)
     page.screenshot(path=str(out / 'memory-center-install.png'), full_page=True)
     assert page.viewport_size == {'width': 1920, 'height': 1080}
     assert frame.locator('body').evaluate('e => e.scrollWidth <= innerWidth'), 'horizontal overflow'
-    panel.get_by_role('button', name='交给主控安装', exact=True).click()
-    expect(page.get_by_role('textbox', name='原生主控输入')).to_be_visible()
-    assert calls[-1] == {'id': 'fixture-install'}
     page.get_by_role('button', name='更多', exact=True).click()
     page.get_by_role('menuitem', name='设置', exact=True).click()
     expect(frame.get_by_role('heading', name='平台连接', exact=True)).to_be_visible()

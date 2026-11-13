@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { api, type Snapshot } from './ui.js';
 import type { InstallRequest } from '../src/memory-center.js';
 import './memory-center.css';
+import { newRequestId } from './request-id.js';
 
 const tabs = [['knowledge', '知识库'], ['mcp', 'MCP 服务'], ['skills', '技能'], ['files', '文件服务']] as const;
 type Tab = typeof tabs[number][0];
-const labels: Record<string, string> = { suggested: '待交给主控', running: '主控安装中', completed: '安装完成', partial: '需核对', failed: '安装失败' };
+const labels: Record<string, string> = { suggested: '等待处理', queued: '已排队，等待主控', running: '主控安装中', completed: '安装完成', partial: '需核对', failed: '安装失败' };
 const reasonLabel: Record<string, string> = { requires_local_configuration: '需要填写本地参数', different_credential_origin: '需单独关联服务凭据', service_not_active: '服务尚未就绪', unsupported_transport: '需使用该服务的专用接入方式', invalid_service_configuration: '服务配置待修复' };
 const toggle = (values: string[], value: string) => values.includes(value) ? values.filter(v => v !== value) : [...values, value];
 export function MemoryCenterPanel({ s }: { s: Snapshot }) {
@@ -13,6 +14,7 @@ export function MemoryCenterPanel({ s }: { s: Snapshot }) {
   const [status, setStatus] = useState<any>(), [catalog, setCatalog] = useState<{ skills: any[]; mcps: any[] }>({ skills: [], mcps: [] });
   const [error, setError] = useState(''), [loading, setLoading] = useState(true), [drawer, setDrawer] = useState(false), [busy, setBusy] = useState(false);
   const [skills, setSkills] = useState<string[]>([]), [mcps, setMcps] = useState<string[]>([]), [projects, setProjects] = useState<string[]>([]);
+  const [clientId, setClientId] = useState(newRequestId);
   const [query, setQuery] = useState(''), [kind, setKind] = useState<'skill' | 'mcp'>('skill'), [request, setRequest] = useState<InstallRequest>();
   const local = s.projects.filter(p => !p.controller && p.target.kind === 'local');
   const connect = async (force = false) => {
@@ -26,19 +28,16 @@ export function MemoryCenterPanel({ s }: { s: Snapshot }) {
     const timer = setInterval(() => { void api('memory/status').then(v => { if (!disposed) setStatus(v); }).catch(() => {}); }, 5000);
     return () => { disposed = true; clearInterval(timer); };
   }, [status?.connected]);
-  const reset = () => setRequest(undefined);
-  const prepare = async () => {
+  const reset = () => { setRequest(undefined); setClientId(newRequestId()); };
+  const install = async () => {
     setBusy(true); setError('');
-    try { setRequest(await api('memory/prepare', { projectIds: projects, skillIds: skills, mcpIds: mcps })); }
-    catch (e) { setError(e instanceof Error ? e.message : '安装请求准备失败'); } finally { setBusy(false); }
+    try {
+      const result = await api('memory/install', { projectIds: projects, skillIds: skills, mcpIds: mcps, requestId: clientId });
+      setRequest(result); setStatus((old: any) => ({ ...old, requests: [result, ...(old?.requests || []).filter((r: InstallRequest) => r.id !== result.id)] }));
+    } catch (e) { setError(e instanceof Error ? e.message : '安装提交失败'); }
+    finally { setBusy(false); }
   };
-  const submit = async () => {
-    if (!request) return; setBusy(true); setError('');
-    try { const result = await api('memory/submit', { id: request.id });
-      if (window.parent !== window) window.parent.postMessage({ type: 'amr-test-work/open-session', sessionId: result.sessionId }, location.origin);
-      setRequest({ ...request, submittedAt: Date.now() });
-    } catch (e) { setError(e instanceof Error ? e.message : '主控接收失败'); } finally { setBusy(false); }
-  };
+  const activeRequest: InstallRequest | undefined = status?.requests?.find((r: InstallRequest) => r.id === request?.id) || request;
   const items = (kind === 'skill' ? catalog.skills : catalog.mcps).filter(item => !query || (item.name + ' ' + item.description + ' ' + item.id).toLowerCase().includes(query.toLowerCase()));
   return <section className="memory-center" aria-label="记忆中心">
     <header className="memory-heading"><div><h2>记忆中心</h2><p>知识、工具与技能，按项目使用</p></div>
@@ -67,12 +66,13 @@ export function MemoryCenterPanel({ s }: { s: Snapshot }) {
         checked={(kind === 'skill' ? skills : mcps).includes(item.id)} onChange={() => { if (kind === 'skill') setSkills(toggle(skills, item.id)); else setMcps(toggle(mcps, item.id)); reset(); }} />
         <span><b>{item.name}</b><small>{item.description}</small>{kind === 'mcp' && !item.installable && <small>需单独配置 · {reasonLabel[item.reason] || '请在服务详情查看接入要求'}</small>}</span></label>)}{!items.length && <p className="muted">没有匹配的资源</p>}</div>
       <div className="memory-install-footer"><p>已选 {projects.length} 个项目、{skills.length} 个技能、{mcps.length} 个 MCP</p>
-        {!request && <button disabled={busy || !projects.length || !skills.length && !mcps.length} onClick={() => void prepare()}>{busy ? '正在准备…' : '生成主控安装指令'}</button>}
-        {request && <><label>建议发送给主控<textarea aria-label="主控安装指令" readOnly value={request.command} rows={5} /></label>
-          <button disabled={busy || Boolean(request.submittedAt)} onClick={() => void submit()}>{request.submittedAt ? '已交给主控' : busy ? '正在交接…' : '交给主控安装'}</button></>}
+        <button disabled={busy || !projects.length || !skills.length && !mcps.length || Boolean(activeRequest)} onClick={() => void install()}>
+          {busy ? '正在提交…' : activeRequest ? labels[activeRequest.state] : '安装'}
+        </button>
+        {activeRequest && <p role="status">{activeRequest.state === 'queued' ? '已在后台交给主控，您可以继续浏览。主控忙碌时自动排队。' : labels[activeRequest.state]}</p>}
       </div>
-      {status?.requests?.length > 0 && <details><summary>最近安装记录</summary>{status.requests.slice(0,10).map((r: InstallRequest) => <div key={r.id} className="memory-receipt"><b>{labels[r.state]}</b><p>{r.projects.map(p => p.name).join('、')}</p>
-        {r.dispatchError && <p>{r.dispatchError}</p>}{r.results?.map((item: any, i: number) => <small key={i}>{item.kind === 'skill' ? '技能' : 'MCP'} {item.id} · {item.status === 'failed' ? item.error : item.activation === 'pending' ? '已配置，待项目对话验证连接' : item.status === 'already_installed' ? '已存在' : '已安装，下轮对话可用'}</small>)}</div>)}</details>}
+      {status?.requests?.length > 0 && <section className="memory-history" aria-label="安装进度"><h4>安装进度</h4>{status.requests.slice(0,10).map((r: InstallRequest) => <div key={r.id} className="memory-receipt"><b>{labels[r.state]}</b><p>{r.projects.map(p => p.name).join('、')}</p>
+        {r.dispatchError && <p>{r.dispatchError}</p>}{r.results?.map((item: any, i: number) => <small key={i}>{item.kind === 'skill' ? '技能' : 'MCP'} {item.id} · {item.status === 'failed' ? item.error : item.activation === 'pending' ? '已配置，待项目对话验证连接' : item.status === 'already_installed' ? '已存在' : '已安装，下轮对话可用'}</small>)}</div>)}</section>}
     </aside>}
     </div>
   </section>;

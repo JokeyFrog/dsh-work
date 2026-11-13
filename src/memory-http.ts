@@ -13,19 +13,9 @@ export async function memoryRoute(w: Workbench, route: string, read: boolean, in
   if (read && route === 'memory/status') return w.memory.status();
   if (read && route === 'memory/catalog') return w.memory.catalog();
   if (!read && route === 'memory/connect') { const options = z.object({ force: z.boolean().default(false) }).strict().parse(input); await w.memory.connect(options.force); return w.memory.status(); }
-  if (!read && route === 'memory/prepare') return w.memory.prepare(input);
-  if (!read && route === 'memory/submit') {
-    const { id } = z.object({ id: z.string().uuid() }).strict().parse(input);
-    const request = (await w.memory.history()).find(r => r.id === id && r.owner === w.s.account!.username);
-    const controller = w.controller.project;
-    if (!request || !controller?.chatSessionId || !controller.controller?.enabled || w.s.paused) throw Error('请先启用主控 Agent');
-    if (!w.host.controllerInstall) throw Error('当前宿主不支持主控安装');
-    if (!request.submittedAt) {
-      request.submittedAt = Date.now(); await w.memory.save();
-      void w.host.controllerInstall(controller.assistant, controller.chatSessionId, request.command, request.id, w.controllerSignal)
-        .catch(async () => { request.dispatchError = '主控接收结果未确认，请在原对话核对后继续'; await w.memory.save(); });
-    }
-    return { sessionId: controller.chatSessionId, command: request.command, id: request.id };
+  if (!read && route === 'memory/install') {
+    const { requestId, ...selection } = z.object({ requestId: z.string().uuid(), projectIds: z.array(z.string()), skillIds: z.array(z.string()), mcpIds: z.array(z.string()) }).strict().parse(input);
+    return w.memory.enqueue(selection, requestId);
   }
   throw Error('记忆中心操作不存在');
 }
@@ -72,6 +62,7 @@ export async function memoryProxy(w: Workbench, req: IncomingMessage, res: Serve
   else if (/text\/html|javascript|text\/css|application\/json/.test(type)) {
     let text = await response.text();
     if (!type.includes('application/json')) text = text.replace(/(["'`(])\/(assets\/)/g, '$1' + MEMORY_PREFIX + '/$2');
+    if (type.includes('javascript')) text = text.replace(/(["'`])\/api\/v1(?=["'`/])/g, '$1' + MEMORY_PREFIX + '/api/v1');
     if (type.includes('text/html')) {
       const bridge = `(()=>{const prefix=${JSON.stringify(MEMORY_PREFIX)},upstream=${JSON.stringify(w.memory.base)};
         const map=value=>{const u=new URL(String(value),document.baseURI);if(u.origin===upstream||(u.origin===location.origin&&/^\\/(api\\/v1(?:\\/|$)|file-transfer\\/|preview\\/|download\\/)/.test(u.pathname)))return location.origin+prefix+u.pathname+u.search+u.hash;return u.href;};

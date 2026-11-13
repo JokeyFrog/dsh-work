@@ -25,10 +25,11 @@ export class MemoryTools {
   private controller(agent: any) {
     if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || this.w.s.paused) throw Error('记忆中心安装仅能由当前主控对话执行');
   }
-  async bind(agent: any, signal: AbortSignal) {
+  async bind(agent: any, signal: AbortSignal, projectAllowed = true) {
     if (!this.w.s.account || this.w.s.paused || !agent?.ctx?.tools?.register) return;
     const owner = this.w.s.account.username;
     const isController = this.w.controller.project?.chatSessionId === agent.id;
+    if (!isController && !projectAllowed) { this.agents.get(agent.id)?.dispose.forEach(fn => fn()); this.agents.delete(agent.id); return; }
     const definitions: any[] = [];
     let key = owner + ':' + isController;
     if (isController) {

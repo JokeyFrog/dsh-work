@@ -20,7 +20,7 @@ async function fixture() {
   let secret = '';
   const center = new MemoryCenter(w, 'http://memory.test', () => ({ getPassword: async () => secret || null, setPassword: async value => { secret = value; } }));
   w.memory = center;
-  center.catalog = async () => ({ skills: [{ id: 'skill-one', name: 'demo-skill' }], mcps: [{ id: 'service-one', name: '查询服务', installable: true }] });
+  center.catalog = async () => ({ skills: [{ id: 'skill-one', name: 'demo-skill', description: 'Demo' }], mcps: [{ id: 'service-one', name: '查询服务', description: 'Query', installable: true }] });
   return { root, w, project, center, secret: () => secret };
 }
 test('skills preserve all binary bytes, reject conflicts and recognize repeat installation', async () => {
@@ -28,6 +28,7 @@ test('skills preserve all binary bytes, reject conflicts and recognize repeat in
   assert.equal((await placeSkill(root, pkg, signal())).status, 'installed');
   assert.deepEqual(await readFile(join(root, '.agents/skills/demo-skill/assets/icon.bin')), Buffer.from([0,1,2,3]));
   assert.equal((await placeSkill(root, pkg, signal())).status, 'already_installed');
+  assert.equal((await placeSkill(root, { ...pkg, name: 'Demo-Skill', install_targets: { agents: '.agents/skills/demo-skill' } }, signal())).status, 'already_installed');
   await assert.rejects(placeSkill(root, { ...pkg, files: [{ path: 'SKILL.md', encoding: 'utf-8', content: 'changed' }] }, signal()), /已有同名/);
   assert.match(await readFile(join(root, '.agents/skills/demo-skill/SKILL.md'), 'utf8'), /Run the project/);
 });
@@ -90,4 +91,29 @@ test('project MCP config merges entries, contains no secrets and preserves confl
   const conflict = await center.prepare({ projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] });
   assert.equal((await center.install(conflict.id, signal())).state, 'partial');
   assert.equal(JSON.parse(await readFile(file, 'utf8')).retained, true);
+});
+test('one install action queues automatically while the controller is busy and dispatches once without another user action', async t => {
+  const { center, w, root } = await fixture(); let busy = true, calls = 0;
+  w.controller.project!.controller = { enabled: true } as any;
+  w.host = { controllerReady: () => !busy, controllerInstall: async (_assistant: unknown, _session: string, _text: string, id: string, _signal: AbortSignal, submitted?: () => Promise<void>) => {
+    calls++; await submitted?.(); await center.install(id, signal());
+  } } as any;
+  center.call = async () => ({ items: [{ id: 'service-one', alias: 'query', url: 'http://memory.test/query-mcp', status: 'ready', installable: true }] });
+  const input = { projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] };
+  const id = 'c2cbf4ec-a061-4ec8-99d3-24655b2f1f44';
+  const [first, second] = await Promise.all([center.enqueue(input, id), center.enqueue(input, id)]);
+  t.after(() => center.stop()); assert.equal(first.id, second.id); assert.equal(first.state, 'queued'); assert.equal(calls, 0);
+  await assert.rejects(center.enqueue({ ...input, skillIds: ['skill-one'] }, id), /其他资源选择/);
+  busy = false; await center.pump(); assert.equal(calls, 1); assert.equal(first.state, 'completed');
+  assert.ok((await readFile(join(root, '.dsh/memory-center.json'), 'utf8')).includes('query-mcp'));
+  await center.pump(); assert.equal(calls, 1);
+});
+test('restarting after an accepted handoff preserves uncertainty and never blindly resends', async t => {
+  const { center, w, root } = await fixture(); w.controller.project!.controller = { enabled: true } as any;
+  w.host = { controllerReady: () => false, controllerInstall: async () => { throw Error('must not dispatch'); } } as any;
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '0b7ccc45-7a3c-4ced-8a90-0d9700d71e38');
+  center.stop(); request.dispatchState = 'accepted'; await center.save();
+  const resumed = new MemoryCenter(w, 'http://memory.test'); t.after(() => resumed.stop());
+  const history = await resumed.history(); assert.equal(history[0]!.state, 'partial'); assert.equal(history[0]!.dispatchState, 'unknown');
+  await resumed.pump(); assert.equal((await readFile(join(root, 'memory-installs.json'), 'utf8')).includes('unknown'), true);
 });

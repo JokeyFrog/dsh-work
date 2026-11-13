@@ -9,6 +9,7 @@ test('complete page proxy isolates host credentials, maps runtime requests and p
   const w = { requireLogin() {}, s: { account: { username: 'tester' } }, memory: { base: 'http://memory.test', connect: async () => ({ username: 'tester', cookie: 'center-session' }) } } as unknown as Workbench;
   t.mock.method(globalThis, 'fetch', async (url: any, init: any) => {
     forwarded.push({ url: String(url), ...init });
+    if (String(url).includes('/assets/')) return new Response('const BASE="/api/v1";const image=`/api/v1/files/foo/preview`;', { headers: { 'Content-Type': 'application/javascript' } });
     return String(url).includes('/api/v1/') ? Response.json({ endpoint: 'http://memory.test/skill-mcp' })
       : new Response('<html><head></head><body><script src="/assets/app.js"></script></body></html>', { headers: { 'Content-Type': 'text/html' } });
   });
@@ -23,6 +24,8 @@ test('complete page proxy isolates host credentials, maps runtime requests and p
   assert.equal(forwarded[0].headers.Cookie, 'tdai_sso_session=center-session');
   assert.equal(forwarded[0].headers.Authorization, undefined);
   assert.equal(page.headers.get('cache-control'), 'no-store'); assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'self'/);
+  const script = await nativeFetch(base + '/amr-test-work/memory-ui/assets/app.js');
+  const javascript = await script.text(); assert.match(javascript, /memory-ui\/api\/v1"/); assert.match(javascript, /memory-ui\/api\/v1\/files/);
   const metadata = await nativeFetch(base + '/amr-test-work/memory-ui/api/v1/mcp/services');
   assert.deepEqual(await metadata.json(), { endpoint: 'http://memory.test/skill-mcp' });
   const denied = await nativeFetch(base + '/amr-test-work/memory-ui/api/v1/test', { method: 'POST', body: '{}' }); assert.equal(denied.status, 403);
