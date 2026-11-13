@@ -24,3 +24,5 @@ updated: 2026-11-13
 同日 08:14（北京时间）用户完成 OA 登录后补验：插件和系统新令牌均通过只读接口验证，HTTP 200 / errcode 0；工作台 verified、paused=false、无错误，MOA 凭据账号匹配。真实 DSH 已显示主控菜单位于消息上方。详见 [补验记录](../../../docs/verification/2026-11-03-auth-recovery.md)。此结果不代表旧令牌被延长或无密码续期可用。
 
 2026-11-06 发布目录 `66cad85888f9` 的重新登录故障已确认并修复：Git 忽略的 `HikLink-cli-darwin-x64` 未随独立 worktree 补入，底层报告“未找到内置认证引擎二进制程序 (darwin)”，页面仅显示通用退出码 1。经用户明确授权，仅补入来源摘要一致的官方文件；无需重启，用户重新登录后真实只读接口返回 HTTP 200 / errcode 0，工作台 verified、paused=false、无 lastError。临时脱敏诊断已还原，未保存密码。发布必须独立验证实际安装目录中的认证程序，详见[本机部署契约](../../../docs/environments/local-dsh.md)和[验收记录](../../../docs/verification/2026-11-06-hiklink-login.md)；此结果不证明无密码续期。
+
+本机已加载 !73 的 develop 合并源 `3e6862c40790`。正常登录单次授权、缓存更新和当前已登录只读通过，完整后台续登仍被官方重建条目阻断；来源及四次保留核对见[真实发布记录](../../../docs/verification/2026-11-13-hiklink-upgrade-deployment.md)。

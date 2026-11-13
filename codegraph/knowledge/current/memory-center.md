@@ -26,3 +26,5 @@ UI 安装直接在各目标项目创建独立原生对话，不经过主控；�
 权威契约为[记忆中心](../../../docs/memory-center.md)，当前验证见[原生页面与安装链路](../../../docs/verification/2026-11-13-memory-native-resources.md)。原平台嵌入和主控交接已被本契约取代。
 
 本机当前运行 !68 的 develop 合并源 faead7d1404e，880 项发布回归、五项隔离 SDK、四类原生资源及技能/MCP 详情读取、21 个运行制品和数据/模型保留通过；原暂停状态保持，未进行真实主控和安装对话验收。实际安装与回滚依据见[本机生效记录](../../../docs/verification/2026-11-13-memory-center-layout-deployment.md)，此前 !66 的 53d591e 发布保留。
+
+本机已随 [HikLink 单次授权发布](../../../docs/verification/2026-11-13-hiklink-upgrade-deployment.md)加载 `3e6862c40790`，包含 d5643d8 的主控安装残留清理；原生组件运行与数据保留通过，真实主控及项目安装对话仍未作为本轮验收执行。

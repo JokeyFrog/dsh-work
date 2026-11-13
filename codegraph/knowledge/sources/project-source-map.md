@@ -138,3 +138,5 @@ updated: 2026-11-13
 2026-11-10 实现对话在原业务项目下创建，缺验收正文的已结束执行可复用任务副本接续。见[推进契约](../../../docs/controller-progression.md#独立代码工作副本与-pr)与[本地验收](../../../docs/verification/2026-11-10-delivery-recovery.md)。当前本机 DSH 已加载 develop 的 e1335c9d7791，原卡已关联开放业务 MR 并待确认合入，见[发布验收](../../../docs/verification/2026-11-10-delivery-recovery.md#真实交付与-dsh-重载)。
 
 HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、[消息样式](../../../docs/ui-style.md)及[引用消息验收](../../../docs/verification/2026-11-11-hiklink-quotes.md)为准，运行环境生效另行验收。
+
+2026-11-13 本机最终加载 `3e6862c40790`，来源、893 项检查、单次授权与完整后台续登上游限制以[本机更新](../../../docs/verification/2026-11-13-hiklink-upgrade-deployment.md)和[当前认证能力](../current/hiklink-auth.md)为准。Mac 持续授权针对稳定程序与现有条目，不能把一次“始终允许”解释为跨官方重建记录仍有效。

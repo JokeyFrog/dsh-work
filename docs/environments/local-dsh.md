@@ -14,6 +14,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，HikLink 已有 OA 密码更新与单次授权分别由 !72、!73 合入，本机最终从 **3e6862c407906d1757be6a5ff9977adb40e4c270** 的干净独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。893 项、构建、五项 SDK、Electron 24 项认证、45 个运行文件、原 7 项目/199 事项及 1935 个会话前缀保留检查通过，真实账号 verified 且同步正常。单次登录只请求一次令牌授权，原生读写组件与上一版摘要一致；完整无交互续登仍受官方重建令牌 ACL/partition 限制，真实失败证据保留。四次完整停机备份与旧发布保留；真实主控和项目安装对话未执行。见[本机更新及认证边界](../verification/2026-11-13-hiklink-upgrade-deployment.md)。
+
 2026-11-13，记忆中心紧凑布局与技能管理 MCP 置顶已由 [MR !68](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/68) 合入 develop，并按用户“合入 develop 并在 DSH 生效”的明确指令，从 **faead7d1404ed390897c3845463eb03416e5f603** 的干净独立发布目录正常重载。本机 DSH / SDK 保持 0.2.2-rc.2；880 项发布回归、构建、五项隔离 SDK、21 个运行制品和唯一启用插件通过。真实应用已核对紧凑顶部、91 个技能卡片及详情、12 个 MCP 卡片及技能管理 MCP 首位、知识库/文件页无安装入口；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆、账号及模型/profile 保留，暂停状态保持。完整停机备份及旧 53d591e 发布保留，详见[本轮生效验收](../verification/2026-11-13-memory-center-layout-deployment.md)。真实主控和安装对话仍未执行。
 
 2026-11-13，记忆中心原生页面与独立项目安装对话经 [MR !66](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/66) 合入，本机 DSH / SDK 0.2.2-rc.2 从 **53d591ebd8025b2e2c7ad76f9d989dc7cbd70028** 的干净发布 worktree 重载。880 项发布回归、构建、隔离 SDK、1920×1080 浏览器及真实原生四页读取通过；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆及模型/profile 保留。用户限定真实主控和安装对话验收待确认，本轮未执行。旧 94eb2b2 安装与完整停机备份保留，见[本轮发布](../verification/2026-11-13-memory-native-resources.md#本机实际加载)。
