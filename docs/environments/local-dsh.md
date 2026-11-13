@@ -14,6 +14,8 @@ updated: 2026-11-13
 
 ## 发布来源
 
+2026-11-13，记忆中心原生页面与独立项目安装对话经 [MR !66](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/66) 合入，本机 DSH / SDK 0.2.2-rc.2 从 **53d591ebd8025b2e2c7ad76f9d989dc7cbd70028** 的干净发布 worktree 重载。880 项发布回归、构建、隔离 SDK、1920×1080 浏览器及真实原生四页读取通过；原 7 项目、198 事项、4942 消息、59 执行、36 回复、1929 个会话前缀、7 份记忆及模型/profile 保留。用户限定真实主控和安装对话验收待确认，本轮未执行。旧 94eb2b2 安装与完整停机备份保留，见[本轮发布](../verification/2026-11-13-memory-native-resources.md#本机实际加载)。
+
 2026-11-13，develop 合入关闭及实机发现的取证修复经 !52、!56–!58 合入。本机 DSH / SDK 0.2.2-rc.2 从 **4cdc376e50ec1d4759a26000fa81cca62ca1c739** 的干净独立发布目录正常重载。854 项、构建、四项 SDK、45 项制品、严格引用审计和唯一运行插件通过；原 6 项目、197 事项、4902 消息、59 执行、36 回复、1921 份会话日志前缀及模型配置保留。真实主控已提出 ilr_308 关闭建议，交接时原事项仍为 done；用户自行完成实际关闭验收。临时切换模型尚未执行，原 Lanz-Auto / High 保持，观察进程已停止、部署锁释放；历次发布和四份完整停机备份保留，见[本机验收](../verification/2026-11-13-develop-merge-closure-deployment.md)。
 
 2026-11-13，到期重试补位、取消等待与独立计时经 [MR !53](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/53)、旧超时误冻结兼容经 [MR !54](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/54) 合入 develop。本机从 **d5069a8191b101cb25dd9b437b9f965382100e90** 的干净独立发布目录正常重载，DSH / SDK 保留 0.2.2-rc.2。850 项发布回归、构建、四项 SDK、五项浏览器检查、45 项制品和唯一原生运行插件通过；原 6 项目、196 事项、4856 消息（含完整自然到期归档）、58 执行、36 回复、1900 份会话日志前缀及模型配置保留。1375 秒自然窗口取得复核与推荐的慢任务旁补位见证，新增消息自动进入处理；消息侧仅一个可处理会话，完整多会话见证和自然超时测量的缺口保留。旧误冻结实际自动解除且保留原事件与累计三次尝试。旧发布和两次完整停机备份保留，见[本机部署与自然观察](../verification/2026-11-13-controller-retry-deployment.md)。
