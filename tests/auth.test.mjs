@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { isTokenExpired, readSystemCredentialPassword } from "../vendor/hiklink-cli/src/auth.mjs";
+import { isTokenExpired, readSystemCredentialPassword, saveSystemCredentialPassword } from "../vendor/hiklink-cli/src/auth.mjs";
 import { main } from "../vendor/hiklink-cli/src/cli.mjs";
 
 const jwt = (exp) =>
@@ -59,28 +59,32 @@ async function authFixture(t, { token, systemToken = jwt(1), savedPassword, rene
   t.mock.method(fs, "existsSync", path => !(helperMissing && String(path).endsWith("/hiklink-keychain")));
   const spawns = [], requests = [], inputs = [];
   let loggedIn = false;
+  let storedPassword = savedPassword;
   t.mock.method(childProcess, "spawn", (file, args, options) => {
     spawns.push({ file, args, options });
     const child = new EventEmitter();
     child.stdin = new PassThrough();
-    child.stdin.on("data", chunk => inputs.push(chunk.toString()));
+    let childInput = "";
+    child.stdin.on("data", chunk => { inputs.push(chunk.toString()); childInput += chunk; });
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
     child.kill = () => true;
     process.nextTick(() => {
       const credentialRead = file === "/usr/bin/security" || file === "powershell";
       if (credentialRead && !denied) child.stdout.write(JSON.stringify({ token: systemToken }));
-      const silentRead = file.endsWith("/hiklink-keychain");
+      const passwordWrite = file.endsWith("/hiklink-keychain") && args[0] === "--write-password";
+      const silentRead = file.endsWith("/hiklink-keychain") && !passwordWrite;
       let value;
       if (silentRead && !denied) {
-        if (args.at(-1).startsWith("pwd-")) value = savedPassword;
+        if (args.at(-1).startsWith("pwd-")) value = storedPassword;
         else value = savedPassword === undefined && !args.includes("--interactive") ? undefined : JSON.stringify({ token: loggedIn ? renewedToken || systemToken : systemToken });
         if (value !== undefined) child.stdout.write(value);
       }
-      if (!credentialRead && !silentRead) loggedIn = true;
+      if (passwordWrite && !denied) storedPassword = childInput;
+      if (!credentialRead && !silentRead && !passwordWrite) loggedIn = true;
       child.stdout.end();
       child.stderr.end();
-      child.emit("close", credentialRead && denied || silentRead && value === undefined ? 1 : 0);
+      child.emit("close", credentialRead && denied || silentRead && value === undefined || passwordWrite && denied ? 1 : 0);
     });
     return child;
   });
@@ -96,6 +100,25 @@ async function authFixture(t, { token, systemToken = jwt(1), savedPassword, rene
   const call = () => main(["im", "chat-list", "--base-url=http://hiklink.invalid"]);
   return { spawns, requests, inputs, call, config: async () => JSON.parse(await readFile(configFile, "utf8")) };
 }
+
+test("explicit macOS login updates the existing saved OA password for later renewal", async t => {
+  const {spawns} = await authFixture(t, {savedPassword:"stale-OA-password",systemToken:jwt(4102444800)});
+  assert.equal(await main(["login","--username=test-user"]), 0);
+  assert.equal(await readSystemCredentialPassword("test-user"), "synthetic-password", "successful login must replace the obsolete cached OA password");
+  const writer = spawns.find(s => s.args[0] === "--write-password");
+  assert.ok(writer);
+  assert.deepEqual(writer.args,["--write-password","pwd-Global-test-user5098"]);
+  assert.equal(writer.options.env.HIKLINK_PASSWORD, undefined);
+  assert.ok(!writer.args.join(" ").includes("synthetic-password"));
+});
+
+test("macOS password update cannot use another OA account or prompt after refusal", async t => {
+  const {spawns} = await authFixture(t, {savedPassword:"old-password",denied:true});
+  assert.equal(await saveSystemCredentialPassword("unknown-user","new-password"),false);
+  assert.equal(spawns.length,0);
+  assert.equal(await saveSystemCredentialPassword("test-user","new-password"),false);
+  assert.ok(spawns.every(s => s.file.endsWith("/hiklink-keychain") && s.args[0] === "--write-password" && !s.args.includes("--interactive")));
+});
 
 test("a valid stored login does not read any system credential", async t => {
   const {call, spawns} = await authFixture(t, {token:jwt(4102444800), errcode:0});
@@ -174,17 +197,18 @@ test("explicit macOS login can read the matching Keychain token and resume API c
   const token = jwt(4102444800);
   const { spawns, requests, call, config } = await authFixture(t, { systemToken: token, errcode: 0 });
   assert.equal(await main(["login", "--username=test-user"]), 0);
-  assert.equal(spawns.length, 3);
+  assert.equal(spawns.length, 4);
   assert.match(spawns[0].file, /HikLink-cli-darwin-/);
   assert.deepEqual(spawns[0].args, ["login", "-u", "test-user"]);
   assert.equal(spawns[0].options.env.HIKLINK_PASSWORD, undefined);
   assert.ok(spawns[1].file.endsWith("/hiklink-keychain"));
   assert.deepEqual(spawns[1].args, ["--interactive", "Global-test-user5098"]);
   assert.deepEqual(spawns[2].args, ["--interactive", "pwd-Global-test-user5098"]);
+  assert.deepEqual(spawns[3].args,["--write-password","pwd-Global-test-user5098"]);
   assert.equal((await config()).accessToken, token);
   assert.equal(await call(), 0);
   assert.equal(requests[0].options.headers.Authorization, token);
-  assert.equal(spawns.length, 3, "valid stored credentials must not read Keychain again");
+  assert.equal(spawns.length, 4, "valid stored credentials must not read Keychain again");
 });
 
 test("denying explicit macOS login does not allow background Keychain prompts later", async t => {

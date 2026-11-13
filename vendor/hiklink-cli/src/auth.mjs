@@ -292,6 +292,23 @@ export async function readSystemCredentialPassword(username, {interactive = fals
  */
 export async function saveSystemCredentialPassword(username, password) {
   if (!username || !password) return false;
+  if (process.platform === "darwin") {
+    if (typeof password !== "string" || /[\r\n\0]/.test(password)) return false;
+    const account = await macCredentialAccount(username);
+    if (!account) return false;
+    const helper = path.resolve(__dirname, "../../../lib/hiklink-keychain");
+    if (!fs.existsSync(helper)) return false;
+    return new Promise(resolve => {
+      const env = {...process.env};
+      delete env.HIKLINK_PASSWORD;
+      const child = spawn(helper, ["--write-password", `pwd-${account}`], {env, stdio:["pipe", "ignore", "ignore"]});
+      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify({username,password}));
+      child.once("error", () => {clearTimeout(timer); resolve(false);});
+      child.once("close", code => {clearTimeout(timer); resolve(code === 0);});
+    });
+  }
   if (process.platform === "win32") {
     return writeWindowsCredentialPassword(username, password);
   }
