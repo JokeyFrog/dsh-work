@@ -4,7 +4,7 @@ updated: 2026-11-13
 ---
 # 项目源映射
 
-2026-11-13 记忆中心及统一平台身份连接以[当前契约](../../../docs/memory-center.md)、[能力摘要](../current/memory-center.md)和[验收记录](../../../docs/verification/2026-11-13-memory-center.md)为准。
+2026-11-13 记忆中心及统一平台身份连接以[当前契约](../../../docs/memory-center.md)、[能力摘要](../current/memory-center.md)和[原生页面与安装验证](../../../docs/verification/2026-11-13-memory-native-resources.md)为准：保留知识树，插件原生展示平台资源；UI 直接创建项目安装对话，个人凭据自动绑定；真实主控和安装对话验收待用户确认。
 
 2026-11-13 的重试补位部署历史以[部署验收](../../../docs/verification/2026-11-13-controller-retry-deployment.md)和[环境记录](../../../docs/environments/local-dsh.md)为准：!53、!54 已合入，固定 d5069a8191b1；850 项发布回归、四项 SDK、五项浏览器检查、45 项制品及原数据和配置保留通过。1375 秒自然窗口取得复核和推荐的独立补位见证；消息新增输入自动处理，但完整多会话见证和自然超时测量仍缺样本。不得将来源检查次数当请求数或真实外发成功数。
 

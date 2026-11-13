@@ -89,7 +89,7 @@ export async function loadSkillPackage(center: MemoryCenter, id: string, signal:
   }
   return pkg;
 }
-export async function installMemoryResources(center: MemoryCenter, request: InstallRequest, signal: AbortSignal) {
+export async function installMemoryResources(center: MemoryCenter, request: InstallRequest, signal: AbortSignal, progress?: (results: any[]) => Promise<void>) {
   const results: any[] = [];
   const current = async (project: InstallRequest['projects'][number]) => {
     signal.throwIfAborted(); center.w.requireLogin();
@@ -103,7 +103,7 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
       try { await current(project); const pkg = await loadSkillPackage(center, id, signal); await current(project);
         results.push({ projectId: project.id, kind: 'skill', id, ...await placeSkill(project.path, pkg, signal), activation: 'next_turn' });
       } catch (e) { results.push({ projectId: project.id, kind: 'skill', id, status: 'failed', error: e instanceof Error ? e.message : '安装失败' }); }
-      request.results = [...results]; await center.save();
+      request.results = [...results]; await progress?.([...results]); await center.save();
     }
     if (request.mcpIds.length) {
       try {
@@ -134,7 +134,7 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
           } catch { result.connection = 'failed'; result.activation = 'pending'; result.error = '配置已保存，服务连接尚未验证通过'; }
         }
       } catch (e) { for (const id of request.mcpIds) results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: e instanceof Error ? e.message : '安装失败' }); }
-      request.results = [...results]; await center.save();
+      request.results = [...results]; await progress?.([...results]); await center.save();
     }
   }
   return results;

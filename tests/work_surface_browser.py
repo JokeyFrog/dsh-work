@@ -70,7 +70,7 @@ with sync_playwright() as p:
         verify_memory_center(page, base, out)
         assert not errors, errors
         browser.close()
-        print('PASS: memory center navigation, complete pages, batch selection, controller handoff and platform connections')
+        print('PASS: memory center navigation, native resource views, batch selection, mocked project-conversation creation and platform connections')
         sys.exit(0)
 
     if args.browser_files_only:

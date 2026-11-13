@@ -103,30 +103,32 @@ test('project MCP config merges entries, contains no secrets and preserves confl
   assert.equal((await center.install(conflict.id, signal())).state, 'partial');
   assert.equal(JSON.parse(await readFile(file, 'utf8')).retained, true);
 });
-test('one install action queues automatically while the controller is busy and dispatches once without another user action', async t => {
-  const { center, w, root } = await fixture(); let busy = true, calls = 0;
-  w.controller.project!.controller = { enabled: true } as any;
-  w.host = { controllerReady: () => !busy, controllerInstall: async (_assistant: unknown, _session: string, _text: string, id: string, _signal: AbortSignal, submitted?: () => Promise<void>) => {
-    calls++; await submitted?.(); await center.install(id, signal());
+test('install creates a project conversation without a controller and deduplicates repeated clicks', async t => {
+  const { center, w } = await fixture(); t.after(() => center.stop());
+  let calls = 0; (w.controller as any).project = undefined;
+  let notify!: () => void; const started = new Promise<void>(resolve => { notify = resolve; });
+  center.connect = async () => ({ username: 'tester', token: 'personal', cookie: '', expiresAt: Date.now()+100000 });
+  w.host = { memoryInstallConversation: async (_a: unknown, project: any, sessionId: string, text: string, id: string) => {
+    calls++; notify(); assert.equal(project.id, 'project-one'); assert.match(sessionId, /^session-/); assert.match(text, /个人凭据/); assert.doesNotMatch(text, /personal/);
+    const binding = await center.installationSession(sessionId); assert.equal(binding?.request.id, id);
   } } as any;
-  center.call = async () => ({ items: [{ id: 'service-one', alias: 'query', url: 'http://memory.test/query-mcp', status: 'ready', installable: true }] });
-  const input = { projectIds: ['project-one'], skillIds: [], mcpIds: ['service-one'] };
-  const id = 'c2cbf4ec-a061-4ec8-99d3-24655b2f1f44';
-  const [first, second] = await Promise.all([center.enqueue(input, id), center.enqueue(input, id)]);
-  t.after(() => center.stop()); assert.equal(first.id, second.id); assert.equal(first.state, 'queued'); assert.equal(calls, 0);
-  await assert.rejects(center.enqueue({ ...input, skillIds: ['skill-one'] }, id), /其他资源选择/);
-  busy = false; await center.pump(); assert.equal(calls, 1); assert.equal(first.state, 'completed');
-  assert.ok((await readFile(join(root, '.dsh/memory-center.json'), 'utf8')).includes('query-mcp'));
-  await center.pump(); assert.equal(calls, 1);
+  const input = { projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] };
+  const [first, second] = await Promise.all([center.enqueue(input, 'click-one'), center.enqueue(input, 'click-one')]);
+  assert.equal(first.id, second.id); await started;
+  while (first.jobs?.[0].state === 'creating') await new Promise(resolve => setTimeout(resolve,5));
+  assert.equal(calls, 1); assert.equal(first.jobs?.[0].state, 'running');
+  await assert.rejects(center.enqueue({ ...input, mcpIds: ['service-one'] }, 'click-one'), /其他资源选择/);
+  await center.finishConversation(first.jobs![0].sessionId); assert.equal(first.state, 'partial');
+  await center.pump(); assert.equal(calls,1);
 });
-test('restarting after an accepted handoff preserves uncertainty and never blindly resends', async t => {
-  const { center, w, root } = await fixture(); w.controller.project!.controller = { enabled: true } as any;
-  w.host = { controllerReady: () => false, controllerInstall: async () => { throw Error('must not dispatch'); } } as any;
-  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '0b7ccc45-7a3c-4ced-8a90-0d9700d71e38');
-  center.stop(); request.dispatchState = 'accepted'; await center.save();
+test('restarting after an unknown project conversation handoff never creates another conversation', async t => {
+  const { center, w } = await fixture(); center.stop();
+  w.host = { memoryInstallConversation: async () => { throw Error('must not dispatch'); } } as any;
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, 'restart');
+  request.jobs![0].state = 'creating'; request.state = 'running'; request.dispatchState = 'sending'; await center.save();
   const resumed = new MemoryCenter(w, 'http://memory.test'); t.after(() => resumed.stop());
-  const history = await resumed.history(); assert.equal(history[0]!.state, 'partial'); assert.equal(history[0]!.dispatchState, 'unknown');
-  await resumed.pump(); assert.equal((await readFile(join(root, 'memory-installs.json'), 'utf8')).includes('unknown'), true);
+  const history = await resumed.history(); assert.equal(history[0].state,'partial'); assert.equal(history[0].jobs![0].state,'partial');
+  assert.equal(history[0].jobs![0].sessionId, request.jobs![0].sessionId); await resumed.pump();
 });
 
 for (const unavailable of ['denied', 'waiting']) test('verified linkage remains bounded with ' + unavailable + ' system credential storage', async t => {
@@ -141,32 +143,60 @@ for (const unavailable of ['denied', 'waiting']) test('verified linkage remains 
   w.cloud.identityProof = () => { throw Error('No verified platform proof'); };
   await assert.rejects(center.connect(true), /No verified platform proof/);
 });
-test('memory installations honor explicit pause while remaining available during independent HikLink auth recovery', async t => {
-  const { center, w } = await fixture(); t.after(() => center.stop());
-  w.controller.project!.controller = { enabled: true } as any; w.s.paused = true;
-  let calls = 0; w.host = { controllerReady: () => true, controllerInstall: async (_a: unknown, _s: string, _c: string, id: string) => { calls++; await center.install(id, signal()); } } as any;
+test('project installation tools bind the session, owner, directory and request; ordinary agents never receive them', async t => {
+  const { center, w, root } = await fixture(); center.stop(); t.after(() => center.stop());
+  w.host = { memoryInstallConversation: async () => {} } as any;
   center.call = async () => pkg;
-  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '2d64b593-f363-424f-9d7e-196465efedb7');
-  await new Promise(resolve => setImmediate(resolve)); await center.pump(); assert.equal(calls, 0); assert.equal(request.state, 'queued');
-  w.s.authRecovery = { nextAttemptAt: Date.now() + 60000 };
-  await center.pump(); assert.equal(calls, 1); assert.equal(request.state, 'completed');
-  const registered: any[] = [], tools = new MemoryTools(w, {}), agent = { id: 'controller-one', ctx: { tools: { register: (d: unknown) => { registered.push(d); return () => {}; } } } };
-  await tools.bind(agent, signal()); assert.equal(registered.length, 5);
-  const catalog = registered.find(d => d.name === 'amr_memory_catalog');
-  assert.ok(await catalog.execute({}, { agent, signal: signal() }));
-  w.s.authRecovery = undefined;
-  await assert.rejects(catalog.execute({}, { agent, signal: signal() }), /当前主控/); tools.dispose();
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, 'scoped');
+  const job = request.jobs![0]; job.state = 'running';
+  let cwd = root; const registered: any[] = [];
+  const tools = new MemoryTools(w, { workingDirectory: { ensure: async () => cwd } });
+  const agent = { id: job.sessionId, ctx: { tools: { register: (d: any) => { registered.push(d); return () => {}; }, restrict() {}, guard() {} } } };
+  await tools.bind(agent, signal()); assert.equal(registered.length,1);
+  await assert.rejects(registered[0].execute({ request_id: request.id }, { agent: { id: 'other' }, signal: signal() }), /不匹配/);
+  await assert.rejects(registered[0].execute({ request_id: '00000000-0000-4000-8000-000000000000' }, { agent, signal: signal() }), /不匹配/);
+  cwd = join(root,'..'); await assert.rejects(registered[0].execute({ request_id: request.id }, { agent, signal: signal() }), /不匹配/);
+  cwd = root; assert.equal((JSON.parse(await registered[0].execute({ request_id: request.id }, { agent, signal: signal() }))).state,'completed');
+  assert.equal(job.state,'completed'); await center.finishConversation(job.sessionId); assert.equal(request.state,'completed');
+  tools.dispose();
 });
-
-test('verified installation receipts survive a later controller conversation failure', async t => {
-  const { center, w } = await fixture(); t.after(() => center.stop());
-  w.controller.project!.controller = { enabled: true } as any;
-  let ready = false;
-  w.host = { controllerReady: () => ready, controllerInstall: async (_a: unknown, _s: string, _c: string, id: string) => { await center.install(id, signal()); throw Error('Model wrap-up failed'); } } as any;
-  center.call = async () => pkg;
-  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '930a0d2e-4bd8-4812-bbf5-e206947f4816');
-  await new Promise(resolve => setImmediate(resolve));
-  ready = true; await center.pump();
-  assert.equal(request.state, 'completed'); assert.match(request.dispatchError!, /安装回执已保存/);
-  assert.equal((request.results![0] as any).status, 'installed');
+test('manual pause defers project conversations independently of controller availability', async t => {
+  const { center, w } = await fixture(); t.after(() => center.stop()); w.s.paused = true;
+  let calls = 0;
+  center.connect = async () => ({ username: 'tester', token: '', cookie: '', expiresAt: Date.now()+100000 });
+  w.host = { memoryInstallConversation: async () => { calls++; } } as any;
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, 'pause');
+  await center.pump(); assert.equal(calls,0); assert.equal(request.state,'queued');
+  w.s.authRecovery = { nextAttemptAt: Date.now()+100000 }; await center.pump(); assert.equal(calls,1);
+});
+test('negative, hypothetical and how-to instructions cannot authorize a controller installation request', async () => {
+  const { center } = await fixture();
+  for (const text of ['不要在测试项目安装 demo-skill','如何在测试项目安装 demo-skill','假如在测试项目安装 demo-skill','测试项目安装 demo-skill 吗？'])
+    await assert.rejects(center.prepare({projectIds:['project-one'],skillIds:['skill-one'],mcpIds:[]},text),/明确安装项目/);
+});
+test('platform resource access owns the session headers and rejects account changes without exposing upstream diagnostics', async t => {
+  const { center, w } = await fixture(); const calls: any[] = [];
+  center.connect = async () => ({username:'tester',cookie:'center-only',token:'personal-secret',expiresAt:Date.now()+100000});
+  t.mock.method(globalThis,'fetch',async (url: any, init: any) => {
+    calls.push({url:String(url),...init});
+    if (String(url).endsWith('/auth/robot-simple/me')) return Response.json({user:{username:'tester'},instance_id:'instance-one'});
+    return Response.json({code:0,data:{items:[]}});
+  });
+  assert.deepEqual(await center.panel('/knowledge/git-wiki/catalog',{}),{items:[]});
+  assert.equal(calls[1].headers.Cookie,'tdai_sso_session=center-only'); assert.equal(calls[1].headers.Authorization,undefined);
+  assert.equal(calls[1].headers['X-Tdai-Service-Id'],'instance-one');
+  t.mock.method(globalThis,'fetch',async () => { w.s.account!.username = 'other'; return Response.json({code:0,data:{private:'old-owner'}}); });
+  await assert.rejects(center.panel('/knowledge/git-wiki/catalog',{}),/账号已变化/);
+});
+test('each selected project receives its own installation conversation and workspace without requiring a primary controller', async t => {
+  const { center, w, project } = await fixture(); t.after(() => center.stop()); w.s.paused = true;
+  const second = {...project,id:'project-two',name:'第二项目',target:{kind:'local',workspaceId:'workspace-two',path:project.target.path+'/two'}} as any;
+  w.s.projects.push(second); w.localProjects = async () => w.s.projects.map(p => ({id:(p.target as any).workspaceId,path:(p.target as any).path})) as any;
+  (w.controller as any).project = undefined;
+  const calls: any[] = []; center.connect = async () => ({username:'tester',cookie:'',token:'',expiresAt:Date.now()+10000});
+  w.host = {memoryInstallConversation:async (_a: unknown,p: any,id: string) => { calls.push({p,id}); }} as any;
+  const request = await center.enqueue({projectIds:['project-one','project-two'],skillIds:['skill-one'],mcpIds:[]},'two-projects');
+  w.s.paused = false; await center.pump();
+  assert.deepEqual(calls.map(c=>c.p.workspaceId),['workspace-one','workspace-two']);
+  assert.equal(new Set(calls.map(c=>c.id)).size,2); assert.equal(request.jobs?.length,2);
 });
