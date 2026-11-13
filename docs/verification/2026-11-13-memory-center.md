@@ -1,0 +1,15 @@
+---
+status: evidence
+updated: 2026-11-13
+---
+# 记忆中心接入验证
+
+开发基线 origin/develop `bd23f2870f929cc48a28aa3c1e9f150deaddab6b`，任务分支 `codex/memory-center-integration-20261113`。完整验收定义见[当前契约](../memory-center.md)。
+
+- 完整 Node 回归：862/862 通过，包含新安装边界、身份隔离及完整页面代理 9 项。
+- `pnpm run build`：类型检查、前后端构建及原生登录组件通过。
+- 既有真实 DSH SDK 的 controller contract：通过，合成模型，无真实账户写入。
+- `test:ui --memory-center-only`：1920×1080 真实 Chromium 中通过菜单顺序、四页签、项目/资源多选、不可安装状态、主控交接、平台连接及横向布局检查；21 项既有样式及主题检查也通过；外部中心页面和接口使用明确的模拟数据。
+- 本机既有云端 DSH 凭据的真实 `/auth/me`：真实 robot-sso、active、与 OA 用户一致。
+
+模拟界面截图与原始输出保存在忽略的 `.runtime/verification/work-surface/` 和 `.runtime/memory-center/`。上述结果不表示已加载本机新插件，也不替代远端中心页面、SSO 交换、MCP 查询和真实项目安装验收；部署结果在完成后补充。

@@ -7,6 +7,7 @@ import { Cloud } from "./cloud.js";
 import { DshHost } from "./dsh.js";
 import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
+import { MemoryTools } from './memory-tools.js';
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
@@ -35,6 +36,8 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     new Cloud(root),
     packageRoot,
   );
+  host.memoryTools = new MemoryTools(workbench, ctx);
+  ctx.effect(() => () => host.memoryTools?.dispose());
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   await workbench.init();
