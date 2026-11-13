@@ -1,3 +1,4 @@
+import { memoryRoute, memoryProxy } from "./memory-http.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
 import { documentSpaces, listDocuments } from "./documents.js";
@@ -95,6 +96,10 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       res.writeHead(403);
       res.end("Origin rejected");
       return;
+    }
+    if (requestUrl.pathname.startsWith("/amr-test-work/memory-ui/")) {
+      try { if (await memoryProxy(workbench, req, res, requestUrl)) return; }
+      catch (e) { res.statusCode = 502; res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end(e instanceof Error ? e.message : "记忆中心暂不可用"); return; }
     }
     if (!path.startsWith("/hikwork/api/")) {
       const asset =
@@ -210,7 +215,8 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         result = { ok: true };
       } else {
         workbench.requireLogin();
-        const advanced = await projectRoute(workbench, route, read, input);
+        const advanced = route.startsWith("memory/") || route === "platforms"
+          ? await memoryRoute(workbench, route, read, input) : await projectRoute(workbench, route, read, input);
         if (advanced !== undefined) result = advanced;
         else if (!read && route === "sync") {
           void workbench.sync();

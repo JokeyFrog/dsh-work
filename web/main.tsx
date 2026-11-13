@@ -1,3 +1,4 @@
+import { MemoryCenterPanel, PlatformConnections } from "./memory-center.js";
 import { newRequestId } from "./request-id.js";
 import { ControllerPanel } from "./controller.js";
 import React, {
@@ -62,6 +63,7 @@ import { Messages } from "./messages.js";
 import { Documents } from "./documents.js";
 followHostTheme();
 type View =
+  | "memory"
   | "projects"
   | "controller"
   | "messages"
@@ -233,7 +235,7 @@ function App() {
     return ()=>clearInterval(timer);
   },[]);
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "memory", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
@@ -328,6 +330,7 @@ function App() {
     ["controller", "主控配置"],
     ["messages", "消息"],
     ["todos", "待办事项"],
+    ["memory", "记忆中心"],
     ["runs", "执行记录"],
     ["calendar", "日历与会议"],
     ["documents", "云文档"],
@@ -450,6 +453,7 @@ function App() {
                   {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => id === "todos" ? openTodos(project?.id) : setView(id)}>{label}</button>)}
                 </nav></div>
               </>}
+              {view === "memory" && <MemoryCenterPanel key={s.account?.username} s={s} />}
               {view === "projects" && <>
                 <button onClick={() => setBinding([])}>新建项目</button>
                 {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {openTodos(p.id);}}>{p.name} · 待办事项</button>)}
@@ -510,6 +514,7 @@ function App() {
                   <ProjectRules s={s} p={project} run={run} />
                 </ProjectSettings>
               )}
+              {view === "settings" && <PlatformConnections />}
               {view === "settings" && (
                 <Preferences
                   onSignIn={setReauth}

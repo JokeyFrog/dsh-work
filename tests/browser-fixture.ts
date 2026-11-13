@@ -495,6 +495,9 @@ const server = createServer(async (req, res) => {
       if (input.failNext) failNextText=true;
       if (input.id) state.replies.find(r=>r.id===input.id)!.text=input.text;
     }
+    else if (route === "platforms") output = {platforms:[{id:"workbench",name:"智能测试工作台",base:"http://workbench.fixture",username:state.account?.username,connected:true,capabilities:["云端项目","云端 Agent"]},{id:"memory",name:"记忆中心",base:"http://memory.fixture",username:state.account?.username,connected:false,capabilities:["知识库","MCP","技能","文件服务"]}]};
+    else if (route === "memory/status" || route === "memory/connect") output = {base:"http://memory.fixture",username:state.account?.username,connected:false,requests:[],error:"模拟环境未连接外部平台"};
+    else if (route === "memory/catalog") output = {skills:[],mcps:[]};
     else if (route === "catalog") output = catalog;
     else if (route === "login") {
       state.account = { username: input.username, network: input.network };

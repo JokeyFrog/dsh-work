@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
@@ -63,6 +64,14 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.memory_center_only:
+        from memory_center_browser import verify_memory_center
+        verify_memory_center(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print('PASS: memory center navigation, complete pages, batch selection, controller handoff and platform connections')
+        sys.exit(0)
 
     if args.browser_files_only:
         requests = []

@@ -12,6 +12,7 @@ import type { Assistant, Host, Message, Model, Run, Target, WorkerImage } from "
 import { ownerAttentionReviewSchema, controllerFormatFeedback, controllerResultCandidate, replyVerificationSchema, controllerResultSchema } from "./controller-schema.js";
 import { draftSchema } from "./validation.js";
 import { z } from "zod";
+import { memoryToolName } from './memory-tools.js';
 type Result = { state: Run["state"]; result?: string; error?: string };
 function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
   return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
@@ -69,12 +70,14 @@ export class DshHost implements Host {
   onControllerInput(prepare: NonNullable<typeof this.prepareInput>) { this.prepareInput = prepare; }
   private recordListener?: (id: string) => void;
   private transcripts = new Map<string, Promise<TranscriptEntry[]>>();
+  memoryTools?: import('./memory-tools.js').MemoryTools;
   constructor(
     private ctx: any,
     private root: string,
     private packageRoot: string,
   ) {
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
+      await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
       const provider = this.contextProviders.get(agent.id);
       if (decision.kind === "reject" || (provider && decision.messages.length === 0)) return decision;
@@ -109,17 +112,18 @@ export class DshHost implements Host {
           return { ...decision, messages };
         }
         agent.ctx.tools.restrict({ allow: [] });
-        agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+        agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
         const inputs = [];
         for (const message of decision.messages) {
           if (message.source?.kind !== "user") { inputs.push(message); continue; }
-          const internal = /^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(message.source.rpcId ?? "") || this.internalPrompts.has(message.source.rpcId);
+          const internal = /^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(message.source.rpcId ?? "") || this.internalPrompts.has(message.source.rpcId);
           const content = [];
           for (const block of message.content) {
             if (block.type !== "text") { content.push(block); continue; }
             const text: string = !internal && this.prepareInput
               ? await this.prepareInput(agent.id, block.text, agent.id + ":" + message.id + ":" + content.length)
               : redactLogin(block.text);
+            if (!internal) this.memoryTools?.input(agent.id, text);
             content.push({ ...block, text: this.loginRedactions.mask(text) });
           }
           inputs.push({ ...message, content });
@@ -151,7 +155,7 @@ export class DshHost implements Host {
         return { ...decision, messages };
       } catch (error) {
         // pre-step has already claimed the durable inbox. Restore human input without waking a retry loop.
-        for (const message of decision.messages.filter((m: any) => m.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(m.source.rpcId ?? "")))
+        for (const message of decision.messages.filter((m: any) => m.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(m.source.rpcId ?? "")))
           agent.send(message, "next-turn", false);
         throw error;
       }
@@ -160,7 +164,7 @@ export class DshHost implements Host {
         this.transcripts.delete(session.id);
         if (this.controllerSessions.has(session.id)) {
           if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
-          const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
+          const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
           if (event.type === "user/message" && event.data.source?.kind === "user" && !internal) {
             const text = (event.data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
             if (text) {
@@ -171,7 +175,7 @@ export class DshHost implements Host {
           if (event.type === "turn/end") {
             const texts = this.nativeInputs.get(session.id) ?? [];
             this.nativeInputs.delete(session.id);
-            if (event.data.reason?.kind === "completed") texts.forEach((text, index) => this.controllerListener?.(session.id, text, this.nativeIds.get(session.id)?.[index]));
+            if (event.data.reason?.kind === "completed") texts.forEach((text, index) => { if (!this.memoryTools?.consume(session.id, text)) this.controllerListener?.(session.id, text, this.nativeIds.get(session.id)?.[index]); });
             this.nativeIds.delete(session.id);
           }
         }
@@ -296,7 +300,7 @@ export class DshHost implements Host {
     agent.model.select(model);
     if (textOnly) {
       agent.ctx.tools.restrict({ allow: [] });
-      agent.ctx.tools.guard(() => "amr-test-work 自动文本任务禁止工具执行");
+      agent.ctx.tools.guard((execution: any) => this.controllerSessions.has(sessionId) && memoryToolName(execution.name) ? undefined : "amr-test-work 自动文本任务禁止工具执行");
     }
     this.owned.add(sessionId);
     this.results.set(sessionId, { state: "queued" });
@@ -402,6 +406,7 @@ export class DshHost implements Host {
     signal: AbortSignal,
     sessionId?: string,
     requestId = randomUUID() as string,
+    submitted?: () => Promise<void>,
   ) {
     signal.throwIfAborted();
     if (sessionId && this.owned.has(sessionId))
@@ -416,7 +421,7 @@ export class DshHost implements Host {
       if ("error" in resolved) throw resolved.error;
       const agent = resolved.agent;
       agent.ctx.tools.restrict({ allow: [] });
-      agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+      agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
       agent.model.select(await this.sessionModel(assistant));
       this.owned.add(id);
       this.results.set(id, { state: "queued" });
@@ -447,7 +452,7 @@ export class DshHost implements Host {
     void completion.catch(() => {});
     try {
       signal.throwIfAborted();
-      const request = this.prompt(id, prompt, requestId);
+      const request = this.prompt(id, prompt, requestId).then(() => submitted?.());
       const result = await Promise.race([completion, request.then(() => completion)]);
       if (result.state !== "done")
         throw new Error(result.error ?? "助理处理失败");
@@ -783,7 +788,7 @@ export class DshHost implements Host {
           this.loginRedactions.observe(text);
         const row: NativeEntry = { id: id + ":" + event.seq, role: event.type === "assistant/message" ? "assistant" : event.type === "compaction/summary" ? "summary" : "user", text: this.loginRedactions.mask(redactLogin(text)), time: event.time ?? 0 };
         if (event.type === "compaction/summary") row.sourceIds = (data.shadowedSeqs ?? []).map((seq: number) => id + ":" + seq);
-        if (event.type === "user/message" && data.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record):|controller:|controller-context:)/.test(data.source.rpcId ?? "") && !text.startsWith("工作进展：\n")) pending.push(row);
+        if (event.type === "user/message" && data.source?.kind === "user" && !/^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(data.source.rpcId ?? "") && !text.startsWith("工作进展：\n")) pending.push(row);
         // Instruction/runtime projections are reconstructable state, not conversation evidence.
         if (event.type !== "user/message" || data.source?.kind === "user" && !String(data.source.rpcId ?? "").startsWith("controller-context:")) entries.push(row);
       }
@@ -850,7 +855,7 @@ export class DshHost implements Host {
     if (!this.controllerSessions.has(id)) {
       await this.ctx.sessionController.rename({ sessionId: id, title: "主控 Agent" });
       resolved.agent.ctx.tools.restrict({ allow: [] });
-      resolved.agent.ctx.tools.guard(() => "主控仅整理和建议，派发由工作台执行");
+      resolved.agent.ctx.tools.guard((execution: any) => memoryToolName(execution.name) ? undefined : "主控仅使用记忆中心工具，业务派发由工作台执行");
       this.controllerSessions.add(id);
     }
     resolved.agent.model.select(await this.sessionModel(assistant));
@@ -858,6 +863,11 @@ export class DshHost implements Host {
   }
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
     await this.ask(assistant, "工作进展：\n" + text + "\n请简短说明实际变更，只有仍需本人决策的问题才询问；已按规则完成的收尾直接告知。", signal, id, "amr-notice:" + randomUUID());
+  }
+  controllerReady(id: string) { return !this.owned.has(id) && this.ctx.agents.get(id)?.status === 'idle'; }
+  async controllerInstall(assistant: Assistant, id: string, text: string, requestId: string, signal: AbortSignal, submitted?: () => Promise<void>) {
+    if (!this.controllerReady(id)) throw Object.assign(Error('主控正在处理其他事项，安装已排队'), { code: 'memory_controller_busy' });
+    await this.ask(assistant, text, signal, id, "amr-memory:" + requestId, submitted);
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
     const requestId = `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`;

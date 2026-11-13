@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
       IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular, IconTvOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
-    const menuIcons = {messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
+    const menuIcons = {memory:IconDeliverDocRegular, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
       bots:IconApiOutlineRegular, cast:IconTvOutlineRegular ?? IconDeliverDocRegular, settings:IconSettingsOutlineRegular};
     function install(ctx) {
@@ -440,16 +440,16 @@ window.__ModuleLoader__.load({
         function Sidebar(props) {
           const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
-          const entries = [["messages","消息"],["todos","待办事项"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
+          const entries = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]].map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
             usePanels: selector=>selector(mode==="amr"?entries:panels),
-            useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>e.id):pins),
+            useEntryPins: selector=>selector(mode==="amr"?entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>e.id):pins),
             useEntryActions: selector=>selector(mode==="amr"?true:actions),
             usePanelInfo: selector=>selector(mode==="amr"?{activePanelId:view}:panel),
             startSession: mode==="amr"?()=>void openController():props.startSession,
             selectPanel: mode==="amr"?showPage:props.selectPanel,
             renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist.actions"
-              ? options.entries.filter(e=>!["messages","todos"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
+              ? options.entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
               : mode==="amr" && name==="sidebar.panellist"
               ? (selection?.only === "todos" && newTodos > 0
                 ? h("span",{className:"amr-todo-marker",style:{display:"contents"}},

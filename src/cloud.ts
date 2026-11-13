@@ -20,6 +20,11 @@ export class Cloud {
   connectorId = "";
   readonly instanceId = randomUUID();
   get pluginCredential() { return this.auth === "bearer" && this.token.startsWith("hkplug_"); }
+  identityProof() {
+    if (!this.base || !this.token) throw Error('请先连接智能测试工作台，记忆中心将自动关联同一 OA 账号');
+    if (new URL(this.base).origin !== 'http://10.43.104.178:32083') throw Error('当前工作台未登记为记忆中心的身份来源');
+    return { token: this.token, auth: this.auth };
+  }
   constructor(private root: string) {}
   async load() {
     const connectorFile = join(this.root, "connector-id");

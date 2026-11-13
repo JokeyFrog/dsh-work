@@ -48,6 +48,7 @@ import { BotGateway, resolveBotQuote, type BotInbound } from "./gateway.js";
 import type { WorkProject } from "./types.js";
 
 import { WonderCastDriver } from "./wondercast.js";
+import { MemoryCenter } from './memory-center.js';
 
 export const targetKey = (t: Target) =>
   t.kind === "local"
@@ -77,6 +78,7 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  memory = new MemoryCenter(this);
   merges = new ProjectMergeQueue(this);
   delivery = {prepare:prepareDelivery, resume:resumeDelivery, publish:publishDelivery};
   private busy = false;
@@ -172,6 +174,7 @@ export class Workbench {
   }
   start() {
     this.stopped = false;
+    this.memory.start();
     this.schedule(1000);
     this.scheduleSupervision(1000);
     void this.controller.unanswered.run().catch(()=>{});
@@ -199,6 +202,7 @@ export class Workbench {
         });
   }
   stop() {
+    this.memory.stop();
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.supervisionTimer);
