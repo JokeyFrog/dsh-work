@@ -128,3 +128,32 @@ test('restarting after an accepted handoff preserves uncertainty and never blind
   const history = await resumed.history(); assert.equal(history[0]!.state, 'partial'); assert.equal(history[0]!.dispatchState, 'unknown');
   await resumed.pump(); assert.equal((await readFile(join(root, 'memory-installs.json'), 'utf8')).includes('unknown'), true);
 });
+
+for (const unavailable of ['denied', 'waiting']) test('verified linkage remains bounded with ' + unavailable + ' system credential storage', async t => {
+  const { w, root } = await fixture(); let exchanges = 0;
+  const blocked = () => unavailable === 'waiting' ? new Promise<never>(() => {}) : Promise.reject(Error('OS credential access unavailable'));
+  const center = new MemoryCenter(w, 'http://memory.test', () => ({ getPassword: blocked, setPassword: blocked }), 5);
+  t.mock.method(globalThis, 'fetch', async () => { exchanges++; return Response.json({ username: 'tester', token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 }, { headers: { 'Set-Cookie': 'tdai_sso_session=private-cookie; HttpOnly' } }); });
+  await center.connect(); await center.connect();
+  assert.equal(exchanges, 1); assert.equal((await center.status()).credentialStorage, 'session');
+  assert.doesNotMatch(JSON.stringify(await center.status()), /private-cookie|mcp_personal_|proof/);
+  await assert.rejects(readFile(join(root, 'memory-credential.json')), { code: 'ENOENT' });
+  w.cloud.identityProof = () => { throw Error('No verified platform proof'); };
+  await assert.rejects(center.connect(true), /No verified platform proof/);
+});
+test('memory installations honor explicit pause while remaining available during independent HikLink auth recovery', async t => {
+  const { center, w } = await fixture(); t.after(() => center.stop());
+  w.controller.project!.controller = { enabled: true } as any; w.s.paused = true;
+  let calls = 0; w.host = { controllerReady: () => true, controllerInstall: async (_a: unknown, _s: string, _c: string, id: string) => { calls++; await center.install(id, signal()); } } as any;
+  center.call = async () => pkg;
+  const request = await center.enqueue({ projectIds: ['project-one'], skillIds: ['skill-one'], mcpIds: [] }, '2d64b593-f363-424f-9d7e-196465efedb7');
+  await new Promise(resolve => setImmediate(resolve)); await center.pump(); assert.equal(calls, 0); assert.equal(request.state, 'queued');
+  w.s.authRecovery = { nextAttemptAt: Date.now() + 60000 };
+  await center.pump(); assert.equal(calls, 1); assert.equal(request.state, 'completed');
+  const registered: any[] = [], tools = new MemoryTools(w, {}), agent = { id: 'controller-one', ctx: { tools: { register: (d: unknown) => { registered.push(d); return () => {}; } } } };
+  await tools.bind(agent, signal()); assert.equal(registered.length, 5);
+  const catalog = registered.find(d => d.name === 'amr_memory_catalog');
+  assert.ok(await catalog.execute({}, { agent, signal: signal() }));
+  w.s.authRecovery = undefined;
+  await assert.rejects(catalog.execute({}, { agent, signal: signal() }), /当前主控/); tools.dispose();
+});

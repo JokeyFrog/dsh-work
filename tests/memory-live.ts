@@ -24,6 +24,7 @@ const host: Host = { available: true, projects: async () => [{ id: 'live-isolate
 w = new Workbench(new Store(root), { call: async () => ({}), login: async () => {}, logout: async () => {}, importToken: async () => {} }, host, cloud, resolve('.'));
 await w.init();
 w.s.account = { username: identity.username, network: 'blue', status: 'verified' };
+w.bots.authenticated = () => true; // Synthetic host login only; all center identity and resource calls remain real.
 const assistant = { name: '隔离验收', provider: 'acceptance', model: 'no-model-call', path: project, workspaceId: 'acceptance-assistant' };
 w.s.projects = [{ id: 'live-project', createdAt: Date.now(), memory: '', name: '记忆中心隔离验收', target: { kind: 'local', name: '记忆中心隔离验收', workspaceId: 'live-isolated-workspace', path: project }, assistant, policies: [], botMessages: [] },
   { id: 'live-controller', createdAt: Date.now(), memory: '', name: '主控隔离验收', target: { kind: 'local', name: '主控隔离验收', workspaceId: 'acceptance-controller', path: root }, assistant,

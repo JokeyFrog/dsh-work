@@ -28,6 +28,7 @@ export class MemoryCenter {
   private writes = Promise.resolve();
   private loaded = false;
   private failure = '';
+  private credentialStorage: 'system' | 'session' = 'system';
   private lastAttempt = 0;
   private dispatching = false;
   private installTail: Promise<unknown> = Promise.resolve();
@@ -35,7 +36,18 @@ export class MemoryCenter {
   private stopped = false;
   private dispatchTimer?: ReturnType<typeof setTimeout>;
   constructor(readonly w: Workbench, readonly base = MEMORY_BASE,
-    private entry: (owner: string) => Credential = owner => systemCredentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex'))) {}
+    private entry: (owner: string) => Credential = owner => systemCredentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex')),
+    private credentialWaitMs = 1500) {}
+  private async credential<T>(work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(work).then(value => ({ ok: true as const, value })),
+        new Promise<{ ok: false }>(resolve => { timer = setTimeout(() => resolve({ ok: false }), this.credentialWaitMs); }),
+      ]);
+    } catch { return { ok: false }; }
+    finally { clearTimeout(timer); }
+  }
   private owner() { this.w.requireLogin(); return this.w.s.account!.username; }
   private current(owner: string) { if (this.owner() !== owner) throw Error('账号已变化，请重新连接记忆中心'); }
   async connect(force = false): Promise<MemoryAccess> {
@@ -46,11 +58,12 @@ export class MemoryCenter {
     this.pending = (async () => {
       try {
         if (!force) {
-          const stored = await this.entry(owner).getPassword();
+          const read = await this.credential(() => this.entry(owner).getPassword());
+          const stored = read.ok ? read.value : null;
           this.current(owner);
           if (stored) {
             const value = JSON.parse(stored) as MemoryAccess;
-            if (value.username === owner && value.expiresAt > Date.now() + 60000 && value.token && value.cookie) return this.access = value;
+            if (value.username === owner && value.expiresAt > Date.now() + 60000 && value.token && value.cookie) { this.credentialStorage = 'system'; return this.access = value; }
           }
         }
         const proof = this.w.cloud.identityProof();
@@ -64,7 +77,8 @@ export class MemoryCenter {
           || !cookie || typeof value.expires_at !== 'number') throw Error('记忆中心返回的身份不完整');
         this.current(owner);
         const access = { username: owner, token: value.token, cookie, expiresAt: value.expires_at };
-        await this.entry(owner).setPassword(JSON.stringify(access));
+        const saved = await this.credential(() => this.entry(owner).setPassword(JSON.stringify(access)));
+        this.credentialStorage = saved.ok ? 'system' : 'session';
         this.current(owner); this.failure = ''; return this.access = access;
       } catch (error) { this.failure = error instanceof Error ? error.message : '记忆中心连接失败'; throw Error(this.failure); }
     })();
@@ -72,7 +86,7 @@ export class MemoryCenter {
   }
   async status() {
     const owner = this.owner();
-    return { base: this.base, username: owner, connected: this.access?.username === owner && this.access.expiresAt > Date.now(),
+    return { base: this.base, username: owner, credentialStorage: this.credentialStorage, connected: this.access?.username === owner && this.access.expiresAt > Date.now(),
       connecting: Boolean(this.pending), error: this.failure, lastAttempt: this.lastAttempt,
       defaults: [{ name: '知识库', endpoint: this.base + '/mcp' }, { name: '技能', endpoint: this.base + '/skill-mcp' }],
       requests: (await this.history()).filter(r => r.owner === owner) };
@@ -199,7 +213,7 @@ export class MemoryCenter {
       const request = [...this.requests.values()].find(r => r.owner === this.w.s.account?.username && r.state === 'queued' && r.dispatchState === 'queued');
       if (!request) return;
       const controller = this.w.controller.project;
-      if (!controller?.controller?.enabled || !controller.chatSessionId || this.w.s.paused || !this.w.host.controllerInstall || this.w.host.controllerReady?.(controller.chatSessionId) === false) return;
+      if (!controller?.controller?.enabled || !controller.chatSessionId || (this.w.s.paused && !this.w.s.authRecovery) || !this.w.host.controllerInstall || this.w.host.controllerReady?.(controller.chatSessionId) === false) return;
       request.dispatchState = 'sending'; request.sessionId = controller.chatSessionId; await this.save();
       try {
         await this.w.host.controllerInstall(controller.assistant, controller.chatSessionId, request.command, request.id, this.w.controllerSignal, async () => {

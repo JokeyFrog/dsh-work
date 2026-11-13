@@ -3,6 +3,23 @@ import type { Workbench } from './workbench.js';
 import { MEMORY_PREFIX } from './memory-center.js';
 import { z } from 'zod';
 
+async function soleUiTeam(w: Workbench, cookie: string): Promise<string | null> {
+  try {
+    const headers = { Cookie: `tdai_sso_session=${cookie}`, Origin: w.memory.base };
+    const me = await fetch(w.memory.base + '/api/v1/auth/robot-simple/me', { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!me.ok) return null;
+    const identity = await me.json() as any;
+    if (identity.user?.username !== w.s.account?.username || typeof identity.user?.user_id !== 'string' || typeof identity.instance_id !== 'string') return null;
+    const response = await fetch(w.memory.base + '/api/v1/meta/team/list', { method: 'POST', redirect: 'error',
+      headers: { ...headers, 'Content-Type': 'application/json', 'X-Tdai-Service-Id': identity.instance_id },
+      body: JSON.stringify({ user_id: identity.user.user_id, limit: 2, offset: 0 }), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return null;
+    const result = await response.json() as any;
+    return result.code === 0 && result.data?.total === 1 && result.data.items?.length === 1 && typeof result.data.items[0].team_id === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(result.data.items[0].team_id)
+      ? result.data.items[0].team_id : null;
+  } catch { return null; }
+}
+
 export async function memoryRoute(w: Workbench, route: string, read: boolean, input: unknown) {
   if (!route.startsWith('memory/') && route !== 'platforms') return;
   if (read && route === 'platforms') return { platforms: [
@@ -27,7 +44,7 @@ export async function memoryProxy(w: Workbench, req: IncomingMessage, res: Serve
   const access = await w.memory.connect();
   const part = url.pathname.slice(MEMORY_PREFIX.length);
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method || '')
-    || !/^\/(?:$|assets\/|api\/v1\/|file-transfer\/|preview\/|download\/|favicon\.)/.test(part) || part.includes('..') || part.includes('\\')) throw Error('记忆中心页面路径无效');
+    || !/^\/(?:$|assets\/|logo\.png$|api\/v1\/|file-transfer\/|preview\/|download\/|favicon\.)/.test(part) || part.includes('..') || part.includes('\\')) throw Error('记忆中心页面路径无效');
   if (!['GET', 'HEAD'].includes(req.method!)) {
     const origin = req.headers.origin;
     if (!origin || origin !== 'dsh-app://app' && new URL(origin).host !== req.headers.host) throw Error('记忆中心操作必须来自当前工作台');
@@ -61,10 +78,14 @@ export async function memoryProxy(w: Workbench, req: IncomingMessage, res: Serve
   if (req.method === 'HEAD') res.end();
   else if (/text\/html|javascript|text\/css|application\/json/.test(type)) {
     let text = await response.text();
-    if (!type.includes('application/json')) text = text.replace(/(["'`(])\/(assets\/)/g, '$1' + MEMORY_PREFIX + '/$2');
+    if (!type.includes('application/json')) text = text.replace(/(["'`(])\/(assets\/|logo\.png(?=["'`)?#]))/g, '$1' + MEMORY_PREFIX + '/$2');
     if (type.includes('javascript')) text = text.replace(/(["'`])\/api\/v1(?=["'`/])/g, '$1' + MEMORY_PREFIX + '/api/v1');
     if (type.includes('text/html')) {
+      const preferredTeam = part === '/' ? await soleUiTeam(w, headers.Cookie.slice('tdai_sso_session='.length)) : null;
+      if (w.s.account?.username !== access.username) throw Error('当前账号已变化');
       const bridge = `(()=>{const prefix=${JSON.stringify(MEMORY_PREFIX)},upstream=${JSON.stringify(w.memory.base)};
+        const preferredTeam=${JSON.stringify(preferredTeam).replace(/</g, '\\u003c')},owner=${JSON.stringify(access.username).replace(/</g, '\\u003c')};
+        try{const ownerKey='amr-test-work.memory-ui.owner.v1',teamKey='tdai-memory.activeTeam.v1';if(localStorage.getItem(ownerKey)!==owner)localStorage.removeItem(teamKey);localStorage.setItem(ownerKey,owner);if(preferredTeam)localStorage.setItem(teamKey,preferredTeam);}catch{}
         const map=value=>{const u=new URL(String(value),document.baseURI);if(u.origin===upstream||(u.origin===location.origin&&/^\\/(api\\/v1(?:\\/|$)|file-transfer\\/|preview\\/|download\\/)/.test(u.pathname)))return location.origin+prefix+u.pathname+u.search+u.hash;return u.href;};
         const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>nativeFetch(input instanceof Request?new Request(map(input.url),input):map(input),init);
         const open=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url,...args){return open.call(this,method,map(url),...args);};
