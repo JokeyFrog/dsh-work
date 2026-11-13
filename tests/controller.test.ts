@@ -7696,3 +7696,16 @@ for(const lifecycle of [false,true])test(`legacy blocked round deadline resumes 
  const evidence={...retry,blocked:true,failureKind:'evidence' as const,error:'取证覆盖检查缺少本轮有效来源'};
  assert.equal(resumeRecoverableRetry(evidence,1000,lifecycle),false);assert.equal(evidence.blocked,true);
 });
+
+test('native controller context stays available for memory during HikLink recovery and rejects explicit pause or account changes', async t => {
+  const { w, host } = await fixture(t);
+  let provider: Parameters<NonNullable<Host['bindControllerContext']>>[1] | undefined;
+  host.bindControllerContext = (_id, callback) => { provider = callback; };
+  w.controller.sessions.bind('memory-recovery');
+  w.s.paused = true; w.s.authRecovery = { nextAttemptAt: Date.now() + 60000 };
+  assert.ok((await provider!('请在指定项目安装技能', {limit:100000})).text);
+  w.s.authRecovery = undefined;
+  await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
+  w.s.authRecovery = { nextAttemptAt: Date.now() + 60000 }; w.s.account!.username = 'other';
+  await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
+});
