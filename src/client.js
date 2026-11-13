@@ -5,10 +5,14 @@ window.__ModuleLoader__.load({
     const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, MarkdownText, IconFolderOpenRegular, IconFolderCloseRegular,
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
-      IconDeliverDocRegular, IconApiOutlineRegular, IconSettingsOutlineRegular, IconTvOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
-    const menuIcons = {memory:IconDeliverDocRegular, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
+      IconDeliverDocRegular, IconSettingsOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
+    const navigationGlyph = (props, children) => h("svg",{...props,width:props.size ?? 16,height:props.size ?? 16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},...children);
+    const MemoryIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
+    const BotIcon = props => navigationGlyph(props,[h("rect",{key:"head",x:4,y:7,width:16,height:13,rx:3}),h("path",{key:"antenna",d:"M12 3v4M9 3h3M1 13h3m16 0h3M9 17h6"}),h("circle",{key:"left-eye",cx:9,cy:12,r:1}),h("circle",{key:"right-eye",cx:15,cy:12,r:1})]);
+    const CastIcon = props => navigationGlyph(props,[h("rect",{key:"screen",x:3,y:3,width:18,height:13,rx:2}),h("path",{key:"cast",d:"M7 21h10M12 16v5M9 9l3-3 3 3M12 6v7"})]);
+    const menuIcons = {memory:MemoryIcon, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
-      bots:IconApiOutlineRegular, cast:IconTvOutlineRegular ?? IconDeliverDocRegular, settings:IconSettingsOutlineRegular};
+      bots:BotIcon, cast:CastIcon, settings:IconSettingsOutlineRegular};
     const workPanels = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
