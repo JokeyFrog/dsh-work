@@ -144,3 +144,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 2026-11-13 本机当前加载 !75 的 `33394c092251`，DSH 专属密码及直接认证以[当前契约](../../../docs/hiklink-auth.md)和[发布验收](../../../docs/verification/2026-11-13-dsh-owned-oa-autologin.md)为准；真实首次保存与完整续登待用户完成新 OA 表单后补验。
 
 2026-11-13 原生凭据、设置去重及侧栏图标以[最终验收](../../../docs/verification/2026-11-13-dsh-native-credentials-settings.md)和[界面规范](../../../docs/ui-style.md#账号连接与侧栏图标2026-11-13)为准。原系统条目阶段的三次真实续登已通过，最终原生迁移另行核对。
+
+2026-11-13 本机最终加载 `eb0b32cb531c`；原生三项迁移、旧系统项清理、重启续登、设置去重与全部图标已实际通过，见[最终发布关闭](../../../docs/verification/2026-11-13-dsh-native-credentials-settings.md#最终加载与关闭)。
