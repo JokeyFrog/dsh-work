@@ -10,6 +10,38 @@ import type { Message } from "../src/types.js";
 import { DshHost } from "../src/dsh.js";
 import { digest } from "../src/controller-context.js";
 import type { ControllerContextState } from "../src/controller-context.js";
+import { emptyState } from "../src/store.js";
+
+test("preparing recalled group context keeps source lookups bounded for workbench responsiveness", async t => {
+  const root = await mkdtemp(join(tmpdir(), "recall-responsive-"));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const state = emptyState();
+  state.account = {username:"owner",network:"blue"};
+  state.chats = [{id:"group",kind:"group",name:"Regression",latestSeq:2500,lastTime:Date.now(),preview:"",unread:0}];
+  let sourceReads = 0;
+  state.messages = Array.from({length:2500}, (_,i) => ({
+    get id() {
+      assert.ok(++sourceReads <= 100000, "background recall repeatedly scans sources and blocks state requests");
+      return "m"+i;
+    },
+    chatId:"group",seq:i,time:Date.now()-10000,text:"device regression",senderId:"peer",senderName:"Peer",own:false,
+  }));
+  state.todos = Array.from({length:100}, (_,i) => ({id:"t"+i,chatId:"another-group",state:"pending",title:"Device regression",detail:"Check results",
+    messageIds:Array.from({length:10}, (_,j)=>"archived-"+i+"-"+j),questions:[],steps:[],acceptance:[],suggestion:"Review"} as any));
+  const project:any = {id:"controller",assistant:{path:root},controller:{enabled:true,preferences:"",memories:[],context:{sessions:[]}}};
+  state.projects = [project];
+  let prepare: (query:string, budget:{limit:number})=>Promise<{text:string}> = async()=>{throw Error("context was not bound");};
+  const host = {countTokens:()=>1,bindControllerContext:(_id:string,fn:typeof prepare)=>{prepare=fn;}};
+  const manager = new ControllerSessions({s:state,host} as unknown as Workbench,project);
+  const archive = new ControllerArchive(root);
+  t.mock.method(archive,"searchMessages",async()=>state.messages.slice(0,60));
+  Object.defineProperty(manager,"archive",{get:()=>archive});
+  t.mock.method(manager,"history",async()=>[]);
+  manager.bind("session");
+  const result = JSON.parse((await prepare("device regression",{limit:1000000})).text);
+  assert.deepEqual(result.history,[],"unmentioned group messages must retain their existing admission boundary");
+  assert.ok(sourceReads < 100000);
+});
 
 test("historical preparation reuses durable revisions and refreshes late turns across manager instances", async t => {
   const root = await mkdtemp(join(tmpdir(), "history-loading-"));
