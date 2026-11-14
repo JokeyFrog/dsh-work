@@ -45,7 +45,7 @@ export class DshCodexBridge {
     ctx.on("llm/stream", (request: any, next: () => AsyncIterable<any>) => this.stream(request, next));
     ctx.on("session/event", (session: any, event: any) => {
       const run = this.active.get(session.id);
-      if (!run) return;
+      if (!run || run.agent.session !== session) return;
       if (event.type === "assistant/message" && run.done) {
         // Session publication forbids reentrant appends, including plugin records.
         queueMicrotask(() => {
@@ -65,7 +65,7 @@ export class DshCodexBridge {
     });
     ctx.on("agent/disposed", ({ agent }: any) => {
       const run = this.active.get(agent.id);
-      if (run) { run.mirror.end(true); void run.ready.then(stop => stop(), () => {}); this.active.delete(agent.id); }
+      if (run?.agent === agent) { run.mirror.end(true); void run.ready.then(stop => stop(), () => {}); this.active.delete(agent.id); }
       this.runner.release(this.sessionKey(agent));
     });
   }
@@ -88,6 +88,7 @@ export class DshCodexBridge {
     return workspace && this.resolveProject?.(String(workspace.id));
   }
   private async thread(session: any): Promise<ThreadLink | undefined> {
+    if(this.threads.get(session.id)?.sessionCreatedAt !== session.header.createdAt) this.threads.delete(session.id);
     if (!this.threads.has(session.id)) {
       try {
         const link = JSON.parse(await readFile(join(this.root,"codex-threads",session.id+".json"),"utf8"));

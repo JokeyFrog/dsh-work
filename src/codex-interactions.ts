@@ -80,7 +80,9 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
         if(field.type==="array") {
           const extra=custom===undefined||custom===""?[]:JSON.parse(custom);
           if(!Array.isArray(extra))throw Error(`${id}: 请输入 JSON 数组`);
-          content[id]=selected.length||extra.length||custom!==undefined?[...selected,...extra]:field.default??[];
+          if(selected.length||extra.length||custom!==undefined)content[id]=[...selected,...extra];
+          else if(field.default!==undefined&&field.default!==null)content[id]=field.default;
+          else if(schema.required?.includes(id))content[id]=[];
         } else if(custom!==undefined) content[id]=field.type==="number"||field.type==="integer"?custom.trim()===""?undefined:Number(custom):field.type==="boolean"?JSON.parse(custom):custom;
         else if(selected.length)content[id]=selected[0];
         if(content[id]===undefined&&field.default!==undefined&&field.default!==null)content[id]=field.default;
@@ -89,5 +91,6 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
       if(parsed.success)return {action:"accept",content:parsed.data};
       error=parsed.error.issues.map(issue=>`${issue.path.join(".")}: ${issue.message}`).join("\n");
     } catch(cause) { error=cause instanceof Error?cause.message:"MCP 表单格式无效"; }
+    await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
 }

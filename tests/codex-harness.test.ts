@@ -305,3 +305,27 @@ createInterface({input:process.stdin}).on('line',line=>{
     "native turn/end must keep the uncertain receipt and prevent blind redispatch",
   );
 });
+
+test("a recreated DSH session cannot inherit a cached native thread or old session events", async (t) => {
+  const root=await mkdtemp(join(tmpdir(),"codex-session-generation-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  const ctx:any=context(),handlers=new Map<string,any>(),records:any[]=[],starts:any[]=[];
+  ctx.on=(name:string,handler:any)=>handlers.set(name,handler);
+  ctx.workspaceRegistry={list:()=>[{id:"project",sessionIds:["reused"]}]};
+  ctx.workingDirectory={ensure:async()=>root};ctx.sessions={flush:async()=>{}};
+  const makeAgent=(createdAt:number)=>({id:"reused",model:{current:()=>assistant},session:{id:"reused",header:{createdAt},snapshotEvents:()=>[{type:"step/start",seq:0,data:{turn:1,step:1}}]}});
+  let agent=makeAgent(1);ctx.agents={get:()=>agent};
+  const runner:any={dispose(){},release(){},start:async(input:any)=>{
+    starts.push(input);await input.threadReady("native-"+starts.length,null);
+    await input.finished({state:"done",result:"OK"});
+    return Object.assign(()=>{},{threadId:"native-"+starts.length,settled:Promise.resolve(),steer:async()=>{}});
+  }};
+  const bridge=new DshCodexBridge(ctx,root,()=>true,{appendRecord(session,type,data){records.push({session,type,data});},fileHandleText:()=>"",offloadedImageText:()=>"",requestImageHandleText:()=>""},runner);
+  t.after(()=>bridge.dispose());bridge.bind(()=>({harness:"codex",assistant}));
+  const chat=async()=>{for await(const _ of handlers.get("llm/stream")({sessionId:"reused",provider:assistant.provider,model:assistant.model,messages:[]},()=>assert.fail("must use Codex"))){};};
+  await chat();const oldAgent=agent;agent=makeAgent(2);await chat();
+  assert.equal(starts[1].thread,undefined,"same ID with a new creation time owns a fresh native thread");
+  assert.notEqual(starts[0].sessionId,starts[1].sessionId);
+  const before=records.length;
+  handlers.get("session/event")(oldAgent.session,{type:"assistant/message",seq:10,time:1,data:{message:{id:"old",content:[{type:"text",text:"OLD"}]}}});
+  await Promise.resolve();assert.equal(records.length,before,"old generation cannot write to the new session mirror");
+});

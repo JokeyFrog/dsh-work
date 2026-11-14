@@ -83,6 +83,7 @@ test("MCP form answers retain arrays, enum values, booleans and numeric validati
       {id:"regions",selected:["华东 (east)","华西 (west)"]},
       {id:"mode",selected:["正式 (prod)"]},
       {id:"enabled",selected:["否"]},
+      {id:"optionalScopes",selected:[]},
       {id:"retries",selected:[],custom:attempts===1?"NaN":"2"},
     ]};
   }}}};
@@ -91,9 +92,11 @@ test("MCP form answers retain arrays, enum values, booleans and numeric validati
     regions:{type:"array",items:{anyOf:[{const:"east",title:"华东"},{const:"west",title:"华西"}]},minItems:1},
     mode:{type:"string",oneOf:[{const:"prod",title:"正式"},{const:"test",title:"测试"}]},
     enabled:{type:"boolean"},retries:{type:"integer",minimum:0,maximum:3},
+    optionalScopes:{type:"array",items:{type:"string",enum:["read","write"]},minItems:1},
+    defaultScopes:{type:"array",items:{type:"string",enum:["read","write"]},minItems:1,default:["read"]},
   }}},new AbortController().signal);
   assert.equal(attempts,2,"invalid numeric input must be corrected before returning accept");
-  assert.deepEqual(response,{action:"accept",content:{scopes:["read","write"],regions:["east","west"],mode:"prod",enabled:false,retries:2}});
+  assert.deepEqual(response,{action:"accept",content:{scopes:["read","write"],regions:["east","west"],mode:"prod",enabled:false,retries:2,defaultScopes:["read"]}});
 });
 
 test("presentation log failure never throws into Codex and native child records stay separate", () => {

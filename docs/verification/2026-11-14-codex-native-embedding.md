@@ -25,7 +25,7 @@ updated: 2026-11-14
 
 `tests/dsh-codex-contract.mjs` 编译并运行安装包真实 ReactLoopAgent、inbox projection、AgentRegistry、UserQuestionService、SessionStore 和 SDK 标记，连接真实 CLI。除上表外验证未标记与辅助调用透传、项目切回 DSH、派发底座冻结、用户停止，以及线程映射不含 DSH 模型密钥。DSH 工具守卫在整个 Codex 合约中未被调用。
 
-`tests/codex-native-state.test.ts` 使用可控 stdio 协议，验证子线程完成不抢父结果、父完成不撤销子线程交互、旧控制句柄不能取消下一轮、原生环境保持、展示异常不结束 CLI，以及审批规则对象和权限 scope 原样返回；MCP 带标题枚举、多选数组和非法数值修正也通过。
+`tests/codex-native-state.test.ts` 使用可控 stdio 协议，验证子线程完成不抢父结果、父完成不撤销子线程交互、旧控制句柄不能取消下一轮、同 ID 重建的 DSH 会话不继承旧线程或旧事件、原生环境保持、展示异常不结束 CLI，以及审批规则对象和权限 scope 原样返回；MCP 带标题枚举、多选数组、可选字段省略、默认值和非法数值修正也通过。
 
 ## 浏览器与复现
 
@@ -43,7 +43,7 @@ python tests/work_surface_browser.py --native-chat-only --base-url http://127.0.
 python tests/work_surface_browser.py --project-harness-only --base-url http://127.0.0.1:4328
 ```
 
-完整单测 **927/927**、构建（含类型检查）和文案检查通过。
+完整单测 **928/928**、构建（含类型检查）和文案检查通过。
 
 原始结果保存在忽略目录 `.runtime/native-chat-compat/`：`native-runtime-results.json`、`native-sdk-results.json`、`native-evidence.json`、`native-tool-catalog.json` 及构建/单测日志。浏览器结果和截图在 `.runtime/verification/work-surface/native-chat-results.json`、`native-chat-verbose.png`、`native-chat-standard.png`，并人工检查截图。
 

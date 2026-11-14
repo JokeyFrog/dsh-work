@@ -26,11 +26,11 @@ createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line)
 if(m.id===undefined)return;
 if(m.id==='form-'+requestId&&m.result){
  const content=m.result.content;
- if(m.result.action!=='accept'||JSON.stringify(content?.scopes)!==JSON.stringify(['read','write']))throw Error('MCP array form response corrupted');
+ if(m.result.action!=='accept'||JSON.stringify(content?.scopes)!==JSON.stringify(['read','write'])||Object.hasOwn(content,'optionalScopes'))throw Error('MCP array form response corrupted');
  send({jsonrpc:'2.0',id:pendingCall,result:toolResult()});return;
 }
 if(m.method==='tools/call'){
- pendingCall=m.id;send({jsonrpc:'2.0',id:'form-'+(++requestId),method:'elicitation/create',params:{mode:'form',message:'Native multi-select fixture',requestedSchema:{type:'object',required:['scopes'],properties:{scopes:{type:'array',items:{type:'string',enum:['read','write']},minItems:1}}}}});return;
+ pendingCall=m.id;send({jsonrpc:'2.0',id:'form-'+(++requestId),method:'elicitation/create',params:{mode:'form',message:'Native multi-select fixture',requestedSchema:{type:'object',required:['scopes'],properties:{scopes:{type:'array',items:{type:'string',enum:['read','write']},minItems:1},optionalScopes:{type:'array',items:{type:'string',enum:['read','write']},minItems:1}}}}});return;
 }
 const result=m.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'native-fixture',version:'1'}}:
 m.method==='tools/list'?{tools:[{name:'native_ping',description:'Return NATIVE_MCP_RESULT_MARKER',inputSchema:{type:'object',properties:{}}}]}:
@@ -117,7 +117,7 @@ const run=async(prompt,extra={})=>{
  const control=await harness.start({id:"native-runtime",sessionId:"native-runtime",root,cwd,model,prompt,images:[],message(){},notification:e=>notifications.push(e),threadReady:async(_id,effort)=>{savedDefaultEffort=effort;},request:async(method,params)=>{
    interactions.push({method,params});await writeFile(".runtime/native-chat-compat/native-requests.json",JSON.stringify(interactions,null,2));
    if(method==="item/tool/requestUserInput" || method==="tool/requestUserInput")return {answers:Object.fromEntries(params.questions.map(q=>[q.id,{answers:[q.options[0].label]}]))};
-   if(method==="mcpServer/elicitation/request")return codexInteraction({ctx:{userQuestions:{ask:async r=>({answers:[{id:r.questions[0].id,selected:r.questions[0].id==="scopes"?["read","write"]:["本会话允许"]}]})}}},method,params,new AbortController().signal);
+   if(method==="mcpServer/elicitation/request")return codexInteraction({ctx:{userQuestions:{ask:async r=>({answers:r.questions.map(q=>({id:q.id,selected:q.id==="scopes"?["read","write"]:q.id==="optionalScopes"?[]:["本会话允许"]}))})}}},method,params,new AbortController().signal);
    return {decision:"accept"};
  },finished:async r=>complete(r),...extra});
  const outcome=await Promise.race([done,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error("native harness contract timeout")),45000);t.unref();})]);
