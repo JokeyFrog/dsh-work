@@ -205,6 +205,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     if (w.s.runs.some(r => ["queued", "running", "unknown"].includes(r.state) && r.projectId === target.id)) return;
     if (phase === "execute" && t.autoAdvance === true && t.followupAction !== t.action && !(rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
     const run: Run = { id: randomUUID(), todoIds: [t.id], target: structuredClone(target.target), projectId: target.id,
+      harness: target.harness ?? "dsh",
       state: "queued", createdAt: Date.now(), requestId: randomUUID(),
       progression: { phase, inputKey, contentKey, score: match.score, reason: match.reason },
       ...(previous ? { resumedFromRunId:previous.id } : {}),
@@ -246,7 +247,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
           current();
         });
       }, false, phase === "investigate" || !run.delivery, contextComplexity(t.title + "\n" + t.detail, [t]), handoff.images,
-        run.delivery?{path:run.delivery.path,branch:run.delivery.branch,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result");
+        run.delivery?{path:run.delivery.path,branch:run.delivery.branch,evidenceFiles:handoff.evidenceFiles}:undefined, "amr-result", run.harness);
       run.state = "running";
     } catch (e) {
       run.state = run.sessionId ? "unknown" : "failed"; run.error = e instanceof Error ? e.message : "启动失败";

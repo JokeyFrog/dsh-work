@@ -13,6 +13,9 @@ import { ownerAttentionReviewSchema, controllerFormatFeedback, controllerResultC
 import { draftSchema } from "./validation.js";
 import { z } from "zod";
 import { controllerMemoryToolName } from './memory-tools.js';
+import { DshCodexBridge } from "./dsh-codex-bridge.js";
+import { codexProfile, codexProviders } from "./dsh-codex-model.js";
+import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
 function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
   return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
@@ -47,6 +50,9 @@ type InvestigationContext = z.infer<typeof investigationContextSchema>;
 /** This small versioned boundary targets the installed DSH 0.2.2-rc.1 runtime. */
 export class DshHost implements Host {
   available = true;
+  private codex: DshCodexBridge;
+  bindProjectHarness(resolve:Parameters<NonNullable<Host["bindProjectHarness"]>>[0]) {this.codex.bind(resolve);}
+  dispose() { this.codex.dispose(); }
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
@@ -75,7 +81,9 @@ export class DshHost implements Host {
     private ctx: any,
     private root: string,
     private packageRoot: string,
+    isNativeRequest?: (request:unknown)=>boolean,
   ) {
+    this.codex = new DshCodexBridge(ctx,root,isNativeRequest);
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
       await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
@@ -215,6 +223,10 @@ export class DshHost implements Host {
                   ? "DSH 本轮执行已取消"
                   : "DSH 本轮未正常完成，请打开执行对话核对",
         };
+        if(this.codex.uncertain(session.id)) {
+          result.state="unknown";
+          result.error="Codex CLI 尚未取得完成回执，执行结果待核对，请勿重复派发";
+        }
         this.results.set(session.id, result);
         void this.persist(session.id, result)
           .catch(() => {
@@ -261,8 +273,10 @@ export class DshHost implements Host {
   }
   async models(): Promise<Model[]> {
     const { groups } = await this.ctx.sessionController.modelCatalog();
+    const codex = codexProviders(this.ctx);
     return groups.flatMap((group: { id: string; models: Omit<Model, "provider">[] }) =>
-      group.models.map(({ id, name, reasoning }) => ({ provider: group.id, id, name, reasoning })),
+      group.models.map(({ id, name, reasoning }) => ({ provider: group.id, id, name, reasoning,
+        harnesses: codex.has(group.id) ? ["dsh", "codex"] as Harness[] : ["dsh"] as Harness[] })),
     );
   }
   async openWorkspace(path: string, name: string) {
@@ -288,11 +302,12 @@ export class DshHost implements Host {
     assistant: Assistant,
     textOnly: boolean,
     fresh = false,
+    requestedSessionId?: string,
   ): Promise<string> {
     const model = await this.sessionModel(assistant);
     const { sessionId } = await this.ctx.sessionController.create({
       workspaceId,
-      ...(fresh ? { sessionId: "session-" + randomUUID() } : {}),
+      ...(requestedSessionId ? {sessionId:requestedSessionId} : fresh ? { sessionId: "session-" + randomUUID() } : {}),
     });
     const agent = this.ctx.agents.get(sessionId);
     if (!agent) throw new Error("DSH 未创建执行 Agent");
@@ -355,6 +370,7 @@ export class DshHost implements Host {
     images: WorkerImage[] = [],
     delivery?: {branch:string;path:string;evidenceFiles?:string[]},
     reportFormat?: "amr-result",
+    harness: Harness = "dsh",
   ) {
     if (target.kind !== "local") throw new Error("本地执行目标错误");
     if (images.length > 8 || images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > 20 * 1024 * 1024 ||
@@ -366,8 +382,12 @@ export class DshHost implements Host {
     }
     // Validate before creating a session; the public prompt API still needs wire-form uploads.
     for (const image of images) await this.saveImage(image);
-    const id = await this.create(target.workspaceId, assistant, textOnly, !!delivery);
+    if(harness === "codex" && !codexProfile(this.ctx,assistant.provider))
+      throw Error("Codex CLI 仅支持 DSH 中已配置 API 地址的 Responses 协议模型");
+    const id = await this.create(target.workspaceId, assistant, textOnly, !!delivery,
+      harness === "codex" ? "session-codex-" + randomUUID() : undefined);
     try {
+      await this.codex.configure(id,harness);
       await onCreated(id);
       if (readOnly || delivery) {
         await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });

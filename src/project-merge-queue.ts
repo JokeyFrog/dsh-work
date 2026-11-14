@@ -227,7 +227,7 @@ export class ProjectMergeQueue {
             await w.validateTarget(p.target);
             if (!current() || a !== t.mergeApprovals?.at(-1) || t.requestTracking?.state !== "open")
               throw new MergeRejected("合入对话的项目或获批版本已变化");
-          });
+          }, false, false, undefined, undefined, undefined, undefined, p.harness);
           a.sessionId = id;
           a.sessionState = "running";
         }

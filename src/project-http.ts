@@ -212,6 +212,7 @@ export async function projectRoute(
           provider: text,
           model: text,
           reasoningEffort: text.optional(),
+          harness: z.enum(["dsh", "codex"]).optional(),
         })
         .strict()
         .parse(input),
@@ -224,10 +225,11 @@ export async function projectRoute(
         provider: text,
         model: text,
         reasoningEffort: text.optional(),
+        harness: z.enum(["dsh", "codex"]).optional(),
       })
       .strict()
       .parse(input);
-    await w.updateAssistant(v.id, v.name, v.provider, v.model, v.reasoningEffort);
+    await w.updateAssistant(v.id, v.name, v.provider, v.model, v.reasoningEffort, v.harness);
     return { ok: true };
   }
   if (route === "projects/policies") {

@@ -3,7 +3,7 @@ import { ProjectMemory } from "./todo-progression.js";
 import { useModelChoice } from "./model-choice.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { Bot, RefreshCw, Plus, FolderOpen, Cloud, Link2, SlidersHorizontal, BookOpen, ListChecks } from "lucide-react";
-import type { BotChannel, WorkProject, Target } from "../src/types.js";
+import type { BotChannel, WorkProject, Target, Harness } from "../src/types.js";
 import type { CloudCatalog } from "../src/cloud.js";
 import { api, type Snapshot, type Catalog, type RunAction } from "./ui.js";
 import { BlobImage } from "./attachments.js";
@@ -171,6 +171,17 @@ const projectSections = [
   { label: "项目记忆", Icon: BookOpen },
 ] as const;
 
+function HarnessChoice({value,onChange}:{value:Harness;onChange:(value:Harness)=>void}) {
+  return <label>执行底座
+    <select aria-label="执行底座" value={value} onChange={e=>onChange(e.target.value as Harness)}>
+      <option value="dsh">DSH（默认）</option>
+      <option value="codex">Codex CLI</option>
+    </select>
+  </label>;
+}
+const executionModels = (catalog:Catalog,harness:Harness) => harness === "codex"
+  ? catalog.models.filter(model=>model.harnesses?.includes("codex")) : catalog.models;
+
 export function ProjectSettings({ s, p, catalog, run, children }: {
   s: Snapshot;
   p: WorkProject;
@@ -181,7 +192,10 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
   const [section, setSection] = useState<(typeof projectSections)[number]["label"]>(
     p.controller ? "通道与会话" : "常规"
   );
-  const { fields, selection } = useModelChoice(catalog.models, p.assistant);
+  const [harness,setHarness] = useState<Harness>(p.harness ?? "dsh");
+  useEffect(()=>setHarness(p.harness ?? "dsh"),[p.id,p.harness]);
+  const models = executionModels(catalog,harness);
+  const { fields, selection } = useModelChoice(models, p.assistant);
   const [channel, setChannel] = useState(p.bot?.channelId ?? ""),
     [rebind, setRebind] = useState(false);
   useEffect(() => {
@@ -190,7 +204,7 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
   }, [p.id, p.bot?.channelId]);
   const bot = s.bots.find((b) => b.id === channel);
   const modelChanged = selection && (selection.provider !== p.assistant.provider ||
-    selection.model !== p.assistant.model || selection.reasoningEffort !== p.assistant.reasoningEffort);
+    selection.model !== p.assistant.model || selection.reasoningEffort !== p.assistant.reasoningEffort || harness !== (p.harness ?? "dsh"));
   return (
     <div className="project-preferences" data-controller={p.controller ? true : undefined}>
       {!p.controller && <nav aria-label="项目设置分类" className="project-preference-nav">
@@ -205,14 +219,17 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
             <form onSubmit={e => {
               e.preventDefault();
               if (selection) run(async () => {
-                await api("projects/assistant", { id: p.id, name: p.assistant.name, ...selection });
+                await api("projects/assistant", { id: p.id, name: p.assistant.name, ...selection, harness });
               });
             }}>
               <header className="section-title">
                 <h2>执行模型</h2>
                 <button disabled={!modelChanged}>保存执行模型</button>
               </header>
+              {p.target.kind === "local" && <HarnessChoice value={harness} onChange={setHarness} />}
+              {harness === "codex" && <p className="muted">任务执行和项目工作对话使用 Codex CLI，复用 DSH 的 Responses 协议模型与凭据。</p>}
               {fields}
+              {harness === "codex" && !models.length && <p role="status" className="inline-error">暂无 Responses 协议模型，请先在 DSH 模型设置中配置。</p>}
             </form>
           </section>
           <section className="project-preference-group">
@@ -420,7 +437,10 @@ export function ProjectBinding({
     [saving, setSaving] = useState(false),
     [created, setCreated] = useState(""),
     [rebind, setRebind] = useState(false);
-  const { fields, selection } = useModelChoice(catalog.models, undefined, "项目执行模型");
+  const [harness,setHarness]=useState<Harness>("dsh");
+  const effectiveHarness=kind==="local"?harness:"dsh";
+  const models=executionModels(catalog,effectiveHarness);
+  const { fields, selection } = useModelChoice(models, undefined, "项目执行模型");
   const bot = s.bots.find((b) => b.id === channel);
   useEffect(() => {
     if (kind === "cloud" && !existing)
@@ -462,6 +482,7 @@ export function ProjectBinding({
           target,
           chatIds: ids,
           ...selection,
+          harness: effectiveHarness,
         });
         pid = id;
         setCreated(id);
@@ -537,7 +558,7 @@ export function ProjectBinding({
               </button>
             </div>
             {kind === "local" ? (
-              <label>
+              <><HarnessChoice value={harness} onChange={setHarness} /><label>
                 已打开的项目
                 <select
                   required
@@ -558,7 +579,7 @@ export function ProjectBinding({
                       </option>
                     ))}
                 </select>
-              </label>
+              </label></>
             ) : (
               <>
                 <label>
@@ -594,6 +615,8 @@ export function ProjectBinding({
               </>
             )}
             {fields}
+            {effectiveHarness === "codex" && <p className="muted">复用 DSH 的 Responses 协议模型与凭据，DSH 运行主机需安装 Codex CLI。</p>}
+            {effectiveHarness === "codex" && !models.length && <p role="status" className="inline-error">暂无 Responses 协议模型，请先在 DSH 模型设置中配置。</p>}
           </>
         )}
       </fieldset>

@@ -10,6 +10,7 @@ export type Target =
       name: string;
     };
 export type Action = "answer" | "summarize" | "investigate" | "test" | "change";
+export type Harness = "dsh" | "codex";
 export interface Message {
   id: string;
   chatId: string;
@@ -154,6 +155,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
+  harness?: Harness;
   sshLogin?: import("./controller-credentials.js").ProjectLogin;
   activity?: import("./project-activity.js").ProjectActivity;
   profile?: { summary: string; sources: string[]; fingerprint: string; updatedAt: number; available: boolean; understanding?: { summary: string; responsibilities: string[]; keywords: string[] }; attemptedAt?: number; error?: string };
@@ -260,6 +262,7 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
+  harness?: Harness;
   resumedFromRunId?: string;
   delivery?: import("./code-delivery.js").Delivery;
   reportRepair?: {state:"attempted"|"done"|"failed"; result?:string; error?:string};
@@ -381,6 +384,7 @@ export interface State {
   coverage?: string;
 }
 export interface Model {
+  harnesses?: Harness[];
   reasoning?: { efforts: { id: string; name: string }[]; defaultEffort?: string };
   provider: string;
   id: string;
@@ -422,7 +426,10 @@ export interface Host {
     images?: WorkerImage[],
     delivery?: {branch:string; path:string; evidenceFiles?:string[]},
     reportFormat?: "amr-result",
+    harness?: Harness,
   ): Promise<string>;
+  dispose?(): void;
+  bindProjectHarness?(resolve:(workspaceId:string)=>{harness:Harness;assistant:Assistant}|undefined):void;
   observe(
     sessionId: string,
   ): Promise<{ state: Run["state"]; result?: string; error?: string }>;

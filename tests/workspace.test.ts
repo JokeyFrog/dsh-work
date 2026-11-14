@@ -59,9 +59,9 @@ async function fixture(t: any) {
         messageIds: [m[0]!.id],
       },
     ],
-    start: async (t, a, p, k, created) => {
+    start: async (t, a, p, k, created, _textOnly, _readOnly, _complexity, _images, _delivery, _format, harness) => {
       const id = randomUUID();
-      sessions.push({ t, a, p, k, id });
+      sessions.push({ t, a, p, k, id, harness });
       await created(id);
       return id;
     },
@@ -142,6 +142,25 @@ test("project names come from the current catalog; creation is idempotent and re
   assert.equal(a.target.name, "真实目录名称");
   assert.equal(w.s.bindings[0]!.projectId, a.id);
   assert.equal(b.name, "项目乙");
+});
+test("project harness and DSH model save atomically and are captured on execution",async t=>{
+  const {w,host,sessions}=await fixture(t);
+  host.models=async()=>[{provider:"test",id:"responses",name:"Responses",harnesses:["dsh","codex"]},
+    {provider:"test",id:"chat",name:"Chat",harnesses:["dsh"]}];
+  const p=await w.createProject({id:randomUUID(),target,chatIds:["one"],provider:"test",model:"responses",harness:"codex"});
+  assert.equal(p.harness,"codex");
+  await assert.rejects(w.updateAssistant(p.id,p.assistant.name,"test","chat",undefined,"codex"),/Responses/);
+  assert.equal(p.assistant.model,"responses");assert.equal(p.harness,"codex");
+  assert.equal(JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8")).projects[0].harness,"codex");
+  await w.updateAssistant(p.id,p.assistant.name,"test","chat",undefined,"dsh");
+  assert.equal(p.harness,"dsh");assert.equal(p.assistant.model,"chat");
+  await w.updateAssistant(p.id,p.assistant.name,"test","responses",undefined,"codex");
+  const todo={id:randomUUID(),projectId:p.id,target:p.target,title:"汇总",detail:"核对",action:"summarize" as const,
+    chatId:"one",senderId:"alice",senderName:"Alice",messageIds:[],state:"pending" as const,createdAt:Date.now()};
+  w.s.todos.push(todo);
+  await w.execute([todo.id]);assert.equal(sessions.at(-1).harness,"codex");assert.equal(w.s.runs[0]?.harness,"codex");
+  await w.updateAssistant(p.id,p.assistant.name,"test","chat",undefined,"dsh");
+  assert.equal(w.s.runs[0]?.harness,"codex","a running task keeps its original harness after settings change");
 });
 test("same project batches once; projects sharing a target execute in independent sessions", async (t) => {
   const { w, sessions } = await fixture(t);

@@ -17,6 +17,8 @@
 
 ## 结构
 
+2026-11-14 起，本地业务项目支持 DSH / Codex CLI 底座选择，覆盖派发和原生工作对话。模型继续来自 DSH 的 Responses 配置，工具保留宿主权限及审批。默认、会话历史与冻结规则见[项目执行底座契约](project-harness.md)。
+
 ```mermaid
 flowchart LR
   C[HikLink 会话与群组] -->|本机 CLI 增量读取| S[消息游标与去重]

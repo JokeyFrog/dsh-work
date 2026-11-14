@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { Store } from "./store.js";
 import { Hiklink } from "./hiklink.js";
 import { Cloud } from "./cloud.js";
@@ -27,12 +28,21 @@ export const inject = [
   "attachments",
   "tools",
   "credentials",
+  "settings",
 ];
 export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
-  const host = new DshHost(ctx, root, packageRoot);
+  let isNativeRequest:((request:unknown)=>boolean)|undefined;
+  const resources=(process as NodeJS.Process & {resourcesPath?:string}).resourcesPath;
+  if(resources)try {
+    const hostRequire=createRequire(join(resources,"app.asar","dsh","package.json"));
+    const llm=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-llm")).href);
+    if(typeof llm.isAgentLoopRequest==="function")isNativeRequest=llm.isAgentLoopRequest;
+  } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
+  const host = new DshHost(ctx, root, packageRoot,isNativeRequest);
+  ctx.effect(() => () => host.dispose());
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(
     store,

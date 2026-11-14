@@ -44,6 +44,7 @@ parser.add_argument('--todo-age-only', action='store_true')
 parser.add_argument('--auto-progress-only', action='store_true')
 parser.add_argument('--project-catalog-only', action='store_true')
 parser.add_argument('--project-assistant-only', action='store_true')
+parser.add_argument('--project-harness-only', action='store_true')
 parser.add_argument('--todo-actions-only', action='store_true')
 parser.add_argument('--styles-only', action='store_true')
 parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS for native visual comparison')
@@ -1034,6 +1035,14 @@ with sync_playwright() as p:
     def shot(name):
         page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=str(out / (name + '.png')), full_page=True)
+
+    if args.project_harness_only:
+        from project_harness_browser import verify_project_harness
+        verify_project_harness(page, goto, shot, checks, base)
+        assert not errors, errors
+        result = {'result':'PASS', 'checks':checks, 'pageErrors':errors, 'viewport':BROWSER_VIEWPORT}
+        (out / 'project-harness-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
 
     if args.reply_suggestions_only:
         from reply_suggestions_browser import verify_reply_suggestions
