@@ -65,7 +65,7 @@ export class DshCodexBridge {
     });
     ctx.on("agent/disposed", ({ agent }: any) => {
       const run = this.active.get(agent.id);
-      if (run?.agent === agent) { run.mirror.end(true); void run.ready.then(stop => stop(), () => {}); this.active.delete(agent.id); }
+      if (run && run.agent === agent) { run.mirror.end(true); void run.ready.then(stop => stop(), () => {}); this.active.delete(agent.id); }
       this.runner.release(this.sessionKey(agent));
     });
   }
