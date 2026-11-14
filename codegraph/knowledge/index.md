@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-02
+updated: 2026-11-14
 ---
 # 项目知识入口
 
@@ -12,6 +12,7 @@ updated: 2026-11-02
 - 主控读图：[当前能力](current/controller-images.md)、[开发记录](history/20261103-controller-images.md)。
 - Work 界面与个人请求：[当前摘要](current/work-surface.md)、[开发记录](history/20261103-work-optimization.md)。
 - HikLink 登录恢复：[当前能力](current/hiklink-auth.md)。
+- 记忆中心与自动关联：[当前能力](current/memory-center.md)、[开发记录](history/20261114-memory-auto-association.md)。
 - 写入规则：[知识治理](knowledge-policy.md)。
 - 变更记录：[GitLab 与 CodeGraph 初始化](history/20261102-gitlab-codegraph.md)。
 
