@@ -9,6 +9,9 @@ import { MemoryTools } from '../src/memory-tools.js';
 import type { Workbench } from '../src/workbench.js';
 
 const signal = () => new AbortController().signal;
+const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+const identityResponse = (username = 'tester') => Response.json({ username, token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 },
+  { headers: { 'Set-Cookie': 'tdai_sso_session=private-cookie; HttpOnly' } });
 const pkg = { name: 'demo-skill', files: [{ path: 'SKILL.md', encoding: 'utf-8', content: '---\nname: demo-skill\n---\nRun the project checks.' },
   { path: 'assets/icon.bin', encoding: 'base64', content: 'AAECAw==' }] };
 async function fixture() {
@@ -81,6 +84,93 @@ test('automatic identity linkage stores credentials only in the protected creden
   await Promise.all([center.connect(), center.connect()]); assert.equal(calls, 1); assert.match(secret(), /private-cookie/);
   const status = JSON.stringify(await center.status()); assert.doesNotMatch(status, /private-cookie|mcp_personal_|proof/);
   await assert.rejects(readFile(join(root, 'memory-credential.json')), { code: 'ENOENT' });
+});
+test('starting a logged-in workbench associates memory without a manual connect', async t => {
+  const { center } = await fixture(); let calls = 0;
+  t.after(() => center.stop());
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ username: 'tester', token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 },
+      { headers: { 'Set-Cookie': 'tdai_sso_session=private-cookie; HttpOnly' } });
+  });
+  center.start();
+  for (let i = 0; i < 20 && !(await center.status()).connected; i++)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await center.status()).connected, true, '已登录，记忆中心仍待连接');
+  assert.equal(calls, 1);
+});
+test('restart automatically restores the current OA native credential without exchanging it again', async t => {
+  const { center } = await fixture(); let calls = 0;
+  t.after(() => center.stop());
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return identityResponse(); });
+  await center.connect();
+  center.stop(); center.start();
+  await flush();
+  assert.equal((await center.status()).connected, true);
+  assert.equal(calls, 1);
+});
+test('background association retries failures and renews expiring sessions without manual actions', async t => {
+  const { center } = await fixture(); let calls = 0;
+  t.after(() => center.stop());
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return calls === 1 ? new Response(null, { status: 503 }) : Response.json({ username: 'tester', token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 90000 },
+      { headers: { 'Set-Cookie': 'tdai_sso_session=renewed-cookie' } });
+  });
+  center.associate(); await flush();
+  assert.equal((await center.status()).connected, false);
+  assert.match((await center.status()).error, /身份关联失败/);
+  t.mock.timers.tick(29999); await flush(); assert.equal(calls, 1);
+  t.mock.timers.tick(1); await flush(); assert.equal(calls, 2);
+  assert.equal((await center.status()).connected, true);
+  assert.equal((await center.status()).error, '');
+  t.mock.timers.tick(30000); await flush(); assert.equal(calls, 3);
+  assert.equal((await center.status()).connected, true);
+});
+test('invalid native cache is repaired through the current OA identity exchange', async t => {
+  const { w } = await fixture(); let stored = 'invalid-json', calls = 0;
+  const center = new MemoryCenter(w, 'http://memory.test', () => ({ getPassword: async () => stored, setPassword: async value => { stored = value; } }));
+  t.after(() => center.stop());
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return identityResponse(); });
+  center.associate(); await flush();
+  assert.equal((await center.status()).connected, true);
+  assert.equal(JSON.parse(stored).username, 'tester');
+  assert.equal(calls, 1);
+});
+test('logout and login to the same OA account discard late linkage and preserve the new pending request', async t => {
+  const { center, w } = await fixture();
+  const responses: ((value: Response) => void)[] = [], signals: AbortSignal[] = [];
+  t.after(() => center.stop());
+  t.mock.method(globalThis, 'fetch', async (_url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    signals.push(options!.signal! as AbortSignal);
+    return new Promise<Response>(resolve => responses.push(resolve));
+  });
+  const old = assert.rejects(center.connect(), /连接已取消/); await flush();
+  center.resetConnection(); w.s.account = undefined;
+  assert.equal(signals[0].aborted, true);
+  w.s.account = { username: 'tester', network: 'blue', status: 'verified' };
+  const current = center.connect(); await flush();
+  responses[0](identityResponse()); await old;
+  assert.equal((await center.status()).connecting, true);
+  assert.equal((await center.status()).error, '');
+  responses[1](identityResponse()); await current;
+  assert.equal((await center.status()).connected, true);
+});
+test('stopping cancels background linkage and prevents later retries or stale connected state', async t => {
+  const { center } = await fixture(); let calls = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (_url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    calls++;
+    return new Promise<Response>((_resolve, reject) => options!.signal!.addEventListener('abort', () => reject(Error('cancelled')), { once: true }));
+  });
+  center.associate(); await flush(); center.stop(); await flush();
+  t.mock.timers.tick(90000); await flush();
+  const status = await center.status();
+  assert.equal(calls, 1);
+  assert.equal(status.connecting, false);
+  assert.equal(status.connected, false);
+  assert.equal(status.error, '');
 });
 test('account changes during linkage never attach the old account credentials to the new account', async t => {
   const { center, w, secret } = await fixture();

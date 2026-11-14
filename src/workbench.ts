@@ -439,7 +439,10 @@ export class Workbench {
       this.s.authRecovery = undefined;
       this.abort = new AbortController();
       await this.store.save();
-    }).then(() => this.credentials.importConfirmed());
+    }).then(() => {
+      this.memory.associate();
+      return this.credentials.importConfirmed();
+    });
   }
   async logout() {
     return this.serial(async () => {
@@ -452,6 +455,7 @@ export class Workbench {
       this.gateways.clear();
       await this.cli.logout();
       await this.bots.logout();
+      this.memory.resetConnection();
       this.s.account = undefined;
       this.host.clearLoginRedactions?.();
       this.s.authRecovery = undefined;
