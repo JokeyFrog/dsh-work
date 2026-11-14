@@ -6,7 +6,7 @@ updated: 2026-11-14
 
 - 权威来源：[项目源映射](sources/project-source-map.md)。
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
-- 项目执行底座：[当前摘要](current/project-harness.md)、[开发记录](history/20261114-project-codex-harness.md)。
+- 项目执行底座：[当前摘要](current/project-harness.md)、[开发记录](history/20261114-project-codex-harness.md)、[原生兼容审查](history/20261114-codex-native-chat-audit.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
 - 主控：[当前契约](../../docs/controller.md)、[开发记录](history/20261103-controller.md)。
 - 主控上下文：[当前摘要](current/controller-context.md)、[开发记录](history/20261103-controller-context.md)、[token 自适应更新](history/20261104-token-context.md)。
