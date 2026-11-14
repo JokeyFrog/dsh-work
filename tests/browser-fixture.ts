@@ -14,7 +14,7 @@ import { workProgress } from "../src/work-progress.js";
 import { normalizeMessages } from "../src/hiklink.js";
 import { attention } from "../src/inbox.js";
 import { projectRoute, binaryRoute } from "../src/project-http.js";
-import type { Target, State, Host } from "../src/types.js";
+import type { Target, State, Host, Model } from "../src/types.js";
 import { build } from "esbuild";
 const shellBundle = await build({ entryPoints: ["tests/browser-shell.tsx"], bundle: true, write: false, format: "esm", platform: "browser" });
 const target: Target = {
@@ -26,15 +26,15 @@ const target: Target = {
 let state: State = emptyState();
 const downloads: any[] = [];
 const fixtureUploads: {name:string|null;bytes:number;content:string}[] = [];
-const catalog = {
+const catalog: {projects:{id:string;name:string;path:string}[];models:Model[]} = {
   projects: [
     { id: "demo-project", name: target.name, path: target.path },
     { id: "algo", name: "Algo-Test-Platform", path: "/example/Algo-Test-Platform" },
   ],
   models: [
-    { id: "fixture-model", provider: "fixture", name: "回归测试模型",
+    { id: "fixture-model", provider: "fixture", name: "回归测试模型",harnesses:["dsh","codex"],
       reasoning: { efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }], defaultEffort: "low" } },
-    { id: "fixed", provider: "fixture", name: "固定模型" },
+    { id: "fixed", provider: "fixture", name: "固定模型",harnesses:["dsh"] },
     { id: "review-model", provider: "fixture", name: "回顾模型",
       reasoning: { efforts: [{id:"low",name:"低"},{id:"high",name:"高"}], defaultEffort:"low" } },
   ],

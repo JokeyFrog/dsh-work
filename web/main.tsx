@@ -752,7 +752,7 @@ function Runs({
                 <div>
                   <h3>{r.target.name}</h3>
                   <p>
-                    {r.todoIds.length} 项待办 · {date(r.createdAt)}
+                    {r.todoIds.length} 项待办 · {date(r.createdAt)}{r.harness === "codex" ? " · Codex CLI" : ""}
                   </p>
                 </div>
                 <Badge

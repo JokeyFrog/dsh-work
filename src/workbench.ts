@@ -32,6 +32,7 @@ import {
 import type { Cloud, CloudCatalog } from "./cloud.js";
 import type {
   Target,
+  Harness,
   Policy,
   Todo,
   Host,
@@ -125,6 +126,11 @@ export class Workbench {
     public packageRoot: string,
     public credentialEntry: CredentialEntryFactory = unavailableCredentialEntry,
   ) {
+    host.bindProjectHarness?.(workspaceId=>{
+      if(!this.s.account)return;
+      const project=this.s.projects.find(p=>!p.controller && p.target.kind==="local" && p.target.workspaceId===workspaceId);
+      return project && {harness:project.harness ?? "dsh",assistant:project.assistant};
+    });
     this.inbox = new InboxScanner(cli);
     this.files = new FileTransfers(store.root, cli, (owner, args) =>
       this.bots.documentCommand(owner, cli, args),
@@ -469,20 +475,27 @@ export class Workbench {
     provider: string,
     model: string,
     reasoningEffort?: string,
+    harness?: Harness,
   ) {
     return this.serial(async () => {
       const project = this.project(id);
-      await this.validateModel(provider, model, reasoningEffort);
+      const nextHarness = harness ?? project.harness ?? "dsh";
+      if (nextHarness === "codex" && (project.controller || project.target.kind !== "local"))
+        throw Error("Codex CLI 底座仅用于本地业务项目");
+      await this.validateModel(provider, model, reasoningEffort, nextHarness);
       if (project.assistant.workspaceId && this.host.renameWorkspace && project.assistant.name !== name)
         await this.host.renameWorkspace(project.assistant.workspaceId, name);
       project.assistant = { ...project.assistant, name, provider, model, reasoningEffort,
         followProjectName: name === defaultAssistantName(project.name) };
+      project.harness = nextHarness;
       await this.store.save();
     });
   }
-  async validateModel(provider: string, model: string, reasoningEffort?: string) {
+  async validateModel(provider: string, model: string, reasoningEffort?: string, harness: Harness = "dsh") {
     const selected = (await this.host.models()).find(m => m.provider === provider && m.id === model);
     if (!selected) throw new Error("请选择 DSH 中当前可用的模型");
+    if (harness === "codex" && !selected.harnesses?.includes("codex"))
+      throw Error("Codex CLI 仅支持 DSH 中已配置 API 地址的 Responses 协议模型");
     if (reasoningEffort !== undefined && !selected.reasoning?.efforts.some(level => level.id === reasoningEffort))
       throw new Error("DSH 中该模型的思考等级已不可用，请刷新后重新选择");
   }
@@ -566,6 +579,7 @@ export class Workbench {
     provider: string;
     model: string;
     reasoningEffort?: string;
+    harness?: Harness;
   }) {
     return this.serial(async () => {
       this.requireLogin();
@@ -576,7 +590,8 @@ export class Workbench {
         throw new Error("所选执行目标已关联项目");
       if (this.s.projects.some((p) => p.name === projectName))
         throw new Error("已有同名项目，请核对所选项目");
-      await this.validateModel(input.provider, input.model, input.reasoningEffort);
+      if (input.harness === "codex" && input.target.kind !== "local") throw Error("Codex CLI 底座仅用于本地业务项目");
+      await this.validateModel(input.provider, input.model, input.reasoningEffort, input.harness);
       if (
         input.chatIds.some(
           (id) =>
@@ -595,6 +610,7 @@ export class Workbench {
       const memory = `# ${projectName}\n\n执行目标：${targetName}\n\n仅记录本项目已确认的事实、待办和执行回执。\n`;
       await writeFile(join(path, "MEMORY.md"), memory, { mode: 0o600 });
       const p: WorkProject = {
+        harness: input.harness ?? "dsh",
         id: input.id,
         name: projectName,
         target: { ...input.target, name: targetName },
@@ -1569,6 +1585,7 @@ export class Workbench {
     }
     for (const group of groups.values()) {
       const run: Run = {
+        harness: this.project(group[0]!.projectId!).harness ?? "dsh",
         dispatch,
         id: randomUUID(),
         todoIds: group.map((t) => t.id),
@@ -1629,6 +1646,7 @@ export class Workbench {
                 },
                 automatic,
                 !!dispatch,
+                undefined, undefined, undefined, undefined, run.harness,
               );
         current();
         run.state = "running";
