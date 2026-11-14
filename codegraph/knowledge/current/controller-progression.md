@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-13
+updated: 2026-11-14
 ---
 # 主控高匹配度持续推进
+
+2026-11-14，消息和事项主控新增记忆中心按需只读补证，并可在未匹配项目、没有 worker 时直接准备原会话事实澄清；独立复核明确确认纯事实问询后才沿用双 0.99 自动发送门槛。保留专用澄清的来源问题标记，接纳新证据后刷新未发送草稿；跨回合去重、未知投递不重发及旧来源人工建议均有回归。当前安装版本的知识与技能 MCP 通过真实只读查询，候选后台实现通过本地及 SDK 回归；新代码尚未重载，真实自主业务轮次未验收。依据为[推进契约](../../../docs/controller-progression.md#hiklink-来源澄清)、[记忆中心契约](../../../docs/memory-center.md)及[本轮验证](../../../docs/verification/2026-11-14-controller-knowledge-clarification.md)。
 
 2026-11-13，已关联项目的事项复核支持 develop 合入历史分页、固定差异与逐项验收关闭；随后补齐差异/完整后文读取、有界纠正、原验收边界与安全源码窗口。规则见[生命周期契约](../../../docs/controller-lifecycle.md#develop-合入复核与关闭2026-11-13)及[运行指令](../../../agent/controller-lifecycle.md#合入复核与关闭)。!52、!56–!58 已合入 develop，本机固定加载 4cdc376e50ec。854 项、构建、四项 SDK、严格引用审计及原数据/模型配置保留通过。真实主控已对 ilr_308 原事项提出关闭建议，收尾时仍为 done；用户接手实际关闭验收，未临时切换模型。实际运行与边界见[本机验收](../../../docs/verification/2026-11-13-develop-merge-closure-deployment.md)，程序和真实数据副本验证见[本地记录](../../../docs/verification/2026-11-13-develop-merge-closure.md)。
 

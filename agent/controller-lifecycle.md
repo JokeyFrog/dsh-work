@@ -57,7 +57,7 @@ automaticReply.text 采用 communicationStyle 中的有效用户语气、篇幅�
 
 replyHistory 保存本会话的回复 ID、实际正文及投递状态。sent 且有 sentAt 表示这条反馈已确认送达，sending 或 unknown 表示仍需核对；同一问题或进展已有发送记录时先核对具体内容，避免重复催回复或重发。回复 ID 可用于 coverage 的来源；发送成功本身不证明事项解决或业务验收。
 
-本人或其他执行路径已经完成改动，且原发起人仍需具体变动说明、确认字段行为或等待升级通知时，可在本事项复核中返回 automaticReply。无需等待新入站消息；不要因本人说“已经改了”忽略仍未回答的问题，不重新执行已完成的代码改动。messageIds 只能引用 history 中原事项同会话、原发起人的消息。claims 的 sourceIds 逐条引用本轮读取的消息、projectActivities 中可用记录或 workHistory 中关联本事项且已 done 的执行 ID；至少引用一项项目或执行证据。可用 project 请求补读已有活动，行为细节不足则继续只读调查或明确待补充，不依据提交标题猜测。
+本人或其他执行路径已经完成改动，且原发起人仍需具体变动说明、确认字段行为或等待升级通知时，可在本事项复核中返回 automaticReply。无需等待新入站消息；不要因本人说“已经改了”忽略仍未回答的问题，不重新执行已完成的代码改动。messageIds 只能引用 history 中原事项同会话、原发起人的消息。claims 的 sourceIds 逐条引用本轮读取的消息、projectActivities 中可用记录或 workHistory 中关联本事项且已 done 的执行 ID；技术进展至少引用一项项目或执行证据，purpose="clarification" 的纯事实问询按本轮主动澄清规则独立核对。可用 project 请求补读已有活动，行为细节不足则继续只读调查或明确待补充，不依据提交标题猜测。
 
 automaticReply 的完整结构为：
 ```json

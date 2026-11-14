@@ -44,6 +44,16 @@ try {
   await bridge.bind(controller, signal); await bridge.bind(projectAgent, signal);
   const main = registry.definitions(controller), projectTools = registry.definitions(projectAgent);
   assert.deepEqual(main.map(tool => tool.name), ['mcp__amr-memory-wiki__query', 'mcp__amr-memory-skills__query']);
+  const controllerCalls = [];
+  w.memory.call = async (path, name, args) => { controllerCalls.push({path,name,args}); return { fixture: true }; };
+  const wikiQuery = main.find(tool => tool.name === 'mcp__amr-memory-wiki__query');
+  await wikiQuery.execute({tool:'wiki_catalog'}, {agent:controller,signal});
+  assert.deepEqual(controllerCalls, [{path:'/mcp',name:'wiki_catalog',args:{}}]);
+  await assert.rejects(wikiQuery.execute({tool:'skill_publish'}, {agent:controller,signal}), /查询能力/);
+  w.s.account.username = 'changed';
+  await assert.rejects(wikiQuery.execute({tool:'wiki_catalog'}, {agent:controller,signal}), /账号已变化/);
+  assert.equal(controllerCalls.length, 1);
+  w.s.account.username = 'tester';
   assert.equal(registry.definitions().length, 1, 'controller registrations must never enter the global plane');
   assert.deepEqual(registry.definitions(other).map(t => t.name), ['bash']);
   assert.equal(projectTools.filter(t => t.name.startsWith('mcp__amr-memory-')).length, 1);

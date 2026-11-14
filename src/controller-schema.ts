@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { draftSchema, policySchema } from "./validation.js";
 import { communicationStyleSchema } from "./communication-style.js";
+import { controllerMemoryQuerySchema } from "./controller-memory.js";
 export const projectUnderstandingSchema = z.object({
   summary: z.string().trim().min(1).max(1000),
   responsibilities: z.array(z.string().trim().min(1).max(300)).max(12),
@@ -33,6 +34,7 @@ export const dispatchRuleSchema = policySchema
     allowTools: z.boolean(),
   });
 export const contextRequestSchema = z.discriminatedUnion("kind", [
+  controllerMemoryQuerySchema.extend({ kind: z.literal("memory") }),
   z.object({ kind: z.literal("around"), messageId: z.string().min(1), before: z.number().int().min(0).max(30), after: z.number().int().min(0).max(15) }).strict(),
   z.object({ kind: z.literal("search"), scope: z.enum(["messages", "todos", "projects", "rounds", "memories"]), query: z.string().trim().min(2).max(200), chatId: z.string().optional(), offset: z.number().int().min(0).max(100).optional() }).strict(),
   z.object({ kind: z.literal("todo"), id: z.string().min(1) }).strict(),
@@ -53,6 +55,7 @@ const evidenceCheckSchema = z.object({
 export const evidenceCoverageSchema = z.object(Object.fromEntries(evidenceAspects.map(key => [key, evidenceCheckSchema])) as Record<typeof evidenceAspects[number], typeof evidenceCheckSchema>).strict();
 const messageQuote = z.object({messageId: z.string().min(1), quote: z.string().trim().min(1).max(500)}).strict();
 export const automaticReplySchema = z.object({
+  purpose: z.literal("clarification").optional(),
   delivery: z.enum(["automatic", "draft"]).optional(),
   deploymentEvidenceId: z.string().min(1).optional(),
   messageIds: z.array(z.string().min(1)).min(1).max(8), text: z.string().trim().min(1).max(2000),
@@ -60,6 +63,7 @@ export const automaticReplySchema = z.object({
   claims: z.array(z.object({text:z.string().min(1).max(500),sourceIds:z.array(z.string()).min(1).max(8)}).strict()).min(1).max(8),
 }).strict();
 export const replyVerificationSchema = z.object({
+  clarificationOnly: z.boolean().optional(),
   confidence:z.number().min(0).max(1), supported:z.boolean(), lowRisk:z.boolean(),
   alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
 }).strict();

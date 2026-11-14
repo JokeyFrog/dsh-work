@@ -2436,6 +2436,76 @@ async function clarificationFixture(t: any) {
   return {...f,m,todo,sends};
 }
 
+test("lifecycle clarification retains already investigated source questions for delivery", async t => {
+  const { w, todo, m, sends } = await clarificationFixture(t);
+  const { applyFollowup } = await import("../src/controller-followup.js");
+  applyFollowup(w, todo, { kind: "clarify", messageIds: [m.id], questions: [...todo.questions!] }, [m]);
+  await w.flushSourceClarifications();
+  assert.equal(sends.length, 1, "复核相同问题后，原发起人的事实澄清没有发送");
+  assert.deepEqual(todo.sourceQuestions, ["请确认设备型号？"]);
+  assert.doesNotMatch(w.s.replies[0]!.text, /测试范围/);
+});
+
+test("an accepted lifecycle review refreshes the unsent source clarification after fresh evidence", async t => {
+  const { w, p, todo, host, sends } = await clarificationFixture(t);
+  const fresh = { ...message("source-still-needs-model"), seq: 2, text: "这台设备仍然复现，具体型号需要再确认", time: Date.now() };
+  w.s.messages.push(fresh);
+  host.control = async () => ({ ...empty(), lifecycleReview: { todoId: todo.id, summary: "新反馈未回答设备型号", nextStep: "向来源确认设备型号", needsAttention: false,
+    followup: { kind: "clarify", messageIds: [fresh.id], questions: [...todo.questions!] } } });
+  reconcileLifecycle(w.s, p, () => false);
+  const event = nextLifecycleEvent(p)!;
+  await w.controller.run(undefined, undefined, undefined, event);
+  await w.flushSourceClarifications();
+  assert.equal(w.s.replies.length, 1);
+  assert.equal(sends.length, 1);
+});
+
+for (const failure of ["provider", "oversized"] as const) test(`a memory query records a concrete gap without accepting provider diagnostics: ${failure}`, async t => {
+  const { w, host } = await fixture(t);
+  const source = message("knowledge-outage"); w.s.messages.push(source);
+  w.memory.call = async () => { if (failure === "provider") throw Error("Bearer private-provider-secret"); return { content: "x".repeat(100000) }; };
+  host.control = async (_assistant, json) => {
+    const input = JSON.parse(json);
+    const attempt = input.retrieval.responses.find((r: any) => r.request.kind === "memory");
+    if (!attempt) return { ...empty(), contextRequests: [{ kind: "memory", service: "wiki", tool: "wiki_search", arguments: { query: "重连" } }] } as any;
+    assert.equal(input.memoryEvidence.length, 0);
+    assert.match(attempt.issue, /知识缺口|预算/); assert.doesNotMatch(JSON.stringify(input), /private-provider-secret/);
+    return { ...empty(), items: [{ ...draft(source), needsClarification: true, questions: ["知识服务恢复后核对设备重连约定"] }] };
+  };
+  await w.controller.run();
+  assert.equal(w.s.todos[0]?.needsClarification, true);
+});
+
+test("background controller reads memory MCP evidence before deciding a message", async t => {
+  const { w, host } = await fixture(t);
+  const source = { ...message("knowledge-question"), text: "绑定接口需要传哪些字段？" }; w.s.messages.push(source);
+  let sends = 0;
+  w.cli.call = async () => { sends++; return { errcode: 0 }; };
+  host.verifyReply = async (_assistant, json) => {
+    assert.match(JSON.stringify(JSON.parse(json).evidence), /只接收载具类型/);
+    return { confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false, waitRequested: false, recipientClear: true, reason: "已读知识说明支持字段口径，不声称现场状态" };
+  };
+  const calls: string[] = [];
+  w.memory.call = async (path, tool) => {
+    calls.push(path + ":" + tool);
+    return tool === "wiki_search" ? { items: [{ path: "MCS/business/binding.md" }] } : { content: "绑定接口只接收载具类型，实例状态需读取现场。" };
+  };
+  host.control = async (_assistant, json) => {
+    const input = JSON.parse(json);
+    const rows = input.memoryEvidence ?? [];
+    if (!rows.length) return { ...empty(), contextRequests: [{ kind: "memory", service: "wiki", tool: "wiki_search", arguments: { query: "绑定接口" } }] } as any;
+    if (rows.length === 1) return { ...empty(), contextRequests: [{ kind: "memory", service: "wiki", tool: "wiki_read", arguments: { path: rows[0].result.items[0].path } }] } as any;
+    assert.match(rows[1].result.content, /只接收载具类型/);
+    assert.equal(rows[1].tool, "wiki_read");
+    return { ...empty(), automaticReply: { messageIds: [source.id], text: "绑定接口只接收载具类型；现场状态需另行核对。", confidence: 1,
+      claims: [{ text: "接口只接收载具类型", sourceIds: [rows[1].id] }] } };
+  };
+  await w.controller.run();
+  assert.deepEqual(calls, ["/mcp:wiki_search", "/mcp:wiki_read"]);
+  assert.ok(w.s.triaged.includes(source.id));
+  assert.equal(sends, 1);
+});
+
 test("default investigation clarifies once and resumes implementation without per-item delegation", async t=>{
   const {w,todo,sends,starts,host}=await clarificationFixture(t);
   assert.equal(todo.autoAdvance,undefined);assert.equal(starts.length,1);assert.equal(sends.length,0);
@@ -2857,6 +2927,61 @@ function addLifecycleTodo(w: Workbench, p: WorkProject, id: string) {
   w.s.todos.push(todo);return w.s.todos.at(-1)!;
 }
 const lifecycleResult = (input: any): ControllerResult => ({...empty(),handoff:'复核已完成，阶段与授权保持原样',lifecycleReview:{todoId:input.event.todoId,summary:'已核对当前事项和运行状态',nextStep:'等待用户补充设备信息',needsAttention:true}});
+
+for (const questionsOnly of [true, false]) test(`controller clarifies source facts without a matched project or worker: questionsOnly=${questionsOnly}`, async t => {
+  const { w, p, host, cli, starts } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, "unmatched-facts");
+  const question = "请问截图来自哪个产品、当前使用哪个版本？";
+  let sends = 0;
+  cli.call = async args => { if (args[0] === "im" && args[1] === "send") sends++; return { errcode: 0 }; };
+  host.verifyReply = async () => ({ confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false,
+    waitRequested: false, recipientClear: true, clarificationOnly: questionsOnly, reason: "仅向原发起人核对其截图来源，不涉及授权或业务取舍" });
+  host.control = async () => ({ ...empty(), lifecycleReview: { todoId: todo.id, summary: "需由原发起人确认截图来源", nextStep: "向原发起人核对产品及版本", needsAttention: false,
+    followup: { kind: "clarify", messageIds: todo.messageIds, questions: [question] } },
+    automaticReply: { purpose: "clarification", messageIds: todo.messageIds, text: question, confidence: 1,
+      claims: [{ text: "原请求未提供产品及版本", sourceIds: todo.messageIds }] } } as any);
+  reconcileLifecycle(w.s, p, () => false);
+  await w.controller.run(undefined, undefined, undefined, nextLifecycleEvent(p)!);
+  if (questionsOnly) assert.ok(w.s.replies[0]?.automatic, JSON.stringify(todo.review));
+  await w.flushAutomaticReplies();
+  assert.equal(sends, questionsOnly ? 1 : 0);
+  assert.equal(starts.length, 0);
+  assert.equal(todo.projectId, p.id);
+  assert.deepEqual(todo.questions, [question]);
+});
+
+for (const scenario of ["cross-stage", "unknown", "old", "unrelated-unknown"] as const) test(`source fact clarification preserves delivery boundaries: ${scenario}`, async t => {
+  const { w, p, host, cli } = await fixture(t);
+  const todo = addLifecycleTodo(w, p, "clarify-boundary");
+  const source = w.s.messages[0]!;
+  if (scenario === "old") source.time = Date.now() - 8 * 86400000;
+  let sends = 0;
+  cli.call = async () => { sends++; if (scenario === "unknown") throw Error("uncertain delivery"); return { errcode: 0 }; };
+  host.verifyReply = async () => ({ confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false,
+    waitRequested: false, recipientClear: true, clarificationOnly: true, reason: "仅核对原请求的版本" });
+  const proposal = { purpose: "clarification", messageIds: [source.id], text: "请问使用哪个产品版本？", confidence: 1,
+    claims: [{ text: "版本待确认", sourceIds: [source.id] }] };
+  const { prepareAutomaticReply, recordPreparedReply } = await import("../src/automatic-reply.js");
+  const context = { existingTodos: [todo], workHistory: [], projectActivities: {}, followupTodoId: todo.id };
+  if (scenario === "unrelated-unknown") w.s.replies.push({ id: "other-question", runId: "other-question", chatId: "other-chat", at: ["bob"],
+    text: "其他会话的事实问题", state: "unknown", automatic: { purpose: "clarification", owner: "owner", controllerId: p.id,
+      sourceIds: ["other-source"], snapshot: "other", text: "其他会话的事实问题", verifiedAt: Date.now(), confidence: 1 } });
+  const first = await prepareAutomaticReply(w, proposal, [source], [source], w.controllerSignal, ["cross-stage", "unrelated-unknown"].includes(scenario) ? undefined : context);
+  assert.ok(first.reply); recordPreparedReply(w, first.reply);
+  await w.flushAutomaticReplies();
+  if (scenario === "old") {
+    assert.equal(sends, 0); assert.ok(w.s.replies[0]!.recommendation); return;
+  }
+  assert.equal(sends, 1);
+  if (scenario === "unknown") {
+    assert.equal(w.s.replies[0]!.state, "unknown");
+    const fresh = { ...message("new-source-after-unknown"), seq: 2 }; w.s.messages.push(fresh); todo.messageIds.push(fresh.id);
+    proposal.messageIds = [fresh.id]; proposal.claims[0]!.sourceIds = [fresh.id];
+  }
+  const again = await prepareAutomaticReply(w, proposal, w.s.messages, w.s.messages, w.controllerSignal, context);
+  assert.equal(again.suppressed, true);
+  assert.equal(sends, 1);
+});
 
 test("rejected lifecycle follow-up leaves the previous review and routing intact on disk",async t=>{
   const {w,p,host,root}=await fixture(t);

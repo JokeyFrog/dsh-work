@@ -559,6 +559,7 @@ export class DshHost implements Host {
     content.unshift({type:"text",text:"评分范围仅为候选答复实际断言的事实、未知边界和当前收件人，不是整个项目完成度或线上系统成功率。confidence 是证据完整性的策略评分，不是统计概率：逐条断言均有直接、充分、无冲突的已读证据，未知事项明确限定，收件人明确且无需等待时，可评为 0.99–1；存在来源缺口、推断、矛盾或含糊承诺时应低于 0.99，并在 reason 指明具体不充分的陈述。没有宣称已完成的上线、复测或外部状态，不因其本身尚未完成而降低对“尚未核实”这一准确边界的支持判断。保持独立判断，不照抄候选评分；不支持时必须拒绝。"});
     if(images.length && !(await this.ctx.llm.resolveModelInfo(assistant.provider,assistant.model,signal)).inputModalities?.includes("image"))throw new Error("自动答复复核模型不支持图片");
     for(const image of images){signal.throwIfAborted();content.push({type:"text",text:"原图来源："+image.sourceId},{type:"image",attachment:await this.saveImage(image)});}
+    content.unshift({ type: "text", text: "proposal.purpose=clarification 时，另返回 clarificationOnly：仅向当前原发起人核对其掌握的未明事实（产品、版本、现象、复现条件、原需求），且上下文未回答、未要求等待、没有相同发送或 unknown 记录时为 true。部署/合入/改密等授权、业务方案取舍、扩大范围、索取密钥或内部文件、要求联系第三人、进展承诺均为 false。事实澄清不依赖项目匹配或执行完成；claims 仅说明已读原消息和具体缺口，不能把未知写成事实。其余候选可省略 clarificationOnly。" });
     return replyVerificationSchema.parse(await this.modelJson(assistant,content,signal));
   }
   async repairReport(assistant:Assistant, report:string, error:string, signal:AbortSignal) {

@@ -7,6 +7,7 @@ import { digest } from "./controller-context.js";
 import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
+import { memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -14,6 +15,7 @@ export class InvalidReplyProposal extends Error {}
 export class ReplyVerificationFailure extends Error {}
 export class ReplyVerificationTimeout extends ReplyVerificationFailure {}
 export interface AutomaticReplySources {
+  memoryEvidence?: MemoryEvidence[];
   existingTodos: Todo[];
   workHistory: Run[];
   projectActivities: Record<string, ProjectActivity>;
@@ -65,9 +67,12 @@ export function recordPreparedReply(w:Workbench, reply:Reply, followup=false) {
 }
 
 function collectReplyEvidence(w: Workbench, source: Message, history: Message[], claimIds: string[],
-  todo: Todo | undefined, context?: AutomaticReplySources) {
+  todo: Todo | undefined, context?: AutomaticReplySources, clarification = false) {
   const known = new Map<string, unknown>(history.filter(m => m.chatId === source.chatId).map(m => [m.id, m]));
   const bindings: ReplyEvidenceBinding[] = [];
+  for (const row of context?.memoryEvidence ?? []) {
+    if (claimIds.includes(row.id) && row.id === memoryEvidenceId(row)) known.set(row.id, row);
+  }
   function bind(kind: ReplyEvidenceBinding["kind"], id: string) {
     if (bindings.some(binding => binding.kind === kind && binding.id === id)) return;
     const version = evidenceVersion(w.s, { kind, id });
@@ -110,7 +115,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
     bind("project", projectId);
   }
   if (todo) {
-    if (!claimIds.some(id => known.has(id) && !history.some(m => m.id === id))) throw new InvalidReplyProposal("进展答复缺少已读取的项目或执行证据");
+    if (!clarification && !bindings.some(binding => binding.kind === "project" || binding.kind === "run")) throw new InvalidReplyProposal("进展答复缺少已读取的项目或执行证据");
     bind("todo", todo.id);
   }
   return { known, bindings };
@@ -118,6 +123,8 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
 
 export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources, reviewDraft = false) {
   const proposal = automaticReplySchema.parse(candidate);
+  const clarification = proposal.purpose === "clarification";
+  if (clarification && proposal.deploymentEvidenceId) throw new InvalidReplyProposal("事实澄清不能兼作上线通知");
   const p = w.controller.project!, owner = w.s.account!.username;
   const sources = proposal.messageIds.map(id => {
     const message = messages.find(m => m.id === id);
@@ -133,8 +140,17 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   if (context?.followupTodoId && (!todo || todo.controllerId !== p.id || todo.chatId !== source.chatId || todoReplyCounterpart(w.s,todo) !== source.senderId ||
       !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
     throw new InvalidReplyProposal("进展答复必须关联原事项和有效对话对方");
+  if (clarification && todo && w.s.replies.some(reply => reply.clarification?.todoId === todo.id &&
+      (["sending", "unknown"].includes(reply.state) || reply.clarification.questions.some(question => todo.questions?.includes(question)))))
+    return { suppressed: true, reason: "相同事实问题已有专用澄清记录，沿用原发送状态" };
+  if (clarification && w.s.replies.some(reply => {
+    const previous = reply.automatic ?? reply.recommendation;
+    return reply.state !== "draft" && previous?.purpose === "clarification" &&
+      (overlapsReply(reply, proposal.messageIds) || !!todo && todo.id === previous.todoId && ["sending", "unknown"].includes(reply.state));
+  }))
+    return { suppressed: true, reason: "该事实澄清已发送或发送结果待核对" };
   const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
-  const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context);
+  const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context, clarification);
   const ids = [...new Set([...proposal.messageIds, ...claimIds])];
   if (ids.some(id => !known.has(id))) throw new InvalidReplyProposal("自动答复引用了未读取的证据");
   const notice = context?.deploymentNotice ?? todo?.deploymentNotice;
@@ -147,6 +163,9 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       throw Error("上线通知缺少原请求和本事项项目的有效部署证据");
     if (notice.manualReceipt || notice.withdrawn) return { suppressed: true, reason: "该上线通知已履行或已撤回" };
     id = "answer:deployment:" + digest([owner, todo.id, source.chatId, notice.messageId]);
+  } else if (clarification) {
+    // Evidence refreshes cannot resend the same factual request on its original sources.
+    id = "answer:clarification:" + digest([owner, todo?.id, source.chatId, messageIds]);
   } else if (todo) {
     if (notice && messageIds.every(id => id === notice.messageId) && claimIds.some(id => noticeDeployment(activity, todo, id)))
       throw Error("请将上线通知单独关联 deploymentEvidenceId，技术答复引用对应的技术证据");
@@ -211,6 +230,8 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     throw new ReplyVerificationFailure("回复独立复核未完成，未生成或发送该回复："+(error instanceof Error ? error.message.slice(0,700) : "未取得有效结果"),{cause:error});
   }
   signal.throwIfAborted();
+  if (clarification && check.clarificationOnly !== true)
+    return { suppressed: false, reason: "独立复核未确认这是仅原发起人可回答、无业务取舍或授权请求的事实澄清" };
   if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
   if(reviewDraft && (replySnapshot(w.s,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w.s,b)!==b.version)))
     throw Error("推荐回复核对期间来源或执行证据已变化");
@@ -223,9 +244,11 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
 
   const text = ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
   const prior = w.s.replies.find(r => r.id === id);
-  const manual = proposal.delivery === "draft" || !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
+  const manual = proposal.delivery === "draft" || clarification && sources.every(m => m.time < replyCutoff()) ||
+    !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
     reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
-  const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings};
+  const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings,
+    ...(clarification ? { purpose: "clarification" as const, ...(todo ? { todoId: todo.id } : {}) } : {})};
   const reason = manual ? `待本人确认：${check.reason}（候选 ${proposal.confidence}，复核 ${check.confidence}）` : check.reason;
   const reply: Reply = {
     id, runId:id, chatId:source.chatId, at:[source.senderId], text, state:"draft",
