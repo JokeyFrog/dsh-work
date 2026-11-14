@@ -1,5 +1,5 @@
 import { redactLogin } from "./controller-credentials.js";
-import { isBotMessage, controllerMessagePolicy } from "./message-context.js";
+import { isBotMessage, controllerMessagePolicy, canCreateControllerTodo } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
 import type { Assistant, Message, WorkProject } from "./types.js";
@@ -35,8 +35,7 @@ export class ControllerSessions {
       const recalled = await this.archive.searchMessages(query, new Set());
       const history = recalled.filter(m => {
         if (isBotMessage(this.w.s, m) || this.w.s.blockedChatIds?.includes(m.chatId)) return false;
-        const policy = controllerMessagePolicy(this.w.s, m, this.p.id);
-        return policy.canCreate;
+        return canCreateControllerTodo(this.w.s, m, this.p.id);
       });
       const plan = this.allocation(query, { query, history, recent: entries.slice(-12) }, limit - 1024);
       if (available?.remaining !== undefined) plan.limit = Math.min(plan.limit, available.remaining - 128);

@@ -183,6 +183,34 @@ async function fixture(t: any) {
   return { w, root, host, cli, p, local, starts, rule };
 }
 
+test("message evidence search bounds unrelated source scans so workbench reads remain responsive", async t => {
+  const {w,p,host,local}=await fixture(t);
+  const {retrieveControllerRound}=await import("../src/controller-retrieval.js");
+  const anchor=message("search-anchor");
+  w.s.chats.push({...w.s.chats[0]!,id:"foreign"});
+  let sourceReads=0,checking=true;
+  w.s.messages=[anchor,...Array.from({length:2500},(_,i)=>({...message("history-"+i,"foreign"),mentions:[],
+    get id(){if(checking)assert.ok(++sourceReads<=100000,"evidence search repeatedly scans unrelated todo sources");return "history-"+i;},
+  }))];
+  w.s.todos=Array.from({length:100},(_,i)=>({...draft(anchor),id:"unrelated-"+i,chatId:"elsewhere",senderId:"alice",senderName:"Alice",state:"pending" as const,createdAt:1,target:local.target,
+    messageIds:Array.from({length:10},(_,j)=>"archived-"+i+"-"+j),
+  }));
+  host.countTokens=()=>1;
+  let calls=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);calls++;
+    if(calls===1)return {...empty(),contextRequests:[{kind:"search",scope:"messages",query:"no matching evidence"}]};
+    assert.equal(input.retrieval.responses[0].count,0);
+    assert.deepEqual(input.history,[],"unmentioned foreign group messages remain inaccessible");
+    return empty();
+  };
+  try {
+    await retrieveControllerRound(w,p,[anchor],new AbortController().signal);
+    assert.equal(calls,2);
+    assert.ok(sourceReads<100000);
+  } finally {checking=false;}
+});
+
 test("running settings save immediately, survive reload and apply only to the next queued task", async t => {
   const { w, p, host, root } = await fixture(t);
   host.models = async () => [{provider:"test",id:"test-model",name:"Old"}, {provider:"test",id:"next-model",name:"Next"}];

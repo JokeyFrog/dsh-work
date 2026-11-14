@@ -54,17 +54,28 @@ export function isTodoBlocked(s: State, todo: Todo) {
     s.messages.some(m => m.chatId === id && todo.messageIds.includes(m.id)));
 }
 
+export function canCreateControllerTodo(s: State, m: Message, controllerId: string) {
+  const chat = s.chats.find(c => c.id === m.chatId);
+  return m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
+    (chat?.kind === "group" && isGroupMention(m, s.account?.username));
+}
+
 // Group follow-ups are evidence for existing work, not permission to create work.
 export function controllerMessagePolicy(s: State, m: Message, controllerId: string) {
-  const chat = s.chats.find(c => c.id === m.chatId);
-  const canCreate = m.chatId === `bot:${controllerId}` || chat?.kind === "direct" ||
-    (chat?.kind === "group" && isGroupMention(m, s.account?.username));
+  const canCreate = canCreateControllerTodo(s, m, controllerId);
+  const sources = new Set<string>(), blockedSources = new Set<string>();
+  const blockedChats = new Set(s.blockedChatIds);
+  // Derive lookups for this synchronous decision; state can change between calls.
+  for (const source of s.messages) {
+    if (source.chatId === m.chatId) sources.add(source.id);
+    if (blockedChats.has(source.chatId)) blockedSources.add(source.id);
+  }
+  const blocked = (t: Todo) => blockedChats.has(t.chatId) || t.messageIds.some(id => blockedSources.has(id));
   const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
-    (t.chatId === m.chatId || t.messageIds.some(id => s.messages.some(source => source.id === id && source.chatId === m.chatId))) &&
-    !isTodoBlocked(s, t))
+    (t.chatId === m.chatId || t.messageIds.some(id => sources.has(id))) && !blocked(t))
     .map(t => t.id);
   const quotedSource = m.quote?.sourceId;
-  const quotedTodoIds = quotedSource ? s.todos.filter(t => t.messageIds.includes(quotedSource) && !isTodoBlocked(s, t)).map(t => t.id) : [];
+  const quotedTodoIds = quotedSource ? s.todos.filter(t => t.messageIds.includes(quotedSource) && !blocked(t)).map(t => t.id) : [];
   return { messageId: m.id, canCreate, updateTodoIds, ...(quotedSource && {quotedTodoIds}) };
 }
 

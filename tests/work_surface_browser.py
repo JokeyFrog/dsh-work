@@ -1577,7 +1577,7 @@ with sync_playwright() as p:
         page.screenshot(path=str(out / ('todo-actions-100-' + str(width) + '.png')))
         checks.append('100-item limit, visible-row selection, desktop layout and unwrapped control labels')
         snapshot['todos'] = [todo, ordinary, ready]
-        todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 5
+        todo['title'] = '检查设备回归报告与工作区更新，保留完整事项描述。' * 12
         goto('todos')
         page.get_by_role('group', name='事项状态').get_by_role('button', name=re.compile(r'^待处理（\d+）$'), exact=True).click()
         fits('long title'); shot('todo-actions-long-detail')
@@ -1586,8 +1586,10 @@ with sync_playwright() as p:
         collapsed_height = title.bounding_box()['height']
         assert collapsed_height == 2 * title.evaluate('(el) => parseFloat(getComputedStyle(el).lineHeight)')
         summary.press('Enter')
+        expect(row.locator('.todo-details')).to_have_attribute('open', '')
         assert title.bounding_box()['height'] > collapsed_height
         summary.press('Enter')
+        expect(row.locator('.todo-details')).not_to_have_attribute('open', '')
         assert len({button.bounding_box()['y'] for button in filters.get_by_role('button').all()}) == 1
         page.get_by_role('button', name='全部', exact=True).click()
         row.locator('.todo-more > summary').focus()
@@ -1997,8 +1999,10 @@ with sync_playwright() as p:
     if args.controller_context_only:
         pointer = 'controller-session'
         def context_fixture(route):
-            response = route.fetch()
+            response = route.fetch(headers={key: value for key, value in route.request.headers.items()
+                                            if key.lower() not in ('if-none-match', 'x-hikwork-delta')})
             value = response.json()
+            value['controllerHistoryCount'] = 2
             project = next(p for p in value['projects'] if p.get('controller'))
             project['chatSessionId'] = pointer
             if isinstance(project.get('controller'), dict):
@@ -2019,6 +2023,7 @@ with sync_playwright() as p:
             route.fulfill(response=response, json=value)
         page.route('**/api/controller/segments', segments_fixture)
         goto('controller')
+        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
         page.get_by_text('已记住的习惯（1）', exact=True).click()
         page.get_by_text('记忆变更与来源', exact=True).click()
         expect(page.locator('.controller-page')).to_contain_text('已替代')

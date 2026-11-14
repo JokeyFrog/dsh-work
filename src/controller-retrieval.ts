@@ -17,7 +17,7 @@ import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema,
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
-import { controllerMessagePolicy, groupMessageCutoff, isBotMessage, originalMessage } from "./message-context.js";
+import { controllerMessagePolicy, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
@@ -35,7 +35,7 @@ export function matchingTodo(todos: Todo[], item: ControllerResult["items"][numb
 }
 
 export function controllerItemSource(s: State, controllerId: string, incoming: Message[], item: ControllerResult["items"][number], evidence: Map<string,Message>) {
-  return (!item.todoId ? incoming.find(message => item.messageIds.includes(message.id) && controllerMessagePolicy(s,message,controllerId).canCreate) : undefined)
+  return (!item.todoId ? incoming.find(message => item.messageIds.includes(message.id) && canCreateControllerTodo(s,message,controllerId)) : undefined)
     ?? evidence.get(item.messageIds[0]!);
 }
 
@@ -155,7 +155,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const allowed = (m: Message) => ownerAnchor(m) || !isBotMessage(w.s, m) && !w.s.blockedChatIds?.includes(m.chatId) &&
     w.s.chats.some(c => c.id === m.chatId && ["direct", "group"].includes(c.kind)) &&
     (!w.s.chats.some(c => c.id === m.chatId && c.kind === "group") ||
-      (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || controllerMessagePolicy(w.s, m, p.id).canCreate)));
+      (input.existingTodos.some(t => t.chatId === m.chatId) || m.time >= groupMessageCutoff() && (m.chatId === chatId || canCreateControllerTodo(w.s, m, p.id))));
   const assertCurrent = (cancellation=signal) => {
     cancellation.throwIfAborted();
     if (w.s.account?.username !== owner || w.s.paused || p.controller !== controller || !w.s.projects.includes(p) || !controller.enabled)
@@ -572,7 +572,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         const anchor = messages.find(message => item.messageIds.includes(message.id) &&
           (foreign || w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")) &&
-          controllerMessagePolicy(w.s,message,p.id).canCreate && (foreign || !current?.messageIds.includes(message.id)));
+          canCreateControllerTodo(w.s,message,p.id) && (foreign || !current?.messageIds.includes(message.id)));
         if (!current || !anchor) continue;
         const key = digest([versions.get(current.id),item]);
         let sameTodo = identityDecisions.get(key);
