@@ -67,7 +67,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     const key=props.useChat((snapshot: any) => snapshot.locations.getStep(node.data.turn,node.data.step)
       .filter((key: string) => { const row=snapshot.nodes.get(key); return row?.data.codex && row.data.blocks?.some((b: any) => b.kind === "text"); }).at(-1));
     const replaced=props.useChatNode(key ?? "", (row: any) => row?.data.finalNode?.messageId !== undefined && row.data.finalNode.messageId === node.data.finalNode?.messageId
-      || row?.data.status === "settled" && node.data.status === "settled" && JSON.stringify(row.data.blocks) === JSON.stringify(node.data.blocks));
+      || row?.data.status === "settled" && JSON.stringify(row.data.blocks) === JSON.stringify(node.data.blocks));
     return replaced ? null : props.renderSlot("conversation.chat.node",owner,selection);
   }
   decorate("conversation.chat.flow", (NativeFlow: any) => function CodexChatFlow(props: any) {

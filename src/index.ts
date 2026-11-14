@@ -41,9 +41,10 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   if(resources)try {
     const hostRequire=createRequire(join(resources,"app.asar","dsh","package.json"));
     const llm=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-llm")).href);
+    const agent=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-agent")).href);
     const session=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session")).href);
     if(typeof llm.isAgentLoopRequest==="function")isNativeRequest=llm.isAgentLoopRequest;
-    if (["fileHandleText", "offloadedImageText", "requestImageHandleText"].every(key => typeof llm[key] === "function") && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord } as unknown as CodexInputSdk;
+    if (["fileHandleText", "offloadedImageText", "requestImageHandleText"].every(key => typeof llm[key] === "function") && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
   const host = new DshHost(ctx, root, packageRoot,isNativeRequest,codexSdk);
   ctx.effect(() => () => host.dispose());

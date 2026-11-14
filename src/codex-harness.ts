@@ -63,8 +63,8 @@ export interface CodexHarnessInput {
   signal?: AbortSignal;
   notification?: (event: CodexNotification) => void;
   request?: (method: string, params: any, signal: AbortSignal) => Promise<unknown>;
-  thread?: { id: string; fork?: boolean; lastTurnId?: string };
-  threadReady?: (id: string) => Promise<void>;
+  thread?: { id: string; fork?: boolean; lastTurnId?: string; defaultEffort?: string | null };
+  threadReady?: (id: string, defaultEffort: string | null) => Promise<void>;
   policy?: { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
 }
 
@@ -110,6 +110,7 @@ export class CodexHarness {
     let terminal = false, submitted = false, closed = false, disposing = false;
     let nextId = 1, buffer = "", threadId = "", turnId = "";
     let cancelling = false, result: string | undefined;
+    let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
     let finishing: Promise<void> | undefined;
     let resolveSettled = () => {};
     let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
@@ -190,6 +191,10 @@ export class CodexHarness {
         } else send({id:message.id,error:{code:-32601,message:"Unsupported client interaction"}});
         return;
       }
+      if(message.method === "thread/settings/updated" && (!threadId || message.params?.threadId === threadId)) {
+        threadSettings=message.params.threadSettings;
+        currentEffort=threadSettings?.effort ?? threadSettings?.collaborationMode?.settings?.reasoning_effort ?? null;
+      }
       const parentThread = !message.params?.threadId || message.params.threadId === threadId;
       if (message.method === "turn/started" && parentThread) {
         turnId = message.params?.turn?.id ?? turnId;
@@ -235,13 +240,23 @@ export class CodexHarness {
       if (closed || disposing) throw Error("Codex CLI 会话已关闭");
       if (!terminal) throw Error("Codex CLI 上一轮尚未结束");
       next.signal?.throwIfAborted();
+      // 0.147 cannot hot-update a loaded thread's context window. Preserve its live
+      // harness rather than restart it or send a smaller model an oversized history.
+      if(next.model.contextWindow !== initial.model.contextWindow) throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
       input = next; abort = new AbortController();
       terminal=false; submitted=false; cancelling=false; result=undefined; turnId=""; finishing=undefined;
       settled = new Promise<void>(resolve => { resolveSettled = resolve; });
       relay.updateModel(input.model);
       input.signal?.addEventListener("abort",cancel,{once:true});
       try {
-        await input.threadReady?.(threadId);
+        await input.threadReady?.(threadId,defaultEffort);
+        if(input.model.effort === undefined && currentEffort !== defaultEffort) {
+          if(!threadSettings?.collaborationMode) throw Error("当前 Codex CLI 未提供默认思考等级恢复接口，请新建对话");
+          const mode=structuredClone(threadSettings.collaborationMode);
+          mode.settings.reasoning_effort=defaultEffort;
+          await request("thread/settings/update",{threadId,collaborationMode:mode});
+        }
+        currentEffort=input.model.effort ?? defaultEffort;
         submitted=true;
         const started = await request("turn/start", {
           threadId, cwd:input.cwd, model:input.model.model,
@@ -253,7 +268,7 @@ export class CodexHarness {
         if (input.signal?.aborted) cancel();
         const owner=input;
         return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[])=>{
-          if(input!==owner || terminal || !turnId || cancelling)throw Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列");
+          if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
           await request("turn/steer",{threadId,expectedTurnId:turnId,input:[{type:"text",text:prompt,text_elements:[]},...images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`}))]});
         }});
       } catch(error) {
@@ -266,14 +281,16 @@ export class CodexHarness {
       await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:"0.2.0"},capabilities:{experimentalApi:true}});
       send({method:"initialized",params:{}});
       const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
-      const {thread}=await request(method,{
+      const created=await request(method,{
         model:initial.model.model,cwd:initial.cwd,
         ...(initial.policy ?? {}),
         modelProvider:"amr_dsh",
         ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
         ...(initial.instructions?{developerInstructions:initial.instructions}:{}),
       });
-      threadId=thread.id;
+      threadId=created.thread.id;
+      defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;
+      currentEffort=created.reasoningEffort ?? null;
       terminal=true;
       if(key)this.clients.set(key,{begin,dispose});
       return await begin(initial);

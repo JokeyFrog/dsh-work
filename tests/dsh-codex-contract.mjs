@@ -16,7 +16,7 @@ const sdk=resolve(process.argv[2]??".runtime/dsh-sdk/dsh/node_modules");
 const load=name=>import(pathToFileURL(join(sdk,"@deepseek-ai",name,"lib/index.js")));
 const {Context}=await load("cordis");
 const {Session,SessionStore,appendPluginRecord}=await load("dsh-session");
-const {AgentRegistry,modelSelectionProjectionDefinition:modelProjection}=await load("dsh-agent");
+const {AgentRegistry,emitAgentEvent,modelSelectionProjectionDefinition:modelProjection}=await load("dsh-agent");
 const llmSdk=await load("dsh-llm");
 const {LlmError,createUserMessage,isAgentLoopRequest}=llmSdk;
 const {SystemPrompt}=await load("dsh-system-prompt");
@@ -29,6 +29,8 @@ const root=await mkdtemp(resolve(".runtime/native-chat-compat/sdk-"));
 const cwd=await mkdtemp(join(tmpdir(),"amr-native-dsh-"));
 const home=join(root,"codex-home");await mkdir(home);
 await writeFile(join(cwd,"README.md"),"# Synthetic project\n");
+const skillFolder=join(cwd,".agents/skills/dsh-native-fixture");await mkdir(skillFolder,{recursive:true});
+await writeFile(join(skillFolder,"SKILL.md"),"---\nname: dsh-native-fixture\ndescription: Synthetic native DSH bridge skill fixture.\n---\nDSH_NATIVE_SKILL_MARKER\n");
 await writeFile(join(cwd,"A"),"SYNTHETIC_A\n");await writeFile(join(cwd,"B"),"SYNTHETIC_B\n");
 await writeFile(join(home,"config.toml"),'approval_policy = "on-request"\nsandbox_mode = "read-only"\n');
 const upload=join(cwd,"uploaded.txt");await writeFile(upload,"FIXTURE_FILE_CONTENT\n");
@@ -47,6 +49,7 @@ const server=createServer(async(req,res)=>{
   const message=(text,phase="final_answer")=>({type:"message",id:"msg-"+requests.length+"-"+phase,role:"assistant",phase,status:"completed",content:[{type:"output_text",text,annotations:[]}]});
   let output;
   if(["read","steer"].includes(mode)&&wire===1){
+   if(mode==="read")assert.ok(inputs.includes("DSH_NATIVE_SKILL_MARKER"),"native CLI must load a plain-text skill through the production bridge");
    output=[message("先读取 README，再汇总结果。","commentary"),call(mode==="steer"?"A":"README.md")];
   }else if(mode==="steer"&&wire===2){
    assert.ok(inputs.includes("改读 B"),"native turn/steer must reach Codex before it plans another tool");output=[call("B")];
@@ -129,7 +132,18 @@ agent=new ReactLoopAgent(ctx,session.id,{provider:"fixture",model:"fixture-coder
 const detach=agents.enter(agent);await agents.announce(agent,"startup");
 ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id]}]});
 const harness=new CodexHarness({home});
-const bridge=new DshCodexBridge(ctx,root,isAgentLoopRequest,{...llmSdk,appendRecord:appendPluginRecord},harness);
+const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
+harness.start=async input=>{
+ const control=await nativeStart(input),nativeSteer=control.steer;
+ control.steer=async(...args)=>{
+  const restored=session.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init());
+  assert.ok(restored["next-step"].some(m=>JSON.stringify(m).includes("改读 B")),"Steer must stay durable until native admission is acknowledged");
+  steerBeforeAck=true;
+  await nativeSteer(...args);await new Promise(resolve=>setTimeout(resolve,500));
+ };
+ return control;
+};
+const bridge=new DshCodexBridge(ctx,root,isAgentLoopRequest,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent},harness);
 bridge.bind(()=>({harness:projectHarness,assistant:{provider:"fixture",model:"fixture-coder",name:"项目",path:cwd}}));
 async function chat(text,content=[]){
  wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text},...content]}));
@@ -140,12 +154,12 @@ async function chat(text,content=[]){
 }
 const results={};
 try{
- assert.equal(await chat("第一轮：请核对项目"),finalText);
+ assert.equal(await chat("第一轮：按 $dsh-native-fixture 请核对项目"),finalText);
  assert.equal(nativeCalls,0);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
- results.nativeDriver=true;results.nativeExecutionOnly=true;
+ results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
  mode="steer";await chat("依次读取 A 并等待纠偏");
- assert.ok(JSON.stringify(requests.at(-1).input).includes("SYNTHETIC_B"));assert.equal(agent.inbox.nextStep.length,0);results.steer=true;
+ assert.ok(JSON.stringify(requests.at(-1).input).includes("SYNTHETIC_B"));assert.equal(agent.inbox.nextStep.length,0);assert.ok(steerBeforeAck);results.steer=true;results.steerDurableUntilAck=true;
  mode="approval-cancel";wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"原生审批取消"}]}));await agent.whenIdle();
  assert.equal(session.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"aborted");
  assert.equal(wire,1);await assert.rejects(readFile(join(cwd,"NEVER_APPROVED")));results.nativeApprovalCancel=true;

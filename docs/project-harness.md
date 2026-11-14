@@ -20,7 +20,9 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 模型来自 DSH 真实目录，仅接受 `api: openai-responses` 且具有合法 HTTP(S) `baseURL` 的提供方。目录只返回 `harnesses` 能力标记，不向客户端返回端点、凭据引用和认证头。
 
-后台用 `llm.listConfigurableProviders()` 定位当前配置，使用 `resolveCallConfig/resolveModelInfo` 解析模型和思考等级映射，`apiKeyEnv` 继续经 `ctx.credentials.resolve` 解析。每个 DSH 回合开始读取配置，运行中保持该回合的快照。输出与压缩策略由原生 Codex 管理。
+后台用 `llm.listConfigurableProviders()` 定位当前配置，使用 `resolveCallConfig/resolveModelInfo` 解析模型和思考等级映射，`apiKeyEnv` 继续经 `ctx.credentials.resolve` 解析。每个 DSH 回合开始读取配置，运行中保持该回合的快照。思考等级关闭映射为原生 none；恢复默认时保留当前完整 collaborationMode，只恢复已保存的原生默认 effort。输出与压缩策略由原生 Codex 管理。
+
+当前 CLI 0.147.0 不能热更新已加载线程的上下文容量。相同容量的模型、端点和思考等级可在续聊时更新；切换不同容量时，在提交回合前明确提示新建对话，保留原线程及后台终端。适配器不通过重启或重建线程绕过该限制。
 
 子进程连接带随机令牌的回环入口，宿主将请求转给 DSH 配置的第三方 API。DSH 解析出的密钥和自定义认证头不注入子进程、不写入 Codex 配置，也不交给网页。转接支持 `/responses`、`/responses/compact` 和 `/models`，透传原生请求、成功响应和协议头，拒绝重定向并隐藏上游失败正文。无需另配 OpenAI 账号。第三方网关须接受该 CLI 实际使用的 Responses 工具类型、命名空间、SSE、图像和压缩协议。
 
@@ -30,11 +32,11 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 每个 DSH 会话对应一个持久的原生 app-server 和 thread，正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载或会话销毁才关闭对应进程。进程恢复通过原生 `thread/resume` 继续 CLI 自己的持久历史，不逐轮重放整段 DSH 对话。DSH 切换至 Codex 的旧历史仅作为迁移输入；DSH 的 system/developer 提示不覆盖原生 Codex 提示。
 
-运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才持久化为已消费输入。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止按钮使用 `turn/interrupt`。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
+运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才通过 SDK 原子批次将对应输入写入可见记录并移出队列，后来插入的输入不受影响；DSH 最终完成等待本轮准入落盘。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止按钮使用 `turn/interrupt`。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
-原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
+原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。MCP 表单保留单选/多选枚举、数组、数值与布尔类型，按原生 schema 校验后才返回 accept，错误输入可修正。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
 
-线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标和已完成的原生回合 ID，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
+线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标、已完成的原生回合 ID 和原生默认 effort，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
 
 只有父线程 `turn/completed` 的 `completed` 状态构成正常结束。已提交回合后丢失进程或启动确认时保留 unknown/待核对，不盲目重新派发。业务验收仍由原有回执规则判断。
 

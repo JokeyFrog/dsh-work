@@ -116,7 +116,7 @@ export async function resolveCodexModel(
     profile.models?.find((m) => m.id === selected.model)?.reasoningEfforts;
   const effort =
     selected.reasoningEffort === "off"
-      ? undefined
+      ? "none"
       : mapping && typeof mapping === "object"
         ? (mapping[selected.reasoningEffort] ?? undefined)
         : selected.reasoningEffort;

@@ -71,6 +71,31 @@ test("native approval choices return the original Codex decisions and permission
   assert.deepEqual(await codexInteraction(agent,"item/permissions/requestApproval",{permissions:{network:{enabled:true}}},signal),{permissions:{},scope:"turn"});
 });
 
+test("MCP form answers retain arrays, enum values, booleans and numeric validation", async () => {
+  let attempts=0;
+  const agent={ctx:{userQuestions:{ask:async(request:any)=>{
+    attempts++;
+    const field=(id:string)=>request.questions.find((q:any)=>q.id===id);
+    assert.equal(field("regions").multiSelect,true);
+    assert.deepEqual(field("regions").options.map((o:any)=>o.label),["华东 (east)","华西 (west)"]);
+    return {answers:[
+      {id:"scopes",selected:["read","write"]},
+      {id:"regions",selected:["华东 (east)","华西 (west)"]},
+      {id:"mode",selected:["正式 (prod)"]},
+      {id:"enabled",selected:["否"]},
+      {id:"retries",selected:[],custom:attempts===1?"NaN":"2"},
+    ]};
+  }}}};
+  const response=await codexInteraction(agent,"mcpServer/elicitation/request",{mode:"form",message:"选择本次权限",requestedSchema:{type:"object",required:["scopes","regions","mode","enabled","retries"],properties:{
+    scopes:{type:"array",items:{type:"string",enum:["read","write"]},minItems:1},
+    regions:{type:"array",items:{anyOf:[{const:"east",title:"华东"},{const:"west",title:"华西"}]},minItems:1},
+    mode:{type:"string",oneOf:[{const:"prod",title:"正式"},{const:"test",title:"测试"}]},
+    enabled:{type:"boolean"},retries:{type:"integer",minimum:0,maximum:3},
+  }}},new AbortController().signal);
+  assert.equal(attempts,2,"invalid numeric input must be corrected before returning accept");
+  assert.deepEqual(response,{action:"accept",content:{scopes:["read","write"],regions:["east","west"],mode:"prod",enabled:false,retries:2}});
+});
+
 test("presentation log failure never throws into Codex and native child records stay separate", () => {
   const records:any[]=[];
   const mirror=new CodexMirror({}, {turn:1,step:1},"fixture",(_s,type,data)=>{records.push({type,data});});

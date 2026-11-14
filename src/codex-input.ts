@@ -3,6 +3,7 @@ import type { WorkerImage } from "./types.js";
 /** Functions come from the installed DSH SDK, including its attachment vocabulary. */
 export interface CodexInputSdk {
   appendRecord(session: any, type: string, data: unknown): unknown;
+  emitAgentEvent?(ctx: any, agent: any, name: string, data: unknown): void;
   fileHandleText(ref: any, path: string | undefined): string;
   offloadedImageText(ref: any, access?: { readonlyPath: string }): string;
   requestImageHandleText(ref: any, version: any, access?: { readonlyPath: string }): string;

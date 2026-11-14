@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** Present Codex-owned decisions through DSH; do not replace Codex permission policy. */
 export async function codexInteraction(agent: any, method: string, params: any, signal: AbortSignal) {
   const questions = agent.ctx.userQuestions;
@@ -41,20 +43,7 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     }
     const schema = params.requestedSchema;
     const fields = Object.entries(schema?.properties ?? {});
-    if (fields.length) {
-      const answers = await ask(fields.map(([id, raw]) => {
-        const field = raw as any;
-        return { id, question: field.title ?? id, detail: field.description, ...(field.enum ? { options: field.enum.map((value: unknown) => ({ label: String(value) })) } : {}) };
-      }));
-      const content: Record<string, unknown> = {};
-      for (const [id, raw] of fields) {
-        const field = raw as any, answer = answers.find(a => a.id === id);
-        const value = answer?.custom ?? answer?.selected[0];
-        if (value === undefined) continue;
-        content[id] = field.type === "number" || field.type === "integer" ? Number(value) : field.type === "boolean" ? value === "true" : value;
-      }
-      return { action: "accept", content };
-    }
+    if (fields.length) return mcpForm(ask,params,fields);
     const answers = await ask([{id:"elicitation",question:params.message??"MCP 服务请求确认",options:[{label:"确认"},{label:"拒绝"}]}]);
     return {action:answers[0]?.selected.includes("确认")?"accept":"decline",content:{}};
   }
@@ -63,4 +52,42 @@ export async function codexInteraction(agent: any, method: string, params: any, 
   const raw = answers.find(a => a.id === "response")?.custom;
   if (!raw) throw Error("Codex 交互已取消");
   return JSON.parse(raw);
+}
+
+/** Preserve the typed values in the CLI's MCP elicitation schema. */
+async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];custom?:string}[]>, params:any, fields:[string,unknown][]) {
+  const schema=params.requestedSchema;
+  const validator=z.fromJSONSchema(schema);
+  const choices=(field:any):{label:string;value:unknown}[] => {
+    if(field.type==="boolean")return [{label:"是",value:true},{label:"否",value:false}];
+    const source=field.type==="array"?field.items:field;
+    const options=source?.oneOf??source?.anyOf;
+    if(options)return options.map((option:any)=>({label:option.title?`${option.title} (${option.const})`:String(option.const),value:option.const}));
+    return (source?.enum??[]).map((value:unknown,index:number)=>({label:source.enumNames?.[index]?`${source.enumNames[index]} (${value})`:String(value),value}));
+  };
+  let error="";
+  for (;;) {
+    const answers=await ask(fields.map(([id,raw],index)=>{
+      const field=raw as any,options=choices(field);
+      return {id,question:field.title??id,detail:[index===0?params.message:undefined,field.description,error].filter(Boolean).join("\n"),...(field.type==="array"?{multiSelect:true}:{}),...(options.length?{options:options.map(({label})=>({label}))}:{})};
+    }));
+    try {
+      const content:Record<string,unknown>={};
+      for(const [id,raw]of fields){
+        const field=raw as any,answer=answers.find(a=>a.id===id),options=choices(field);
+        const selected=(answer?.selected??[]).map(label=>options.find(option=>option.label===label)?.value);
+        const custom=answer?.custom;
+        if(field.type==="array") {
+          const extra=custom===undefined||custom===""?[]:JSON.parse(custom);
+          if(!Array.isArray(extra))throw Error(`${id}: 请输入 JSON 数组`);
+          content[id]=selected.length||extra.length||custom!==undefined?[...selected,...extra]:field.default??[];
+        } else if(custom!==undefined) content[id]=field.type==="number"||field.type==="integer"?custom.trim()===""?undefined:Number(custom):field.type==="boolean"?JSON.parse(custom):custom;
+        else if(selected.length)content[id]=selected[0];
+        if(content[id]===undefined&&field.default!==undefined&&field.default!==null)content[id]=field.default;
+      }
+      const parsed=validator.safeParse(content);
+      if(parsed.success)return {action:"accept",content:parsed.data};
+      error=parsed.error.issues.map(issue=>`${issue.path.join(".")}: ${issue.message}`).join("\n");
+    } catch(cause) { error=cause instanceof Error?cause.message:"MCP 表单格式无效"; }
+  }
 }

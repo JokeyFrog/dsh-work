@@ -11,11 +11,11 @@ import { CodexMirror } from "./codex-mirror.js";
 type Resolver = Parameters<NonNullable<Host["bindProjectHarness"]>>[0];
 type Policy = { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
 type Selection = { harness: Harness; policy?: Policy };
-type ThreadLink = { sessionId: string; sessionCreatedAt: number; threadId: string; nativeCursor: number; lastTurnId?: string };
+type ThreadLink = { sessionId: string; sessionCreatedAt: number; threadId: string; nativeCursor: number; lastTurnId?: string; defaultEffort?: string | null };
 type Active = {
   agent: any; position: { turn: number; step: number }; mirror: CodexMirror;
-  ready: Promise<CodexRun>; steering: Promise<void>; done: boolean;
-  push: (value: any) => void; signal: AbortSignal; route: any; supportsImages: boolean; nativeTurnId?: string;
+  ready: Promise<CodexRun>; control?: CodexRun; steering: Promise<void>; done: boolean;
+  push: (value: any) => void; signal: AbortSignal; route: any; supportsImages: boolean; ended: boolean; steerError?: Error; nativeTurnId?: string;
 };
 
 /** DSH admits input and paints events; the unmodified Codex app-server owns the harness. */
@@ -92,6 +92,7 @@ export class DshCodexBridge {
       try {
         const link = JSON.parse(await readFile(join(this.root,"codex-threads",session.id+".json"),"utf8"));
         if (link.sessionId !== session.id || typeof link.threadId !== "string" || !/^[\w-]{1,256}$/.test(link.threadId) || !Number.isSafeInteger(link.nativeCursor) || link.nativeCursor < -1) throw Error("Codex 线程映射无效");
+        if (link.defaultEffort !== undefined && link.defaultEffort !== null && typeof link.defaultEffort !== "string") throw Error("Codex 默认思考等级记录无效");
         if (link.lastTurnId !== undefined && (typeof link.lastTurnId !== "string" || !/^[\w-]{1,256}$/.test(link.lastTurnId))) throw Error("Codex 回合映射无效");
         if (link.sessionCreatedAt === session.header.createdAt) this.threads.set(session.id, link);
       } catch(error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -126,23 +127,35 @@ export class DshCodexBridge {
     return codexInput(this.ctx, this.sdk!, messages, route, signal);
   }
   private steer(run: Active) {
+    const control=run.control;
+    if(!control)return;
     run.steering = run.steering.then(async () => {
-      const control = await run.ready;
-      if (run.done || run.signal.aborted || !run.agent.inbox?.nextStep.length) return;
-      const messages = run.agent.inbox.claim("next-step", run.position.turn);
+      if (run.done || run.ended || run.signal.aborted || !run.agent.inbox?.nextStep.length) return;
+      const messages = [...run.agent.inbox.nextStep];
       if (!messages.length) return;
       try {
         const input = await this.input(run.route, messages, run.signal);
         if (input.images.length && !run.supportsImages) throw Error("DSH 项目模型未声明读图能力");
         await control.steer(input.prompt, input.images);
-        for (const message of messages) run.agent.session.append("user/message", message, { surfaceOp: "append" });
+        if(run.signal.aborted)return;
+        // Keep input durable in the inbox until native admission succeeds. Commit the
+        // transcript and only those pending identities together; later inputs stay queued.
+        const pending=run.agent.inbox.nextStep;
+        const removals=messages.map(message=>({message,index:pending.findIndex((m:any)=>m.id===message.id)}));
+        if(removals.some(({message,index})=>index<0||JSON.stringify(pending[index])!==JSON.stringify(message))) throw Error("追加输入在准入期间发生变化，请核对原生对话");
+        run.agent.session.append([
+          ...messages.map(message=>["user/message",message,{surfaceOp:"append"}]),
+          ...removals.sort((a,b)=>b.index-a.index).map(({index})=>["agent/inbox/spliced",{target:"next-step",start:index,removedCount:1,inserted:[]}]),
+        ]);
+        for(const message of messages)this.sdk?.emitAgentEvent?.(this.ctx,run.agent,"agent/inbox/claimed",{message,turn:run.position.turn});
         await this.ctx.sessions.flush(run.agent.session);
       } catch (error) {
-        // Failed admission remains visible and pending, without an automatic duplicate request.
-        for (const message of messages) run.agent.send(message, "next-turn", false);
-        if (!run.done && !run.signal.aborted) {
+        // A definite rejection after native completion stays pending for the next turn.
+        if(run.ended&&(error as {code?:unknown}).code!==undefined)return;
+        if (!run.signal.aborted) {
           this.uncertainSessions.add(run.agent.id);
-          run.push({ error: Error("Codex 追加输入未取得确认，请核对对话；输入已保留") });
+          run.steerError=Error("Codex 追加输入未完成准入持久化，请核对对话；输入已保留");
+          run.push({error:run.steerError});
           control();
         }
         throw error;
@@ -182,7 +195,7 @@ export class DshCodexBridge {
     const mirror = new CodexMirror(agent.session, position, randomUUID(), this.sdk.appendRecord);
     let resolveReady!: (run: CodexRun) => void, rejectReady!: (error: unknown) => void;
     const ready = new Promise<CodexRun>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-    const run: Active = { agent, position, mirror, signal, push, route, supportsImages:model.inputModalities?.includes("image") ?? false, done: false, ready, steering: Promise.resolve() };
+    const run: Active = { agent, position, mirror, signal, push, route, supportsImages:model.inputModalities?.includes("image") ?? false, ended:false, done: false, ready, steering: Promise.resolve() };
     void run.ready.catch(() => {});
     this.active.set(agent.id, run);
     let control: CodexRun | undefined;
@@ -192,9 +205,9 @@ export class DshCodexBridge {
         id: agent.id + "-" + randomUUID(), sessionId: this.sessionKey(agent), root: this.root,
         cwd: await this.ctx.workingDirectory.ensure(agent, signal), model, ...input, signal,
         ...(selection.policy ? { policy: selection.policy } : {}),
-        ...(thread ? { thread: { id: thread.threadId, fork: thread.sessionId !== agent.id, lastTurnId:thread.lastTurnId } } : {}),
-        threadReady: async threadId => {
-          const link={sessionId:agent.id,sessionCreatedAt:agent.session.header.createdAt,threadId,nativeCursor:log.at(-1)?.seq ?? -1,...(thread?.lastTurnId?{lastTurnId:thread.lastTurnId}:{})};
+        ...(thread ? { thread: { id: thread.threadId, fork: thread.sessionId !== agent.id, lastTurnId:thread.lastTurnId, defaultEffort:thread.defaultEffort } } : {}),
+        threadReady: async (threadId,defaultEffort) => {
+          const link={sessionId:agent.id,sessionCreatedAt:agent.session.header.createdAt,threadId,defaultEffort,nativeCursor:log.at(-1)?.seq ?? -1,...(thread?.lastTurnId?{lastTurnId:thread.lastTurnId}:{})};
           await this.saveThread(link);
           mirror.threadId = threadId;
           try { this.sdk!.appendRecord(agent.session,"plugin:amr-codex/thread",{...position,...link}); } catch {}
@@ -206,7 +219,7 @@ export class DshCodexBridge {
         },
         notification: event => {
           mirror.accept(event);
-          if (event.method === "turn/completed" && event.params?.threadId === mirror.threadId) run.nativeTurnId = event.params?.turn?.id;
+          if (event.method === "turn/completed" && event.params?.threadId === mirror.threadId) {run.ended=true;run.nativeTurnId = event.params?.turn?.id;}
           if (event.method === "turn/completed" && event.params?.threadId === mirror.threadId && event.params?.turn?.status === "interrupted" && !signal.aborted) agent.cancel({kind:"user"});
           if (!run.done && event.params?.threadId === mirror.threadId && event.method === "thread/tokenUsage/updated") {
             const last = event.params?.tokenUsage?.last;
@@ -216,7 +229,9 @@ export class DshCodexBridge {
         message() {},
         finished: async outcome => {
           if (finished) return;
+          await run.steering.catch(()=>{});
           run.done = finished = true;
+          if(run.steerError)outcome={state:"unknown",error:run.steerError.message};
           mirror.end(outcome.state !== "done");
           if (outcome.state === "unknown") this.uncertainSessions.add(agent.id);
           if (outcome.state === "done") {
@@ -227,6 +242,7 @@ export class DshCodexBridge {
       });
       void started.then(resolveReady, rejectReady);
       control = await run.ready;
+      run.control=control;
       this.steer(run);
       while (true) {
         while (events.length) { const event = events.shift(); if (event.error) throw event.error; yield event; }

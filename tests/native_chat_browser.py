@@ -11,7 +11,7 @@ def verify_native_chat(page, base, out):
         assert not errors, {"errors":errors,"detail":page.evaluate("globalThis.__nativeFixtureError") }
         expect(page.locator('[data-native-case="replay"]')).to_be_visible()
         states = {}
-        for name in ['live', 'settled', 'closed', 'replay']:
+        for name in ['live', 'answer-live', 'settled', 'closed', 'replay']:
             section = page.locator('[data-native-case="' + name + '"]')
             expect(section).to_contain_text('先读取 README，再汇总结果。')
             expect(section.locator('[data-chat-call-id]')).to_have_count(1)
@@ -20,7 +20,7 @@ def verify_native_chat(page, base, out):
                 expect(section.locator('code')).to_have_text('README.md')
             states[name] = section.locator('[data-chat-flow-kind]').evaluate_all('(nodes) => nodes.filter(n => n.textContent.trim() && ["assistant-step","tool-call"].includes(n.dataset.chatFlowKind)).map(n => n.dataset.chatFlowKind)')
         assert states['live'] == ['assistant-step', 'tool-call'], states
-        for name in ['settled', 'closed', 'replay']:
+        for name in ['answer-live', 'settled', 'closed', 'replay']:
             assert states[name] == ['assistant-step', 'tool-call', 'assistant-step'], states
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.screenshot(path=str(out / ('native-chat-' + mode + '.png')), full_page=True)

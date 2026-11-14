@@ -46,6 +46,7 @@ function buildCase(name){
   else if(result?.type==="abandonment")a.settleAssistant(result.attemptId);
   a.flush();
   if(name==="live"&&row.kind==="durable"&&row.event.type==="plugin:amr-codex/item"&&row.event.data.events.some(e=>e.method==="item/started"&&e.params?.item?.type==="commandExecution"))break;
+  if(name==="answer-live"&&row.kind==="frame"&&row.frame.type==="chunk"&&row.frame.chunk?.type==="block-end")break;
   if(name==="settled"&&row.kind==="frame"&&row.frame.type==="end")break;
  }
  return a;
@@ -75,4 +76,4 @@ function Case({name}){
   useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
   t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{["live","settled","closed","replay"].map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{["live","answer-live","settled","closed","replay"].map(name=><Case key={name} name={name}/>)}</main>);

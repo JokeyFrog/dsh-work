@@ -65,6 +65,7 @@ test("Codex reads the active DSH Responses profile and resolves its credential o
   assert.equal(route.effort, "xhigh");
   assert.equal(route.headers.Authorization, "Bearer secret-key");
   assert.equal(route.contextWindow, 131072);
+  assert.equal((await resolveCodexModel(ctx,{...assistant,reasoningEffort:"off"})).effort,"none");
   assert.equal(
     codexProfile(context({ api: "openai-completions" }), "gateway"),
     undefined,
@@ -203,6 +204,25 @@ test("native command, custom-tool and compaction Responses items cross the relay
   const text = await response.text();
   assert.ok(text.includes("exec_command"));
   assert.ok(text.includes("touch /tmp"));
+});
+test("native compaction and model discovery use the configured route without rewriting payloads", async (t) => {
+  const seen: {path?:string;body:string;auth?:string;protocol?:string}[]=[];
+  const upstream=createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    seen.push({path:req.url,body:Buffer.concat(chunks).toString(),auth:req.headers.authorization,protocol:req.headers["x-codex-turn-metadata"] as string});
+    res.writeHead(200,{"Content-Type":"application/json","x-codex-test-protocol":"preserved"});res.end('{"output":[],"object":"response.compaction"}');
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{upstream.closeAllConnections();upstream.close();});
+  const route={model:"custom",baseURL:`http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`,headers:{Authorization:"Bearer first"}};
+  const relay=await codexRelay(route,new AbortController().signal);t.after(relay.close);
+  const body=' { "model": "custom", "input": [{"type":"compaction","encrypted_content":"native-opaque"}] } ';
+  const compact=await fetch(relay.url+"/responses/compact",{method:"POST",headers:{Authorization:"Bearer "+relay.token,"x-codex-turn-metadata":"native"},body});
+  assert.equal(await compact.text(),'{"output":[],"object":"response.compaction"}');assert.equal(compact.headers.get("x-codex-test-protocol"),"preserved");
+  assert.deepEqual(seen[0],{path:"/v1/responses/compact",body,auth:"Bearer first",protocol:"native"});
+  relay.updateModel({...route,headers:{Authorization:"Bearer second"}});
+  const models=await fetch(relay.url+"/models?client_version=fixture",{headers:{Authorization:"Bearer "+relay.token}});await models.text();
+  assert.equal(seen[1].path,"/v1/models?client_version=fixture");assert.equal(seen[1].auth,"Bearer second");
 });
 test("a lost turn-start acknowledgement remains unknown through the native DSH bridge", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "codex process contract "));
