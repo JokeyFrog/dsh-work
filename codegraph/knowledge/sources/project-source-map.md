@@ -6,6 +6,8 @@ updated: 2026-11-14
 
 2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[验收](../../../docs/verification/2026-11-14-project-codex-harness.md)为准：复用 DSH Responses 模型、凭据与工具权限，覆盖派发及原生新建/继续对话，未知执行结果保持待核对。Codex CLI 0.147.0、DSH SDK 0.2.2-rc.2 的隔离契约与浏览器验证不代表真实网关或运行环境已发布。
 
+同日[原生聊天兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)进一步确认 6 类缺口：过程消息/顺序、运行中纠偏、结束回合、文件附件、PTC 图片和历史图片预算。原生组件已用于隔离渲染，但尚未完整适配；能力表述以该审查及更新后的当前契约为准。
+
 2026-11-14 的记忆 MCP 核验与主动事实澄清以[记忆中心契约](../../../docs/memory-center.md)、[来源澄清契约](../../../docs/controller-progression.md#hiklink-来源澄清)及[本轮验证](../../../docs/verification/2026-11-14-controller-knowledge-clarification.md)为准。当前安装版查询桥实际读取知识指南、目录、搜索、正文和技能搜索通过；候选代码补齐后台查询、无项目事实问询及专用澄清草稿保留。新代码尚未重载或验收真实业务发信。
 
 2026-11-14 工作台响应优化以[上下文契约](../../../docs/controller-context.md#消息证据筛选与工作台响应2026-11-14)、[当前摘要](../current/work-surface.md#工作台响应优化2026-11-14)和[本轮验收](../../../docs/verification/2026-11-14-workbench-response-performance.md)核对：真实性能采样定位消息证据筛选的重复关联扫描，入口判断与完整关联计算分开；同数据召回和搜索均已重放，模拟、SDK 与本机加载分别记录。
