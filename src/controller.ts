@@ -10,6 +10,7 @@ import { reviewedNotice, applyReviewedNotice } from "./deployment-notice.js";
 import { activityForTodo, observesProjectActivity, recordInvestigationEvidence, EVIDENCE_READ_VERSION } from "./project-activity.js";
 import { readProjectActivity } from "./project-evidence.js";
 import { readClosureReview } from "./controller-closure-review.js";
+import { queueSourceClarification } from "./source-clarification.js";
 import { validateTodoTransitions, applyTodoTransition } from "./controller-closure.js";
 import { repairProgressionReport, applyFollowup } from "./controller-followup.js";
 import { lifecycleState, lifecycleVersion, reconcileLifecycle, nextLifecycleEvent, finishLifecycle, reviewDelay, type LifecycleEvent } from "./controller-lifecycle.js";
@@ -740,6 +741,8 @@ export class Controller {
           current(); round.assertCurrent();
           if (automatic?.reply && !currentPreparedReply(w,automatic.reply)) throw Error("归档期间答复证据已变化");
           Object.assign(todo!,nextTodo);
+          const sourceRun = w.s.runs.find(run => run.id === todo!.runId && run.state === "done" && run.progression);
+          if (sourceRun) queueSourceClarification(w, todo!, sourceRun);
           for (const m of round.history) {
             if (nextTodo.messageIds.includes(m.id) && !w.s.messages.some(old => old.id === m.id)) w.s.messages.push(m);
           }
@@ -1176,7 +1179,7 @@ export class Controller {
                 suggestion: d.suggestion,
                 recommendedProjectId: d.recommendedProjectId ?? old.recommendedProjectId,
                 projectMatches: d.projectMatches ?? old.projectMatches, questions: d.questions, acceptance: d.acceptance, contextComplexity: d.contextComplexity,
-                sourceQuestions: [], questionItems: old.questionItems?.filter(q=>d.questions?.includes(q.text)),
+                sourceQuestions: old.sourceQuestions?.filter(q=>d.questions?.includes(q)), questionItems: old.questionItems?.filter(q=>d.questions?.includes(q.text)),
                 routingCheckedAt: Date.now(),
                 needsClarification: d.needsClarification,
                 messageIds: [...new Set([...old.messageIds, ...d.messageIds])],

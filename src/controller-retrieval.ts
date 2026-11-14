@@ -22,6 +22,7 @@ import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
 import {validateTodoTransitions} from "./controller-closure.js";
+import { controllerMemoryServices, queryControllerMemory, memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
 
 class EvidenceLookupError extends Error {}
 const activeReaders = new WeakMap<Workbench, AbortableCalls>();
@@ -97,10 +98,15 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const projectSnapshots=new Map<string,string>();
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
-  const instructions = await readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8");
+  const instructions = (await Promise.all([
+    readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8"),
+    readFile(join(w.packageRoot, "agent/controller-evidence.md"), "utf8"),
+  ])).join("\n\n");
   const ceiling = await sessions.budget(assistant, signal) - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
+    memoryServices: Object.entries(controllerMemoryServices).map(([service, value]) => ({ service, tools: ["tools/list", ...value.tools] })),
+    memoryEvidence: [] as MemoryEvidence[],
     authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     resolutionEvidence: undefined as {id:string;summary:string}|undefined,
@@ -205,7 +211,17 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const readEvidence = async (q: ContextRequest) => {
     assertCurrent();
     let count = 0, nextOffset: number | undefined, issue: string | undefined, projectIds: string[] | undefined;
-    if (q.kind === "around") {
+    if (q.kind === "memory") {
+      const { kind, ...query } = q;
+      let result: unknown;
+      try { result = await queryControllerMemory(w, query, signal); }
+      catch { assertCurrent(); throw new EvidenceLookupError("记忆中心 MCP 查询未成功；保留知识缺口，可稍后重试，不能把未取得的知识当作事实"); }
+      assertCurrent();
+      const row = { ...query, result, id: memoryEvidenceId({ ...query, result }), readAt: Date.now() };
+      if (JSON.stringify(result).length > 96000 || sessions.count({ ...input, memoryEvidence: [...input.memoryEvidence, row] }) > limit)
+        throw new EvidenceLookupError("知识证据超过本轮预算；请缩小检索范围、条数或正文行范围后补读");
+      input.memoryEvidence.push(row); count = 1;
+    } else if (q.kind === "around") {
       const m = [...messages, ...input.history].find(m => m.id === q.messageId) ?? w.s.messages.find(m => m.id === q.messageId && m.chatId === chatId && allowed(m));
       if (!m || !allowed(m)) throw new EvidenceLookupError("前后文必须围绕本轮已读取且可访问的消息");
       const rows = ownerAnchor(m) ? messages : await w.history(m.chatId, m.seq, { before: q.before, after: q.after });

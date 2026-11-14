@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-12
+updated: 2026-11-14
 ---
 # 高匹配度待办推进与项目记忆
 
@@ -81,6 +81,10 @@ worker 在最终回复末尾附上 AMR_RESULT 结构化报告。项目对话显�
 本地验证与真实边界见[验证记录](verification/2026-11-04-auto-progression.md)。
 
 ## HikLink 来源澄清
+
+2026-11-14，主控在消息整理或事项复核时，可直接为原发起人掌握的产品、版本、现象和复现条件准备 `automaticReply.purpose="clarification"`，不依赖代码项目匹配或已完成 worker。背景与缺口须引用本轮已读证据，独立复核还须明确返回 `clarificationOnly=true`；双方评分达到 0.99 且事实、风险、收件人、重复及等待检查通过才自动发送。业务取舍和授权问题继续由本人决定；技术进展仍需项目或执行证据。后台知识补读见[记忆中心契约](memory-center.md)。
+
+事实澄清复用原发送事务、证据版本及投递回执，按原来源防止消息整理与事项复核重复提问；同一事项存在 sending/unknown 时不换来源重发。已有事项中七天以前的来源只准备待本人确认的建议。报告产生的专用澄清沿用原问题 ID 与发送状态；复核只移除已消解或已替换的问题，保留仍有效的原发起人问题与礼貌问句，接纳新证据后刷新尚未发送的草稿。具体复现、验证及本机边界见[本轮记录](verification/2026-11-14-controller-knowledge-clarification.md)。
 
 调查报告的 sourceQuestions 是 questions 的子集，只放消息原始发起人可以回答的业务事实；执行授权、业务取舍留给当前用户。缺省为空，旧 worker 报告不能隐式触发发信。questionItems 用稳定 id、questions 原文 text 及可选礼貌措辞 sourceText 分开记录；sourceQuestions 保留规范问题原文。未列入该子集的问题即使附有发送措辞，也只保留问题 ID 和原文供本人处理；旧失败事项可以从已完成的调查回执恢复当前问题。提示词要求 sourceText 使用可直接发送的礼貌问句，不包含内部代码、路径、日志或密钥；系统不转发完整调查报告。
 

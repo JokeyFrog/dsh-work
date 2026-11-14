@@ -1924,7 +1924,7 @@ export class Workbench {
       throw new Error("缺少任务关联账号，无法发送");
     if (r.automatic) {
       const projects = new Set((r.automatic.evidence ?? []).flatMap(binding => binding.kind === "project" ? [binding.id] :
-        binding.kind === "todo" ? [this.s.todos.find(t => t.id === binding.id)?.projectId].filter((id): id is string => !!id) : []));
+        binding.kind === "todo" && r.automatic!.purpose !== "clarification" ? [this.s.todos.find(t => t.id === binding.id)?.projectId].filter((id): id is string => !!id) : []));
       for (const projectId of projects) {
         const project=this.s.projects.find(p=>p.id===projectId && !p.controller);
         if (!project) throw new Error("自动答复关联项目已移除");

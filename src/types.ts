@@ -277,12 +277,12 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  recommendation?: {confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
+  recommendation?: {purpose?:"clarification"; todoId?:string; confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
 
   unanswered?: { kind?: "followup"; verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
-  automatic?: {evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
+  automatic?: {purpose?:"clarification"; todoId?:string; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
   clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[] };
   id: string;
   runId: string;

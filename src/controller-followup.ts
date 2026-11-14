@@ -103,12 +103,14 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   if(fresh || projectUpdate && decision.kind === "investigate" || resolvedUpdate) {
     t.messageIds=[...new Set([...t.messageIds,...decision.messageIds])];
     if(decision.detail)t.detail=decision.detail;
-    if(questions){t.questions=questions;t.needsClarification=!!questions.length;t.sourceQuestions=[];t.questionItems=t.questionItems?.filter(q=>questions.includes(q.text));}
+    if(questions){t.questions=questions;t.needsClarification=!!questions.length;t.sourceQuestions=t.sourceQuestions?.filter(q=>questions.includes(q));t.questionItems=t.questionItems?.filter(q=>questions.includes(q.text));}
     if(t.progression)t.progression.evidencePending=true;
   }
   if(t.state==="running")return;
   if(decision.kind==="clarify" && questions?.length){
-    t.questions=questions;t.needsClarification=true;t.sourceQuestions=[];t.questionItems=[];
+    t.questions=questions;t.needsClarification=true;
+    t.sourceQuestions=t.sourceQuestions?.filter(q=>questions.includes(q));
+    t.questionItems=t.questionItems?.filter(q=>questions.includes(q.text));
     if(t.progression && t.state!=="failed")t.progression.phase="waiting";
     return;
   }

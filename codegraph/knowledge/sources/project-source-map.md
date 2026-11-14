@@ -4,6 +4,8 @@ updated: 2026-11-14
 ---
 # 项目源映射
 
+2026-11-14 的记忆 MCP 核验与主动事实澄清以[记忆中心契约](../../../docs/memory-center.md)、[来源澄清契约](../../../docs/controller-progression.md#hiklink-来源澄清)及[本轮验证](../../../docs/verification/2026-11-14-controller-knowledge-clarification.md)为准。当前安装版查询桥实际读取知识指南、目录、搜索、正文和技能搜索通过；候选代码补齐后台查询、无项目事实问询及专用澄清草稿保留。新代码尚未重载或验收真实业务发信。
+
 2026-11-14 工作台响应优化以[上下文契约](../../../docs/controller-context.md#消息证据筛选与工作台响应2026-11-14)、[当前摘要](../current/work-surface.md#工作台响应优化2026-11-14)和[本轮验收](../../../docs/verification/2026-11-14-workbench-response-performance.md)核对：真实性能采样定位消息证据筛选的重复关联扫描，入口判断与完整关联计算分开；同数据召回和搜索均已重放，模拟、SDK 与本机加载分别记录。
 
 2026-11-14 记忆中心自动关联按[连接契约](../../../docs/memory-center.md)、[当前摘要](../current/memory-center.md)和[自动关联验收](../../../docs/verification/2026-11-14-memory-auto-association.md)核对：已登录启动、OA 登录成功及后续工作台连接触发后台关联；原生凭据恢复、过期交换、30 秒重试和退出取消均有回归。!79 合入的 38abd2e1e14a 已实际重载，895 项、构建、六 SDK、43 制品及数据/会话/配置保留通过；无需点击即自动关联当前 OA、原生新会话身份 200、设置已连接、无系统密码提示。真实安装对话仍未执行，完整备份与旧发布保留。
