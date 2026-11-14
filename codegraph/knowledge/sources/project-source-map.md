@@ -4,9 +4,9 @@ updated: 2026-11-14
 ---
 # 项目源映射
 
-2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[验收](../../../docs/verification/2026-11-14-project-codex-harness.md)为准：复用 DSH Responses 模型、凭据与工具权限，覆盖派发及原生新建/继续对话，未知执行结果保持待核对。Codex CLI 0.147.0、DSH SDK 0.2.2-rc.2 的隔离契约与浏览器验证不代表真实网关或运行环境已发布。
+2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)为准：用户确认完整保留 Codex 原生能力，CLI 拥有执行/审批/压缩，DSH 只负责 UI、会话与 Responses 模型路由。原 DSH/PTC 混合执行路径退出 Codex 分支，正常回合保持原生进程和线程。原生工具目录、终端续用、skills/MCP 图片与审批、resume/fork，以及实际 DSH driver 和原生聊天组件通过隔离合成验证；未重载实际 DSH 或调用真实网关。
 
-同日[原生聊天兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)进一步确认 6 类缺口：过程消息/顺序、运行中纠偏、结束回合、文件附件、PTC 图片和历史图片预算。原生组件已用于隔离渲染，但尚未完整适配；能力表述以该审查及更新后的当前契约为准。
+同日[历史原生聊天审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)记录旧实现六类缺口，最终处理见本轮验收；历史报告不改写为当前能力。
 
 2026-11-14 的记忆 MCP 核验与主动事实澄清以[记忆中心契约](../../../docs/memory-center.md)、[来源澄清契约](../../../docs/controller-progression.md#hiklink-来源澄清)及[本轮验证](../../../docs/verification/2026-11-14-controller-knowledge-clarification.md)为准。当前安装版查询桥实际读取知识指南、目录、搜索、正文和技能搜索通过；候选代码补齐后台查询、无项目事实问询及专用澄清草稿保留。新代码尚未重载或验收真实业务发信。
 

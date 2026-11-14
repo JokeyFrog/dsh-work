@@ -14,6 +14,7 @@ import { draftSchema } from "./validation.js";
 import { z } from "zod";
 import { controllerMemoryToolName } from './memory-tools.js';
 import { DshCodexBridge } from "./dsh-codex-bridge.js";
+import type { CodexInputSdk } from "./codex-input.js";
 import { codexProfile, codexProviders } from "./dsh-codex-model.js";
 import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
@@ -82,8 +83,9 @@ export class DshHost implements Host {
     private root: string,
     private packageRoot: string,
     isNativeRequest?: (request:unknown)=>boolean,
+    codexSdk?: CodexInputSdk,
   ) {
-    this.codex = new DshCodexBridge(ctx,root,isNativeRequest);
+    this.codex = new DshCodexBridge(ctx,root,isNativeRequest,codexSdk);
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
       await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
@@ -108,6 +110,8 @@ export class DshHost implements Host {
             id: randomUUID(), role: "user", source: { kind: "amr-worker-report", form: "instructions" },
             content: [{ type: "text", text: workerReportInstructions }],
           }] : decision.messages;
+          // Codex performs its own compaction and step planning. DSH supplies task context only.
+          if (await this.codex.enabled(agent.id)) return { ...decision, messages };
           const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
           let plan = allocateTokens(ceiling, investigation.complexity, size());
           if (size() > plan.limit) await this.ctx.agentPresets.serviceFor(agent, "compaction")?.compactIfNeeded(agent, "context-overflow", signal);
@@ -387,7 +391,10 @@ export class DshHost implements Host {
     const id = await this.create(target.workspaceId, assistant, textOnly, !!delivery,
       harness === "codex" ? "session-codex-" + randomUUID() : undefined);
     try {
-      await this.codex.configure(id,harness);
+      await this.codex.configure(id,harness,harness === "codex" ? {
+        sandbox: textOnly || readOnly && !delivery ? "read-only" : "workspace-write",
+        approvalPolicy: "never",
+      } : undefined);
       await onCreated(id);
       if (readOnly || delivery) {
         await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });

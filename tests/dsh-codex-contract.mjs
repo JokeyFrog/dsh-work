@@ -1,344 +1,185 @@
-// Real installed DSH event, tool, scope, session and stream contracts + real Codex CLI.
-// The only model endpoint is a synthetic loopback Responses server.
+// Actual installed DSH driver, inbox, scope, tools and events + real Codex CLI.
+// The provider is synthetic; Codex executes only files inside the temporary fixture.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { mkdtemp,mkdir,writeFile,readFile,rm } from "node:fs/promises";
+import { resolve,join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { createRequire } from "node:module";
+import { deflateSync } from "node:zlib";
 import { DshCodexBridge } from "../src/dsh-codex-bridge.ts";
-const sdk = resolve(process.argv[2] ?? ".runtime/dsh-sdk/dsh/node_modules");
-const load = (name) =>
-  import(pathToFileURL(join(sdk, "@deepseek-ai", name, "lib/index.js")));
-const { Context } = await load("cordis");
-const { Session } = await load("dsh-session");
-const {
-  BlockAssembler,
-  createAssistantMessage,
-  createUserMessage,
-  markAgentLoopRequest,
-  isAgentLoopRequest,
-} = await load("dsh-llm");
-const hostRequire = createRequire(join(sdk, "..", "package.json"));
-const hostLlm = await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-llm")));
-assert.equal(hostLlm.isAgentLoopRequest, isAgentLoopRequest,
-  "the production resource resolver must share the native SDK request identity");
-const { ToolsService, defineTool } = await load("dsh-tools");
-const { NativeToolExecutor } = await load("dsh-tool-executor-native");
-const { createScope } = await load("dsh-scope");
-const root = await mkdtemp(resolve(".runtime/dsh-codex-contract-"));
-const calls = [],
-  requests = [];
-let mode = "read",
-  wireTurn = 0,
-  cancelReached;
-const server = createServer(async (req, res) => {
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const body = JSON.parse(Buffer.concat(chunks).toString());
-  requests.push(body);
-  wireTurn++;
-  assert.equal(req.headers.authorization, "Bearer synthetic-dsh-key");
-  assert.equal(body.model, "fixture-coder");
-  if (mode === "cancel") {
-    cancelReached();
-    return;
+import { CodexHarness } from "../src/codex-harness.ts";
+import { nativeLoop } from "./dsh-native-loop.mjs";
+
+const sdk=resolve(process.argv[2]??".runtime/dsh-sdk/dsh/node_modules");
+const load=name=>import(pathToFileURL(join(sdk,"@deepseek-ai",name,"lib/index.js")));
+const {Context}=await load("cordis");
+const {Session,SessionStore,appendPluginRecord}=await load("dsh-session");
+const {AgentRegistry,emitAgentEvent,modelSelectionProjectionDefinition:modelProjection}=await load("dsh-agent");
+const llmSdk=await load("dsh-llm");
+const {LlmError,createUserMessage,isAgentLoopRequest}=llmSdk;
+const {SystemPrompt}=await load("dsh-system-prompt");
+const {ToolsService}=await load("dsh-tools");
+const {UserQuestionService}=await load("dsh-user-questions");
+const {NativeToolExecutor}=await load("dsh-tool-executor-native");
+const {ReactLoopAgent,inboxProjectionDefinition:inboxProjection}=await nativeLoop(sdk);
+await mkdir(".runtime/native-chat-compat",{recursive:true});
+const root=await mkdtemp(resolve(".runtime/native-chat-compat/sdk-"));
+const cwd=await mkdtemp(join(tmpdir(),"amr-native-dsh-"));
+const home=join(root,"codex-home");await mkdir(home);
+await writeFile(join(cwd,"README.md"),"# Synthetic project\n");
+const skillFolder=join(cwd,".agents/skills/dsh-native-fixture");await mkdir(skillFolder,{recursive:true});
+await writeFile(join(skillFolder,"SKILL.md"),"---\nname: dsh-native-fixture\ndescription: Synthetic native DSH bridge skill fixture.\n---\nDSH_NATIVE_SKILL_MARKER\n");
+await writeFile(join(cwd,"A"),"SYNTHETIC_A\n");await writeFile(join(cwd,"B"),"SYNTHETIC_B\n");
+await writeFile(join(home,"config.toml"),'approval_policy = "on-request"\nsandbox_mode = "read-only"\n');
+const upload=join(cwd,"uploaded.txt");await writeFile(upload,"FIXTURE_FILE_CONTENT\n");
+const key="synthetic-dsh-key",requests=[];
+let mode="read",wire=0,nativeCalls=0,projectHarness="codex",imageReads=0,cancelReached,steered=false;
+let agent,trace=[];
+const finalText="## 核对结果\n\n已完成当前核对。`README.md` 已读取。";
+const server=createServer(async(req,res)=>{
+ try {
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const body=JSON.parse(Buffer.concat(chunks).toString());requests.push(body);wire++;
+  assert.equal(req.headers.authorization,"Bearer "+key);
+  if(mode==="cancel"){cancelReached();return;}
+  const inputs=JSON.stringify(body.input);
+  const call=(path)=>({type:"function_call",id:"fc-"+requests.length,call_id:"call-"+requests.length,name:"exec_command",arguments:JSON.stringify({cmd:"cat "+JSON.stringify(path)+(mode==="steer"&&path==="A"?"; sleep 0.3":""),max_output_tokens:100}),status:"completed"});
+  const message=(text,phase="final_answer")=>({type:"message",id:"msg-"+requests.length+"-"+phase,role:"assistant",phase,status:"completed",content:[{type:"output_text",text,annotations:[]}]});
+  let output;
+  if(["read","steer"].includes(mode)&&wire===1){
+   if(mode==="read")assert.ok(inputs.includes("DSH_NATIVE_SKILL_MARKER"),"native CLI must load a plain-text skill through the production bridge");
+   output=[message("先读取 README，再汇总结果。","commentary"),call(mode==="steer"?"A":"README.md")];
+  }else if(mode==="steer"&&wire===2){
+   assert.ok(inputs.includes("改读 B"),"native turn/steer must reach Codex before it plans another tool");output=[call("B")];
+  }else if(mode==="approval-cancel"&&wire===1){
+   output=[{type:"function_call",id:"cancel-approval",call_id:"cancel-approval",name:"exec_command",arguments:JSON.stringify({cmd:"touch NEVER_APPROVED",sandbox_permissions:"require_escalated",justification:"Synthetic native approval cancellation fixture",max_output_tokens:100}),status:"completed"}];
+  }else if(mode==="file"&&wire===1){
+   assert.ok(inputs.includes(upload),"uploaded file must contain a native CLI-readable path");
+   output=[{type:"function_call",id:"native-file-read",call_id:"native-file-read",name:"exec_command",arguments:JSON.stringify({cmd:"cat "+JSON.stringify(upload),max_output_tokens:100}),status:"completed"}];
+  }else if(mode==="file"&&wire===2){
+   assert.ok(inputs.includes("FIXTURE_FILE_CONTENT"),"native Codex file tool must read the uploaded copy");output=[message(finalText)];
+  }else if(mode==="nine"&&wire===1){
+   const current=JSON.stringify(body.input.findLast(m=>m.role==="user"&&JSON.stringify(m).includes("九张图片")));
+   const count=(current.match(/data:image\/png;base64,/g)??[]).length;assert.equal(count,9);output=[message(finalText)];
+  }else output=[message(finalText)];
+  res.writeHead(200,{"Content-Type":"text/event-stream"});
+  const event=(type,data)=>res.write("data: "+JSON.stringify({type,...data})+"\n\n");
+  event("response.created",{response:{id:"resp-"+requests.length,status:"in_progress",output:[]}});
+  for(const [index,item]of output.entries()){
+   if(item.type==="function_call")await new Promise(r=>setTimeout(r,40));
+   event("response.output_item.added",{output_index:index,item});
+   if(item.type==="message")event("response.output_text.delta",{output_index:index,content_index:0,delta:item.content[0].text});
+   event("response.output_item.done",{output_index:index,item});
   }
-  const call = body.tools.length && wireTurn === 1;
-  const output = call
-    ? [
-        {
-          type: "function_call",
-          id: "fc_" + requests.length,
-          call_id: "call_" + requests.length,
-          name: "amr_tool_0",
-          arguments: JSON.stringify({
-            file_path: mode === "denied" ? "blocked" : "README.md",
-          }),
-          status: "completed",
-        },
-      ]
-    : [
-        {
-          type: "message",
-          id: "msg_" + requests.length,
-          role: "assistant",
-          phase: "final_answer",
-          status: "completed",
-          content: [
-            {
-              type: "output_text",
-              text: "Codex 已核对当前对话。",
-              annotations: [],
-            },
-          ],
-        },
-      ];
-  res.writeHead(200, { "Content-Type": "text/event-stream" });
-  const event = (type, data) =>
-    res.write("data: " + JSON.stringify({ type, ...data }) + "\n\n");
-  event("response.created", {
-    response: {
-      id: "resp_" + requests.length,
-      status: "in_progress",
-      output: [],
-    },
-  });
-  for (const [i, item] of output.entries()) {
-    event("response.output_item.added", { output_index: i, item });
-    if (item.type === "message")
-      event("response.output_text.delta", {
-        output_index: i,
-        content_index: 0,
-        delta: item.content[0].text,
-      });
-    event("response.output_item.done", { output_index: i, item });
-  }
-  event("response.completed", {
-    response: {
-      id: "resp_" + requests.length,
-      status: "completed",
-      output,
-      usage: { input_tokens: 300, output_tokens: 50, total_tokens: 350 },
-    },
-  });
-  res.end();
+  event("response.completed",{response:{id:"resp-"+requests.length,status:"completed",output,usage:{input_tokens:300,output_tokens:60,total_tokens:360}}});res.end();
+ }catch(error){console.error(error);res.writeHead(500,{"Content-Type":"application/json"}).end('{}');}
 });
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const ctx = new Context();
-ctx.provide("systemPrompt", { tools() {} });
-const tools = new ToolsService(ctx);
-tools.setExecutor(new NativeToolExecutor(ctx));
-tools.register(
-  defineTool({
-    name: "read",
-    description: "Read a project text file",
-    parameters: { file_path: { type: "string", required: true } },
-    output: {
-      schema: { type: "string" },
-      render: (text) => [{ type: "text", text }],
-    },
-    execute: async (args) => {
-      calls.push(args.file_path);
-      return "# Synthetic project";
-    },
-  }),
-);
-tools.guard((exec) =>
-  exec.arguments.file_path === "blocked"
-    ? "Fixture guard denied this path"
-    : undefined,
-);
-const session = Session.create("native-codex-contract");
-let selection,
-  projectHarness = "codex",
-  nativeCalls = 0;
-const agent = {
-  id: session.id,
-  session,
-  model: {
-    select: (value) => {
-      selection = value;
-    },
-  },
-};
-const scope = createScope(ctx, agent);
-agent.ctx = scope.ctx;
-ctx.provide("agents", { get: (id) => (id === session.id ? agent : undefined) });
-ctx.provide("workspaceRegistry", {
-  list: () => [{ id: "project", sessionIds: [session.id] }],
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const ctx=new Context();
+new SystemPrompt(ctx,{includeHarnessIdentity:false,includeRuntimeContext:false});
+const tools=new ToolsService(ctx);tools.setExecutor(new NativeToolExecutor(ctx));
+tools.guard(()=>assert.fail("Codex tools must never enter the DSH executor"));
+new UserQuestionService(ctx);
+ctx.on("user-questions/request",request=>{
+ assert.equal(mode,"approval-cancel");
+ const question=request.questions[0];assert.ok(question.options.some(o=>o.label==="拒绝并结束本轮"));
+ return {answers:[{id:question.id,selected:["拒绝并结束本轮"]}]};
 });
-ctx.provide("workingDirectory", { ensure: async () => resolve(".") });
-ctx.provide("sessions", { flush: async () => {} });
-ctx.provide("settings", {
-  describe: () => [
-    {
-      ns: "models",
-      value: {
-        providers: {
-          fixture: {
-            api: "openai-responses",
-            baseURL: `http://127.0.0.1:${server.address().port}/v1`,
-            apiKeyEnv: "FIXTURE_KEY",
-          },
-        },
-      },
-    },
-  ],
-});
-ctx.provide("credentials", {
-  resolve: async () => ({ value: "synthetic-dsh-key" }),
-});
-ctx.provide("llm", {
-  listConfigurableProviders: () => [
-    {
-      provider: "fixture",
-      settingsNs: "models",
-      settingsPath: ["providers", "fixture"],
-    },
-  ],
-  resolveCallConfig: async (value) => value,
-  resolveModelInfo: async () => ({
-    context: { contextWindow: 131072 },
-    defaultMaxTokens: 4096,
-  }),
-  stream: (request) =>
-    ctx.waterfall("llm/stream", request, () => {
-      nativeCalls++;
-      return (async function* () {
-        yield { type: "text-delta", index: 0, text: "Native DSH call" };
-        yield { type: "finish", reason: { kind: "stop" } };
-      })();
-    }),
-});
-const bridge = new DshCodexBridge(ctx, root, isAgentLoopRequest);
-bridge.bind((workspace) =>
-  workspace === "project"
-    ? {
-        harness: projectHarness,
-        assistant: {
-          provider: "fixture",
-          model: "fixture-coder",
-          name: "项目",
-          path: root,
-        },
-      }
-    : undefined,
-);
-let turn = 0;
-async function chat(text, signal = new AbortController().signal, purpose) {
-  wireTurn = 0;
-  turn++;
-  ctx.emit("agent/inbox/inserted", { agent });
-  session.append("turn/start", { turn });
-  session.append("step/start", { turn, step: turn });
-  session.append(
-    "user/message",
-    createUserMessage({
-      source: { kind: "user" },
-      content: [{ type: "text", text }],
-    }),
-    { surfaceOp: "append" },
-  );
-  const assembler = new BlockAssembler();
-  const request = {
-    sessionId: session.id,
-    provider: "fixture",
-    model: "fixture-coder",
-    messages: session.deriveMessages(),
-    signal,
-    purpose,
-  };
-  for await (const chunk of ctx.llm.stream(
-    purpose ? request : markAgentLoopRequest(request),
-  ))
-    assembler.push(chunk);
-  const content = assembler.blocks();
-  session.append(
-    "assistant/message",
-    {
-      turn,
-      step: turn,
-      stream: [],
-      message: createAssistantMessage({
-        source: { provider: "fixture", model: "fixture-coder" },
-        content,
-      }),
-    },
-    { surfaceOp: "append" },
-  );
-  session.append("step/end", { turn, step: turn });
-  session.append("turn/end", { turn, reason: { kind: "completed" } });
-  return content
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("\n");
+const images=new Map();
+function png(value){
+ const chunk=(name,data)=>{const type=Buffer.from(name),bytes=Buffer.concat([type,data]);let crc=0xffffffff;for(const v of bytes){crc^=v;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}const len=Buffer.alloc(4),sum=Buffer.alloc(4);len.writeUInt32BE(data.length);sum.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,bytes,sum]);};
+ const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(1,0);ihdr.writeUInt32BE(1,4);ihdr[8]=8;ihdr[9]=2;
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.from([0,value,0,0]))),chunk('IEND',Buffer.alloc(0))]);
 }
-try {
-  assert.equal(await chat("第一轮：请核对项目"), "Codex 已核对当前对话。");
-  assert.deepEqual(selection, { provider: "fixture", model: "fixture-coder" });
-  assert.equal(nativeCalls, 0);
-  assert.equal(calls.length, 1);
-  assert.equal(
-    await chat("第二轮：继续核对，不要遗失上一轮"),
-    "Codex 已核对当前对话。",
-  );
-  assert.match(JSON.stringify(requests.at(-2).input), /第一轮/);
-  assert.match(JSON.stringify(requests.at(-2).input), /第二轮/);
-  assert.ok(session.snapshotEvents().some((e) => e.type === "tool/result"));
-  mode = "denied";
-  await chat("读取被拒绝的路径");
-  assert.equal(
-    calls.length,
-    2,
-    "the real DSH tool guard must prevent execution",
-  );
-  assert.match(JSON.stringify(requests.at(-1).input), /Fixture guard denied/);
-  const unrestricted = agent.ctx.tools.restrict({ allow: [] });
-  mode = "none";
-  await chat("无工具自动答复");
-  assert.deepEqual(requests.at(-1).tools, []);
-  unrestricted();
-  const before = requests.length;
-  for await (const _chunk of ctx.llm.stream({
-    sessionId: session.id,
-    provider: "fixture",
-    model: "fixture-coder",
-    messages: [],
-  })) {
-  }
-  assert.equal(requests.length, before);
-  assert.equal(
-    nativeCalls,
-    1,
-    "unmarked plugin model calls must remain tool-free provider calls",
-  );
-  await chat("原生摘要", undefined, "compaction");
-  assert.equal(requests.length, before);
-  assert.equal(nativeCalls, 2);
-  await bridge.configure(session.id, "dsh");
-  await chat("已冻结的 DSH 派发");
-  assert.equal(requests.length, before);
-  assert.equal(nativeCalls, 3);
-  await bridge.configure(session.id, "codex");
-  projectHarness = "dsh";
-  mode = "read";
-  await chat("已冻结的 Codex 派发");
-  assert.ok(requests.length > before);
-  mode = "cancel";
-  const abort = new AbortController();
-  const reached = new Promise((r) => (cancelReached = r));
-  const cancelled = chat("取消本轮", abort.signal);
-  await reached;
-  abort.abort();
-  await assert.rejects(cancelled, /取消|aborted/);
-  // Session validates the complete native log, including host-logged tool calls/results.
-  Session.create(session.id, session.snapshotEvents(), session.header);
-  console.log(
-    JSON.stringify({
-      result: "PASS",
-      realCodex: true,
-      realDshSdk: true,
-      liveModel: false,
-      checks: [
-        "new native conversation",
-        "continued native history",
-        "native model selection",
-        "native tool events",
-        "DSH tool guard",
-        "no-tool restriction",
-        "native compaction passthrough",
-        "unmarked plugin call passthrough",
-        "frozen task harness",
-        "cancellation",
-      ],
-    }),
-  );
-} finally {
-  bridge.dispose();
-  server.closeAllConnections();
-  server.close();
-  await scope.dispose();
-  await ctx.fiber.dispose();
-  await rm(root, { recursive: true, force: true });
+const refs=Array.from({length:9},(_,index)=>{const bytes=png(index*20);const attachmentId="sha256:"+createHash("sha256").update(bytes).digest("hex");images.set(attachmentId,bytes);return {attachmentId,bytes:bytes.length,width:1,height:1,mediaType:"image/png",name:"image-"+index+".png"};});
+const fileRef={attachmentId:"sha256:"+"a".repeat(64),bytes:21,name:"uploaded.txt",mediaType:"text/plain"};
+ctx.provide("attachments",{
+ fileHostPath:ref=>ref.attachmentId===fileRef.attachmentId?upload:undefined,
+ imageHostPath:()=>undefined,
+ readImageRequest:async(ref,target,signal)=>{signal.throwIfAborted();imageReads++;return {data:images.get(ref.attachmentId),mediaType:"image/png",width:target.width,height:target.height};},
+});
+ctx.provide("llm",{
+ prepareCall:async()=>{throw new LlmError("fixture adapter","NO_ADAPTER");},
+ listConfigurableProviders:()=>[{provider:"fixture",settingsNs:"models",settingsPath:["providers","fixture"]}],
+ resolveCallConfig:async value=>value,
+ resolveModelInfo:async()=>({context:{contextWindow:131072},defaultMaxTokens:4096,inputModalities:["text","image"]}),
+ imageRequestTarget:(_provider,_model,ref)=>({width:ref.width,height:ref.height,maxBytes:ref.bytes}),
+ stream:request=>ctx.waterfall("llm/stream",request,()=>{nativeCalls++;return (async function*(){yield {type:"block-end",index:0,block:{type:"text",text:"Native DSH call"}};yield {type:"finish",reason:{kind:"stop"}};})();}),
+});
+ctx.provide("settings",{describe:()=>[{ns:"models",value:{providers:{fixture:{api:"openai-responses",baseURL:`http://127.0.0.1:${server.address().port}/v1`,apiKeyEnv:"FIXTURE_KEY"}}}}]});
+ctx.provide("credentials",{resolve:async()=>({value:key})});
+ctx.provide("workingDirectory",{ensure:async()=>cwd});
+ctx.provide("agentLoop",{config:{maxParallelToolCalls:{get:()=>1}}});
+const session=Session.create("native-codex-contract");
+let modelState=modelProjection.init(),inboxState=inboxProjection.init();
+ctx.on("session/event",(s,event)=>{
+ if(s!==session)return;
+ modelState=modelProjection.apply(modelState,event);inboxState=inboxProjection.apply(inboxState,event);
+ trace.push({kind:"durable",event});
+ if(mode==="steer"&&!steered&&event.type==="plugin:amr-codex/item"&&event.data.events.some(e=>e.method==="item/started"&&e.params?.item?.type==="commandExecution")){
+  steered=true;queueMicrotask(()=>agent.steer(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"不要再读取 A，改读 B"}]})));
+ }
+});
+ctx.on("agent/assistant-stream",({agent:subject,frame})=>{
+ if(subject?.id!==session.id)return;
+ trace.push({kind:"frame",frame:frame.type==="start"?{...frame,startedAfterSeq:session.seq-1}:frame});
+});
+const sessions=new SessionStore(ctx);sessions.flush=async()=>{};const leave=sessions.enter(session);await sessions.announce(session);
+const agents=new AgentRegistry(ctx);
+agent=new ReactLoopAgent(ctx,session.id,{provider:"fixture",model:"fixture-coder"},session,{modelSelection:()=>modelState,inbox:()=>inboxState},0,new AbortController().signal);
+const detach=agents.enter(agent);await agents.announce(agent,"startup");
+ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id]}]});
+const harness=new CodexHarness({home});
+const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
+harness.start=async input=>{
+ const control=await nativeStart(input),nativeSteer=control.steer;
+ control.steer=async(...args)=>{
+  const restored=session.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init());
+  assert.ok(restored["next-step"].some(m=>JSON.stringify(m).includes("改读 B")),"Steer must stay durable until native admission is acknowledged");
+  steerBeforeAck=true;
+  await nativeSteer(...args);await new Promise(resolve=>setTimeout(resolve,500));
+ };
+ return control;
+};
+const bridge=new DshCodexBridge(ctx,root,isAgentLoopRequest,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent},harness);
+bridge.bind(()=>({harness:projectHarness,assistant:{provider:"fixture",model:"fixture-coder",name:"项目",path:cwd}}));
+async function chat(text,content=[]){
+ wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text},...content]}));
+ await agent.whenIdle();await Promise.resolve();
+ const end=session.snapshotEvents().findLast(e=>e.type==="turn/end");
+ assert.equal(end.data.reason.kind,"completed",JSON.stringify(end));
+ return session.snapshotEvents().findLast(e=>e.type==="assistant/message").data.message.content.filter(b=>b.type==="text").map(b=>b.text).join("\n");
+}
+const results={};
+try{
+ assert.equal(await chat("第一轮：按 $dsh-native-fixture 请核对项目"),finalText);
+ assert.equal(nativeCalls,0);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
+ await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
+ results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
+ mode="steer";await chat("依次读取 A 并等待纠偏");
+ assert.ok(JSON.stringify(requests.at(-1).input).includes("SYNTHETIC_B"));assert.equal(agent.inbox.nextStep.length,0);assert.ok(steerBeforeAck);results.steer=true;results.steerDurableUntilAck=true;
+ mode="approval-cancel";wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"原生审批取消"}]}));await agent.whenIdle();
+ assert.equal(session.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"aborted");
+ assert.equal(wire,1);await assert.rejects(readFile(join(cwd,"NEVER_APPROVED")));results.nativeApprovalCancel=true;
+ mode="file";await chat("读取已上传文件",[{type:"file",attachment:fileRef}]);results.uploadedFileReadByNativeCodex=true;
+ mode="nine";const beforeImages=imageReads;await chat("核对九张图片",refs.map(attachment=>({type:"image",attachment})));assert.equal(imageReads-beforeImages,9);
+ mode="plain";const afterImages=imageReads;await chat("然后纯文字继续");assert.equal(imageReads,afterImages);results.nineImagesAndTextFollowup=true;
+ await chat("保留已卸载图片的句柄",[{type:"image",attachment:refs[0],offloaded:true}]);assert.equal(imageReads,afterImages);results.offloadedImageNotDecoded=true;
+ const startRequests=requests.length;
+ const plain={sessionId:session.id,provider:"fixture",model:"fixture-coder",messages:[]};
+ for await(const _ of ctx.llm.stream(plain)){};for await(const _ of ctx.llm.stream({...plain,purpose:"compact"})){};
+ assert.equal(requests.length,startRequests);results.unmarkedAndAuxiliaryPassThrough=true;
+ projectHarness="dsh";assert.equal(await chat("切回 DSH"),"Native DSH call");
+ await bridge.configure(session.id,"codex");mode="plain";assert.equal(await chat("已派发底座仍冻结为 Codex"),finalText);results.frozenDispatch=true;
+ mode="cancel";const reached=new Promise(r=>cancelReached=r);wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"暂停这一轮"}]}));
+ await reached;agent.cancel({kind:"user"});await agent.whenIdle();
+ assert.equal(session.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"aborted");results.cancel=true;
+ const homeText=await readFile(join(root,"codex-threads",session.id+".json"),"utf8");assert.ok(!homeText.includes(key));
+ await writeFile(".runtime/native-chat-compat/native-sdk-results.json",JSON.stringify({result:"PASS",...results,requests:requests.length},null,2));
+ console.log(JSON.stringify({result:"PASS",...results,requests:requests.length}));
+}finally{
+ bridge.dispose();agent.cancel({kind:"disposed"});await agent.whenIdle();detach();await agent.scope.dispose();leave();await ctx.fiber.dispose();
+ server.closeAllConnections();server.close();await new Promise(r=>setTimeout(r,100));await rm(root,{recursive:true,force:true});await rm(cwd,{recursive:true,force:true});
 }

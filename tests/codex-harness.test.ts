@@ -64,7 +64,8 @@ test("Codex reads the active DSH Responses profile and resolves its credential o
   assert.equal(route.model, "custom-coder");
   assert.equal(route.effort, "xhigh");
   assert.equal(route.headers.Authorization, "Bearer secret-key");
-  assert.equal(route.maxTokens, 8192);
+  assert.equal(route.contextWindow, 131072);
+  assert.equal((await resolveCodexModel(ctx,{...assistant,reasoningEffort:"off"})).effort,"none");
   assert.equal(
     codexProfile(context({ api: "openai-completions" }), "gateway"),
     undefined,
@@ -97,7 +98,7 @@ test("DSH authentication headers are preserved for a route without a credential 
     "Bearer header-key",
   );
 });
-test("Responses relay filters built-in tools, pins the selected model and keeps DSH credentials in the host", async (t) => {
+test("Responses relay preserves native harness payloads and keeps DSH credentials in the host", async (t) => {
   const requests: any[] = [];
   const upstream = createServer(async (req, res) => {
     const chunks = [];
@@ -132,9 +133,7 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
         "X-Organization": "example",
       },
       effort: "high",
-      maxTokens: 4096,
     },
-    new Set(["amr_tool_0"]),
     new AbortController().signal,
   );
   t.after(relay.close);
@@ -157,11 +156,6 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
     });
   assert.equal((await post("Bearer invalid")).status, 403);
   assert.equal(requests.length, 0);
-  assert.equal(
-    (await post("Bearer " + relay.token, { ...body, model: "other" })).status,
-    502,
-  );
-  assert.equal(requests.length, 0);
   const response = await post("Bearer " + relay.token);
   assert.equal(response.status, 200);
   await response.text();
@@ -170,13 +164,9 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
   assert.equal(request.headers.authorization, "Bearer secret-key");
   assert.equal(request.headers["x-organization"], "example");
   assert.equal(request.path, "/v1/responses");
-  assert.equal(request.body.store, false);
-  assert.equal(request.body.previous_response_id, undefined);
-  assert.deepEqual(request.body.tools, [body.tools[0]]);
-  assert.equal(request.body.reasoning.effort, "high");
-  assert.equal(request.body.max_output_tokens, 4096);
+  assert.deepEqual(request.body, body);
 });
-test("an unsolicited built-in function call never crosses the relay", async (t) => {
+test("native command, custom-tool and compaction Responses items cross the relay unchanged", async (t) => {
   const upstream = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(
@@ -203,7 +193,6 @@ test("an unsolicited built-in function call never crosses the relay", async (t) 
       baseURL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
       headers: {},
     },
-    new Set(),
     new AbortController().signal,
   );
   t.after(relay.close);
@@ -213,9 +202,27 @@ test("an unsolicited built-in function call never crosses the relay", async (t) 
     body: JSON.stringify({ model: "custom", stream: true }),
   });
   const text = await response.text();
-  assert.ok(!text.includes("exec_command"));
-  assert.ok(!text.includes("touch /tmp"));
-  assert.match(text, /未授权/);
+  assert.ok(text.includes("exec_command"));
+  assert.ok(text.includes("touch /tmp"));
+});
+test("native compaction and model discovery use the configured route without rewriting payloads", async (t) => {
+  const seen: {path?:string;body:string;auth?:string;protocol?:string}[]=[];
+  const upstream=createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    seen.push({path:req.url,body:Buffer.concat(chunks).toString(),auth:req.headers.authorization,protocol:req.headers["x-codex-turn-metadata"] as string});
+    res.writeHead(200,{"Content-Type":"application/json","x-codex-test-protocol":"preserved"});res.end('{"output":[],"object":"response.compaction"}');
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{upstream.closeAllConnections();upstream.close();});
+  const route={model:"custom",baseURL:`http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`,headers:{Authorization:"Bearer first"}};
+  const relay=await codexRelay(route,new AbortController().signal);t.after(relay.close);
+  const body=' { "model": "custom", "input": [{"type":"compaction","encrypted_content":"native-opaque"}] } ';
+  const compact=await fetch(relay.url+"/responses/compact",{method:"POST",headers:{Authorization:"Bearer "+relay.token,"x-codex-turn-metadata":"native"},body});
+  assert.equal(await compact.text(),'{"output":[],"object":"response.compaction"}');assert.equal(compact.headers.get("x-codex-test-protocol"),"preserved");
+  assert.deepEqual(seen[0],{path:"/v1/responses/compact",body,auth:"Bearer first",protocol:"native"});
+  relay.updateModel({...route,headers:{Authorization:"Bearer second"}});
+  const models=await fetch(relay.url+"/models?client_version=fixture",{headers:{Authorization:"Bearer "+relay.token}});await models.text();
+  assert.equal(seen[1].path,"/v1/models?client_version=fixture");assert.equal(seen[1].auth,"Bearer second");
 });
 test("a lost turn-start acknowledgement remains unknown through the native DSH bridge", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "codex process contract "));
@@ -253,8 +260,6 @@ createInterface({input:process.stdin}).on('line',line=>{
       },
       prompt: "fixture",
       images: [],
-      tools: [],
-      execute: async () => assert.fail("no tool execution"),
       message: () => {},
       finished: async (value) => {
         outcome = value;
@@ -271,12 +276,15 @@ createInterface({input:process.stdin}).on('line',line=>{
   const toolSet = { dispose() {}, view: () => new Map() };
   ctx.agents = {
     get: () => ({
+      id: "native",
+      model: {current:()=>assistant},
       ctx: { tools: { resolve: async () => toolSet, schemas: () => [] } },
-      session: { snapshotEvents: () => [] },
+      session: { header:{createdAt:1}, snapshotEvents: () => [{type:"step/start",seq:0,data:{turn:1,step:1}}], append() {} },
     }),
   };
   ctx.workingDirectory = { ensure: async () => root };
-  const bridge = new DshCodexBridge(ctx, root, () => true);
+  ctx.sessions = { flush: async () => {} };
+  const bridge = new DshCodexBridge(ctx, root, () => true, {appendRecord(){},fileHandleText(){return "";},offloadedImageText(){return "";},requestImageHandleText(){return "";}});
   t.after(() => bridge.dispose());
   bridge.bind(() => ({ harness: "codex", assistant }));
   await assert.rejects(async () => {
@@ -296,4 +304,28 @@ createInterface({input:process.stdin}).on('line',line=>{
     true,
     "native turn/end must keep the uncertain receipt and prevent blind redispatch",
   );
+});
+
+test("a recreated DSH session cannot inherit a cached native thread or old session events", async (t) => {
+  const root=await mkdtemp(join(tmpdir(),"codex-session-generation-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  const ctx:any=context(),handlers=new Map<string,any>(),records:any[]=[],starts:any[]=[];
+  ctx.on=(name:string,handler:any)=>handlers.set(name,handler);
+  ctx.workspaceRegistry={list:()=>[{id:"project",sessionIds:["reused"]}]};
+  ctx.workingDirectory={ensure:async()=>root};ctx.sessions={flush:async()=>{}};
+  const makeAgent=(createdAt:number)=>({id:"reused",model:{current:()=>assistant},session:{id:"reused",header:{createdAt},snapshotEvents:()=>[{type:"step/start",seq:0,data:{turn:1,step:1}}]}});
+  let agent=makeAgent(1);ctx.agents={get:()=>agent};
+  const runner:any={dispose(){},release(){},start:async(input:any)=>{
+    starts.push(input);await input.threadReady("native-"+starts.length,null);
+    await input.finished({state:"done",result:"OK"});
+    return Object.assign(()=>{},{threadId:"native-"+starts.length,settled:Promise.resolve(),steer:async()=>{}});
+  }};
+  const bridge=new DshCodexBridge(ctx,root,()=>true,{appendRecord(session,type,data){records.push({session,type,data});},fileHandleText:()=>"",offloadedImageText:()=>"",requestImageHandleText:()=>""},runner);
+  t.after(()=>bridge.dispose());bridge.bind(()=>({harness:"codex",assistant}));
+  const chat=async()=>{for await(const _ of handlers.get("llm/stream")({sessionId:"reused",provider:assistant.provider,model:assistant.model,messages:[]},()=>assert.fail("must use Codex"))){};};
+  await chat();const oldAgent=agent;agent=makeAgent(2);await chat();
+  assert.equal(starts[1].thread,undefined,"same ID with a new creation time owns a fresh native thread");
+  assert.notEqual(starts[0].sessionId,starts[1].sessionId);
+  const before=records.length;
+  handlers.get("session/event")(oldAgent.session,{type:"assistant/message",seq:10,time:1,data:{message:{id:"old",content:[{type:"text",text:"OLD"}]}}});
+  await Promise.resolve();assert.equal(records.length,before,"old generation cannot write to the new session mirror");
 });

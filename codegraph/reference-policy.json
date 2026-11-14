@@ -152,6 +152,16 @@
       ],
       "repository": "gitlab:chenzhijie5/czj-home",
       "reason": "Shared content is owned by czj-home; the local binding is verified by Home scripts/check_projects.py. This project index does not follow external symlinks or claim their content is local evidence."
+    },
+    {
+      "source": "docs/verification/2026-11-14-codex-native-chat-compatibility.md",
+      "prefixes": [
+        "src/codex-harness.ts",
+        "src/dsh-codex-bridge.ts"
+      ],
+      "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
+      "commit": "d540b5d0be6337ceb1aa6f14953cfd1c400a9e7f",
+      "reason": "The audit cites source lines at its explicitly pinned review commit, before the native embedding rewrite. These selectors describe that historical implementation, not the current worktree."
     }
   ]
 }

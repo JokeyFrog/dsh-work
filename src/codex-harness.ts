@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { access, mkdir, rm } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
@@ -7,16 +7,12 @@ import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
 import type { Host, WorkerImage } from "./types.js";
 
-export interface CodexTool {
-  name: string;
-  description: string;
-  parameters: unknown;
-}
-export interface CodexToolOutcome {
-  text: string;
-  success: boolean;
-  images?: string[];
-}
+export type CodexNotification = { method: string; params?: any };
+export type CodexRun = (() => void) & {
+  steer(prompt: string, images?: WorkerImage[]): Promise<void>;
+  threadId: string;
+  settled: Promise<void>;
+};
 type Outcome = Awaited<ReturnType<Host["observe"]>>;
 type Pending = {
   resolve: (value: any) => void;
@@ -51,381 +47,256 @@ export async function codexExecutable() {
   );
 }
 
-/** One bounded app-server process per admitted task, using only host-owned tools. */
+export interface CodexHarnessInput {
+  id: string;
+  sessionId?: string;
+  root: string;
+  cwd: string;
+  model: CodexModel;
+  prompt: string;
+  images: WorkerImage[];
+  nativeInputs?: Record<string, unknown>[];
+  message(text: string): void;
+  finished(outcome: Outcome): Promise<void>;
+  instructions?: string;
+  delta?: (text: string) => void;
+  signal?: AbortSignal;
+  notification?: (event: CodexNotification) => void;
+  request?: (method: string, params: any, signal: AbortSignal) => Promise<unknown>;
+  thread?: { id: string; fork?: boolean; lastTurnId?: string; defaultEffort?: string | null };
+  threadReady?: (id: string, defaultEffort: string | null) => Promise<void>;
+  policy?: { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
+}
+
+/** A persistent, unmodified app-server per DSH conversation; Codex owns its live harness. */
 export class CodexHarness {
-  private stops = new Set<() => void>();
-  dispose() {
-    for (const stop of this.stops) stop();
+  private clients = new Map<string, { begin(input: CodexHarnessInput): Promise<CodexRun>; dispose(): void }>();
+  private disposers = new Set<() => void>();
+  constructor(private options: { home?: string } = {}) {}
+  dispose() { for (const dispose of this.disposers) dispose(); }
+  release(sessionId: string) {
+    const client=this.clients.get(sessionId);
+    this.clients.delete(sessionId);
+    client?.dispose();
   }
-  async start(input: {
-    id: string;
-    root: string;
-    cwd: string;
-    model: CodexModel;
-    prompt: string;
-    images: WorkerImage[];
-    tools: CodexTool[];
-    execute: (
-      tool: string,
-      args: unknown,
-      callId: string,
-      signal: AbortSignal,
-    ) => Promise<CodexToolOutcome>;
-    message: (text: string) => void;
-    finished: (outcome: Outcome) => Promise<void>;
-    instructions?: string;
-    delta?: (text: string) => void;
-    signal?: AbortSignal;
-  }) {
-    input.signal?.throwIfAborted();
-    if (!/^[\w-]+$/.test(input.id)) throw Error("Codex CLI 任务标识无效");
+
+  async start(initial: CodexHarnessInput): Promise<CodexRun> {
+    initial.signal?.throwIfAborted();
+    if (!/^[\w-]+$/.test(initial.id)) throw Error("Codex CLI 任务标识无效");
+    const key = initial.sessionId;
+    const cached = key && this.clients.get(key);
+    if (cached) return cached.begin(initial);
     const executable = await codexExecutable();
-    const home = join(input.root, "codex", input.id);
-    await mkdir(home, { recursive: true, mode: 0o700 });
-    const abort = new AbortController();
-    // Names are ours, not model-controlled. A fixed prefix avoids native-tool collisions.
-    const tools = new Map(
-      input.tools.map((tool, index) => ["amr_tool_" + index, tool]),
-    );
-    const relay = await codexRelay(
-      input.model,
-      new Set(tools.keys()),
-      abort.signal,
-    );
+    const lifetime = new AbortController();
+    const relay = await codexRelay(initial.model, lifetime.signal);
     const config: Record<string, unknown> = {
-      model_provider: "amr_dsh",
-      model: input.model.model,
+      model_provider: "amr_dsh", model: initial.model.model,
       "model_providers.amr_dsh": {
-        name: "DSH Responses",
-        base_url: relay.url,
-        wire_api: "responses",
-        env_key: "AMR_CODEX_RELAY_TOKEN",
-        requires_openai_auth: false,
+        name: "DSH Responses", base_url: relay.url, wire_api: "responses",
+        env_key: "AMR_CODEX_RELAY_TOKEN", requires_openai_auth: false,
         supports_websockets: false,
       },
-      approval_policy: "never",
-      sandbox_mode: "read-only",
-      web_search: "disabled",
-      "features.shell_tool": false,
-      "features.multi_agent": false,
-      "features.apps": false,
-      "features.plugins": false,
-      "features.skills": false,
-      "features.memories": false,
-      "features.hooks": false,
-      "features.browser_use": false,
-      "features.computer_use": false,
-      "features.image_generation": false,
-      "features.code_mode": false,
-      "features.code_mode_host": false,
-      "features.in_app_browser": false,
-      mcp_servers: {},
-      "analytics.enabled": false,
-      "history.persistence": "none",
-      projects: { [input.cwd]: { trust_level: "untrusted" } },
-      ...(input.model.contextWindow
-        ? { model_context_window: input.model.contextWindow }
-        : {}),
+      ...(initial.model.contextWindow ? { model_context_window: initial.model.contextWindow } : {}),
     };
-    const args = [
-      "app-server",
-      "--listen",
-      "stdio://",
-      ...Object.entries(config).flatMap(([key, value]) => [
-        "-c",
-        key + "=" + toml(value),
-      ]),
-    ];
+    const env: NodeJS.ProcessEnv = { ...process.env, AMR_CODEX_RELAY_TOKEN: relay.token };
+    if (this.options.home) env.CODEX_HOME = this.options.home;
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(executable, args, {
-        cwd: input.cwd,
-        env: {
-          PATH: process.env.PATH,
-          HOME: homedir(),
-          SystemRoot: process.env.SystemRoot,
-          TMPDIR: process.env.TMPDIR,
-          CODEX_HOME: home,
-          AMR_CODEX_RELAY_TOKEN: relay.token,
-          NO_PROXY: "127.0.0.1,localhost",
-          LANG: process.env.LANG,
-        },
-        stdio: "pipe",
-        windowsHide: true,
+      child = spawn(executable, ["app-server", "--listen", "stdio://", ...Object.entries(config).flatMap(([k,v]) => ["-c", k + "=" + toml(v)])], {
+        cwd: initial.cwd, env, stdio: "pipe", windowsHide: true,
       });
-    } catch {
-      relay.close();
-      throw Error("Codex CLI 启动失败");
-    }
-    let nextId = 1,
-      buffer = "",
-      terminal = false,
-      submitted = false,
-      closed = false;
+    } catch { relay.close(); throw Error("Codex CLI 启动失败"); }
+    let input = initial, abort = new AbortController();
+    let terminal = false, submitted = false, closed = false, disposing = false;
+    let nextId = 1, buffer = "", threadId = "", turnId = "";
+    let cancelling = false, result: string | undefined;
+    let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
+    let finishing: Promise<void> | undefined;
+    let resolveSettled = () => {};
+    let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     const pending = new Map<number, Pending>();
-    let toolQueue: Promise<void> = Promise.resolve();
-    let finishing:Promise<void>|undefined;
-    const send = (value: unknown) => {
-      if (!closed) child.stdin.write(JSON.stringify(value) + "\n");
-    };
-    const request = (method: string, params: unknown) =>
-      new Promise<any>((resolve, reject) => {
-        if (closed) {
-          reject(Error("Codex CLI 已退出"));
-          return;
-        }
-        const id = nextId++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(Error("Codex CLI 接口响应超时"));
-        }, 30000);
-        pending.set(id, { resolve, reject, timer });
-        send({ id, method, params });
-      });
+    const interactions = new Map<string | number, AbortController>();
+    const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
+    const send = (value: unknown) => { if (!closed) child.stdin.write(JSON.stringify(value) + "\n"); };
+    const request = (method: string, params: unknown) => new Promise<any>((resolve, reject) => {
+      if (closed) { reject(Error("Codex CLI 已退出")); return; }
+      const id = nextId++;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error("Codex CLI 接口响应超时")); }, 30000);
+      pending.set(id, {resolve, reject, timer});
+      send({id, method, params});
+    });
     const stop = () => {
       if (closed) return;
       closed = true;
-      abort.abort();
-      relay.close();
-      clearTimeout(timeout);
-      for (const call of pending.values()) {
-        clearTimeout(call.timer);
-        call.reject(Error("Codex CLI 已退出"));
-      }
+      clearTimeout(cancelTimer);
+      lifetime.abort(); abort.abort(); relay.close();
+      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(Error("Codex CLI 已退出")); }
       pending.clear();
-      child.stdin.end();
-      child.kill();
+      for (const controller of interactions.values()) controller.abort();
+      interactions.clear();
       input.signal?.removeEventListener("abort", cancel);
-      const kill = setTimeout(() => {
-        if (child.exitCode === null) child.kill("SIGKILL");
-      }, 2000);
-      kill.unref();
-      this.stops.delete(cancel);
+      child.stdin.end(); child.kill();
+      const timer = setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 2000);
+      timer.unref();
+      if (key && this.clients.get(key)?.dispose === dispose) this.clients.delete(key);
+      this.disposers.delete(dispose);
     };
-    const finish = (outcome: Outcome):Promise<void> => {
+    const finish = (outcome: Outcome): Promise<void> => {
       if (finishing) return finishing;
       terminal = true;
+      clearTimeout(cancelTimer);
+      input.signal?.removeEventListener("abort", cancel);
       abort.abort();
-      relay.close();
-      finishing=(async()=>{
-        try {await toolQueue;await input.finished(outcome);}finally{stop();}
+      const completing = input;
+      finishing = (async () => {
+        try { await completing.finished(outcome); }
+        finally { resolveSettled(); if (!key || disposing || outcome.state === "unknown" || closed) stop(); }
       })();
       return finishing;
     };
     const cancel = () => {
-      void finish({ state: "failed", error: "Codex CLI 任务已取消" }).catch(
-        () => {},
-      );
+      if (terminal || cancelling) return;
+      cancelling = true;
+      abort.abort();
+      if (threadId && turnId) void request("turn/interrupt", {threadId,turnId}).catch(() => {});
+      cancelTimer = setTimeout(() => { void finish({state:"unknown",error:"Codex CLI 中断未取得完成回执，请核对原生执行记录"}).catch(() => {}); }, 2000);
     };
-    this.stops.add(cancel);
-    input.signal?.addEventListener("abort", cancel, { once: true });
-    const timeout = setTimeout(
-      () => {
-        void finish({
-          state: "unknown",
-          error: "Codex CLI 任务超过 30 分钟，执行结果待核对",
-        }).catch(() => {});
-      },
-      30 * 60 * 1000,
-    );
-    let result: string | undefined;
+    const dispose = () => {
+      if (closed || disposing) return;
+      disposing = true;
+      if (terminal) stop();
+      else cancel();
+    };
+    this.disposers.add(dispose);
     const handle = async (message: any) => {
       if (message.id !== undefined && !message.method) {
-        const call = pending.get(message.id);
-        if (!call) return;
-        pending.delete(message.id);
-        clearTimeout(call.timer);
-        // Process/RPC diagnostics may contain provider payloads; expose a bounded host error.
-        message.error
-          ? call.reject(
-              Error("Codex CLI 拒绝接口请求，请检查 CLI 版本与模型配置"),
-            )
-          : call.resolve(message.result);
+        const p = pending.get(message.id);
+        if (!p) return;
+        pending.delete(message.id); clearTimeout(p.timer);
+        if (message.error) p.reject(Object.assign(Error("Codex CLI 拒绝接口请求，请检查 CLI 版本与模型配置"), {code:message.error.code}));
+        else p.resolve(message.result);
         return;
       }
       if (message.id !== undefined) {
-        if (message.method === "item/tool/call") {
-          const tool = tools.get(message.params?.tool);
-          if (!tool || message.params?.namespace)
-            throw Error("Codex CLI 请求了未授权的工具");
-          let outcome: CodexToolOutcome;
+        if (input.request) {
+          const controller = new AbortController(); interactions.set(message.id, controller);
           try {
-            const execution = toolQueue.then(() => {
-              abort.signal.throwIfAborted();
-              return input.execute(
-                tool.name,
-                message.params.arguments,
-                message.params.callId,
-                abort.signal,
-              );
-            });
-            toolQueue = execution.then(
-              () => undefined,
-              () => undefined,
-            );
-            outcome = await execution;
-          } catch {
-            outcome = {
-              text: "DSH 工具执行失败，请核对执行对话。",
-              success: false,
-            };
-          }
-          send({
-            id: message.id,
-            result: {
-              contentItems: [
-                { type: "inputText", text: outcome.text },
-                ...(outcome.images ?? []).map((imageUrl) => ({
-                  type: "inputImage",
-                  imageUrl,
-                })),
-              ],
-              success: outcome.success,
-            },
-          });
-        } else if (/requestApproval$/.test(message.method))
-          send({ id: message.id, result: { decision: "decline" } });
-        else
-          send({
-            id: message.id,
-            error: { code: -32601, message: "Use only the supplied DSH tools" },
-          });
+            const parent = message.params?.threadId === threadId && message.params?.turnId === turnId && !terminal;
+            const signal = AbortSignal.any([lifetime.signal, controller.signal, ...(parent ? [abort.signal] : [])]);
+            const response = await input.request(message.method,message.params,signal);
+            send({id:message.id,result:response});
+          } catch { send({id:message.id,error:{code:-32800,message:"Client interaction cancelled"}}); }
+          finally { interactions.delete(message.id); }
+        } else send({id:message.id,error:{code:-32601,message:"Unsupported client interaction"}});
         return;
       }
-      if (
-        message.method === "item/completed" &&
-        message.params?.item?.type === "agentMessage"
-      ) {
-        if (message.params.item.phase !== "commentary")
-          result = message.params.item.text || undefined;
-        input.message(message.params.item.text ?? "");
+      if(message.method === "thread/settings/updated" && (!threadId || message.params?.threadId === threadId)) {
+        threadSettings=message.params.threadSettings;
+        currentEffort=threadSettings?.effort ?? threadSettings?.collaborationMode?.settings?.reasoning_effort ?? null;
       }
-      if (
-        message.method === "item/agentMessage/delta" &&
-        typeof message.params?.delta === "string"
-      )
-        input.delta?.(message.params.delta);
+      const parentThread = !message.params?.threadId || message.params.threadId === threadId;
+      if (message.method === "turn/started" && parentThread) {
+        turnId = message.params?.turn?.id ?? turnId;
+        if (input.notification) observers.set(turnId,input.notification);
+      }
+      const observer = observers.get(message.params?.turnId ?? message.params?.turn?.id) ?? input.notification;
+      try { observer?.(message); } catch {} // Presentation subscribers cannot stop the native harness.
+      if (message.method === "serverRequest/resolved") interactions.get(message.params?.requestId)?.abort();
+      if (terminal || !parentThread || message.params?.turnId && turnId && message.params.turnId !== turnId) return;
+      if (message.method === "item/completed" && message.params?.item?.type === "agentMessage") {
+        if (message.params.item.phase !== "commentary") result = message.params.item.text || undefined;
+        try { input.message(message.params.item.text ?? ""); } catch {}
+      }
+      if (message.method === "item/agentMessage/delta" && typeof message.params?.delta === "string") { try { input.delta?.(message.params.delta); } catch {} }
       if (message.method === "turn/completed") {
         const status = message.params?.turn?.status;
-        await finish({
-          state: status === "completed" ? "done" : "failed",
-          result,
-          ...(status === "completed"
-            ? {}
-            : {
-                error:
-                  status === "interrupted"
-                    ? "Codex CLI 任务已中断"
-                    : "Codex CLI 本轮执行失败，请核对模型连接与工具回执",
-              }),
-        });
+        if (turnId && message.params?.turn?.id && message.params.turn.id !== turnId) return;
+        await finish({state: status === "completed" ? "done" : "failed",result,
+          ...(status === "completed" ? {} : {error: status === "interrupted" ? "Codex CLI 任务已中断" : "Codex CLI 本轮执行失败，请核对模型连接与工具回执"})});
       }
     };
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       buffer += chunk;
-      if (buffer.length > 32 * 1024 * 1024) {
-        void finish({ state: submitted?"unknown":"failed", error: "Codex CLI 事件超过额度" }).catch(
-          () => {},
-        );
-        return;
-      }
+      if (buffer.length > 64 * 1024 * 1024) { void finish({state:submitted?"unknown":"failed",error:"Codex CLI 事件超过读取额度"}).catch(() => {}); return; }
       let end: number;
-      while ((end = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
+      while ((end=buffer.indexOf("\n")) >= 0) {
+        const line=buffer.slice(0,end); buffer=buffer.slice(end+1);
         if (!line.trim()) continue;
-        try {
-          void handle(JSON.parse(line))
-            .catch(() =>
-              finish({
-                state: submitted?"unknown":"failed",
-                error: "Codex CLI 工具或事件协议失败",
-              }),
-            )
-            .catch(() => {});
-        } catch {
-          void finish({
-            state: submitted?"unknown":"failed",
-            error: "Codex CLI 返回无效事件",
-          }).catch(() => {});
-        }
+        try { void handle(JSON.parse(line)).catch(() => finish({state:submitted?"unknown":"failed",error:"Codex CLI 工具或事件协议失败"})).catch(() => {}); }
+        catch { void finish({state:submitted?"unknown":"failed",error:"Codex CLI 返回无效事件"}).catch(() => {}); }
       }
     });
-    // Drain diagnostics without persisting secrets or unlimited output.
     child.stderr.resume();
-    child.stdin.on("error", () => {
-      void finish({
-        state: submitted ? "unknown" : "failed",
-        error: "Codex CLI 输入连接已断开，执行结果待核对",
-      }).catch(() => {});
-    });
-    child.on("error", () => {
-      void finish({ state: "failed", error: "Codex CLI 进程启动失败" }).catch(
-        () => {},
-      );
-    });
+    child.stdin.on("error", () => { if (!terminal) void finish({state:submitted?"unknown":"failed",error:"Codex CLI 输入连接已断开，执行结果待核对"}).catch(() => {}); });
+    child.on("error", () => { void finish({state:"failed",error:"Codex CLI 进程启动失败"}).catch(() => {}); });
     child.on("exit", () => {
-      if (!terminal)
-        void finish({
-          state: submitted ? "unknown" : "failed",
-          result,
-          error: "Codex CLI 已退出，尚未取得本轮完成回执，请核对执行记录",
-        }).catch(() => {});
+      if (!terminal) void finish({state:submitted?"unknown":"failed",result,error:"Codex CLI 已退出，尚未取得本轮完成回执，请核对执行记录"}).catch(() => {});
       stop();
     });
-    child.once("close",()=>{void rm(home,{recursive:true,force:true}).catch(()=>{});});
+    const begin = async (next: CodexHarnessInput): Promise<CodexRun> => {
+      if (finishing) await finishing;
+      if (closed || disposing) throw Error("Codex CLI 会话已关闭");
+      if (!terminal) throw Error("Codex CLI 上一轮尚未结束");
+      next.signal?.throwIfAborted();
+      // 0.147 cannot hot-update a loaded thread's context window. Preserve its live
+      // harness rather than restart it or send a smaller model an oversized history.
+      if(next.model.contextWindow !== initial.model.contextWindow) throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
+      input = next; abort = new AbortController();
+      terminal=false; submitted=false; cancelling=false; result=undefined; turnId=""; finishing=undefined;
+      settled = new Promise<void>(resolve => { resolveSettled = resolve; });
+      relay.updateModel(input.model);
+      input.signal?.addEventListener("abort",cancel,{once:true});
+      try {
+        await input.threadReady?.(threadId,defaultEffort);
+        if(input.model.effort === undefined && currentEffort !== defaultEffort) {
+          if(!threadSettings?.collaborationMode) throw Error("当前 Codex CLI 未提供默认思考等级恢复接口，请新建对话");
+          const mode=structuredClone(threadSettings.collaborationMode);
+          mode.settings.reasoning_effort=defaultEffort;
+          await request("thread/settings/update",{threadId,collaborationMode:mode});
+        }
+        currentEffort=input.model.effort ?? defaultEffort;
+        submitted=true;
+        const started = await request("turn/start", {
+          threadId, cwd:input.cwd, model:input.model.model,
+          ...(input.model.effort ? {effort:input.model.effort} : {}),
+          input:[{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
+        });
+        turnId=started.turn?.id ?? turnId;
+        if (input.notification && turnId) observers.set(turnId,input.notification);
+        if (input.signal?.aborted) cancel();
+        const owner=input;
+        return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[])=>{
+          if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
+          await request("turn/steer",{threadId,expectedTurnId:turnId,input:[{type:"text",text:prompt,text_elements:[]},...images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`}))]});
+        }});
+      } catch(error) {
+        await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
+        throw error;
+      }
+    };
     try {
-      input.signal?.throwIfAborted();
-      await request("initialize", {
-        clientInfo: {
-          name: "amr_test_work",
-          title: "AMR Test Work",
-          version: "0.2.0",
-        },
-        capabilities: { experimentalApi: true },
+      initial.signal?.throwIfAborted();
+      await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:"0.2.0"},capabilities:{experimentalApi:true}});
+      send({method:"initialized",params:{}});
+      const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
+      const created=await request(method,{
+        model:initial.model.model,cwd:initial.cwd,
+        ...(initial.policy ?? {}),
+        modelProvider:"amr_dsh",
+        ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
+        ...(initial.instructions?{developerInstructions:initial.instructions}:{}),
       });
-      send({ method: "initialized", params: {} });
-      input.signal?.throwIfAborted();
-      const { thread } = await request("thread/start", {
-        model: input.model.model,
-        modelProvider: "amr_dsh",
-        cwd: input.cwd,
-        approvalPolicy: "never",
-        sandbox: "read-only",
-        ephemeral: true,
-        environments: [],
-        developerInstructions:
-          "只使用应用提供的 amr_tool_* 工具，遵守任务授权与项目约定。工具描述中的名称为 DSH 能力名。不得使用 Codex 内置工具、MCP 或其他执行通道。\n" +
-          (input.instructions ?? ""),
-        dynamicTools: [...tools].map(([name, tool]) => ({
-          type: "function",
-          name,
-          description: tool.name + ": " + tool.description,
-          inputSchema: tool.parameters,
-        })),
-      });
-      input.signal?.throwIfAborted();
-      submitted = true;
-      await request("turn/start", {
-        threadId: thread.id,
-        input: [
-          { type: "text", text: input.prompt, text_elements: [] },
-          ...input.images.map((image) => ({
-            type: "image",
-            url: `data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`,
-          })),
-        ],
-      });
-      if (input.signal?.aborted) cancel();
-      return cancel;
-    } catch (error) {
-      await finish({
-        state: submitted ? "unknown" : "failed",
-        error: submitted
-          ? "Codex CLI 启动请求已发出，执行结果待核对"
-          : "Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置",
-      });
+      threadId=created.thread.id;
+      defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;
+      currentEffort=created.reasoningEffort ?? null;
+      terminal=true;
+      if(key)this.clients.set(key,{begin,dispose});
+      return await begin(initial);
+    } catch(error) {
+      if(!finishing)await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
+      stop();
       throw error;
     }
   }

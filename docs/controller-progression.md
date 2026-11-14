@@ -137,7 +137,7 @@ worker 在最终回复末尾附上 AMR_RESULT 结构化报告。项目对话显�
 
 ## 独立代码工作副本与 PR
 
-change/test 的执行阶段在 `.runtime/code-delivery/<runId>` 创建本地 clone，取 origin 的 develop/main/master 基线并建立 `codex/work-<todo>-<run>`；源项目必须干净。任务副本移除 origin，worker 仅在副本实现和验证，工具限制禁止 Git/gh/glab 和显式越界路径，重启后恢复限制。它是普通误操作防线，不是恶意进程隔离环境。
+change/test 的执行阶段在 `.runtime/code-delivery/<runId>` 创建本地 clone，取 origin 的 develop/main/master 基线并建立 `codex/work-<todo>-<run>`；源项目必须干净。任务副本移除 origin，worker 的任务指令要求仅在副本实现和验证。DSH 底座另用工具守卫禁止 Git/gh/glab 和显式越界路径，重启后恢复守卫；Codex 底座使用原生 workspace-write sandbox 与 never 提权策略，保留原生 tools/skills/MCP，MCP 准入继续由 Codex 自身配置和审批决定，见[执行底座契约](project-harness.md)。这些边界不代替恶意进程隔离。
 
 实现任务在原 DSH 业务项目下新建会话，再通过宿主工作目录服务切到独立副本。任务分支和验证命令随执行记录持久化；各步检查工具实际工作目录，防止目录失效时落入用户工作区。旧版本已创建的任务工作区可保留历史。
 

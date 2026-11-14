@@ -97,6 +97,7 @@ function ConversationFixture() {
   </div>}/>;
 }
 const ctx = {
+  uiConversation: { events: { register: () => () => {} } },
   fileActions: {
     save: async (source: {name: string; read: () => Promise<Blob>}) => {
       const url=URL.createObjectURL(await source.read());
