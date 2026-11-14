@@ -587,6 +587,52 @@ test("cloud integration sends the verified contract and treats uncertain complet
   assert.equal(r.state, "done");
   assert.match(r.result!, /\/projects\/ai-dialogues\/cloud-session/);
 });
+test("successful OA login immediately associates memory with the same account", async (t) => {
+  const { w } = await fixture(t); let linkedOwner = '';
+  t.mock.method(w.cloud, 'identityProof', () => ({ token: 'synthetic-proof', auth: 'bearer' as const }));
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.equal(String(url), w.memory.base + '/api/v1/auth/dsh/connect');
+    linkedOwner = JSON.parse(String(options!.body)).username;
+    return Response.json({ username: linkedOwner, token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 },
+      { headers: { 'Set-Cookie': 'tdai_sso_session=synthetic-cookie; HttpOnly' } });
+  });
+  await w.login('owner', 'synthetic-password', 'blue');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(linkedOwner, 'owner');
+  assert.equal((await w.memory.status()).connected, true);
+  await w.logout();
+  assert.equal(w.s.account, undefined);
+});
+test("memory outage never prevents successful OA login", async (t) => {
+  const { w } = await fixture(t);
+  t.mock.method(w.cloud, 'identityProof', () => ({ token: 'synthetic-proof', auth: 'bearer' as const }));
+  t.mock.method(globalThis, 'fetch', async (_url: Parameters<typeof fetch>[0], options?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    options!.signal!.addEventListener('abort', () => reject(Error('cancelled')), { once: true });
+  }));
+  await w.login('owner', 'synthetic-password', 'blue');
+  assert.equal(w.s.account?.status, 'verified');
+  assert.equal((await w.memory.status()).connecting, true);
+});
+test("connecting the platform after OA login automatically associates memory", async (t) => {
+  const { w } = await fixture(t), request = fetch;
+  t.mock.method(w.cloud, 'connect', async () => {
+    w.cloud.base = 'http://10.43.104.178:32083';
+    return { projects: [], agents: [] };
+  });
+  t.mock.method(w.cloud, 'identityProof', () => ({ token: 'synthetic-proof', auth: 'bearer' as const }));
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => String(url) === w.memory.base + '/api/v1/auth/dsh/connect'
+    ? Response.json({ username: 'owner', token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 },
+      { headers: { 'Set-Cookie': 'tdai_sso_session=synthetic-cookie' } }) : request(url, options));
+  const server = createServer(createHandler(w, resolve('.')));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}/amr-test-work/api/cloud/connect`, {
+    method: 'POST', headers: { 'X-Hikwork-Client': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base: 'http://10.43.104.178:32083', token: 'synthetic-proof', auth: 'bearer' }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await w.memory.status()).connected, true);
+});
 test("account changes isolate previous messages and revoke the previous cloud connection", async (t) => {
   const { w } = await fixture(t);
   await w.logout();

@@ -37,6 +37,10 @@ export class MemoryCenter {
   private enqueueTail: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private dispatchTimer?: ReturnType<typeof setTimeout>;
+  private associationTimer?: ReturnType<typeof setTimeout>;
+  private association?: Promise<void>;
+  private connectionAbort?: AbortController;
+  private connectionEpoch = 0;
   constructor(readonly w: Workbench, readonly base = MEMORY_BASE,
     private entry: (owner: string) => Credential = owner => w.credentialEntry('amr-test-work.memory-center.v1', createHash('sha256').update(base + ':' + owner).digest('hex')),
     private credentialWaitMs = 1500) {}
@@ -52,39 +56,86 @@ export class MemoryCenter {
   }
   private owner() { this.w.requireLogin(); return this.w.s.account!.username; }
   private current(owner: string) { if (this.owner() !== owner) throw Error('账号已变化，请重新连接记忆中心'); }
+  /** Start/retry in the background; memory availability never blocks OA login. */
+  associate() {
+    clearTimeout(this.associationTimer);
+    if (this.stopped || !this.w.s.account || this.association) return;
+    const epoch = this.connectionEpoch;
+    const work = this.connect().then(() => {}, () => {}).finally(() => {
+      if (this.association !== work) return;
+      this.association = undefined;
+      if (this.stopped || epoch !== this.connectionEpoch || !this.w.s.account) return;
+      this.associationTimer = setTimeout(() => this.associate(), 30000);
+      this.associationTimer.unref?.();
+    });
+    this.association = work;
+  }
+  resetConnection() {
+    this.connectionEpoch++;
+    this.connectionAbort?.abort();
+    this.connectionAbort = undefined;
+    clearTimeout(this.associationTimer);
+    this.association = undefined;
+    this.pending = undefined;
+    this.access = undefined;
+    this.panelIdentity = undefined;
+    this.failure = '';
+    this.lastAttempt = 0;
+    this.credentialStorage = 'native';
+  }
   async connect(force = false): Promise<MemoryAccess> {
     const owner = this.owner();
     if (this.access?.username === owner && this.access.expiresAt > Date.now() + 60000 && !force) return this.access;
     if (this.pending) { await this.pending; return this.connect(false); }
+    const epoch = this.connectionEpoch, abort = new AbortController();
+    const current = () => {
+      if (epoch !== this.connectionEpoch) throw Error('记忆中心连接已取消');
+      this.current(owner);
+    };
+    this.connectionAbort = abort;
     this.lastAttempt = Date.now();
-    this.pending = (async () => {
+    const pending = (async () => {
       try {
         if (!force) {
           const read = await this.credential(() => this.entry(owner).getPassword());
           const stored = read.ok ? read.value : null;
-          this.current(owner);
+          current();
           if (stored) {
-            const value = JSON.parse(stored) as MemoryAccess;
-            if (value.username === owner && value.expiresAt > Date.now() + 60000 && value.token && value.cookie) { this.credentialStorage = 'native'; return this.access = value; }
+            let value: Partial<MemoryAccess> | null = null;
+            try { value = JSON.parse(stored); } catch { /* Invalid cache is replaced through verified identity exchange. */ }
+            if (value?.username === owner && typeof value.expiresAt === 'number' && Number.isFinite(value.expiresAt) && value.expiresAt > Date.now() + 60000
+              && typeof value.token === 'string' && /^mcp_personal_[A-Za-z0-9_-]{43}$/.test(value.token)
+              && typeof value.cookie === 'string' && /^[^\s;]+$/.test(value.cookie)) {
+              this.credentialStorage = 'native'; this.failure = ''; return this.access = value as MemoryAccess;
+            }
           }
         }
         const proof = this.w.cloud.identityProof();
         const response = await fetch(this.base + '/api/v1/auth/dsh/connect', { method: 'POST', redirect: 'error',
           headers: { Authorization: `Bearer ${proof.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: owner, auth_type: proof.auth }), signal: AbortSignal.timeout(20000) });
+          body: JSON.stringify({ username: owner, auth_type: proof.auth }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]) });
         if (!response.ok) throw Error(response.status === 404 ? '记忆中心尚未升级统一连接接口' : '记忆中心身份关联失败，请检查智能测试工作台连接');
         const value = await response.json() as Record<string, unknown>;
         const cookie = response.headers.getSetCookie().map(c => /^tdai_sso_session=([^;]+)/.exec(c)?.[1]).find(Boolean);
         if (value.username !== owner || typeof value.token !== 'string' || !/^mcp_personal_[A-Za-z0-9_-]{43}$/.test(value.token)
-          || !cookie || typeof value.expires_at !== 'number') throw Error('记忆中心返回的身份不完整');
-        this.current(owner);
+          || !cookie || typeof value.expires_at !== 'number' || !Number.isFinite(value.expires_at) || value.expires_at <= Date.now() + 60000) throw Error('记忆中心返回的身份不完整');
+        current();
         const access = { username: owner, token: value.token, cookie, expiresAt: value.expires_at };
         const saved = await this.credential(() => this.entry(owner).setPassword(JSON.stringify(access)));
+        current();
         this.credentialStorage = saved.ok ? 'native' : 'session';
-        this.current(owner); this.failure = ''; this.panelIdentity = undefined; return this.access = access;
-      } catch (error) { this.failure = error instanceof Error ? error.message : '记忆中心连接失败'; throw Error(this.failure); }
+        this.failure = ''; this.panelIdentity = undefined; return this.access = access;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '记忆中心连接失败';
+        if (epoch === this.connectionEpoch && this.w.s.account?.username === owner) this.failure = message;
+        throw Error(message);
+      }
     })();
-    try { return await this.pending; } finally { this.pending = undefined; }
+    this.pending = pending;
+    try { return await pending; } finally {
+      if (this.pending === pending) this.pending = undefined;
+      if (this.connectionAbort === abort) this.connectionAbort = undefined;
+    }
   }
   async status() {
     const owner = this.owner();
@@ -212,8 +263,8 @@ export class MemoryCenter {
       await writeFile(file + '.tmp', snapshot, { mode: 0o600 }); await rename(file + '.tmp', file);
     }); this.writes = write; await write;
   }
-  start() { this.stopped = false; this.scheduleDispatch(); }
-  stop() { this.stopped = true; clearTimeout(this.dispatchTimer); }
+  start() { this.stopped = false; this.associate(); this.scheduleDispatch(); }
+  stop() { this.stopped = true; this.resetConnection(); clearTimeout(this.dispatchTimer); }
   private scheduleDispatch() {
     clearTimeout(this.dispatchTimer);
     if (!this.stopped) { this.dispatchTimer = setTimeout(() => { void this.pump().catch(() => {}); }, 3000); this.dispatchTimer.unref?.(); }

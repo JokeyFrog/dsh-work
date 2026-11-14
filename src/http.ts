@@ -277,6 +277,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
             await workbench.reconnectGateways();
             workbench.s.cloudUrl = workbench.cloud.base;
             await workbench.store.save();
+            workbench.memory.associate();
             return catalog;
           });
         } else if (read && route === "cloud/catalog")

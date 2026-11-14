@@ -1920,6 +1920,18 @@ with sync_playwright() as p:
 
     if args.platform_relay_only:
         posted = []
+        association_complete = False
+        manual_associations = []
+        def platforms(route):
+            data = route.fetch().json()
+            memory = next(p for p in data['platforms'] if p['id'] == 'memory')
+            memory.update(connected=association_complete, connecting=not association_complete)
+            route.fulfill(json=data)
+        page.route('**/amr-test-work/api/platforms', platforms)
+        def manual_association(route):
+            manual_associations.append(route.request.post_data_json)
+            route.fulfill(json={'connected': True})
+        page.route('**/amr-test-work/api/memory/connect', manual_association)
         def connected(route):
             posted.append(route.request.post_data_json)
             route.fulfill(json={'projects': [], 'agents': []})
@@ -1938,6 +1950,13 @@ with sync_playwright() as p:
         assert platform_box['y'] - (account_box['y'] + account_box['height']) >= 28
         cards = page.locator('.platform-connection-card')
         assert cards.count() == 2
+        memory_card = page.get_by_role('article', name='记忆中心', exact=True)
+        expect(memory_card.get_by_role('status')).to_have_text('正在关联…')
+        expect(memory_card.get_by_role('button', name='正在关联…')).to_be_disabled()
+        association_complete = True
+        expect(memory_card.get_by_role('status')).to_have_text('已连接', timeout=10000)
+        assert not manual_associations, 'settings required a manual association'
+        shot('platform-auto-association'); fits('1920 automatic OA association')
         left, right = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
         assert right['x'] - (left['x'] + left['width']) >= 18
         page.get_by_text('管理连接', exact=True).click()
@@ -1972,7 +1991,7 @@ with sync_playwright() as p:
         shot('platform-credential-first-login'); fits('1920 first login credential')
         assert not errors, errors
         browser.close()
-        print('PASS plugin credential entry: direct bearer connection and cleared secret')
+        print('PASS automatic OA association status, direct bearer connection and cleared secret')
         sys.exit(0)
 
     if args.controller_context_only:

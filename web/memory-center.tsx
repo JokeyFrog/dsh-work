@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Boxes, FileText, Puzzle, Search, Check, FolderOpen, Cloud, RefreshCw } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -162,13 +162,21 @@ export function MemoryCenterPanel({ s }: { s: Snapshot }) {
 export function PlatformConnections({workbenchControls}: {workbenchControls?: React.ReactNode}) {
   const [platforms,setPlatforms] = useState<any[]>([]), [error,setError] = useState('');
   const [loading,setLoading] = useState(false), [connecting,setConnecting] = useState(false);
-  const load = async () => {
-    setLoading(true); setError('');
-    try { const value = await api('platforms'); setPlatforms(value.platforms); }
-    catch (e) { setError(e instanceof Error ? e.message : '无法读取连接状态'); }
-    finally { setLoading(false); }
+  const mounted = useRef(false), reading = useRef(false);
+  const load = async (background = false) => {
+    if (reading.current) return;
+    reading.current = true;
+    if (!background) { setLoading(true); setError(''); }
+    try { const value = await api('platforms'); if (mounted.current) setPlatforms(value.platforms); }
+    catch (e) { if (mounted.current && !background) setError(e instanceof Error ? e.message : '无法读取连接状态'); }
+    finally { reading.current = false; if (mounted.current && !background) setLoading(false); }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    const timer = setInterval(() => { void load(true); }, 3000);
+    return () => { mounted.current = false; clearInterval(timer); };
+  }, []);
   const connect = async () => {
     setConnecting(true);setError('');
     try { await api('memory/connect',{force:true}); await load(); }
@@ -181,11 +189,11 @@ export function PlatformConnections({workbenchControls}: {workbenchControls?: Re
     {error && <p role="alert" className="platform-connection-error">{error}</p>}
     {!platforms.length && loading && <p role="status" className="muted">正在读取连接状态…</p>}
     <div className="memory-platforms">{platforms.map(p => <article className="platform-connection-card" key={p.id} aria-label={p.name}>
-      <div className="platform-connection-heading"><span className="platform-connection-icon" aria-hidden="true">{p.id === 'memory' ? <BookOpen size={20} /> : <Cloud size={20} />}</span><h3>{p.name}</h3><span className="connection-status" data-connected={p.connected}>{p.connected ? '已连接' : '待连接'}</span></div>
+      <div className="platform-connection-heading"><span className="platform-connection-icon" aria-hidden="true">{p.id === 'memory' ? <BookOpen size={20} /> : <Cloud size={20} />}</span><h3>{p.name}</h3><span className="connection-status" role="status" data-connected={p.connected}>{p.connected ? '已连接' : p.connecting ? '正在关联…' : p.error ? '等待重试' : '待连接'}</span></div>
       <p className="platform-connection-address">{p.base}</p>
       <p className="platform-connection-capabilities">{p.capabilities.join(' · ')}</p>
       {p.error && <p role="alert" className="platform-connection-error">{p.error}</p>}
-      <div className="platform-connection-controls">{p.id === 'workbench' ? workbenchControls : p.id === 'memory' && <button className="secondary" disabled={connecting} onClick={() => void connect()}>{connecting ? '正在关联…' : p.connected ? '重新关联账号' : '关联账号'}</button>}</div>
+      <div className="platform-connection-controls">{p.id === 'workbench' ? workbenchControls : p.id === 'memory' && <button className="secondary" disabled={connecting || p.connecting} onClick={() => void connect()}>{connecting || p.connecting ? '正在关联…' : p.connected ? '重新关联账号' : '重试关联'}</button>}</div>
     </article>)}</div>
   </section>;
 }
