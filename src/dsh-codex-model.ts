@@ -43,7 +43,6 @@ export interface CodexModel {
   headers: Record<string, string>;
   effort?: string;
   contextWindow?: number;
-  maxTokens?: number;
   inputModalities?: string[];
 }
 function parseProfile(entry: any, forms: any[]) {
@@ -127,7 +126,6 @@ export async function resolveCodexModel(
     headers,
     effort,
     contextWindow: info.context?.contextWindow,
-    maxTokens: info.defaultMaxTokens,
     inputModalities: info.inputModalities,
   };
 }

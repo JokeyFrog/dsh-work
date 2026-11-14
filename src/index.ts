@@ -6,6 +6,7 @@ import { Store } from "./store.js";
 import { Hiklink } from "./hiklink.js";
 import { Cloud } from "./cloud.js";
 import { DshHost } from "./dsh.js";
+import type { CodexInputSdk } from "./codex-input.js";
 import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
@@ -35,13 +36,16 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
   let isNativeRequest:((request:unknown)=>boolean)|undefined;
+  let codexSdk: CodexInputSdk | undefined;
   const resources=(process as NodeJS.Process & {resourcesPath?:string}).resourcesPath;
   if(resources)try {
     const hostRequire=createRequire(join(resources,"app.asar","dsh","package.json"));
     const llm=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-llm")).href);
+    const session=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session")).href);
     if(typeof llm.isAgentLoopRequest==="function")isNativeRequest=llm.isAgentLoopRequest;
+    if (["fileHandleText", "offloadedImageText", "requestImageHandleText"].every(key => typeof llm[key] === "function") && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
-  const host = new DshHost(ctx, root, packageRoot,isNativeRequest);
+  const host = new DshHost(ctx, root, packageRoot,isNativeRequest,codexSdk);
   ctx.effect(() => () => host.dispose());
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(

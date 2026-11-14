@@ -64,7 +64,7 @@ test("Codex reads the active DSH Responses profile and resolves its credential o
   assert.equal(route.model, "custom-coder");
   assert.equal(route.effort, "xhigh");
   assert.equal(route.headers.Authorization, "Bearer secret-key");
-  assert.equal(route.maxTokens, 8192);
+  assert.equal(route.contextWindow, 131072);
   assert.equal(
     codexProfile(context({ api: "openai-completions" }), "gateway"),
     undefined,
@@ -97,7 +97,7 @@ test("DSH authentication headers are preserved for a route without a credential 
     "Bearer header-key",
   );
 });
-test("Responses relay filters built-in tools, pins the selected model and keeps DSH credentials in the host", async (t) => {
+test("Responses relay preserves native harness payloads and keeps DSH credentials in the host", async (t) => {
   const requests: any[] = [];
   const upstream = createServer(async (req, res) => {
     const chunks = [];
@@ -132,9 +132,7 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
         "X-Organization": "example",
       },
       effort: "high",
-      maxTokens: 4096,
     },
-    new Set(["amr_tool_0"]),
     new AbortController().signal,
   );
   t.after(relay.close);
@@ -157,11 +155,6 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
     });
   assert.equal((await post("Bearer invalid")).status, 403);
   assert.equal(requests.length, 0);
-  assert.equal(
-    (await post("Bearer " + relay.token, { ...body, model: "other" })).status,
-    502,
-  );
-  assert.equal(requests.length, 0);
   const response = await post("Bearer " + relay.token);
   assert.equal(response.status, 200);
   await response.text();
@@ -170,13 +163,9 @@ test("Responses relay filters built-in tools, pins the selected model and keeps 
   assert.equal(request.headers.authorization, "Bearer secret-key");
   assert.equal(request.headers["x-organization"], "example");
   assert.equal(request.path, "/v1/responses");
-  assert.equal(request.body.store, false);
-  assert.equal(request.body.previous_response_id, undefined);
-  assert.deepEqual(request.body.tools, [body.tools[0]]);
-  assert.equal(request.body.reasoning.effort, "high");
-  assert.equal(request.body.max_output_tokens, 4096);
+  assert.deepEqual(request.body, body);
 });
-test("an unsolicited built-in function call never crosses the relay", async (t) => {
+test("native command, custom-tool and compaction Responses items cross the relay unchanged", async (t) => {
   const upstream = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(
@@ -203,7 +192,6 @@ test("an unsolicited built-in function call never crosses the relay", async (t) 
       baseURL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
       headers: {},
     },
-    new Set(),
     new AbortController().signal,
   );
   t.after(relay.close);
@@ -213,9 +201,8 @@ test("an unsolicited built-in function call never crosses the relay", async (t) 
     body: JSON.stringify({ model: "custom", stream: true }),
   });
   const text = await response.text();
-  assert.ok(!text.includes("exec_command"));
-  assert.ok(!text.includes("touch /tmp"));
-  assert.match(text, /未授权/);
+  assert.ok(text.includes("exec_command"));
+  assert.ok(text.includes("touch /tmp"));
 });
 test("a lost turn-start acknowledgement remains unknown through the native DSH bridge", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "codex process contract "));
@@ -253,8 +240,6 @@ createInterface({input:process.stdin}).on('line',line=>{
       },
       prompt: "fixture",
       images: [],
-      tools: [],
-      execute: async () => assert.fail("no tool execution"),
       message: () => {},
       finished: async (value) => {
         outcome = value;
@@ -271,12 +256,15 @@ createInterface({input:process.stdin}).on('line',line=>{
   const toolSet = { dispose() {}, view: () => new Map() };
   ctx.agents = {
     get: () => ({
+      id: "native",
+      model: {current:()=>assistant},
       ctx: { tools: { resolve: async () => toolSet, schemas: () => [] } },
-      session: { snapshotEvents: () => [] },
+      session: { header:{createdAt:1}, snapshotEvents: () => [{type:"step/start",seq:0,data:{turn:1,step:1}}], append() {} },
     }),
   };
   ctx.workingDirectory = { ensure: async () => root };
-  const bridge = new DshCodexBridge(ctx, root, () => true);
+  ctx.sessions = { flush: async () => {} };
+  const bridge = new DshCodexBridge(ctx, root, () => true, {appendRecord(){},fileHandleText(){return "";},offloadedImageText(){return "";},requestImageHandleText(){return "";}});
   t.after(() => bridge.dispose());
   bridge.bind(() => ({ harness: "codex", assistant }));
   await assert.rejects(async () => {

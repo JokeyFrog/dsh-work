@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { clientBundle } from "./client-bundle.mjs";
 await mkdir("lib", { recursive: true });
 await rm("lib/hiklink-keychain", { force: true });
 await mkdir("dist", { recursive: true });
@@ -24,7 +25,7 @@ await build({
   minify: true,
 });
 await copyFile("web/index.html", "dist/index.html");
-await copyFile("src/client.js", "lib/client.js");
+await writeFile("lib/client.js", await clientBundle());
 const castManifest=JSON.parse(await readFile("src/cast-portable-manifest.json","utf8"));
 try {
   const source=".runtime/artifacts/"+castManifest.fileName;

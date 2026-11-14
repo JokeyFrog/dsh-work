@@ -4,10 +4,14 @@ updated: 2026-11-14
 ---
 # 项目执行底座
 
-Work 本地业务项目保存可选 `harness`，默认为 DSH。Codex CLI 同时覆盖项目原生新建/继续对话与派发任务，模型仍来自 DSH 的 Responses 路由，凭据由宿主解析。普通对话跟随项目下一次输入的配置，派发回合冻结底座并持久化至独立会话提示；进程失联的回执保留 unknown。
+Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。普通对话随项目下一次输入配置，派发冻结底座；未知执行结果保留待核对。
 
-原生 `llm/stream` 桥接只接管带 SDK `isAgentLoopRequest` 身份的项目回合；模型目录和接口不暴露端点或认证数据。Codex 使用受令牌保护的回环 Responses 转接，工具调用回到 DSH 的作用域、执行器、守卫、审批和日志。无工具任务、调查和代码工作副本限制不变。
+用户明确完整保留 Codex 原生能力。官方 app-server 拥有工具循环、shell/终端、文件修改、skills/MCP、审批和压缩，DSH 负责 UI、会话入口和模型路由。生产继承原有 Codex home/config/env；不移除内置工具、不关闭功能、不改写 Responses 载荷、不使用 DSH/PTC 执行 Codex 工具。自动任务通过原生 sandbox/approvalPolicy 指定权限，DSH 工具守卫不属于 Codex 执行边界。
 
-2026-11-14 [原生聊天兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)确认：普通 Markdown 和工具卡可用，但过程说明被覆盖且收尾时变位；运行中 Steer、工具 `concluded`、非图片附件路径、PTC 附加图片及全历史图片预算存在缺口。原生组件隔离渲染与合成协议探针分别记录；当前不能声明完整适配原生聊天。
+每个 DSH 会话保持原生进程和线程，正常结束不关闭，进程恢复用 thread/resume；线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
 
-来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)、[验收](../../../docs/verification/2026-11-14-project-codex-harness.md)。本轮验证是 Codex CLI 0.147.0 + DSH SDK 0.2.2-rc.2 的隔离模型和浏览器验证，未证明真实第三方网关或已运行 DSH 已加载本轮实现。
+只投影新增文件/图片，沿用 SDK 文件句柄和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
+
+[历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[本轮原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录最终处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。未重载真实 DSH 或联调真实第三方模型。
+
+来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[事件镜像](../../../src/codex-mirror.ts)、[客户端投影](../../../src/codex-chat-client.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)。

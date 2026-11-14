@@ -284,6 +284,8 @@ window.__ModuleLoader__.load({
         return () => {unsubscribe(); restore();};
       });
 
+      /* AMR_CODEX_CHAT_INSTALL */
+
       // The host consumes the original blocks. Project only the native answer and its copy action.
       function displayReportBlocks(blocks, running) {
         const text = blocks.filter(b => b.kind === "text").map(b => b.text).join("\n");
@@ -651,6 +653,6 @@ window.__ModuleLoader__.load({
       });
       queueMicrotask(()=>switchMode("amr"));
     }
-    return {apply:install, inject:["slots","layout","uiWorkspace","fileActions"]};
+    return {apply:install, inject:["slots","layout","uiWorkspace","fileActions","uiConversation"]};
   },
 });

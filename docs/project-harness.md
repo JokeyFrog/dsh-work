@@ -4,40 +4,52 @@ updated: 2026-11-14
 ---
 # 项目执行底座
 
-Work 的本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 字段时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用这一选择；底座、模型、思考等级一起保存。配置校验失败时保留原选择。
+Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
 
-当前 Codex 适配尚有原生聊天兼容缺口：过程消息与收尾顺序、运行中纠偏、结束回合信号、文件附件、PTC 图片及历史图片预算。普通 Markdown 答复和工具卡已在安装包原生组件中隔离渲染验证；完整能力边界以[兼容审查](verification/2026-11-14-codex-native-chat-compatibility.md)为准。
+Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行，以及项目下手动新建和继续的原生工作对话。普通项目对话在下一次输入时采用项目配置；派发执行保存自己的底座快照。云端 Agent、主控整理/复核/推荐，以及标题等辅助推理保留现有链路。
 
-选择 Codex CLI 后，待办执行、主控派发的调查/实现、获批的合入执行，以及项目下手动新建和继续的原生工作对话均通过 Codex agent 循环执行。普通对话在下一次输入时采用项目配置；已经派发的执行保存自己的底座快照，后续改设置不改变其执行与回执归属。云端 Agent 按现有云端链路执行，主控的整理、复核、推荐及原生标题/摘要仍使用原有模型调用。
+## 执行归属
 
-## 模型来源
+用户明确选择完整保留 Codex 原生能力：DSH 负责界面、会话入口和模型路由，官方 Codex CLI 的 `app-server` 负责完整 agent 循环、shell、终端会话、文件修改、skills、MCP、审批、上下文与压缩。插件不修改 CLI，不过滤其工具目录、工具调用或 Responses 载荷，不把调用转给 DSH 执行器，不关闭原生功能，也不另写一套工具循环。
 
-模型选项来自 DSH 真实模型目录。Codex CLI 只提供 DSH 配置中 `api: openai-responses` 且具有合法 HTTP(S) `baseURL` 的路由；其他协议模型不可在 Codex 底座下保存。模型目录只增加 `harnesses: ["dsh", "codex"]` 或 `["dsh"]` 能力标记，不返回 API 地址、凭据引用或请求头。
+生产进程继承正常的环境、`CODEX_HOME`、个人配置和项目配置。仅覆盖当前项目的模型提供方与模型路由，以及 DSH 提供的上下文容量；使用自定义 HTTP Responses 提供方。手动项目对话继承 Codex 的权限配置。自动派发通过原生 `sandbox` 和 `approvalPolicy` 指定只读或工作区写入、禁止自动提权；原生 skills/MCP 的准入仍由 Codex 自己的配置与审批决定。DSH 工具守卫只约束 DSH 底座。
 
-后台通过 DSH `llm.listConfigurableProviders()` 的设置地址读取当前生效配置，通过 `llm.resolveCallConfig/resolveModelInfo` 校验模型并解析默认值。`apiKeyEnv` 继续交由 `ctx.credentials.resolve` 解析，保留配置请求头、实际模型 ID、输出额度和思考等级映射。每轮开始读取一次配置；运行中的回合保留自己的快照。
+原先的 DSH/PTC 动态工具路径已退出 Codex 分支。旧实现的 `concluded` 与 PTC 附加图片问题因此不再经过该路径：审批取消由原生 CLI 结束回合，原生 MCP 等工具的图片结果直接进入 Codex 上下文。[历史审查](verification/2026-11-14-codex-native-chat-compatibility.md)保留当时事实；本轮结果见[原生嵌入验收](verification/2026-11-14-codex-native-embedding.md)。
 
-Codex 子进程连接一个带随机令牌的回环 Responses 转接入口；转接入口才向已配置的第三方 API 发起请求。真实 DSH 密钥和自定义认证请求头只存在宿主内存中，不传给浏览器或子进程，不写入 Codex 配置。转接入口拒绝重定向，不回传上游错误正文。用户无需另行配置 OpenAI 账号。
+## 模型路由
 
-## 原生对话与权限
+模型来自 DSH 真实目录，仅接受 `api: openai-responses` 且具有合法 HTTP(S) `baseURL` 的提供方。目录只返回 `harnesses` 能力标记，不向客户端返回端点、凭据引用和认证头。
 
-[宿主边界](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)，在 DSH 的 `llm/stream` 扩展点识别 `isAgentLoopRequest` 标记，只接管项目选择 Codex 的原生 agent 回合。未标记的插件推理和带用途的标题、压缩调用不升级为可用工具的任务。SDK 缺少这一标记时明确拒绝 Codex 执行。
+后台用 `llm.listConfigurableProviders()` 定位当前配置，使用 `resolveCallConfig/resolveModelInfo` 解析模型和思考等级映射，`apiKeyEnv` 继续经 `ctx.credentials.resolve` 解析。每个 DSH 回合开始读取配置，运行中保持该回合的快照。输出与压缩策略由原生 Codex 管理。
 
-原生输入、会话目录、历史、停止按钮、流式显示和完成事件使用 DSH 的入口与组件。继续对话和宿主恢复使用 DSH 已持久化的历史，不依赖独立 Codex 会话 ID。当前桥接可转交普通文本和直接图片，但未完整投影原生文件附件及 offloaded 图片；全历史固定 8 图限制也尚未对齐宿主路由预算。过程说明、最终答复和运行中追加指令的生命周期映射见兼容审查。
+子进程连接带随机令牌的回环入口，宿主将请求转给 DSH 配置的第三方 API。DSH 解析出的密钥和自定义认证头不注入子进程、不写入 Codex 配置，也不交给网页。转接支持 `/responses`、`/responses/compact` 和 `/models`，透传原生请求、成功响应和协议头，拒绝重定向并隐藏上游失败正文。无需另配 OpenAI 账号。第三方网关须接受该 CLI 实际使用的 Responses 工具类型、命名空间、SSE、图像和压缩协议。
 
-[Codex app-server 适配器](../src/codex-harness.ts)通过 stdio 初始化线程和回合，映射 agent 消息增量与最终结果。每轮使用独立子进程与临时 Codex 数据目录，阻止加载个人 Codex 配置和项目中的不可信执行配置。回合结束、取消或插件卸载会关闭进程和转接入口，进程退出后清理本轮 Codex 数据目录；原生 DSH 历史和回执继续保留。
+## 会话与交互
 
-模型只能看到 DSH 当前作用域和执行器提供的工具，包括其原生或 PTC 表达；Codex 内置工具声明被移除，响应中未经授权的工具调用在到达执行器前被拒绝。动态工具调用仍进入 DSH 的作用域、条件准入、权限守卫、审批和调用/结果日志；同一回合按序执行，取消先撤销工具信号并等待已启动调用收尾。自动文本任务、只读调查及代码交付工作副本继续沿用原有工具限制，不因底座选择获得额外权限。
+[DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)，只接管带 SDK `isAgentLoopRequest` 标记且选择 Codex 的项目回合。未标记推理和带 `purpose` 的辅助调用直接走原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
-宿主工具批次的 `concluded` 和 `additionalContexts` 尚未完整映射：计划审批取消所表达的结束回合信号可能未阻止后续调用，PTC 附加上下文中的图片也尚未作为图像交给 Codex。上述限制与工具权限守卫是不同边界。
+每个 DSH 会话对应一个持久的原生 app-server 和 thread，正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载或会话销毁才关闭对应进程。进程恢复通过原生 `thread/resume` 继续 CLI 自己的持久历史，不逐轮重放整段 DSH 对话。DSH 切换至 Codex 的旧历史仅作为迁移输入；DSH 的 system/developer 提示不覆盖原生 Codex 提示。
 
-只有 `turn/completed` 且状态为 `completed` 才形成正常结束。进程在提交回合后退出、启动回执丢失或超时均保留“待核对”，不会因 native 外层出现错误结束而自动改为可重复派发的失败。结果是否满足业务验收仍由现有回执与主控规则判断。
+运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才持久化为已消费输入。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止按钮使用 `turn/interrupt`。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
-## 配置与运行
+原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
 
-`POST projects/create` 和 `POST projects/assistant` 增加可选的 `harness: "dsh" | "codex"`；省略时创建使用 DSH、修改保留项目原值。`WorkProject.harness` 持久化在原状态文件，`Run.harness` 记录派发快照。`harness-sessions/<原生会话 ID>.json` 只记录执行会话的底座，权限为 `0600`，以便插件恢复后继续正确路由。
+线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标和已完成的原生回合 ID，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
 
-DSH 运行主机需安装 Codex CLI。按主机 PATH、常见本地安装位置寻找可执行文件，也可在 DSH 启动环境设置绝对路径 `AMR_CODEX_BIN`。网页端使用后台 DSH 主机的 CLI。缺失程序或协议不兼容会显示执行错误，不切换为其他底座。
+只有父线程 `turn/completed` 的 `completed` 状态构成正常结束。已提交回合后丢失进程或启动确认时保留 unknown/待核对，不盲目重新派发。业务验收仍由原有回执规则判断。
 
-当前隔离契约核对版本为 DSH SDK **0.2.2-rc.2**、Codex CLI **0.147.0**。验证采用本机 CLI、安装包 SDK 和合成回环 Responses 服务，详见[本轮验收](verification/2026-11-14-project-codex-harness.md)。第三方网关还需支持 Codex 使用的 Responses SSE、函数调用和历史输入；协议名称本身不证明每个网关都兼容。
+## 输入与聊天渲染
 
-官方接口依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[自定义模型提供方](https://learn.chatgpt.com/docs/config-file/config-advanced)、[网关兼容要求](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)。本项目不修改全局 Codex 或 DSH 模型配置。
+[输入适配](../src/codex-input.ts)只投影新增消息。文件用 SDK 文件句柄附上 CLI 可读的宿主副本路径；图片使用当前模型路由的尺寸/大小投影，按附件 ID 去重，offloaded 图片保留句柄。没有针对整段历史的固定八图限制，纯文字续聊不重新加载旧图片。
+
+[事件镜像](../src/codex-mirror.ts)只保存展示事件，使用 SDK `appendPluginRecord` 的 ignorable 扩展记录，不伪造 DSH 工具执行。`plugin:amr-codex/start` 标识步骤；`item` 按 runId/itemId 保存原生事件与增量；`thread/checkpoint` 保存线程边界；`subagent` 保留子线程事件。展示写入失败不停止 Codex，原生最终消息仍作为后备。
+
+[客户端投影](../src/codex-chat-client.ts)经公开的 `uiConversation.events` 注册，将过程说明、推理、工具卡与最终答复交给 DSH 原生 ChatFlow、AssistantNodeView、Markdown 和工具组件渲染。不同原生 item 保持独立、固定锚点，收尾只合并同一最终答复，历史重放保持同序；原生用户 item 由 DSH 自有输入行呈现。未专门识别的原生类型显示可检查的结构化记录。客户端只消费记录，不参与执行。
+
+## 配置与验证
+
+`POST projects/create` 和 `POST projects/assistant` 接受可选 `harness: "dsh" | "codex"`；省略时创建用 DSH、修改保留原值。`WorkProject.harness` 保存项目选择，`Run.harness` 保存派发快照，`harness-sessions/<会话 ID>.json` 保存底座及自动任务的原生权限策略。
+
+主机需安装 Codex CLI；按 PATH 和常见安装位置查找，也可用绝对路径 `AMR_CODEX_BIN` 指定。网页使用 DSH 后台主机的 CLI。当前隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；尚未重载已运行 DSH 或调用真实第三方模型，见[验收边界](verification/2026-11-14-codex-native-embedding.md)。
+
+官方协议依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)。本项目不修改全局 Codex 或 DSH 配置。

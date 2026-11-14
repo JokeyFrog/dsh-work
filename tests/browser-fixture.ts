@@ -351,10 +351,27 @@ const seed = () => {
   state.lastSync = now;
   state.lastSyncAdded = 3;
 };
+let nativeFixture = process.env.FIXTURE_NATIVE_CHAT === "1"
+  ? await (await import("./native-chat-fixture.mjs")).nativeChatFixture(process.env.DSH_SDK ?? ".runtime/dsh-sdk/dsh/node_modules") : undefined;
 const sendSnapshot=createSnapshotResponder();
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, "http://localhost");
+    if (nativeFixture && url.pathname.startsWith("/native-codex")) {
+      if (url.pathname === "/native-codex-evidence.json") {
+        res.setHeader("Content-Type", "application/json");res.end(await readFile(".runtime/native-chat-compat/native-evidence.json"));return;
+      }
+      if(url.pathname === "/native-codex") nativeFixture = await (await import("./native-chat-fixture.mjs")).nativeChatFixture(process.env.DSH_SDK ?? ".runtime/dsh-sdk/dsh/node_modules");
+      const local=nativeFixture.files.get(url.pathname);
+      const file=url.pathname.slice("/native-codex/".length);
+      if (local !== undefined) {
+        res.setHeader("Content-Type", url.pathname.endsWith(".js") ? "text/javascript" : url.pathname.endsWith(".css") ? "text/css" : "text/html; charset=utf-8");res.end(local);return;
+      }
+      if (/^[A-Za-z0-9_-]+\.(js|css|woff2?)$/.test(file)) {
+        res.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "font/woff2");res.end(await readFile(resolve(nativeFixture.frontend,file)));return;
+      }
+      res.writeHead(404).end();return;
+    }
     if (url.pathname === "/shell") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.end('<!doctype html><html><meta charset="utf-8"><style>body{margin:0}button{font:inherit;cursor:pointer}*{box-sizing:border-box}</style><div id="root"></div><script type="module" src="/shell.js"></script></html>');
@@ -362,7 +379,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === "/shell.js" || url.pathname === "/client.js") {
       res.setHeader("Content-Type", "text/javascript");
-      res.end(url.pathname === "/shell.js" ? shellBundle.outputFiles![0]!.text : await readFile(resolve("src/client.js")));
+      res.end(url.pathname === "/shell.js" ? shellBundle.outputFiles![0]!.text : await readFile(resolve("lib/client.js")));
       return;
     }
     const path = url.pathname.replace("/amr-test-work/", "/hikwork/");

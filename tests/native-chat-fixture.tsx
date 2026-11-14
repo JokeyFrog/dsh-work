@@ -1,0 +1,78 @@
+// @ts-nocheck -- imports refer to the externally installed SDK, resolved by native-chat-fixture.mjs.
+import React,{useRef,useState} from "react";
+import {createRoot} from "react-dom/client";
+import {Context} from "@deepseek-ai/cordis";
+import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
+import {inspectSystemPrompt} from "@native/conversation/contract/system-prompt.ts";
+import {inspectRequestPrompt} from "@native/conversation/contract/request-inspection.ts";
+import {ConversationEventRegistry} from "@native/conversation/conversation/event-registry.ts";
+import {ConversationViewRegistry} from "@native/conversation/conversation/view-registry.ts";
+import {ConversationGroupRegistry} from "@native/conversation/conversation/group-registry.ts";
+import {ConversationNodeAssembler} from "@native/conversation/conversation/assembler.ts";
+import {registerConversationNodes} from "@native/chat/conversation-nodes/register.ts";
+import {ChatFlow} from "@native/chat/chat/ChatFlow.tsx";
+import {AssistantNodeView} from "@native/chat/chat/AssistantNodeView.tsx";
+import {ToolCallTree} from "@native/tool/tool/ToolCallTree.tsx";
+import {UserContent} from "@native/chat/chat/UserContent.tsx";
+import {UserMessageNodeView} from "@native/chat/chat/MessageItem.tsx";
+import {presentationPolicyFor} from "@native/chat/presentation-policy.ts";
+import {zh as chatLocale} from "@native/chat/locale.ts";
+import {zh as toolLocale} from "@native/conversation/locales.ts";
+import {ClientAssistantStream} from "@native-api/sessions/assistant-stream.ts";
+import {installCodexChat} from "../src/codex-chat-client.js";
+
+function describeError(error){return {message:error?.message,stack:error?.stack,cause:error?.cause?describeError(error.cause):undefined,errors:error?.errors?.map(describeError)};}
+window.addEventListener("error",event=>{globalThis.__nativeFixtureError=describeError(event.error);});
+const ctx=new Context();
+const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
+ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
+let Flow=ChatFlow;installCodexChat(ctx,React,primitives,(_name,wrap)=>{Flow=wrap(Flow);});
+const data=await(await fetch("/native-codex-evidence.json")).json();
+const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
+const dictionary={...chatLocale,...toolLocale};
+const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
+function useDisclosure(){const [expanded,setExpanded]=useState(true);return {expanded,setExpanded,toggle:()=>setExpanded(v=>!v)};}
+function useGroupAction(){return useRef(null);}
+const noop=()=>{};
+function buildCase(name){
+ const a=new ConversationNodeAssembler(events,views,groups);
+ a.replaceWindow(name==="replay"?data.history.map(event=>({type:"event",event})):[],false);a.activateTarget("chat");
+ if(name==="replay")return a;
+ const stream=new ClientAssistantStream();stream.replace([]);
+ for(const row of data.trace){
+  const result=row.kind==="frame"?stream.acceptFrame(row.frame):stream.acceptDurable({type:"event",event:row.event});
+  if(result?.type==="publish"||result?.type==="transient"){a.append(result.entry);if(result.retireAttemptId)a.settleAssistant(result.retireAttemptId);}
+  else if(result?.type==="settlement")a.settleAssistant(result.attemptId,result.entry);
+  else if(result?.type==="abandonment")a.settleAssistant(result.attemptId);
+  a.flush();
+  if(name==="live"&&row.kind==="durable"&&row.event.type==="plugin:amr-codex/item"&&row.event.data.events.some(e=>e.method==="item/started"&&e.params?.item?.type==="commandExecution"))break;
+  if(name==="settled"&&row.kind==="frame"&&row.frame.type==="end")break;
+ }
+ return a;
+}
+function Case({name}){
+ const [assembler]=useState(()=>buildCase(name));const snapshot=assembler.snapshot("chat"),grouped=assembler.grouped("chat");
+ const node=(key,select=v=>v)=>select(snapshot.nodes.get(key));
+ const renderFactorySlot=(slot,props)=>slot==="conversation.chat.user.content"
+  ? <UserContent {...props} t={t} renderSlot={()=>null} renderFactorySlot={(_slot,input)=><span>{input.text}</span>}/> : null;
+ const renderSlot=(slot,props,options)=>{
+  if(slot==="tool.call.toolview")return options.fallback;
+  if(slot!=="conversation.chat.node")return null;
+  const current=props.node;
+  const common={...props,sessionId:"native-ui",t,useDisclosure,useGroupAction,usePresentation:select=>select(policy),
+   useContextMenu:()=>({getTriggerProps:()=>({})}),useHostInfo:select=>select({home:"/fixture"}),resolveFilePath:path=>path,fileMentions:()=>undefined,
+   useTurnData:key=>current.location.turn?.data.get(key),renderSlot,renderFactorySlot,renderSlotChain:()=>null};
+  if(current.kind==="assistant-step")return <AssistantNodeView {...common}/>;
+  if(current.kind==="tool-call")return <ToolCallTree {...common}/>;
+  if(current.kind==="user")return <UserMessageNodeView {...common}/>;
+  return null;
+ };
+ globalThis.__nativeProjections??={};
+ globalThis.__nativeProjections[name]=snapshot.order.map(key=>snapshot.nodes.get(key)).map(n=>({kind:n.kind,key:n.key,anchorSeq:n.anchorSeq,codex:n.data.codex,blocks:n.data.blocks}));
+ return <section data-native-case={name}><h2>{name}</h2><Flow entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
+  useSession={select=>select({running:name==="live"})} useChat={select=>select(snapshot)} useChatNode={node} useChatNodeBottom={()=>true} useChatNodeProcess={()=>undefined}
+  useChatGroup={(key,select=v=>v)=>select(grouped?.groupSource(key).getSnapshot())} usePresentation={select=>select(policy)} useConnectionState={select=>select("connected")}
+  useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
+  t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;
+}
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{["live","settled","closed","replay"].map(name=><Case key={name} name={name}/>)}</main>);
