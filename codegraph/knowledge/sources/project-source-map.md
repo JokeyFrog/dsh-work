@@ -4,6 +4,8 @@ updated: 2026-11-15
 ---
 # 项目源映射
 
+2026-11-15 Codex 合入版 `f9d5d4e` 的[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)为当前补充边界：941 项、原生 CLI/SDK、压缩及界面回归通过；原始十个缺陷样例不再复现，但两项交互协议适配边界仍为 P2，真实 CLI 未观察其触发。插件安装链接仍为不含 Codex 的 `38abd2e`；代码已合入和桌面生效分别取证。
+
 2026-11-15 常驻运行改进与 Codex 兼容修复以[运行契约](../../../docs/controller-runtime.md)、[执行底座](../../../docs/project-harness.md)及[本轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)为当前依据：主控输入先持久化、通知独立投递与退避、周期任务可停止；[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)所列 4 项 P1、6 项 P2 已逐项回测。原再审保持历史事实，当前结果不代表已经部署或完成真实第三方网关、长期运行验收。
 
 2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)为准：用户确认完整保留 Codex 原生能力，CLI 拥有执行/审批/压缩，DSH 只负责 UI、会话与 Responses 模型路由。原 DSH/PTC 混合执行路径退出 Codex 分支，正常回合保持原生进程和线程。原生工具目录、终端续用、skills/MCP 图片与审批、resume/fork，以及实际 DSH driver 和原生聊天组件通过隔离合成验证；未重载实际 DSH 或调用真实网关。

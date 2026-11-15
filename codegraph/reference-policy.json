@@ -176,6 +176,15 @@
       "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
       "commit": "be6f77c2b9f5715a4437f29a45888d7c815fcc16",
       "reason": "This compatibility audit pins all source selectors to the reviewed develop commit. It records unmodified runtime behavior at that version, not future source line locations."
+    },
+    {
+      "source": "docs/verification/2026-11-15-codex-landing-audit.md",
+      "prefixes": [
+        "src/"
+      ],
+      "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
+      "commit": "f9d5d4e0ff1725b62dabd54240d9600a33ab90c6",
+      "reason": "The independent landing audit pins runtime source selectors to the reviewed merge commit; later fixes must not reinterpret these historical observations as current line positions."
     }
   ]
 }
