@@ -109,7 +109,7 @@ export class CodexHarness {
     let input = initial, abort = new AbortController();
     let terminal = false, submitted = false, closed = false, disposing = false;
     let nextId = 1, buffer = "", threadId = "", turnId = "";
-    let cancelling = false, result: string | undefined;
+    let cancelling = false, interruptSent = false, result: string | undefined;
     let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
     let finishing: Promise<void> | undefined;
     let resolveSettled = () => {};
@@ -155,12 +155,20 @@ export class CodexHarness {
       })();
       return finishing;
     };
+    const interrupt = () => {
+      if (!terminal && cancelling && threadId && turnId && !interruptSent) {
+        interruptSent = true;
+        void request("turn/interrupt", {threadId,turnId}).catch(() => {});
+      }
+    };
     const cancel = () => {
-      if (terminal || cancelling) return;
-      cancelling = true;
-      abort.abort();
-      if (threadId && turnId) void request("turn/interrupt", {threadId,turnId}).catch(() => {});
-      cancelTimer = setTimeout(() => { void finish({state:"unknown",error:"Codex CLI 中断未取得完成回执，请核对原生执行记录"}).catch(() => {}); }, 2000);
+      if (terminal) return;
+      if (!cancelling) {
+        cancelling = true;
+        abort.abort();
+        cancelTimer = setTimeout(() => { void finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 中断未取得完成回执，请核对原生执行记录":"Codex CLI 任务已在提交前停止"}).catch(() => {}); }, 2000);
+      }
+      interrupt();
     };
     const dispose = () => {
       if (closed || disposing) return;
@@ -199,6 +207,7 @@ export class CodexHarness {
       if (message.method === "turn/started" && parentThread) {
         turnId = message.params?.turn?.id ?? turnId;
         if (input.notification) observers.set(turnId,input.notification);
+        interrupt();
       }
       const observer = observers.get(message.params?.turnId ?? message.params?.turn?.id) ?? input.notification;
       try { observer?.(message); } catch {} // Presentation subscribers cannot stop the native harness.
@@ -212,8 +221,8 @@ export class CodexHarness {
       if (message.method === "turn/completed") {
         const status = message.params?.turn?.status;
         if (turnId && message.params?.turn?.id && message.params.turn.id !== turnId) return;
-        await finish({state: status === "completed" ? "done" : "failed",result,
-          ...(status === "completed" ? {} : {error: status === "interrupted" ? "Codex CLI 任务已中断" : "Codex CLI 本轮执行失败，请核对模型连接与工具回执"})});
+        await finish({state: status === "completed" && !cancelling ? "done" : "failed",result,
+          ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : "Codex CLI 本轮执行失败，请核对模型连接与工具回执"})});
       }
     };
     child.stdout.setEncoding("utf8");
@@ -244,18 +253,22 @@ export class CodexHarness {
       // harness rather than restart it or send a smaller model an oversized history.
       if(next.model.contextWindow !== initial.model.contextWindow) throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
       input = next; abort = new AbortController();
-      terminal=false; submitted=false; cancelling=false; result=undefined; turnId=""; finishing=undefined;
+      terminal=false; submitted=false; cancelling=false; interruptSent=false; result=undefined; turnId=""; finishing=undefined;
       settled = new Promise<void>(resolve => { resolveSettled = resolve; });
-      relay.updateModel(input.model);
+      relay.updateModel(input.model, threadId);
       input.signal?.addEventListener("abort",cancel,{once:true});
       try {
         await input.threadReady?.(threadId,defaultEffort);
+        abort.signal.throwIfAborted();
+        input.signal?.throwIfAborted();
         if(input.model.effort === undefined && currentEffort !== defaultEffort) {
           if(!threadSettings?.collaborationMode) throw Error("当前 Codex CLI 未提供默认思考等级恢复接口，请新建对话");
           const mode=structuredClone(threadSettings.collaborationMode);
           mode.settings.reasoning_effort=defaultEffort;
           await request("thread/settings/update",{threadId,collaborationMode:mode});
         }
+        abort.signal.throwIfAborted();
+        input.signal?.throwIfAborted();
         currentEffort=input.model.effort ?? defaultEffort;
         submitted=true;
         const started = await request("turn/start", {
@@ -266,19 +279,21 @@ export class CodexHarness {
         turnId=started.turn?.id ?? turnId;
         if (input.notification && turnId) observers.set(turnId,input.notification);
         if (input.signal?.aborted) cancel();
+        interrupt();
         const owner=input;
         return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[])=>{
           if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
           await request("turn/steer",{threadId,expectedTurnId:turnId,input:[{type:"text",text:prompt,text_elements:[]},...images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`}))]});
         }});
       } catch(error) {
-        await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
+        await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":cancelling?"Codex CLI 任务已在提交前停止":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
         throw error;
       }
     };
     try {
       initial.signal?.throwIfAborted();
       await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:"0.2.0"},capabilities:{experimentalApi:true}});
+      initial.signal?.throwIfAborted();
       send({method:"initialized",params:{}});
       const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
       const created=await request(method,{

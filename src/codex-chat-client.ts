@@ -1,7 +1,9 @@
-import { CodexToolArgs, reduceCodexItem, type CodexItemState } from "./codex-chat-state.js";
+import { CodexToolArgs, codexImages, reduceCodexItem, type CodexItemState } from "./codex-chat-state.js";
+import { codexQuestionComposer } from "./codex-question.js";
 
 /** Native Chat nodes over Codex events. This layer never starts, edits or schedules CLI work. */
-export function installCodexChat(ctx: any, React: any, primitives: any, decorate: (slot: string, wrap: any) => void) {
+export function installCodexChat(ctx: any, React: any, primitives: any, decorate: (slot: string, wrap: any, all?: boolean) => void) {
+  decorate("conversation.composer", (Native: any) => codexQuestionComposer(React, primitives, Native), true);
   const registry = ctx.uiConversation.events;
   registry.register({
     kind: "amr-codex-step", target: "chat",
@@ -59,7 +61,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
         content: [{ type: "text", text: tool.output }], isError: item.status === "failed" || item.status === "declined",
         subCalls: [], ...(state.status === "interrupted" ? { interrupted: true } : {}),
       };
-      return { ...base, kind: "tool-call", data: { root } };
+      return { ...base, kind: "tool-call", data: { root, codexImages: codexImages(item), codexProgress: state.status === "running" ? item.progress : undefined } };
     },
   });
   function NativeFinalFallback({ props, owner, selection }: any) {
@@ -76,6 +78,10 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       if (name === "conversation.chat.node") {
         if (node?.kind === "assistant-step" && !node.data.codex && node.location?.kind === "step" && node.location.step.data.get("amr-codex-step")) return React.createElement(NativeFinalFallback,{props,owner,selection});
         if (node?.kind === "amr-codex-unknown") return React.createElement(primitives.JsonBlock, { label: "Codex · " + node.data.type, payload: node.data });
+        if (node?.kind === "tool-call" && (node.data.codexProgress || node.data.codexImages?.length)) return React.createElement(React.Fragment, null,
+          props.renderSlot(name, owner, selection),
+          node.data.codexProgress && React.createElement("p", { role: "status", style: { margin: "4px 0 12px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, node.data.codexProgress),
+          ...node.data.codexImages.map((image: any, index: number) => React.createElement("img", { key: index, src: image.src, alt: image.alt, loading: "lazy", width: 640, height: 480, style: { display: "block", maxWidth: "100%", maxHeight: 480, objectFit: "contain", margin: "8px 0" } })));
       }
       return props.renderSlot(name, owner, selection);
     } });
@@ -85,7 +91,10 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
 function codexTool(item: any): { name: string; args: Record<string, any>; output: string } | undefined {
   if (item.type === "commandExecution") return { name: "bash", args: { command: item.command ?? "", workdir: item.cwd }, output: [item.aggregatedOutput, item.exitCode === undefined || item.exitCode === null ? "" : "Exit code: " + item.exitCode].filter(Boolean).join("\n") };
   if (item.type === "fileChange") return { name: "apply_patch", args: { input: item.changes?.map((c: any) => c.diff ?? "").join("\n") ?? "" }, output: JSON.stringify(item.changes ?? [], null, 2) };
-  if (item.type === "mcpToolCall") return { name: `${item.server}/${item.tool}`, args: item.arguments ?? {}, output: JSON.stringify(item.result ?? item.error ?? {}, null, 2) };
+  if (item.type === "mcpToolCall") {
+    const result = item.result?.content ? { ...item.result, content: item.result.content.map((block: any) => block.type === "image" ? { ...block, data: "[图片]" } : block) } : item.result;
+    return { name: `${item.server}/${item.tool}`, args: item.arguments ?? {}, output: JSON.stringify(result ?? item.error ?? {}, null, 2) };
+  }
   if (item.type === "webSearch") return { name: "web_search", args: { query: item.query ?? "" }, output: JSON.stringify(item.action ?? {}, null, 2) };
   if (["collabToolCall", "imageView", "imageGeneration"].includes(item.type)) return { name: item.type, args: item, output: JSON.stringify(item, null, 2) };
   return undefined;

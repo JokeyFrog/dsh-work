@@ -70,6 +70,8 @@ npm run uninstall:dsh
 
 ## 验证与边界
 
+主控输入准入、独立通知投递、周期唤醒和重启恢复见[常驻运行契约](docs/controller-runtime.md)。2026-11-15 的 Codex 十项边界修复及复现命令见[验收记录](docs/verification/2026-11-15-always-on-codex-boundaries.md)。
+
 本地业务项目可在添加项目或“项目设置 → 常规”选择 DSH / Codex CLI 执行底座。Codex 覆盖派发任务和项目原生新建、继续对话，继续使用 DSH 中配置的 Responses 协议第三方模型与凭据。Codex 原生 app-server 完整拥有工具、终端、skills/MCP、审批和压缩，DSH 负责界面与会话入口；主机需已安装 Codex CLI。运行、接口与验证范围见[项目执行底座](docs/project-harness.md)。
 
 ```sh

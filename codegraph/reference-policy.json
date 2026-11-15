@@ -69,6 +69,11 @@
       "path": "tests/system-credential-store.mjs",
       "reason": "2026-11-13 用户明确改用 DSH 原生凭据服务；自定义系统凭据适配、钥匙串辅助程序及旧验收入口退役。",
       "evidence": "docs/verification/2026-11-13-dsh-native-credentials-settings.md"
+    },
+    {
+      "path": "vendor/hiklink-cli/bin/vendor/HikLink-cli-darwin-x64",
+      "reason": "2026-11-13 原生凭据迁移后，当前发布不再复制或调用官方旧认证二进制；2026-11-06 验收中的路径仅为历史证据。",
+      "evidence": "vendor/PROVENANCE.md"
     }
   ],
   "external_scopes": [

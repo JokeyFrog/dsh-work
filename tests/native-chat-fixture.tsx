@@ -20,16 +20,19 @@ import {zh as chatLocale} from "@native/chat/locale.ts";
 import {zh as toolLocale} from "@native/conversation/locales.ts";
 import {ClientAssistantStream} from "@native-api/sessions/assistant-stream.ts";
 import {installCodexChat} from "../src/codex-chat-client.js";
+import {codexQuestionId} from "../src/codex-question.js";
+import {QuestionComposer} from "@native/user-questions/QuestionComposer.tsx";
+import {PendingQuestion,createWaterfallRequest} from "@native/user-questions/contract/slots.ts";
 
 function describeError(error){return {message:error?.message,stack:error?.stack,cause:error?.cause?describeError(error.cause):undefined,errors:error?.errors?.map(describeError)};}
 window.addEventListener("error",event=>{globalThis.__nativeFixtureError=describeError(event.error);});
 const ctx=new Context();
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
-let Flow=ChatFlow;installCodexChat(ctx,React,primitives,(_name,wrap)=>{Flow=wrap(Flow);});
+let Flow=ChatFlow,Questions=QuestionComposer;installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer")Questions=wrap(Questions);});
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
-const data=audit?dataset.auditCases[audit]:dataset;
+const data=audit&&audit!=="questions"?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
 const dictionary={...chatLocale,...toolLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
@@ -78,4 +81,19 @@ function Case({name}){
   useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
   t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);
+function QuestionCase(){
+ const [revision,setRevision]=useState(0);
+ const [pending]=useState(()=>{
+  const card=new PendingQuestion('native-questions',[
+   {id:codexQuestionId({id:'secret',isSecret:true}),question:'访问令牌'},
+   {id:codexQuestionId({id:'choice',isOther:false}),question:'执行环境',options:[{label:'测试环境',description:'使用隔离数据'},{label:'预发布环境',description:'验证发布前的配置'}]},
+  ]);
+  const abort=new AbortController();globalThis.__abortQuestion=()=>abort.abort();
+  const request=createWaterfallRequest(undefined,abort.signal,channel=>{card.detachWaterfall(channel);card.close();});card.attachWaterfall(request.channel);
+  request.result.then(answer=>{globalThis.__questionResult=answer;},error=>{globalThis.__questionError=error.code;});
+  return card;
+ });
+ globalThis.__remountQuestion=()=>setRevision(v=>v+1);
+ return <Questions key={revision} matched={pending} useStore={()=>{throw Error('Secret answer accessed persistent draft store');}}/>;
+}
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="questions"?<QuestionCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);

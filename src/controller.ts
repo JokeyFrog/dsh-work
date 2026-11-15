@@ -1,3 +1,4 @@
+import { ControllerInbox, type ControllerChannel } from "./controller-inbox.js";
 import { checkOwnerAttention } from "./controller-attention.js";
 import { controllerAssistant } from "./controller-models.js";
 import { evidenceRetry, messageRetryVersion, resumeRecoverableRetry } from "./controller-retries.js";
@@ -40,7 +41,6 @@ import { assessCatalogBatch, type CatalogBatch } from "./controller-project-cata
 import { WorkPool } from "./work-pool.js";
 import { UnansweredReplies } from "./unanswered-replies.js";
 
-interface ControllerChannel { projectId: string; appId: string; generation?: string; receivedAt?: number; evidence?: Pick<Message, "quote" | "attachment"> }
 
 export interface ControllerActivity {
   kind: "messages" | "review" | "conversation" | "style";
@@ -105,9 +105,10 @@ export class Controller {
     this.conversationTail = next;
     return next;
   }
+  private readonly inputs: ControllerInbox;
   readonly replyChats = new Map<string, number>();
   readonly unanswered: UnansweredReplies;
-  constructor(private w: Workbench) { this.unanswered = new UnansweredReplies(w); }
+  constructor(private w: Workbench) { this.inputs = new ControllerInbox(w); this.unanswered = new UnansweredReplies(w); }
   private async withReplyChats<T>(chatIds: string[], action: () => Promise<T>) {
     for(const id of chatIds){this.replyChats.set(id,(this.replyChats.get(id)??0)+1);this.unanswered.yieldChat(id);}
     try { return await action(); }
@@ -314,7 +315,8 @@ export class Controller {
       const state = contextState(p);
       for (const entry of entries.filter(e => e.input && e.time >= (state.captureSince ?? Infinity))) {
         const sourceId = "native:" + entry.id;
-        if (!state.completedInputs?.includes(sourceId) && !this.w.s.triaged.includes(sourceId)) await this.turn(signal, entry.text, undefined, sourceId);
+        if (!this.inputs.has(sourceId) && ![...this.activities.values()].some(a => a.value.messages.some(m => m.id === sourceId)) &&
+            !state.completedInputs?.includes(sourceId) && !this.w.s.triaged.includes(sourceId)) await this.turn(signal, entry.text, undefined, sourceId);
       }
       if (!p.controller!.greeted && p.chatSessionId && this.w.host.controllerNotice) {
         // Persist intent before prompting: an uncertain greeting is never sent twice.
@@ -382,7 +384,7 @@ export class Controller {
       .flatMap(a => a.value.messages.map(m => m.id)));
     const rows = pendingMessages(this.w.s, { controllerId: p.id, since: p.controller.since })
       .filter(m => {
-        if (excludedInputs.has(m.id) || excludedChats.has(m.chatId) || activeInputs.has(m.id) || !imageRetryReady(m)) return false;
+        if (this.inputs.has(m.id) || excludedInputs.has(m.id) || excludedChats.has(m.chatId) || activeInputs.has(m.id) || !imageRetryReady(m)) return false;
         const retry = state.messageRetries?.[m.id];
         if (retry) resumeRecoverableRetry(retry);
         const changed = retry?.version && retry.version !== messageRetryVersion(this.w.s, m);
@@ -603,17 +605,17 @@ export class Controller {
     if (event) return this.runReviews([event]);
     if (!text && (this.queued || this.conversationQueued || this.messageBatch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
-    const p = this.project, incoming = text ? undefined : this.nextMessages(), anchor = incoming?.[0];
-    const run = () => this.enqueueConversation(() => {
-      signal.throwIfAborted();
-      if (this.w.s.account?.username !== owner) throw new Error("账号已变化，请重新发送");
-      return this.withReplyChats([...new Set(incoming?.map(m=>m.chatId)??[])],()=>this.turn(signal, text, channel, sourceId, incoming, commit => this.enqueue(commit)));
-    });
-    if (text) {
+    const p = this.project, incoming = text ? undefined : this.nextMessages();
+    if (text) return this.inputs.submit(text, channel, sourceId, source => {
+      const accepted = () => this.enqueueConversation(() => {
+        signal.throwIfAborted();
+        if (this.w.s.account?.username !== owner || this.project !== p) throw new Error("账号或主控已变化，请重新发送");
+        return this.withReplyChats([source.chatId], () => this.turn(signal, source.text, channel, source.id, undefined, commit => this.enqueue(commit)));
+      });
       if ((this.reviewBatch || this.messageBatch) && p?.controller?.pendingConfiguration)
-        return Promise.allSettled([this.reviewBatch, this.messageBatch]).then(run);
-      return run();
-    }
+        return Promise.allSettled([this.reviewBatch, this.messageBatch]).then(accepted);
+      return accepted();
+    });
     return this.runMessages([incoming ?? []]);
   }
   private runMessages(inputs: Message[][], refill = false) {
