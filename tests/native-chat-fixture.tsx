@@ -21,7 +21,9 @@ import {zh as toolLocale} from "@native/conversation/locales.ts";
 import {ClientAssistantStream} from "@native-api/sessions/assistant-stream.ts";
 import {installCodexChat} from "../src/codex-chat-client.js";
 import {codexQuestionId} from "../src/codex-question.js";
+import {codexInteraction} from "../src/codex-interactions.js";
 import {QuestionComposer} from "@native/user-questions/QuestionComposer.tsx";
+import {zh as questionLocale} from "@native/user-questions/locales.ts";
 import {PendingQuestion,createWaterfallRequest} from "@native/user-questions/contract/slots.ts";
 
 function describeError(error){return {message:error?.message,stack:error?.stack,cause:error?.cause?describeError(error.cause):undefined,errors:error?.errors?.map(describeError)};}
@@ -32,9 +34,9 @@ ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectReq
 let Flow=ChatFlow,Questions=QuestionComposer;installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer")Questions=wrap(Questions);});
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
-const data=audit&&audit!=="questions"?dataset.auditCases[audit]:dataset;
+const data=audit&&!["questions","form"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
-const dictionary={...chatLocale,...toolLocale};
+const dictionary={...chatLocale,...toolLocale,...questionLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
 function useDisclosure(){const [expanded,setExpanded]=useState(true);return {expanded,setExpanded,toggle:()=>setExpanded(v=>!v)};}
 function useGroupAction(){return useRef(null);}
@@ -87,6 +89,8 @@ function QuestionCase(){
   const card=new PendingQuestion('native-questions',[
    {id:codexQuestionId({id:'secret',isSecret:true}),question:'访问令牌'},
    {id:codexQuestionId({id:'choice',isOther:false}),question:'执行环境',options:[{label:'测试环境',description:'使用隔离数据'},{label:'预发布环境',description:'验证发布前的配置'}]},
+   {id:codexQuestionId({id:'default-choice'}),question:'部署方式',options:[{label:'手动部署'},{label:'持续部署'}]},
+   {id:codexQuestionId({id:'other-choice',isOther:true}),question:'补充说明',options:[{label:'无补充'}]},
   ]);
   const abort=new AbortController();globalThis.__abortQuestion=()=>abort.abort();
   const request=createWaterfallRequest(undefined,abort.signal,channel=>{card.detachWaterfall(channel);card.close();});card.attachWaterfall(request.channel);
@@ -96,4 +100,21 @@ function QuestionCase(){
  globalThis.__remountQuestion=()=>setRevision(v=>v+1);
  return <Questions key={revision} matched={pending} useStore={()=>{throw Error('Secret answer accessed persistent draft store');}}/>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="questions"?<QuestionCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);
+function FormCase(){
+ const [pending,setPending]=useState(null),[store,setStore]=useState({progressByRequest:{}});
+ const actions=React.useMemo(()=>({replace:(key,value)=>setStore(s=>({progressByRequest:{...s.progressByRequest,[key]:value}})),clear:()=>setStore({progressByRequest:{}}),prune:noop}),[]);
+ React.useEffect(()=>{
+  const abort=new AbortController();let attempts=0;
+  const agent={ctx:{userQuestions:{ask:async request=>{
+   const card=new PendingQuestion('native-form-'+(++attempts),request.questions);
+   const channel=createWaterfallRequest(undefined,abort.signal,c=>{card.detachWaterfall(c);card.close();});card.attachWaterfall(channel.channel);
+   globalThis.__formAttempts=attempts;setPending(card);return channel.result;
+  }}}};
+  codexInteraction(agent,'mcpServer/elicitation/request',{serverName:'fixture',threadId:'fixture',mode:'openai/form',message:'填写完整配置 JSON',requestedSchema:{type:'object',required:['source'],properties:{source:{type:'string'}},dependentRequired:{source:['target']},additionalProperties:{type:'string'}}},abort.signal)
+   .then(value=>{globalThis.__formResult=value;setPending(null);},error=>{globalThis.__formError=String(error);});
+  return ()=>abort.abort();
+ },[]);
+ return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
+  useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
+}
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);

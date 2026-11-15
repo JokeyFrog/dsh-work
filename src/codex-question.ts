@@ -2,7 +2,7 @@ const prefix = "amr-codex-question:";
 
 /** The SDK carries IDs losslessly but has no secret/closed-choice presentation fields. */
 export function codexQuestionId(question: { id: string; isSecret?: boolean; isOther?: boolean }) {
-  return prefix + encodeURIComponent(JSON.stringify([question.id, question.isSecret === true, question.isOther !== false]));
+  return prefix + encodeURIComponent(JSON.stringify([question.id, question.isSecret === true, question.isOther === true]));
 }
 
 export function codexQuestionPolicy(id: unknown): { id: string; secret: boolean; other: boolean } | undefined {

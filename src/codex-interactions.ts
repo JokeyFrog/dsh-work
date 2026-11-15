@@ -21,7 +21,7 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     return { answers: Object.fromEntries(answers.map(a => {
       const policy = codexQuestionPolicy(a.id), question = params.questions.find((q: any) => q.id === policy?.id);
       if (!question || a.selected.some(label => !question.options?.some((o: any) => o.label === label)) ||
-          question.options?.length && question.isOther === false && a.custom) throw Error("Codex 回答不符合允许的选项");
+          question.options?.length && question.isOther !== true && a.custom) throw Error("Codex 回答不符合允许的选项");
       return [question.id, { answers: [...a.selected, ...(a.custom ? [a.custom] : [])] }];
     })) };
   }
@@ -74,7 +74,9 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
   validator.addKeyword("enumNames");
   (addFormats as unknown as (ajv: Ajv) => void)(validator);
   const validate=validator.compile(schema);
-  const structured=!fields.length || ["allOf","anyOf","oneOf","$ref","if","dependentSchemas"].some(key=>key in schema);
+  // The native openai/form mode permits arbitrary schemas, including properties
+  // outside `properties`. Keep a complete JSON answer rather than guessing its fields.
+  const structured=params.mode==="openai/form" || !fields.length || ["allOf","anyOf","oneOf","$ref","if","dependentSchemas"].some(key=>key in schema);
   const choices=(field:any):{label:string;value:unknown}[] => {
     if(field.type==="boolean")return [{label:"是",value:true},{label:"否",value:false}];
     const source=field.type==="array"?field.items:field;

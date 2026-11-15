@@ -4,6 +4,8 @@ updated: 2026-11-15
 ---
 # 项目源映射
 
+2026-11-15 Codex [两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)为当前依据：省略 isOther 和任意 schema 表单修正，原复现及相邻用法通过，943 项和真实 CLI/SDK/原生组件验证通过；普通 MCP 类型表单及完整原生 harness 保留。此前落地复查的两项剩余问题在本轮范围内关闭，桌面重载、真实第三方网关与长期运行仍为独立验收。
+
 2026-11-15 Codex 合入版 `f9d5d4e` 的[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)为当前补充边界：941 项、原生 CLI/SDK、压缩及界面回归通过；原始十个缺陷样例不再复现，但两项交互协议适配边界仍为 P2，真实 CLI 未观察其触发。插件安装链接仍为不含 Codex 的 `38abd2e`；代码已合入和桌面生效分别取证。
 
 2026-11-15 常驻运行改进与 Codex 兼容修复以[运行契约](../../../docs/controller-runtime.md)、[执行底座](../../../docs/project-harness.md)及[本轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)为当前依据：主控输入先持久化、通知独立投递与退避、周期任务可停止；[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)所列 4 项 P1、6 项 P2 已逐项回测。原再审保持历史事实，当前结果不代表已经部署或完成真实第三方网关、长期运行验收。
