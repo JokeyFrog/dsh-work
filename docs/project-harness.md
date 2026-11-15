@@ -4,7 +4,7 @@ updated: 2026-11-15
 ---
 # 项目执行底座
 
-2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)确认 941 项及 CLI/SDK/原生组件回归通过，原四项 P1 未再复现；省略 isOther 默认值、dependentRequired 任意表单仍有两项 P2 协议适配边界，当前真实 CLI 未观察到对应触发。本机插件安装链接仍指向不含 Codex 的旧版本；桌面生效、第三方网关和长期运行仍单独验收。
+2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)保留的 isOther 默认值、dependentRequired 任意表单两项 P2 已按[本轮收敛](verification/2026-11-15-codex-p2-closure.md)修正，943 项及原生 CLI/SDK/组件交互通过。当前结论为这些已确认问题在相应验证范围内关闭；桌面生效、真实第三方网关和长期运行仍单独验收。
 
 Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
 
@@ -36,9 +36,9 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才通过 SDK 原子批次将对应输入写入可见记录并移出队列，后来插入的输入不受影响；DSH 最终完成等待本轮准入落盘。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止在提交前会阻止 `turn/start`；已提交但确认尚未返回时记住取消意图，在通知或 ACK 提供 turnId 后只发送一次 `turn/interrupt`。正常的 serverRequest/resolved 或父回合完成只撤销问题的等待，不转换成用户停止。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
-原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。MCP 表单保留单选/多选枚举、数组、数值与布尔类型，按原生 schema 校验后才返回 accept，错误输入可修正。网络审批展示目标 host/protocol 与额外权限。嵌套对象解析为 JSON；组合 schema 使用完整 JSON 输入，经相应 draft 的 Ajv 验证后返回，未支持的 schema 拒绝接受。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
+原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。普通 MCP `form` 保留单选/多选枚举、数组、数值与布尔类型，按原生 schema 校验后才返回 accept，错误输入可修正。网络审批展示目标 host/protocol 与额外权限。嵌套对象解析为 JSON；组合 schema 及允许任意 schema 的 `openai/form` 使用完整 JSON 输入，经相应 draft 的 Ajv 验证后返回，未支持的 schema 拒绝接受。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
 
-原生用户问题通过编码 ID 保留 isSecret/isOther，客户端在原生 composer 槽位按该标识呈现；其他问题继续使用原组件。秘密回答使用 password 输入，仅存于组件内存，重挂载、关闭或提交后清空，不调用 DSH 持久草稿 store。禁止其他选项的题目不展示自由输入，宿主再次验证选项。正常返回的秘密值仍交给原生 Codex 请求，其后处理由 Codex 管理。
+原生用户问题通过编码 ID 保留 isSecret/isOther，客户端在原生 composer 槽位按该标识呈现；其他问题继续使用原组件。isOther 省略按原生默认 false 处理；有选项时仅显式 true 才允许自由回答，无选项问题保留文本入口。秘密回答使用 password 输入，仅存于组件内存，重挂载、关闭或提交后清空，不调用 DSH 持久草稿 store。禁止其他选项的题目不展示自由输入，宿主根据原问题再次验证选项。正常返回的秘密值仍交给原生 Codex 请求，其后处理由 Codex 管理。
 
 线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标、已完成的原生回合 ID 和原生默认 effort，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
 

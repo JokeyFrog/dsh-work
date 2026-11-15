@@ -63,7 +63,11 @@ def audit_native_chat(page, base, out):
     page.wait_for_load_state('networkidle')
     secret = page.get_by_label('秘密回答')
     expect(secret).to_have_attribute('type','password')
-    expect(page.locator('textarea')).to_have_count(0)
+    for question in ['执行环境','部署方式']:
+        closed = page.locator('fieldset').filter(has=page.get_by_text(question,exact=True))
+        expect(closed.locator('textarea')).to_have_count(0)
+        expect(closed.get_by_text('其他回答',exact=True)).to_have_count(0)
+    expect(page.locator('textarea')).to_have_count(1)
     secret.fill('SYNTHETIC_SECRET')
     assert 'SYNTHETIC_SECRET' not in page.locator('body').inner_text()
     assert 'SYNTHETIC_SECRET' not in page.evaluate('JSON.stringify({...localStorage,...sessionStorage})')
@@ -71,17 +75,37 @@ def audit_native_chat(page, base, out):
     expect(secret).to_have_value('')
     secret.fill('SYNTHETIC_SECRET')
     page.get_by_label('测试环境',exact=False).check()
+    page.get_by_label('手动部署',exact=True).check()
+    page.get_by_label('其他回答',exact=True).fill('FIXTURE_FREE_ANSWER')
     page.screenshot(path=str(out / 'native-questions-secret.png'),full_page=True)
     page.get_by_role('button',name='提交',exact=True).click()
     page.wait_for_function('globalThis.__questionResult !== undefined')
     assert page.evaluate('globalThis.__questionResult.answers[0].custom') == 'SYNTHETIC_SECRET'
+    assert page.evaluate('globalThis.__questionResult.answers[2].selected') == ['手动部署']
+    assert page.evaluate('globalThis.__questionResult.answers[3].custom') == 'FIXTURE_FREE_ANSWER'
     expect(page.locator('input[type=password]')).to_have_count(0)
     page.reload();page.wait_for_load_state('networkidle')
     page.get_by_label('秘密回答').fill('SYNTHETIC_SECRET')
     page.evaluate('globalThis.__abortQuestion()')
     expect(page.locator('input[type=password]')).to_have_count(0)
     assert 'SYNTHETIC_SECRET' not in page.evaluate('JSON.stringify({...localStorage,...sessionStorage})')
-    result['secretQuestion'] = {'password':True,'draftStoreUnused':True,'remountClears':True,'closedChoice':True,'submission':True,'abortClears':True}
+    result['secretQuestion'] = {'password':True,'draftStoreUnused':True,'remountClears':True,'closedChoice':True,'omittedIsOtherClosed':True,'explicitIsOtherOpen':True,'submission':True,'abortClears':True}
+    page.goto(base + '/native-codex?audit=form')
+    page.wait_for_load_state('networkidle')
+    answer = page.locator('textarea')
+    expect(answer).to_have_count(1)
+    answer.fill('{"source":"fixture-source"}')
+    answer.press('Enter')
+    page.wait_for_function('globalThis.__formAttempts === 2')
+    expect(page.get_by_text('data must have property target when property source is present',exact=False)).to_be_visible()
+    content = {'source':'fixture-source','target':'fixture-target'}
+    answer.fill(json.dumps(content))
+    page.screenshot(path=str(out / 'native-form-json.png'),full_page=True)
+    answer.press('Enter')
+    page.wait_for_function('globalThis.__formResult !== undefined')
+    assert page.evaluate('globalThis.__formResult') == {'action':'accept','content':content}
+    assert page.evaluate('globalThis.__formError === undefined')
+    result['arbitraryForm'] = {'nativeComposer':True,'missingPropertyRejected':True,'completeJsonAccepted':True}
     result['status']='PASS'
     (out / 'native-chat-audit-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
     return {'status':result['status'],'gaps':result['gaps']}

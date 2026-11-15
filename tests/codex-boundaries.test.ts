@@ -75,6 +75,46 @@ test('native questions retain privacy and closed options; approval shows network
  assert.match(request.questions[0].detail,/fixture.test/);assert.match(request.questions[0].detail,/https/);assert.match(request.questions[0].detail,/additionalPermissions/);
 });
 
+test('native question defaults close offered options while explicit opt-in and free text remain usable',async()=>{
+ const signal=new AbortController().signal;
+ for(const isOther of [undefined,false,true]){
+  const question={id:'choice',header:'Choice',question:'Choose A',options:[{label:'A'}],...(isOther===undefined?{}:{isOther})};
+  let custom:string|undefined='not-offered',selected:string[]=[];
+  const agent={ctx:{userQuestions:{ask:async(r:any)=>{
+   assert.deepEqual(codexQuestionPolicy(r.questions[0].id),{id:'choice',secret:false,other:isOther===true});
+   return {answers:[{id:r.questions[0].id,selected,custom}]};
+  }}}};
+  const run=()=>codexInteraction(agent,'item/tool/requestUserInput',{questions:[question]},signal);
+  if(isOther===true)assert.deepEqual(await run(),{answers:{choice:{answers:['not-offered']}}});
+  else await assert.rejects(run(),/允许的选项/);
+  custom=undefined;selected=['A'];assert.deepEqual(await run(),{answers:{choice:{answers:['A']}}});
+  selected=['not-offered'];await assert.rejects(run(),/允许的选项/);
+ }
+ const free={ctx:{userQuestions:{ask:async(r:any)=>({answers:[{id:r.questions[0].id,selected:[],custom:'SYNTHETIC_SECRET'}]})}}};
+ assert.deepEqual(await codexInteraction(free,'item/tool/requestUserInput',{questions:[{id:'text',question:'Text without options',isSecret:true}]},signal),{answers:{text:{answers:['SYNTHETIC_SECRET']}}});
+});
+
+test('arbitrary native forms accept complete JSON after correcting missing additional properties',async()=>{
+ for(const constraint of [
+  {$schema:'https://json-schema.org/draft/2020-12/schema',dependentRequired:{source:['target']}},
+  {$schema:'http://json-schema.org/draft-07/schema#',dependencies:{source:['target']}},
+  {required:['source','target']},
+ ]){
+  let attempts=0;
+  const schema={type:'object',required:['source'],properties:{source:{type:'string'}},additionalProperties:{type:'string'},...constraint};
+  const content={source:'fixture-source',target:'fixture-target'};
+  const agent={ctx:{userQuestions:{ask:async(r:any)=>{
+   assert.ok(++attempts<=2,'a valid corrected answer must not loop');
+   assert.deepEqual(r.questions.map((q:any)=>q.id),['elicitation']);
+   assert.ok(r.questions[0].detail.includes(JSON.stringify(schema,null,2)));
+   if(attempts===2)assert.match(r.questions[0].detail,/target/);
+   return {answers:[{id:'elicitation',selected:[],custom:JSON.stringify(attempts===1?{source:content.source}:content)}]};
+  }}}};
+  assert.deepEqual(await codexInteraction(agent,'mcpServer/elicitation/request',{mode:'openai/form',requestedSchema:schema},new AbortController().signal),{action:'accept',content});
+  assert.equal(attempts,2);
+ }
+});
+
 test('nested and compositional MCP schemas validate the complete object before acceptance',async()=>{
  const signal=new AbortController().signal;let attempts=0;
  const agent={ctx:{userQuestions:{ask:async(r:any)=>({answers:r.questions.map((q:any)=>({id:q.id,selected:[],custom:++attempts===1?'{}':'{"port":443}'}))})}}};
