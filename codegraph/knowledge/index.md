@@ -8,7 +8,7 @@ updated: 2026-11-15
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 项目执行底座：[当前摘要](current/project-harness.md)、[开发记录](history/20261114-project-codex-harness.md)、[原生兼容审查](history/20261114-codex-native-chat-audit.md)、[原生嵌入修复](history/20261114-codex-native-embedding.md)、[兼容再审](history/20261114-codex-compat-recheck.md)、[合入后落地复查](history/20261115-codex-landing-audit.md)、[两项 P2 收敛](history/20261115-codex-p2-closure.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
-- 常驻运行：[运行契约](../../docs/controller-runtime.md)、[五项补强](history/20261115-controller-runtime-hardening.md)、[首次改进与兼容修复](history/20261115-always-on-codex-boundaries.md)。
+- 常驻运行：[运行契约](../../docs/controller-runtime.md)、[五项补强](history/20261115-controller-runtime-hardening.md)、[首次改进与兼容修复](history/20261115-always-on-codex-boundaries.md)、[SDK 定时器验收同步](history/20261115-dsh-sdk-timer-gate.md)。
 - 主控：[当前契约](../../docs/controller.md)、[开发记录](history/20261103-controller.md)。
 - 主控上下文：[当前摘要](current/controller-context.md)、[开发记录](history/20261103-controller-context.md)、[token 自适应更新](history/20261104-token-context.md)。
 - 主控读图：[当前能力](current/controller-images.md)、[开发记录](history/20261103-controller-images.md)。
