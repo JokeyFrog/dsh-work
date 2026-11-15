@@ -23,8 +23,9 @@ export class CodexMirror {
       this.publish("plugin:amr-codex/subagent",{...this.position,runId:this.runId,event});
       return;
     }
-    const id = p.item?.id ?? p.itemId;
+    const id = event.method === "turn/plan/updated" ? "turn-plan:" + p.turnId : p.item?.id ?? p.itemId;
     if (typeof id !== "string") return;
+    if (event.method === "turn/plan/updated") event = { ...event, params: { ...p, itemId: id } };
     if (event.method === "item/completed" && p.item?.type === "agentMessage" && p.item.phase !== "commentary") this.lastAnswer = id;
     this.ids.add(id);
     const list = this.pending.get(id) ?? [];
@@ -51,6 +52,7 @@ export class CodexMirror {
   }
   end(interrupted = false) {
     if (interrupted) for (const itemId of this.ids) this.accept({ method: "amr/interrupted", params: { itemId } });
+    else for (const itemId of this.ids) if (itemId.startsWith("turn-plan:")) this.accept({ method: "amr/plan-completed", params: { itemId } });
     this.flush();
   }
 }

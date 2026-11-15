@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-12
+updated: 2026-11-15
 ---
 # 主控上下文生命周期
+
+2026-11-15 主控直接输入在等待模型队列前保存到现有 messages，以稳定来源 ID 合并重复准入；未完成来源重启后按原消息取证路径恢复。通知独立轮询持久 outbox，固定投递 ID、分片顺序、退避与 uncertain 收口；生命周期 nextCheckAt 等持久期限仍是执行真相。周期唤醒不重叠，停止后的在途回调不重新挂定时器。见[运行契约](../../../docs/controller-runtime.md)与[本轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)。
 
 2026-11-12，内部结构化调用使用独立 system JSON 协议；正常完成但非 JSON 的响应获得最多一次有界纠正。control 的字段与语法纠正共用一次预算，caller 模式继续由取证循环独占纠正。图片、原输入、证据与截止时间保留，不解析 DSML 为可执行工具。独立复核等其他入口也使用共享语法恢复。当前契约见[结构化输出](../../../docs/controller.md#结构化输出与格式恢复2026-11-12)，原始复现及验证见[本地验收](../../../docs/verification/2026-11-12-controller-json-output.md)。已通过 MR !45 合入，并从 9d6e74e01edf 正常重载；真实后台合法 JSON 与原 DeepSeek 路由三次隔离调用、原数据及配置保留通过，见[部署验收](../../../docs/verification/2026-11-12-controller-json-deployment.md)。
 

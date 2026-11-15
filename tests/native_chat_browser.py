@@ -40,12 +40,17 @@ def audit_native_chat(page, base, out):
         observations[name] = {
             'text': section.inner_text(),
             'imageCount': section.locator('img').count(),
+            'imagesDecoded': section.locator('img').evaluate_all('(images) => images.every(image => image.complete && image.naturalWidth > 0)'),
             'toolCount': section.locator('[data-chat-call-id]').count(),
             'projections': page.evaluate('globalThis.__nativeProjections.replay'),
             'horizontalOverflow': page.evaluate('document.documentElement.scrollWidth > innerWidth'),
         }
         page.screenshot(path=str(out / ('native-audit-' + name + '.png')),full_page=True)
     assert 'AUDIT_PLAN_DRAFT' in observations['plan-complete']['text'], observations
+    assert observations['mcp-image']['imageCount'] == 1, observations
+    assert observations['mcp-image']['imagesDecoded'], observations
+    assert 'iVBOR' not in observations['mcp-image']['text'], observations
+    assert all(not case['horizontalOverflow'] for case in observations.values()), observations
     result = {'status':'AUDIT_COMPLETE','nativeComponents':True,'observations':observations,
         'gaps':{
             'planDeltaMissing':'AUDIT_PLAN_DRAFT' not in observations['plan-stream']['text'],
@@ -53,5 +58,30 @@ def audit_native_chat(page, base, out):
             'mcpImageShownAsJson':observations['mcp-image']['imageCount']==0 and 'mimeType' in observations['mcp-image']['text'] and 'iVBOR' in observations['mcp-image']['text'],
             'mcpProgressMissing':'AUDIT_MCP_PROGRESS' not in observations['mcp-progress']['text'],
         }}
+    assert not any(result['gaps'].values()), result
+    page.goto(base + '/native-codex?audit=questions')
+    page.wait_for_load_state('networkidle')
+    secret = page.get_by_label('秘密回答')
+    expect(secret).to_have_attribute('type','password')
+    expect(page.locator('textarea')).to_have_count(0)
+    secret.fill('SYNTHETIC_SECRET')
+    assert 'SYNTHETIC_SECRET' not in page.locator('body').inner_text()
+    assert 'SYNTHETIC_SECRET' not in page.evaluate('JSON.stringify({...localStorage,...sessionStorage})')
+    page.evaluate('globalThis.__remountQuestion()')
+    expect(secret).to_have_value('')
+    secret.fill('SYNTHETIC_SECRET')
+    page.get_by_label('测试环境',exact=False).check()
+    page.screenshot(path=str(out / 'native-questions-secret.png'),full_page=True)
+    page.get_by_role('button',name='提交',exact=True).click()
+    page.wait_for_function('globalThis.__questionResult !== undefined')
+    assert page.evaluate('globalThis.__questionResult.answers[0].custom') == 'SYNTHETIC_SECRET'
+    expect(page.locator('input[type=password]')).to_have_count(0)
+    page.reload();page.wait_for_load_state('networkidle')
+    page.get_by_label('秘密回答').fill('SYNTHETIC_SECRET')
+    page.evaluate('globalThis.__abortQuestion()')
+    expect(page.locator('input[type=password]')).to_have_count(0)
+    assert 'SYNTHETIC_SECRET' not in page.evaluate('JSON.stringify({...localStorage,...sessionStorage})')
+    result['secretQuestion'] = {'password':True,'draftStoreUnused':True,'remountClears':True,'closedChoice':True,'submission':True,'abortClears':True}
+    result['status']='PASS'
     (out / 'native-chat-audit-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
     return {'status':result['status'],'gaps':result['gaps']}

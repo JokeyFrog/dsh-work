@@ -9,7 +9,10 @@ export function pendingMessages(s: State, scope: { controllerId: string; since: 
   const cutoff = Math.max(scope.since, messageCutoff());
   const triaged = new Set(s.triaged);
   const chats = new Map(s.chats.map(c => [c.id, c.kind]));
+  const generation = "controllerId" in scope ? s.projects.find(p => p.id === scope.controllerId)?.bot?.generation : undefined;
   return s.messages.filter(m => {
+    if ("controllerId" in scope && m.chatId === `bot:${scope.controllerId}` && m.hikbotGeneration &&
+        generation !== m.hikbotGeneration) return false;
     if (isBotMessage(s, m) || s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
     if (chats.get(m.chatId) === "group" && !isGroupMention(m, s.account?.username) && !("controllerId" in scope && isClarificationReply(s, m))) return false;
     const unreadImage = "controllerId" in scope && m.attachment?.kind === "image" && m.attachment.reading?.state !== "read";

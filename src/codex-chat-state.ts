@@ -14,6 +14,16 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
   } else if (event.method === "item/agentMessage/delta") {
     item.type = "agentMessage";
     item.text = (item.text ?? "") + p.delta;
+  } else if (event.method === "item/plan/delta") {
+    item.type = "plan";
+    item.text = (item.text ?? "") + p.delta;
+  } else if (event.method === "turn/plan/updated") {
+    item.type = "plan";
+    item.text = [p.explanation, ...(p.plan ?? []).map((step: any) => `${step.status === "completed" ? "✓" : step.status === "inProgress" ? "→" : "○"} ${step.step}`)].filter(Boolean).join("\n\n");
+  } else if (event.method === "item/mcpToolCall/progress") {
+    item.progress = p.message;
+  } else if (event.method === "amr/plan-completed") {
+    status = "settled";
   } else if (event.method === "item/reasoning/summaryTextDelta" || event.method === "item/reasoning/textDelta") {
     item.type = "reasoning";
     const key = event.method.includes("summary") ? "summary" : "content";
@@ -28,6 +38,15 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     return { item, status: "settled", nativeMessage: p };
   } else if (event.method === "amr/interrupted" && status === "running") status = "interrupted";
   return { item, status, ...(previous?.nativeMessage ? { nativeMessage: previous.nativeMessage } : {}) };
+}
+
+/** Only embedded raster images are previewed; no SVG, remote fetch or executable URL. */
+export function codexImages(item: any): { src: string; alt: string }[] {
+  if (item.type !== "mcpToolCall") return [];
+  return (item.result?.content ?? []).flatMap((block: any, index: number) =>
+    block.type === "image" && /^image\/(png|jpeg|gif|webp)$/.test(block.mimeType) &&
+      typeof block.data === "string" && block.data.length > 0 && block.data.length <= 16 * 1024 * 1024 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(block.data)
+      ? [{ src: `data:${block.mimeType};base64,${block.data}`, alt: `${item.server}/${item.tool} · 图片 ${index + 1}` }] : []);
 }
 
 /** The native UI's tool argument reader is presentation-only, never an executor. */

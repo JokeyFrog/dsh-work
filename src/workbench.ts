@@ -1,6 +1,8 @@
+import { ControllerOutbox } from "./controller-outbox.js";
+import { PeriodicTask } from "./periodic-task.js";
 import { WorkPool } from "./work-pool.js";
 import { mergeConfirmation, confirmNotifiedMerge } from "./hikbot-merge.js";
-import { awaitsMergeReview, matchesMergeTarget, pullRequestName } from "./merge-state.js";
+import { awaitsMergeReview, pullRequestName } from "./merge-state.js";
 import { ControllerCredentials, redactLogin } from "./controller-credentials.js";
 import { unavailableCredentialEntry, type CredentialEntryFactory } from "./dsh-credential-store.js";
 import { ProjectMergeQueue } from "./project-merge-queue.js";
@@ -10,7 +12,7 @@ import { currentAutomaticReply } from "./automatic-reply.js";
 import { currentUnansweredReply, replySnapshot, evidenceVersion } from "./reply-feedback.js";
 import { prepareDelivery, resumeDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
-import { attentionNotice, channelChunks, progressNotice } from "./controller-output.js";
+import { attentionNotice, progressNotice } from "./controller-output.js";
 import { currentSourceClarification, sourceClarificationCurrent } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
@@ -101,8 +103,23 @@ export class Workbench {
       }
     }
   }
-  private timer?: ReturnType<typeof setTimeout>;
-  private supervisionTimer?: ReturnType<typeof setTimeout>;
+  private readonly synchronization = new PeriodicTask(() => this.sync(), () => this.s.lastError ? 30000 : 10000);
+  private readonly supervision = new PeriodicTask(async () => {
+    void this.controller.unanswered.run().catch(() => {});
+    try { await this.controller.supervise(); }
+    finally {
+      if (!this.stopped && !this.s.paused && this.controller.project?.controller?.enabled)
+        void this.controller.drain().catch(() => {});
+    }
+  }, () => 10000, error => {
+    if (!this.abort.signal.aborted) this.event("execute", "事项检查待重试", error instanceof Error ? error.message : "检查失败");
+  });
+  readonly outbox = new ControllerOutbox(this, id => this.gateways.get(id));
+  private readonly notificationDelivery = new PeriodicTask(() => this.outbox.flush(), () => 1000, error => {
+    if (!this.abort.signal.aborted && this.controller.project?.controller)
+      this.controller.project.controller.noticeError = error instanceof Error ? error.message : "通知投递待重试";
+  });
+  private started = false;
   private observations = new Map<string, Promise<void>>();
   private stopped = false;
   private abort = new AbortController();
@@ -181,10 +198,12 @@ export class Workbench {
     await this.store.save();
   }
   start() {
-    this.stopped = false;
+    if (this.started || this.stopped) return;
+    this.started = true;
     this.memory.start();
-    this.schedule(1000);
-    this.scheduleSupervision(1000);
+    this.synchronization.start(1000);
+    this.supervision.start(1000);
+    this.notificationDelivery.start(1000);
     void this.controller.unanswered.run().catch(()=>{});
     void this.controller.initialize().catch(e => {
       this.event("triage", "主控初始化失败", e.message);
@@ -212,36 +231,14 @@ export class Workbench {
   stop() {
     this.memory.stop();
     this.stopped = true;
-    clearTimeout(this.timer);
-    clearTimeout(this.supervisionTimer);
+    this.synchronization.stop();
+    this.supervision.stop();
+    this.notificationDelivery.stop();
     const castStopped = this.wondercast.stop();
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
     return Promise.all([castStopped, this.store.dispose()]).then(() => undefined);
-  }
-  private scheduleSupervision(delay: number) {
-    if (this.stopped) return;
-    this.supervisionTimer = setTimeout(() => {
-      void this.controller.unanswered.run().catch(()=>{});
-      void this.controller.supervise().catch(e => {
-        if (!this.abort.signal.aborted) this.event("execute", "事项检查待重试", e instanceof Error ? e.message : "检查失败");
-      }).finally(() => {
-        if (!this.stopped && !this.s.paused && this.controller.project?.controller?.enabled)
-          void this.controller.drain().catch(() => {});
-        this.scheduleSupervision(10000);
-      });
-    }, delay);
-    this.supervisionTimer.unref?.();
-  }
-  private schedule(delay: number) {
-    if (this.stopped) return;
-    this.timer = setTimeout(() => {
-      void this.sync().finally(() =>
-        this.schedule(this.s.lastError ? 30000 : 10000),
-      );
-    }, delay);
-    this.timer.unref?.();
   }
   serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.mutation.catch(() => {}).then(fn);
@@ -267,7 +264,6 @@ export class Workbench {
     });
     this.s.events = this.s.events.slice(0, 200);
   }
-  private flushingNotices = false;
   private conversationSync = Promise.resolve();
   syncControllerConversation() {
     const next = this.conversationSync.catch(() => {}).then(async () => {
@@ -316,63 +312,9 @@ export class Workbench {
     }), false, target);
   }
   queueControllerNotice(id: string, text: string, native = false, mergeReview?: import("./types.js").ChannelNotice["mergeReview"]) {
-    const p = this.controller.project, b = p?.bot;
-    if (!p || b?.mode !== "local" || !b.generation) return;
-    const notices = this.s.channelNotices ??= [];
-    // Keep the local record intact. Outbound Markdown fits the gateway frame.
-    for (const { offset, text: part } of native ? [{ offset: 0, text }] : channelChunks(text)) {
-      const key = `${b.generation}:${id}:${offset}`;
-      if (notices.some(n => n.id === key)) continue;
-      notices.push({ id: key, projectId: p.id, appId: b.appId, generation: b.generation,
-        native, mergeReview, text: part, state: "pending", createdAt: Date.now() });
-    }
+    this.outbox.enqueue(id, text, native, mergeReview);
   }
-  async flushControllerNotices() {
-    if (this.flushingNotices || !this.s.account || this.s.paused) return;
-    this.flushingNotices = true;
-    const state = this.s;
-    try {
-      for (const notice of (state.channelNotices ?? []).filter(n => n.state === "pending").slice(0, 20)) {
-        if (this.s !== state) return;
-        const p = state.projects.find(p => p.id === notice.projectId), b = p?.bot;
-        if (b?.appId !== notice.appId || b.generation !== notice.generation || Date.now()-notice.createdAt > 7*86400000) {
-          notice.state = "cancelled";
-          continue;
-        }
-        if (notice.mergeReview) {
-          const target = notice.mergeReview, todo = state.todos.find(t => t.id === target.todoId);
-          if (!p?.controller?.enabled || p.controller.autoProgress === "off" || !todo || this.isTodoBlocked(todo) ||
-              !awaitsMergeReview(todo) || !matchesMergeTarget(todo, target)) {
-            notice.state = "cancelled";
-            continue;
-          }
-        }
-        const gateway = this.gateways.get(notice.projectId);
-        try {
-          if (notice.native) {
-            if (!p?.chatSessionId || !this.host.controllerRecord) {
-              notice.state = "cancelled";
-              continue;
-            }
-            await this.host.controllerRecord(p.chatSessionId, notice.text, notice.id);
-          } else {
-            if (!gateway) continue;
-            await gateway.send(notice.text, "notice:" + createHash("sha256").update(notice.id).digest("hex"));
-          }
-          notice.state = "queued";
-          notice.queuedAt = Date.now();
-          if (p?.controller) p.controller.noticeError = undefined;
-        } catch (e: any) {
-          if (e.code === "HIKBOT_OUTCOME_UNKNOWN") notice.state = "unknown";
-          if (p?.controller) p.controller.noticeError = e.message;
-          break;
-        }
-        await this.store.save();
-      }
-      for (const n of state.channelNotices ?? []) if (n.state !== "pending" && Date.now()-n.createdAt >= 7*86400000) n.text = "";
-      if (this.s === state) await this.store.save();
-    } finally { this.flushingNotices = false; }
-  }
+  flushControllerNotices() { return this.outbox.flush(); }
   async login(
     username: string,
     password: string,
@@ -856,7 +798,9 @@ export class Workbench {
       (message, receivedAt) => this.onBotMessage(p.id, message, receivedAt),
       (state, error) => {
         if (p.bot !== binding) return;
+        const connected = state === "online" && binding.state !== "online";
         binding.state = state; binding.error = error;
+        if (connected) this.outbox.connected(p.id, binding.generation!);
         void this.store.save();
         if (state === "online") void (async () => {
           if (!binding.introductionQueued) {
@@ -969,6 +913,7 @@ export class Workbench {
           binding ? { projectId: p.id, appId: binding.appId, generation: binding.generation, receivedAt,
             evidence: message.quoteMessage === undefined ? undefined :
               quotedEvidence(message.quoteMessage, `hikbot:${p.id}:${binding.generation}:${message.id}:quote`) } : undefined,
+          "hikbot-input:" + digest([p.id, binding?.appId, binding?.generation, message.id]),
         )) ?? "暂无新增事项"
       );
     const todos = this.s.todos.filter((t) => t.projectId === p.id);

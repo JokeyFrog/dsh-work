@@ -255,7 +255,32 @@ window.__ModuleLoader__.load({
       ctx.slots.inject("shell.overlay", () => ctx.slots.register({name:"shell.overlay",id:"amr-test-work-switch"},Overlay));
       // DSH 0.2.1-rc.5 has a single owner for sidebar child slots. Decorate the
       // existing entry so its native children, injected hooks and lifetime survive.
-      const decorate = (slot, wrap) => ctx.slots.inject(slot, () => {
+      const decorate = (slot, wrap, all = false) => ctx.slots.inject(slot, () => {
+        if (all) {
+          const bindings = new Map();
+          const activate = () => {
+            const entries = ctx.slots.entries(slot);
+            for (const [entry, value] of bindings) if (!entries.includes(entry)) {
+              if (entry.component === value.decorated) entry.component = value.original;
+              bindings.delete(entry); value.release?.();
+            }
+            for (const entry of entries) if (!bindings.has(entry)) {
+              const value = { original: entry.component, decorated: wrap(entry.component) };
+              bindings.set(entry, value); entry.component = value.decorated;
+              value.release = ctx.slots.provideRoot({});
+            }
+          };
+          const unsubscribe = ctx.slots.subscribe(slot, activate);
+          activate();
+          return () => {
+            unsubscribe();
+            for (const [entry, value] of bindings) {
+              if (entry.component === value.decorated) entry.component = value.original;
+              value.release?.();
+            }
+            bindings.clear();
+          };
+        }
         let entry, original, decorated, releaseBinding;
         const restore = () => {
           if (entry && entry.component === decorated) entry.component = original;

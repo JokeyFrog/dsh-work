@@ -7,17 +7,27 @@ import type { CodexModel } from "./dsh-codex-model.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
 export async function codexRelay(model: CodexModel, signal: AbortSignal) {
-  let route = model;
+  const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
+  let route = snapshot(model);
+  const threads = new Map<string, CodexModel>();
+  const turns = new Map<string, CodexModel>();
+  const turnKey = (thread: string, turn: string) => JSON.stringify([thread, turn]);
   const token = randomBytes(32).toString("hex");
   const controllers = new Set<AbortController>();
   const server = createServer(async (req, res) => {
     const auth = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from("Bearer " + token);
-    const url = new URL(req.url ?? "/", "http://localhost");
+    if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+      res.writeHead(403).end();
+      return;
+    }
+    let url: URL;
+    try { url = new URL(req.url ?? "/", "http://localhost"); }
+    catch { res.writeHead(400).end(); return; }
     const allowed = req.method === "POST"
       ? ["/v1/responses", "/v1/responses/compact"].includes(url.pathname)
       : req.method === "GET" && url.pathname === "/v1/models";
-    if (!allowed || auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+    if (!allowed) {
       res.writeHead(403).end();
       return;
     }
@@ -30,7 +40,23 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal) {
         if (value === undefined || /^(?:authorization|host|connection|content-length|transfer-encoding|accept-encoding)$/i.test(key)) continue;
         headers.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
-      const selected = route;
+      // Native thread/turn identity selects credentials; the Responses body stays opaque.
+      const metadata = threads.size ? JSON.parse(String(req.headers["x-codex-turn-metadata"] ?? "{}")) : {};
+      const identity = (value: unknown): string | undefined => {
+        if (value === undefined) return;
+        if (typeof value !== "string" || !/^[\w-]{1,256}$/.test(value)) throw Error("Invalid native routing identity");
+        return value;
+      };
+      const thread = identity(req.headers["thread-id"] ?? metadata.thread_id);
+      const turn = identity(metadata.turn_id);
+      const parent = identity(metadata.parent_thread_id ?? req.headers["x-codex-parent-thread-id"]);
+      const parentTurn = identity(metadata.parent_turn_id);
+      const key = thread && turn ? turnKey(thread, turn) : undefined;
+      const inherited = parent && parentTurn ? turns.get(turnKey(parent, parentTurn)) : undefined;
+      const selected = (key && turns.get(key)) || (thread && threads.get(thread)) || inherited || (parent && threads.get(parent)) || (threads.size === 0 || req.method === "GET" ? route : undefined);
+      if (!selected) throw Error("Unknown native routing identity");
+      if (thread && !threads.has(thread)) threads.set(thread, selected);
+      if (key && !turns.has(key)) turns.set(key, selected);
       for (const [key, value] of Object.entries(selected.headers)) headers.set(key, value);
       const options: RequestInit & { duplex?: "half" } = {
         method: req.method,
@@ -75,7 +101,10 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal) {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     token,
-    updateModel(model: CodexModel) { route = model; },
+    updateModel(model: CodexModel, threadId?: string) {
+      route = snapshot(model);
+      if (threadId) threads.set(threadId, route);
+    },
     close() {
       if (closed) return;
       closed = true;

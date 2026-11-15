@@ -1,25 +1,35 @@
-import { z } from "zod";
+import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { Ajv2019 } from "ajv/dist/2019.js";
+import addFormats from "ajv-formats";
+import { codexQuestionId, codexQuestionPolicy } from "./codex-question.js";
 
 /** Present Codex-owned decisions through DSH; do not replace Codex permission policy. */
 export async function codexInteraction(agent: any, method: string, params: any, signal: AbortSignal) {
   const questions = agent.ctx.userQuestions;
   if (!questions) throw Error("当前 DSH 缺少原生交互服务");
   const ask = async (items: any[]) => {
+    signal.throwIfAborted();
     const result = await questions.ask({ agent, questions: items, signal });
     return result.answers as { id: string; selected: string[]; custom?: string }[];
   };
   if (method === "item/tool/requestUserInput" || method === "tool/requestUserInput") {
     const answers = await ask(params.questions.map((q: any) => ({
-      id: q.id, header: q.header, question: q.question,
+      id: codexQuestionId(q), header: q.header, question: q.question,
       ...(q.options ? { options: q.options.map((o: any) => ({ label: o.label, description: o.description })) } : {}),
     })));
-    return { answers: Object.fromEntries(answers.map(a => [a.id, { answers: [...a.selected, ...(a.custom ? [a.custom] : [])] }])) };
+    return { answers: Object.fromEntries(answers.map(a => {
+      const policy = codexQuestionPolicy(a.id), question = params.questions.find((q: any) => q.id === policy?.id);
+      if (!question || a.selected.some(label => !question.options?.some((o: any) => o.label === label)) ||
+          question.options?.length && question.isOther === false && a.custom) throw Error("Codex 回答不符合允许的选项");
+      return [question.id, { answers: [...a.selected, ...(a.custom ? [a.custom] : [])] }];
+    })) };
   }
   if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(method)) {
     const decisions: unknown[] = params.availableDecisions ?? ["accept", "acceptForSession", "decline", "cancel"];
     const labels: Record<string, string> = { accept: "允许一次", acceptForSession: "本会话允许", decline: "拒绝此次操作", cancel: "拒绝并结束本轮" };
     const options = decisions.map((value, index) => ({ label: typeof value === "string" ? labels[value] ?? value : "应用规则 " + (index + 1), description: typeof value === "string" ? undefined : JSON.stringify(value) }));
-    const answers = await ask([{ id: "decision", question: params.reason ?? "Codex 请求批准以下操作", detail: [params.command, params.cwd, params.grantRoot].filter(Boolean).join("\n"), options }]);
+    const answers = await ask([{ id: "decision", question: params.reason ?? "Codex 请求批准以下操作", detail: JSON.stringify({command:params.command,cwd:params.cwd,grantRoot:params.grantRoot,networkApprovalContext:params.networkApprovalContext,additionalPermissions:params.additionalPermissions},null,2), options }]);
     const selected = answers.find(a => a.id === "decision")?.selected[0];
     const index = options.findIndex(o => o.label === selected);
     return { decision: index >= 0 ? decisions[index] : "cancel" };
@@ -43,7 +53,7 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     }
     const schema = params.requestedSchema;
     const fields = Object.entries(schema?.properties ?? {});
-    if (fields.length) return mcpForm(ask,params,fields);
+    if (schema !== undefined) return mcpForm(ask,params,fields);
     const answers = await ask([{id:"elicitation",question:params.message??"MCP 服务请求确认",options:[{label:"确认"},{label:"拒绝"}]}]);
     return {action:answers[0]?.selected.includes("确认")?"accept":"decline",content:{}};
   }
@@ -57,7 +67,14 @@ export async function codexInteraction(agent: any, method: string, params: any, 
 /** Preserve the typed values in the CLI's MCP elicitation schema. */
 async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];custom?:string}[]>, params:any, fields:[string,unknown][]) {
   const schema=params.requestedSchema;
-  const validator=z.fromJSONSchema(schema);
+  // Compile the original schema; flattening it would discard combinators and nested constraints.
+  const dialect=schema?.$schema??"https://json-schema.org/draft/2020-12/schema";
+  const Constructor=dialect.includes("draft-07")?Ajv:dialect.includes("2019-09")?Ajv2019:Ajv2020;
+  const validator=new Constructor({strict:false,strictSchema:true,allErrors:true,validateFormats:true});
+  validator.addKeyword("enumNames");
+  (addFormats as unknown as (ajv: Ajv) => void)(validator);
+  const validate=validator.compile(schema);
+  const structured=!fields.length || ["allOf","anyOf","oneOf","$ref","if","dependentSchemas"].some(key=>key in schema);
   const choices=(field:any):{label:string;value:unknown}[] => {
     if(field.type==="boolean")return [{label:"是",value:true},{label:"否",value:false}];
     const source=field.type==="array"?field.items:field;
@@ -67,13 +84,13 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
   };
   let error="";
   for (;;) {
-    const answers=await ask(fields.map(([id,raw],index)=>{
+    const answers=await ask(structured ? [{id:"elicitation",question:params.message??"请填写 JSON",detail:[JSON.stringify(schema,null,2),error].filter(Boolean).join("\n")}] : fields.map(([id,raw],index)=>{
       const field=raw as any,options=choices(field);
       return {id,question:field.title??id,detail:[index===0?params.message:undefined,field.description,error].filter(Boolean).join("\n"),...(field.type==="array"?{multiSelect:true}:{}),...(options.length?{options:options.map(({label})=>({label}))}:{})};
     }));
     try {
-      const content:Record<string,unknown>={};
-      for(const [id,raw]of fields){
+      const content:Record<string,unknown>=structured?JSON.parse(answers.find(a=>a.id==="elicitation")?.custom??""):{};
+      for(const [id,raw]of structured?[]:fields){
         const field=raw as any,answer=answers.find(a=>a.id===id),options=choices(field);
         const selected=(answer?.selected??[]).map(label=>options.find(option=>option.label===label)?.value);
         const custom=answer?.custom;
@@ -83,13 +100,12 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
           if(selected.length||extra.length||custom!==undefined)content[id]=[...selected,...extra];
           else if(field.default!==undefined&&field.default!==null)content[id]=field.default;
           else if(schema.required?.includes(id))content[id]=[];
-        } else if(custom!==undefined) content[id]=field.type==="number"||field.type==="integer"?custom.trim()===""?undefined:Number(custom):field.type==="boolean"?JSON.parse(custom):custom;
+        } else if(custom!==undefined) content[id]=field.type==="number"||field.type==="integer"?custom.trim()===""?undefined:Number(custom):field.type==="boolean"||field.type==="object"||field.type==="null"||!field.type||Array.isArray(field.type)?JSON.parse(custom):custom;
         else if(selected.length)content[id]=selected[0];
         if(content[id]===undefined&&field.default!==undefined&&field.default!==null)content[id]=field.default;
       }
-      const parsed=validator.safeParse(content);
-      if(parsed.success)return {action:"accept",content:parsed.data};
-      error=parsed.error.issues.map(issue=>`${issue.path.join(".")}: ${issue.message}`).join("\n");
+      if(validate(content))return {action:"accept",content};
+      error=validator.errorsText(validate.errors);
     } catch(cause) { error=cause instanceof Error?cause.message:"MCP 表单格式无效"; }
     await new Promise<void>(resolve=>setTimeout(resolve,0));
   }

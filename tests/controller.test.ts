@@ -1452,6 +1452,7 @@ test('HikBot delivers the new todo once after reconnect and skips routine dispat
   assert.equal(w.s.channelNotices?.[0]?.state,'pending');
   assert.equal(w.s.todos.length,1);
   offline=false;
+  w.outbox.connected(p.id,p.bot.generation!);
   await w.flushControllerNotices(); await w.flushControllerNotices();
   assert.equal(sent.length,1);
   assert.match(sent[0]!.text,/^\*\*新增待办（1 项）\*\*\n\n- .*reconnect/);
@@ -1532,6 +1533,7 @@ test('controller replies retain Markdown and complete content across restart and
   assert.equal(disk.state.projects.find(x=>x.id===p.id)!.controllerSync!.afterSeq,3);
   w.store.state=disk.state;
   online=true;
+  w.outbox.connected(p.id,p.bot.generation!);
   await w.syncControllerConversation();await w.flushControllerNotices();await w.flushControllerNotices();
   assert.ok(sent.length>1 && sent.every(s=>s.text.length<=3000));
   assert.equal(sent.map(s=>s.text).join(''), records[1]!.text.trim());
@@ -7852,4 +7854,85 @@ test('native controller context stays available for memory during HikLink recove
   await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
   w.s.authRecovery = { nextAttemptAt: Date.now() + 60000 }; w.s.account!.username = 'other';
   await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
+});
+
+test('controller input is durable before waiting for the model lane and duplicate delivery shares admission', async t=>{
+  const {w,host,root}=await fixture(t);
+  const entered=deferred(),release=deferred();let calls=0;
+  host.control=async()=>{calls++;if(calls===1){entered.resolve();await release.promise;}return empty();};
+  const first=w.controller.run('first',undefined,'durable-first');
+  await entered.promise;
+  const second=w.controller.run('second',undefined,'durable-second');
+  const duplicate=w.controller.run('second',undefined,'durable-second');
+  assert.equal(second,duplicate);
+  await assert.rejects(w.controller.run('conflicting',undefined,'durable-second'),/正文不一致/);
+  for(let i=0;i<100;i++){
+    const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
+    if(disk.state.messages.some((m:Message)=>m.id==='durable-second'))break;
+    await new Promise(r=>setImmediate(r));
+  }
+  const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
+  assert.deepEqual(disk.state.messages.filter((m:Message)=>m.id.startsWith('durable-')).map((m:Message)=>m.id),['durable-first','durable-second']);
+  assert.equal(calls,1);
+  release.resolve();await Promise.all([first,second,duplicate]);
+  assert.equal(calls,2);
+  await w.controller.run('second',undefined,'durable-second');assert.equal(calls,2);
+});
+
+test('outbox persists attempts, keeps chunk order, and does not block unrelated notices or write while idle',async t=>{
+  const {w,p,root}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:'outbox-g'};
+  const sent:{text:string;key:string}[]=[];let fail=true;
+  (w as any).gateways.set(p.id,{stop(){},async send(text:string,key:string){
+    const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
+    assert.ok(disk.state.channelNotices?.some((n:any)=>n.attempts&&n.nextAttemptAt));
+    sent.push({text,key});if(fail&&text.startsWith('A'))throw Error('offline');
+  }});
+  w.queueControllerNotice('chunks','A'.repeat(4500));w.queueControllerNotice('other','independent');
+  await Promise.all([w.flushControllerNotices(),w.flushControllerNotices()]);
+  assert.equal(sent.length,2);assert.equal(sent[1]!.text,'independent');
+  assert.equal(w.s.channelNotices?.filter(n=>n.state==='pending').length,2);
+  await w.flushControllerNotices();assert.equal(sent.length,2);
+  fail=false;w.outbox.connected(p.id,'outbox-g');await w.flushControllerNotices();
+  assert.equal(sent.length,4);assert.equal(sent[0]!.key,sent[2]!.key);
+  assert.equal(sent[2]!.text+sent[3]!.text,'A'.repeat(4500));
+  let writes=0;const save=w.store.save.bind(w.store);w.store.save=async()=>{writes++;await save();};
+  await w.flushControllerNotices();assert.equal(writes,0);
+});
+
+test('outbox revalidates pause and channel generation after persisting an attempt',async t=>{
+  const {w,p}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:'old'};
+  (w as any).gateways.set(p.id,{stop(){},async send(){assert.fail('stale side effect');}});
+  w.queueControllerNotice('pending','payload');
+  const save=w.store.save.bind(w.store);let first=true;
+  w.store.save=async()=>{await save();if(first){first=false;w.s.paused=true;}};
+  await w.flushControllerNotices();assert.equal(w.s.channelNotices![0]!.state,'pending');
+  w.s.paused=false;p.bot.generation='new';await w.flushControllerNotices();
+  assert.equal(w.s.channelNotices![0]!.state,'cancelled');
+});
+
+test('a durable uncompleted controller input resumes from disk through the normal worker',async t=>{
+  const {w,host,root}=await fixture(t);
+  host.control=async()=>{throw Error('process lost model connection');};
+  await assert.rejects(w.controller.run('recover this input',undefined,'recovered-input'),/connection/);
+  const disk=new Store(root);await disk.load();w.store.state=disk.state;
+  assert.equal(w.s.messages.find(m=>m.id==='recovered-input')?.text,'recover this input');
+  assert.ok(!w.s.triaged.includes('recovered-input'));
+  let calls=0;host.control=async()=>{calls++;return empty();};
+  await w.controller.run();
+  assert.equal(calls,1);assert.ok(w.s.triaged.includes('recovered-input'));
+  await w.controller.run();assert.equal(calls,1);
+});
+
+test('an uncertain notice prevents its remaining chunks from sending after restart',async t=>{
+  const {w,p,root}=await fixture(t);
+  p.bot={channelId:'channel',appId:'bot',mode:'local',state:'online',generation:'uncertain'};
+  let calls=0;
+  (w as any).gateways.set(p.id,{stop(){},async send(){calls++;throw Object.assign(Error('no receipt'),{code:'HIKBOT_OUTCOME_UNKNOWN'});}});
+  w.queueControllerNotice('chunked','Q'.repeat(4500));await w.flushControllerNotices();
+  assert.equal(calls,1);assert.deepEqual(w.s.channelNotices?.map(n=>n.state),['unknown','cancelled']);
+  const disk=new Store(root);await disk.load();w.store.state=disk.state;
+  w.outbox.connected(p.id,'uncertain');await w.flushControllerNotices();
+  assert.equal(calls,1);
 });

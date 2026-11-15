@@ -321,6 +321,9 @@ export interface MessageReceipt {
 }
 export interface HikBotInput { generation: string; receivedAt: number; messageId?: string }
 export interface ChannelNotice {
+  attempts?: number;
+  nextAttemptAt?: number;
+  error?: string;
   queuedAt?: number;
   mergeReview?: import("./merge-state.js").MergeTarget & { todoId: string };
   native?: boolean;

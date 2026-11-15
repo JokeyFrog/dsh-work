@@ -37,7 +37,7 @@ export class DshCodexBridge {
       if (run && !run.done) { this.steer(run); return; }
       if (this.hints.has(agent.id) || agent.id.startsWith("session-codex-")) return;
       const project = this.project(agent.id);
-      if (project?.harness === "codex") agent.model.select({
+      if (project) agent.model.select({
         provider: project.assistant.provider, model: project.assistant.model,
         ...(project.assistant.reasoningEffort ? { reasoningEffort: project.assistant.reasoningEffort } : {}),
       });
@@ -216,7 +216,11 @@ export class DshCodexBridge {
         },
         request: async (method, params, interactionSignal) => {
           try { return await codexInteraction(agent, method, params, interactionSignal); }
-          catch (error) { if ((error as {code?:string}).code === "ASK_ABORTED") agent.cancel({kind:"user"}); throw error; }
+          catch (error) {
+            if (!interactionSignal.aborted && !run.ended && !run.done && params.threadId === mirror.threadId &&
+                ["ASK_ABORTED", "ASK_CANCELLED"].includes((error as {code?:string}).code ?? "")) agent.cancel({kind:"user"});
+            throw error;
+          }
         },
         notification: event => {
           mirror.accept(event);

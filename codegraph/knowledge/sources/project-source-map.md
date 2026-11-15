@@ -4,7 +4,7 @@ updated: 2026-11-15
 ---
 # 项目源映射
 
-2026-11-14–15 对候选 develop `be6f77c` 的[完整兼容再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)为当前能力边界的新依据：既有基本合约仍通过，但新增 4 项 P1、6 项 P2 未修复，涉及取消/交互、秘密输入、回环进程异常、路由、切底座及呈现。以该报告区分 PASS、FAIL 和未执行；前轮验收不表示完整兼容或已部署。
+2026-11-15 常驻运行改进与 Codex 兼容修复以[运行契约](../../../docs/controller-runtime.md)、[执行底座](../../../docs/project-harness.md)及[本轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)为当前依据：主控输入先持久化、通知独立投递与退避、周期任务可停止；[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)所列 4 项 P1、6 项 P2 已逐项回测。原再审保持历史事实，当前结果不代表已经部署或完成真实第三方网关、长期运行验收。
 
 2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)为准：用户确认完整保留 Codex 原生能力，CLI 拥有执行/审批/压缩，DSH 只负责 UI、会话与 Responses 模型路由。原 DSH/PTC 混合执行路径退出 Codex 分支，正常回合保持原生进程和线程。原生工具目录、终端续用、skills/MCP 图片与审批、resume/fork，以及实际 DSH driver 和原生聊天组件通过隔离合成验证；未重载实际 DSH 或调用真实网关。
 
