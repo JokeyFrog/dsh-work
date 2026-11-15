@@ -1,0 +1,37 @@
+// Audit-only fixture: synthetic native events over the installed DSH Session SDK.
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {CodexMirror} from '../src/codex-mirror.js';
+import {reduceCodexItem} from '../src/codex-chat-state.js';
+const sdk=resolve('.runtime/dsh-sdk/dsh/node_modules');
+const {Session,appendPluginRecord}=await import(pathToFileURL(sdk+'/@deepseek-ai/dsh-session/lib/index.js').href);
+const data=JSON.parse(await readFile('.runtime/native-chat-compat/native-evidence.json','utf8'));
+const boundary=data.history.findIndex((e:any)=>e.type==='plugin:amr-codex/start');
+if(boundary<0)throw Error('Run tests/dsh-codex-contract.mjs before generating audit cases');
+await mkdir('.runtime/codex-compat-audit',{recursive:true});
+const prefix=data.history.slice(0,boundary);
+const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==';
+const started=(item:any)=>({method:'item/started',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
+const completed=(item:any)=>({method:'item/completed',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
+const cases:any={
+ 'plan-stream':[started({id:'plan',type:'plan',text:''}),{method:'item/plan/delta',params:{threadId:'audit-thread',turnId:'audit-turn',itemId:'plan',delta:'AUDIT_PLAN_DRAFT'}}],
+ 'plan-complete':[completed({id:'plan',type:'plan',text:'AUDIT_PLAN_DRAFT'})],
+ 'plan-progress':[{method:'turn/plan/updated',params:{threadId:'audit-thread',turnId:'audit-turn',explanation:'AUDIT_PLAN_PROGRESS',plan:[{step:'AUDIT_PLAN_PROGRESS',status:'inProgress'}]}}],
+ 'mcp-image':[completed({id:'mcp-image',type:'mcpToolCall',server:'fixture',tool:'screenshot',status:'completed',arguments:{},result:{content:[{type:'text',text:'AUDIT_MCP_IMAGE'},{type:'image',mimeType:'image/png',data:png}]},error:null,durationMs:1})],
+ 'mcp-progress':[started({id:'mcp-progress',type:'mcpToolCall',server:'fixture',tool:'scan',status:'inProgress',arguments:{},result:null,error:null,durationMs:null}),{method:'item/mcpToolCall/progress',params:{threadId:'audit-thread',turnId:'audit-turn',itemId:'mcp-progress',message:'AUDIT_MCP_PROGRESS'}}],
+};
+const observations:any={};data.auditCases={};
+for(const [name,events]of Object.entries(cases)){
+ const s=Session.create('audit-'+name,prefix);
+ const mirror=new CodexMirror(s,{turn:1,step:1},'audit-'+name,appendPluginRecord);mirror.threadId='audit-thread';
+ for(const event of events as any[])mirror.accept(event);mirror.flush();
+ const history=s.snapshotEvents();
+ data.auditCases[name]={history,trace:history.map((event:any)=>({kind:'durable',event}))};
+ const itemRecords=history.filter((e:any)=>e.type==='plugin:amr-codex/item');
+ let state;for(const record of itemRecords)for(const event of record.data.events)state=reduceCodexItem(state,event);
+ observations[name]={itemRecords:itemRecords.length,item:state?.item,status:state?.status};
+}
+await writeFile('.runtime/native-chat-compat/native-evidence.json',JSON.stringify(data));
+await writeFile('.runtime/codex-compat-audit/ui-state-probe.json',JSON.stringify(observations,null,2));
+console.log(JSON.stringify(Object.fromEntries(Object.entries(observations).map(([name,value]:any)=>[name,{itemRecords:value.itemRecords,text:value.item?.text,progress:value.item?.message}]))));
