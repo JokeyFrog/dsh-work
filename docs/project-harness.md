@@ -1,10 +1,10 @@
 ---
 status: current
-updated: 2026-11-15
+updated: 2026-11-16
 ---
 # 项目执行底座
 
-2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)保留的 isOther 默认值、dependentRequired 任意表单两项 P2 已按[本轮收敛](verification/2026-11-15-codex-p2-closure.md)修正，943 项及原生 CLI/SDK/组件交互通过。当前结论为这些已确认问题在相应验证范围内关闭；桌面生效、真实第三方网关和长期运行仍单独验收。
+2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)保留的 isOther 默认值、dependentRequired 任意表单两项 P2 已按[本轮收敛](verification/2026-11-15-codex-p2-closure.md)修正。2026-11-16 已从固定发布 191a4caf5965 正常重载本机 DSH，954 项及原生 CLI/SDK/组件交互通过；DSH 配置的 Grok 4.5 实际原生工具、skill、同线程续聊及独立原生压缩通过，见[桌面与真实 API 验收](verification/2026-11-16-codex-grok45-deployment.md)。长期运行和真实业务投递仍分别验收。
 
 Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
 
@@ -56,6 +56,6 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 `POST projects/create` 和 `POST projects/assistant` 接受可选 `harness: "dsh" | "codex"`；省略时创建用 DSH、修改保留原值。`WorkProject.harness` 保存项目选择，`Run.harness` 保存派发快照，`harness-sessions/<会话 ID>.json` 保存底座及自动任务的原生权限策略。
 
-主机需安装 Codex CLI；按 PATH 和常见安装位置查找，也可用绝对路径 `AMR_CODEX_BIN` 指定。网页使用 DSH 后台主机的 CLI。当前隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；尚未重载已运行 DSH 或调用真实第三方模型，见[验收边界](verification/2026-11-14-codex-native-embedding.md)。
+主机需安装 Codex CLI；按 PATH 和常见安装位置查找，也可用绝对路径 `AMR_CODEX_BIN` 指定。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
 
 官方协议依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)。本项目不修改全局 Codex 或 DSH 配置。

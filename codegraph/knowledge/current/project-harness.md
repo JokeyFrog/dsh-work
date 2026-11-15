@@ -1,12 +1,14 @@
 ---
 status: current
-updated: 2026-11-15
+updated: 2026-11-16
 ---
 # 项目执行底座
 
-2026-11-15 已在[两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)修正[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)的剩余边界：isOther 省略按 false，前后端都仅在显式 true 时开放有选项题目的自由回答；openai/form 统一填写完整 JSON 并按原 schema 校验，普通 MCP 字段表单保留。943 项、原生 CLI/SDK、原生组件的封闭题及表单报错/修正/提交通过。当前两项问题在上述范围内关闭，桌面生效、真实第三方网关和长期运行仍另行验收。
+2026-11-16 本机已从固定发布 191a4caf5965 正常重载，唯一插件启用并运行，43 制品一致；954 项、六 SDK、原生 CLI/driver 及三个组件浏览器入口通过。DSH 的 grok/grok-4.5 Responses 路由实际完成两轮、三次原生命令，文件读写、自动 skill、同线程续聊和独立原生压缩均通过。原模型、业务数据、会话及配置保留，原默认模型和同步状态恢复。真实业务投递、长期中断和跨平台未验收，见[桌面与真实 API 证据](../../../docs/verification/2026-11-16-codex-grok45-deployment.md)。
 
-2026-11-15，[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)的 4 项 P1、6 项 P2 已按[边界修复验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)逐项处理。正常交互清理保留最终消息；提交前取消无模型/工具调用，待 ACK 取消补发一次 interrupt；原生子线程按父回合保留提供方快照；切回 DSH 使用项目新模型。秘密问题采用内存密码输入，关闭选项在前后端验证；审批显示网络范围，嵌套和组合表单由完整 schema 校验。原生计划/MCP 进度及栅格图片均通过实际组件浏览器复核。未重载实际 DSH、联调第三方网关或完成长期运行验收。
+2026-11-15 已在[两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)修正[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)的剩余边界：isOther 省略按 false，前后端都仅在显式 true 时开放有选项题目的自由回答；openai/form 统一填写完整 JSON 并按原 schema 校验，普通 MCP 字段表单保留。当轮 943 项、原生 CLI/SDK、原生组件的封闭题及表单报错/修正/提交通过；固定发布已再次回归。
+
+2026-11-15，[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)的 4 项 P1、6 项 P2 已按[边界修复验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)逐项处理。正常交互清理保留最终消息；提交前取消无模型/工具调用，待 ACK 取消补发一次 interrupt；原生子线程按父回合保留提供方快照；切回 DSH 使用项目新模型。秘密问题采用内存密码输入，关闭选项在前后端验证；审批显示网络范围，嵌套和组合表单由完整 schema 校验。原生计划/MCP 进度及栅格图片均通过实际组件浏览器复核。该轮隔离证据与上方后续部署实测分别记录。
 
 Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。普通对话随项目下一次输入配置，派发冻结底座；未知执行结果保留待核对。
 
@@ -16,6 +18,6 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 
 只投影新增文件/图片，沿用 SDK 文件句柄和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
 
-[历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[本轮原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录最终处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。未重载真实 DSH 或联调真实第三方模型。
+[历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。桌面真实模型覆盖以上方部署证据为准。
 
 来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[事件镜像](../../../src/codex-mirror.ts)、[客户端投影](../../../src/codex-chat-client.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)。

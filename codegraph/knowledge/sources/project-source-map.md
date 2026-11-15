@@ -1,18 +1,20 @@
 ---
 status: current
-updated: 2026-11-15
+updated: 2026-11-16
 ---
 # 项目源映射
 
-2026-11-15 Codex [两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)为当前依据：省略 isOther 和任意 schema 表单修正，原复现及相邻用法通过，943 项和真实 CLI/SDK/原生组件验证通过；普通 MCP 类型表单及完整原生 harness 保留。此前落地复查的两项剩余问题在本轮范围内关闭，桌面重载、真实第三方网关与长期运行仍为独立验收。
+2026-11-16 [桌面重载与 Grok 4.5 真实 API 验收](../../../docs/verification/2026-11-16-codex-grok45-deployment.md)为当前安装依据：固定发布 191a4caf5965 已正常加载、唯一插件启用运行、43 制品一致。954 项、六 SDK、原生 CLI/driver、三个组件浏览器入口通过；DSH grok/grok-4.5 Responses 路由实际两轮、三次原生命令，文件读写/skill/同线程续聊及独立原生压缩通过。原数据、2398 个日志前缀、九份配置及默认模型/同步状态保留。完整备份、旧发布和验收会话保留；真实业务投递、长期中断及跨平台未验收。
 
-2026-11-15 主控常驻运行五项补强以[运行契约](../../../docs/controller-runtime.md)、[当前上下文](../current/controller-context.md)及[补强验收](../../../docs/verification/2026-11-15-controller-runtime-hardening.md)为准：输入与回执原子保存、恢复共用交互路径并重验代次、答复阶段和稳定原生请求、无 Bot 本地记录及有界并发投递。通过合成故障注入和安装 SDK 会话日志恢复验证；真实桌面重载、业务实发和长期运行仍需按部署任务验收。
+2026-11-15 Codex [两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)为当前实现依据：省略 isOther 和任意 schema 表单修正，原复现及相邻用法通过，943 项和真实 CLI/SDK/原生组件验证通过；普通 MCP 类型表单及完整原生 harness 保留。此前落地复查的两项剩余问题在该轮范围内关闭；后续桌面和真实 Grok 证据见上方。
 
-2026-11-15 Codex 合入版 `f9d5d4e` 的[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)为当前补充边界：941 项、原生 CLI/SDK、压缩及界面回归通过；原始十个缺陷样例不再复现，但两项交互协议适配边界仍为 P2，真实 CLI 未观察其触发。插件安装链接仍为不含 Codex 的 `38abd2e`；代码已合入和桌面生效分别取证。
+2026-11-15 主控常驻运行五项补强以[运行契约](../../../docs/controller-runtime.md)、[当前上下文](../current/controller-context.md)及[补强验收](../../../docs/verification/2026-11-15-controller-runtime-hardening.md)为准：输入与回执原子保存、恢复共用交互路径并重验代次、答复阶段和稳定原生请求、无 Bot 本地记录及有界并发投递。通过合成故障注入和安装 SDK 会话日志恢复验证；后续桌面重载见上方，业务实发和长期运行仍单独验收。
 
-2026-11-15 常驻运行改进与 Codex 兼容修复以[运行契约](../../../docs/controller-runtime.md)、[执行底座](../../../docs/project-harness.md)及[本轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)为当前依据：主控输入先持久化、通知独立投递与退避、周期任务可停止；[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)所列 4 项 P1、6 项 P2 已逐项回测。原再审保持历史事实，当前结果不代表已经部署或完成真实第三方网关、长期运行验收。
+2026-11-15 Codex 合入版 `f9d5d4e` 的[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)为历史检查边界：941 项、原生 CLI/SDK、压缩及界面回归通过；当时两项 P2 和不含 Codex 的旧安装链接分别由上方收敛与部署证据接续，保留原报告事实。
 
-2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)为准：用户确认完整保留 Codex 原生能力，CLI 拥有执行/审批/压缩，DSH 只负责 UI、会话与 Responses 模型路由。原 DSH/PTC 混合执行路径退出 Codex 分支，正常回合保持原生进程和线程。原生工具目录、终端续用、skills/MCP 图片与审批、resume/fork，以及实际 DSH driver 和原生聊天组件通过隔离合成验证；未重载实际 DSH 或调用真实网关。
+2026-11-15 常驻运行改进与 Codex 兼容修复以[运行契约](../../../docs/controller-runtime.md)、[执行底座](../../../docs/project-harness.md)及[该轮验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)为实现依据：主控输入先持久化、通知独立投递与退避、周期任务可停止；[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)所列 4 项 P1、6 项 P2 已逐项回测。该轮隔离结果与上方后续实际部署分别取证。
+
+2026-11-14 项目 DSH / Codex CLI 底座以[当前契约](../../../docs/project-harness.md)、[摘要](../current/project-harness.md)和[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)为准：用户确认完整保留 Codex 原生能力，CLI 拥有执行/审批/压缩，DSH 只负责 UI、会话与 Responses 模型路由。原 DSH/PTC 混合执行路径退出 Codex 分支，正常回合保持原生进程和线程。原生工具目录、终端续用、skills/MCP 图片与审批、resume/fork，以及实际 DSH driver 和原生聊天组件通过隔离合成验证；后续实际桌面/Grok 路由见上方部署证据。
 
 同日[历史原生聊天审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)记录旧实现六类缺口，最终处理见本轮验收；历史报告不改写为当前能力。
 
