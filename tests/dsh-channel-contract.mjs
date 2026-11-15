@@ -37,7 +37,7 @@ try {
   globalThis.clearTimeout=handle=>{if(timers.has(handle))cleared.add(handle);return clearTimer(handle);};
   try {
     const actual=await runtime.plugin({name:'actual-workbench-lifecycle',inject,apply:scoped=>applyWorkbench(scoped,{dataDir:join(root,'lifecycle')})});
-    assert.equal(timers.size,2,'actual plugin starts its two independent timers');
+    assert.equal(timers.size,3,'actual plugin starts synchronization, supervision and notification delivery independently');
     const server=createServer(handler);
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     try {
@@ -48,7 +48,7 @@ try {
       assert.equal(response.status,200);assert.equal((await response.json()).fileName,'AmrMeetingCast.exe');
     } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
     await actual.dispose();
-    assert.equal(cleared.size,timers.size,'actual plugin disposal must clear both timers');
+    assert.equal(cleared.size,timers.size,'actual plugin disposal must clear all three timers');
   } finally {
     for(const handle of timers)clearTimer(handle);
     globalThis.setTimeout=setTimer;globalThis.clearTimeout=clearTimer;
