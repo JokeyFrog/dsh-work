@@ -107,11 +107,13 @@ test("native archival is bounded, keeps recent and unreconciled inputs, and retr
   const calls:string[]=[];
   const host={controllerHistory:async(id:string)=>id==="s1"?[{id:"s1:1",role:"user",text:"pending input",time:3,input:true}]:[],
     archiveControllerSession:async(id:string)=>{calls.push(id);if(id==="s0")throw Error("active session");return true;}};
-  const w={host,s:{account:{username:"owner"},triaged:[],paused:false},controller:{project},controllerSignal:new AbortController().signal,store:{save:async()=>{}}} as unknown as Workbench;
+  const w={host,s:{account:{username:"owner"},triaged:[],paused:false,
+    messages:[{controllerInput:{nativeReply:{sessionId:"s3",state:"pending"}}}],
+    channelNotices:[{native:true,sessionId:"s2",state:"pending"}]},controller:{project},controllerSignal:new AbortController().signal,store:{save:async()=>{}}} as unknown as Workbench;
   await new ControllerArchive(root).put("sessions","checkpoint:"+checkpoint.id,evidence);
   await new ControllerSessions(w,project).history();
-  assert.equal(calls.length,8);assert.ok(!calls.includes("s1"));assert.ok(calls.every(id=>Number(id.slice(1))<13));
+  assert.equal(calls.length,8);assert.ok(["s1","s2","s3"].every(id=>!calls.includes(id)));assert.ok(calls.every(id=>Number(id.slice(1))<13));
   assert.ok(sessions[0]!.nativeArchiveRetryAt);assert.equal(sessions[1]!.nativeArchivedAt,undefined);
-  assert.ok(sessions[2]!.nativeArchivedAt);assert.equal(project.chatSessionId,"s44");
+  assert.ok(sessions[4]!.nativeArchivedAt);assert.equal(project.chatSessionId,"s44");
   assert.deepEqual(JSON.parse(await readFile(join(root,"context/sessions",digest("checkpoint:"+checkpoint.id)+".json"),"utf8")),evidence);
 });

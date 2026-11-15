@@ -70,15 +70,20 @@ try {
   assert.equal((await host.controllerHistory(session.id)).filter(e=>e.input).length,8);
   // Drive the actual controllerChat request ID through the native pre-step boundary.
   const turnAgent = {...agent,session:resumed}, scopes = [];
+  let relayPrompts = 0;
   const service = {
     agents:{resolveAgent:async()=>({agent:turnAgent})},
     async prompt({requestId,content}) {
+      const turn = 100 + ++relayPrompts;
+      resumed.append('turn/start',{turn});
       const message = createUserMessage({source:{kind:'user',rpcId:requestId},content});
       const decision = await handlers.get('agent/pre-step')({agent:turnAgent,signal:new AbortController().signal},
         async()=>({kind:'enter',messages:[message]}));
       assert.equal(decision.messages[0].content[0].text,'合入这两个分支');
       assert.match(decision.messages.at(-1).content[0].text,/work-one.*work-two/);
-      handlers.get('session/event')(resumed,{type:'turn/end',data:{reason:{kind:'completed'}}});
+      for (const input of decision.messages) resumed.append('user/message',input,{surfaceOp:'append'});
+      resumed.append('turn/end',{turn,reason:{kind:'completed'}});
+      handlers.get('session/event')(resumed,{type:'turn/end',data:{turn,reason:{kind:'completed'}}});
     },
   };
   const relayHost = new DshHost({tokenMeter:meter,on:(name,fn)=>handlers.set(name,fn),
@@ -90,6 +95,16 @@ try {
   });
   await relayHost.controllerChat({model:'fixture',provider:'fixture'},session.id,'合入这两个分支',new AbortController().signal,'binding',{generation:'binding',receivedAt:2200});
   assert.deepEqual(scopes,[{generation:'binding',receivedAt:2200}]);
+  const stableScope = {generation:'binding',receivedAt:2200,messageId:'persisted-hikbot-question'};
+  await relayHost.controllerChat({model:'fixture',provider:'fixture'},session.id,'合入这两个分支',new AbortController().signal,'binding',stableScope);
+  const promptCount = relayPrompts;
+  const coldNative = Session.create(session.id, JSON.parse(JSON.stringify(resumed.snapshotEvents())), resumed.header);
+  let flushedReplay = false;
+  const restoredRelay = new DshHost({on(){},sessions:{flush:async()=>{flushedReplay=true;}},sessionController:{
+    agents:{resolveAgent:async()=>({agent:{session:coldNative}})},prompt(){assert.fail('completed native input must not be submitted again');},
+  }},root,resolve('.'));
+  await restoredRelay.controllerChat({model:'fixture',provider:'fixture'},session.id,'合入这两个分支',new AbortController().signal,'binding',stableScope);
+  assert.equal(relayPrompts,promptCount); assert.ok(flushedReplay);
   const localDecision = await handlers.get('agent/pre-step')({agent:turnAgent,signal:new AbortController().signal},
     async()=>({kind:'enter',messages:[createUserMessage({source:{kind:'user'},content:[{type:'text',text:'本机新对话'}]})]}));
   assert.equal(scopes.at(-1),undefined);

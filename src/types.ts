@@ -21,6 +21,13 @@ export interface Message {
   time: number;
   own: boolean;
   hikbotGeneration?: string;
+  controllerInput?: {
+    channel?: { projectId: string; appId: string; generation?: string };
+    receiptId?: string;
+    nativeReply?: { sessionId: string; state: "pending" | "completed" };
+    answer?: string;
+    completedAt?: number;
+  };
   imType?: string;
   // On an image reply the attachment is the image identified by quote.
   quote?: QuotedMessage;
@@ -172,6 +179,7 @@ export interface WorkProject {
   cloudDialogueId?: string;
   botMessages: {
     id: string;
+    inputId?: string;
     state: "received" | "processed" | "unknown";
     receivedAt: number;
     mergeTodoId?: string;
@@ -327,10 +335,11 @@ export interface ChannelNotice {
   queuedAt?: number;
   mergeReview?: import("./merge-state.js").MergeTarget & { todoId: string };
   native?: boolean;
+  sessionId?: string;
   id: string;
   projectId: string;
-  appId: string;
-  generation: string;
+  appId?: string;
+  generation?: string;
   text: string;
   state: "pending" | "queued" | "unknown" | "cancelled";
   createdAt: number;
@@ -446,7 +455,7 @@ export interface Host {
   controllerNotice?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal): Promise<void>;
   controllerChat?(assistant: Assistant, sessionId: string, text: string, signal: AbortSignal, generation?: string, hikbot?: HikBotInput): Promise<void>;
   controllerRecords?(sessionId: string, afterSeq: number): Promise<{ afterSeq: number; records: { seq: number; role: "assistant" | "record"; text: string }[] }>;
-  controllerRecord?(sessionId: string, text: string, key: string): Promise<void>;
+  controllerRecord?(sessionId: string, text: string, key: string, signal?: AbortSignal): Promise<void>;
   onControllerRecord?(listener: (sessionId: string) => void): void;
   onControllerMessage?(listener: (sessionId: string, text: string, sourceId?: string) => void): void;
   controllerBudget?(assistant: Assistant, signal?: AbortSignal): Promise<number>;

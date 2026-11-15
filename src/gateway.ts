@@ -91,9 +91,10 @@ export class BotGateway {
       this.timer.unref?.();
     }
   }
-  async send(text: string, key: string = randomUUID()) {
+  async send(text: string, key: string = randomUUID(), signal?: AbortSignal) {
+    signal?.throwIfAborted();
     if (this.stopped || !this.leaseValid) throw new Error("平台通道尚未连接，请恢复连接后核对反馈");
-    const result = await this.cloud.request(this.path("/messages"), { ...this.fence, key, text });
+    const result = await this.cloud.request(this.path("/messages"), { ...this.fence, key, text }, undefined, undefined, signal);
     if (["unknown", "cancelled", "expired"].includes(result.data.state))
       throw Object.assign(new Error("平台发送结果未确认，请核对 HikBot；不会自动重复发送"), { code: "HIKBOT_OUTCOME_UNKNOWN" });
   }

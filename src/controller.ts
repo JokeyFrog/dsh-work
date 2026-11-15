@@ -607,16 +607,20 @@ export class Controller {
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
     const p = this.project, incoming = text ? undefined : this.nextMessages();
     if (text) return this.inputs.submit(text, channel, sourceId, source => {
-      const accepted = () => this.enqueueConversation(() => {
-        signal.throwIfAborted();
-        if (this.w.s.account?.username !== owner || this.project !== p) throw new Error("账号或主控已变化，请重新发送");
-        return this.withReplyChats([source.chatId], () => this.turn(signal, source.text, channel, source.id, undefined, commit => this.enqueue(commit)));
-      });
+      const accepted = () => this.conversationTurn(source, this.inputs.channel(source, false), signal, owner, p);
       if ((this.reviewBatch || this.messageBatch) && p?.controller?.pendingConfiguration)
         return Promise.allSettled([this.reviewBatch, this.messageBatch]).then(accepted);
       return accepted();
     });
     return this.runMessages([incoming ?? []]);
+  }
+  private conversationTurn(source: Message, channel: ControllerChannel | undefined, signal: AbortSignal,
+    owner = this.w.s.account?.username, p = this.project, committed = () => {}) {
+    return this.enqueueConversation(() => {
+      signal.throwIfAborted();
+      if (this.w.s.account?.username !== owner || this.project !== p) throw new Error("账号或主控已变化，请重新发送");
+      return this.withReplyChats([source.chatId], () => this.turn(signal, source.text, channel, source.id, undefined, commit => this.enqueue(commit), committed));
+    });
   }
   private runMessages(inputs: Message[][], refill = false) {
     const p = this.project, owner = this.w.s.account?.username, signal = this.w.controllerSignal;
@@ -645,7 +649,10 @@ export class Controller {
         try {
           signal.throwIfAborted();
           if (this.w.s.account?.username !== owner || this.project !== p) throw new Error("账号已变化，请重新发送");
-          const answer = await this.withReplyChats([...new Set(incoming.map(m => m.chatId))], () => this.turn(signal, undefined, undefined, undefined, incoming, commit => this.publish(signal, commit), done));
+          const answer = anchor && this.inputs.isDirect(anchor)
+            ? await this.inputs.submit(anchor.text, this.inputs.channel(anchor), anchor.id,
+              source => this.conversationTurn(source, this.inputs.channel(source), signal, owner, p, done))
+            : await this.withReplyChats([...new Set(incoming.map(m => m.chatId))], () => this.turn(signal, undefined, undefined, undefined, incoming, commit => this.publish(signal, commit), done));
           firstAnswer ??= answer;
         } catch (error) {
           if (p && anchor && this.w.s.account?.username === owner && !signal.aborted) {
@@ -890,8 +897,22 @@ export class Controller {
       if (channel && source && p.chatSessionId) {
         if (source.attachment) await readControllerImages(w, p.assistant, owner, [source], [], signal);
         if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
-        if (w.host.controllerChat) await w.host.controllerChat(p.assistant, p.chatSessionId, source.text, signal, channel.generation ?? p.bot?.generation, hikbot);
-        else if (w.host.controllerNotice) await w.host.controllerNotice(p.assistant, p.chatSessionId, `HikBot · ${owner}：\n${source.text}`, signal);
+        if (w.host.controllerChat || w.host.controllerNotice) {
+          const input = source.controllerInput ??= {};
+          const reply = input.nativeReply ??= { sessionId: p.chatSessionId, state: "pending" };
+          // Establish the generation baseline before producing an answer. The
+          // transcript and outbox remain durable even if extraction later fails.
+          await w.syncControllerConversation();
+          if (!sameChannel()) throw new Error("主控通道已变化，请重新发送");
+          if (reply.state !== "completed") {
+            await w.store.save();
+            if (w.host.controllerChat) await w.host.controllerChat(p.assistant, reply.sessionId, source.text, signal, channel.generation, hikbot);
+            else await w.host.controllerNotice!(p.assistant, reply.sessionId, `HikBot · ${owner}：\n${source.text}`, signal);
+            reply.state = "completed";
+            await w.store.save();
+          }
+          await w.syncControllerConversation();
+        }
       }
       const archive = new ControllerArchive(p.assistant.path);
       const projects = await availableProjects(w);
@@ -1244,6 +1265,15 @@ export class Controller {
         ];
         const context = contextState(p);
         context.completedInputs = [...new Set([...(context.completedInputs ?? []), ...newMessages.filter(m=>m.id.startsWith("native:") && w.s.triaged.includes(m.id)).map(m=>m.id)])];
+        if (source?.controllerInput && !unread.includes(source)) {
+          source.controllerInput.answer = result.answer;
+          source.controllerInput.completedAt = Date.now();
+          if (channel && (channel.receiptId || channel.replyViaOutbox) &&
+              !(source.controllerInput.nativeReply?.state === "completed" && w.host.controllerChat && w.host.controllerRecords))
+            w.queueControllerNotice("direct-answer:" + source.id, result.answer);
+          const receipt = p.botMessages.find(r => r.id === source.controllerInput!.receiptId);
+          if (receipt) { receipt.state = "processed"; receipt.answer = result.answer; receipt.replyQueued = true; }
+        }
         if(contextState(p).messagePriority)contextState(p).messagePriority=contextState(p).messagePriority!.filter(id=>!w.s.triaged.includes(id));
         c.lastRun = Date.now();
         p.memory = JSON.stringify(

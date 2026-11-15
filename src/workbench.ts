@@ -115,10 +115,12 @@ export class Workbench {
     if (!this.abort.signal.aborted) this.event("execute", "事项检查待重试", error instanceof Error ? error.message : "检查失败");
   });
   readonly outbox = new ControllerOutbox(this, id => this.gateways.get(id));
-  private readonly notificationDelivery = new PeriodicTask(() => this.outbox.flush(), () => 1000, error => {
-    if (!this.abort.signal.aborted && this.controller.project?.controller)
-      this.controller.project.controller.noticeError = error instanceof Error ? error.message : "通知投递待重试";
-  });
+  private readonly notificationDelivery = new PeriodicTask(async () => {
+    void this.outbox.flush().catch(error => {
+      if (!this.abort.signal.aborted && this.controller.project?.controller)
+        this.controller.project.controller.noticeError = error instanceof Error ? error.message : "通知投递待重试";
+    });
+  }, () => 1000);
   private started = false;
   private observations = new Map<string, Promise<void>>();
   private stopped = false;
@@ -859,6 +861,18 @@ export class Workbench {
     }
     message = { ...message, id: legacyId };
     const prior = p.botMessages.find((m) => m.id === message.id);
+    if (p.controller && !this.s.paused && !message.unsupported && message.text.trim() &&
+        message.sender === owner && message.session === owner &&
+        (!prior || prior.inputId || prior.state !== "processed" && prior.answer === undefined)) {
+      // ControllerInbox commits the complete input and this linked receipt in
+      // one snapshot. Legacy receipt-only interruptions can be admitted again.
+      await this.controller.run(message.text.trim(), {
+        projectId: p.id, appId: binding.appId, generation: binding.generation, receivedAt,
+        receiptId: message.id, evidence: message.quoteMessage === undefined ? undefined :
+          quotedEvidence(message.quoteMessage, `hikbot:${p.id}:${binding.generation}:${message.id}:quote`),
+      }, "hikbot-input:" + digest([p.id, binding.appId, binding.generation, message.id]));
+      return;
+    }
     if (prior) {
       if (prior.replyQueued) return;
       await gateway.send(prior.answer ?? "这条消息缺少已完成的处理回执，请在原事项核对执行进度。", message.id);
@@ -1173,7 +1187,8 @@ export class Workbench {
         state.inboxScanVersion = snapshot.inboxScanVersion; state.inboxError = snapshot.inboxError; state.inboxPending = snapshot.inboxPending;
       });
       const retained = () => new Set([...state.todos.flatMap(t => t.messageIds),
-        ...state.projects.flatMap(p => p.controller?.memories.flatMap(m => m.messageIds) ?? [])]);
+        ...state.projects.flatMap(p => p.controller?.memories.flatMap(m => m.messageIds) ?? []),
+        ...state.messages.filter(m => m.controllerInput && !m.controllerInput.completedAt).map(m => m.id)]);
       const keep = retained(), expiring = state.messages.filter(m => m.time < cutoff && !keep.has(m.id));
       const controller = this.controller.project;
       if (controller && expiring.length) await new ControllerArchive(controller.assistant.path).put("messages", "expired:" + digest(expiring), expiring);

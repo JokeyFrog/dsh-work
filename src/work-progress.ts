@@ -11,12 +11,15 @@ export function pendingMessages(s: State, scope: { controllerId: string; since: 
   const chats = new Map(s.chats.map(c => [c.id, c.kind]));
   const generation = "controllerId" in scope ? s.projects.find(p => p.id === scope.controllerId)?.bot?.generation : undefined;
   return s.messages.filter(m => {
+    const admitted = "controllerId" in scope && m.chatId === `bot:${scope.controllerId}` &&
+      !!m.controllerInput && m.senderId === s.account?.username && !m.own;
     if ("controllerId" in scope && m.chatId === `bot:${scope.controllerId}` && m.hikbotGeneration &&
         generation !== m.hikbotGeneration) return false;
-    if (isBotMessage(s, m) || s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
+    if ((!admitted && isBotMessage(s, m)) || s.blockedChatIds?.includes(m.chatId) || m.time < (s.chatResumedAt?.[m.chatId] ?? 0)) return false;
     if (chats.get(m.chatId) === "group" && !isGroupMention(m, s.account?.username) && !("controllerId" in scope && isClarificationReply(s, m))) return false;
     const unreadImage = "controllerId" in scope && m.attachment?.kind === "image" && m.attachment.reading?.state !== "read";
-    if (m.time < cutoff || (triaged.has(m.id) && !unreadImage) || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·")) return false;
+    if ((triaged.has(m.id) && !unreadImage) || !admitted &&
+        (m.time < cutoff || m.text.includes("[HikWork ·") || m.text.includes("[amr-test-work ·"))) return false;
     if ("controllerId" in scope) {
       // Queue admission needs only the channel and mention, not todo provenance.
       // Resolve linked todos later for the bounded model batch.
