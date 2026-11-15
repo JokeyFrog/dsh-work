@@ -4,6 +4,8 @@ updated: 2026-11-15
 ---
 # 项目执行底座
 
+2026-11-15 对合入版 `f9d5d4e` 的[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)重跑 941 项、真实 CLI/SDK 及原生渲染，前轮原始样例通过。封闭选项省略 isOther 的默认值和 dependentRequired 任意表单仍为两项 P2 协议适配边界，尚无当前真实 CLI 触发样本。本机安装链接仍在不含 Codex 的 `38abd2e`，没有部署新版本或联调真实网关；以下能力说明应结合本轮边界阅读。
+
 2026-11-15，[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)的 4 项 P1、6 项 P2 已按[边界修复验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)逐项处理。正常交互清理保留最终消息；提交前取消无模型/工具调用，待 ACK 取消补发一次 interrupt；原生子线程按父回合保留提供方快照；切回 DSH 使用项目新模型。秘密问题采用内存密码输入，关闭选项在前后端验证；审批显示网络范围，嵌套和组合表单由完整 schema 校验。原生计划/MCP 进度及栅格图片均通过实际组件浏览器复核。未重载实际 DSH、联调第三方网关或完成长期运行验收。
 
 Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。普通对话随项目下一次输入配置，派发冻结底座；未知执行结果保留待核对。

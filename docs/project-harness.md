@@ -4,7 +4,7 @@ updated: 2026-11-15
 ---
 # 项目执行底座
 
-2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的 4 项 P1、6 项 P2。当前结论限定于隔离 CLI、安装 SDK、协议回归与原生组件浏览器；实际桌面重载、第三方网关和长期运行仍单独验收。
+2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)确认 941 项及 CLI/SDK/原生组件回归通过，原四项 P1 未再复现；省略 isOther 默认值、dependentRequired 任意表单仍有两项 P2 协议适配边界，当前真实 CLI 未观察到对应触发。本机插件安装链接仍指向不含 Codex 的旧版本；桌面生效、第三方网关和长期运行仍单独验收。
 
 Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
 
