@@ -27,3 +27,31 @@ def verify_native_chat(page, base, out):
         evidence[mode] = states
     (out / 'native-chat-results.json').write_text(json.dumps({'result':'PASS','nativeComponents':True,'states':evidence,'projections':page.evaluate('globalThis.__nativeProjections')},ensure_ascii=False,indent=2))
     return evidence
+
+
+def audit_native_chat(page, base, out):
+    observations = {}
+    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress']
+    for name in cases:
+        page.goto(base + '/native-codex?mode=verbose&audit=' + name)
+        page.wait_for_load_state('networkidle')
+        section = page.locator('[data-native-case="replay"]')
+        expect(section).to_be_visible()
+        observations[name] = {
+            'text': section.inner_text(),
+            'imageCount': section.locator('img').count(),
+            'toolCount': section.locator('[data-chat-call-id]').count(),
+            'projections': page.evaluate('globalThis.__nativeProjections.replay'),
+            'horizontalOverflow': page.evaluate('document.documentElement.scrollWidth > innerWidth'),
+        }
+        page.screenshot(path=str(out / ('native-audit-' + name + '.png')),full_page=True)
+    assert 'AUDIT_PLAN_DRAFT' in observations['plan-complete']['text'], observations
+    result = {'status':'AUDIT_COMPLETE','nativeComponents':True,'observations':observations,
+        'gaps':{
+            'planDeltaMissing':'AUDIT_PLAN_DRAFT' not in observations['plan-stream']['text'],
+            'planProgressMissing':'AUDIT_PLAN_PROGRESS' not in observations['plan-progress']['text'],
+            'mcpImageShownAsJson':observations['mcp-image']['imageCount']==0 and 'mimeType' in observations['mcp-image']['text'] and 'iVBOR' in observations['mcp-image']['text'],
+            'mcpProgressMissing':'AUDIT_MCP_PROGRESS' not in observations['mcp-progress']['text'],
+        }}
+    (out / 'native-chat-audit-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+    return {'status':result['status'],'gaps':result['gaps']}

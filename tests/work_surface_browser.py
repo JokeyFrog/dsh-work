@@ -14,6 +14,7 @@ BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/ru
 parser = argparse.ArgumentParser()
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
+parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
@@ -66,6 +67,14 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.native_chat_audit_only:
+        from native_chat_browser import audit_native_chat
+        result = audit_native_chat(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result,ensure_ascii=False))
+        sys.exit(0)
 
     if args.native_chat_only:
         from native_chat_browser import verify_native_chat

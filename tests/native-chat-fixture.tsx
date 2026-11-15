@@ -27,7 +27,9 @@ const ctx=new Context();
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
 let Flow=ChatFlow;installCodexChat(ctx,React,primitives,(_name,wrap)=>{Flow=wrap(Flow);});
-const data=await(await fetch("/native-codex-evidence.json")).json();
+const dataset=await(await fetch("/native-codex-evidence.json")).json();
+const audit=new URLSearchParams(location.search).get("audit");
+const data=audit?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
 const dictionary={...chatLocale,...toolLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
@@ -69,11 +71,11 @@ function Case({name}){
   return null;
  };
  globalThis.__nativeProjections??={};
- globalThis.__nativeProjections[name]=snapshot.order.map(key=>snapshot.nodes.get(key)).map(n=>({kind:n.kind,key:n.key,anchorSeq:n.anchorSeq,codex:n.data.codex,blocks:n.data.blocks}));
+ globalThis.__nativeProjections[name]=snapshot.order.map(key=>snapshot.nodes.get(key)).map(n=>({kind:n.kind,key:n.key,anchorSeq:n.anchorSeq,codex:n.data.codex,blocks:n.data.blocks,toolContent:n.data.root?.content}));
  return <section data-native-case={name}><h2>{name}</h2><Flow entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
   useSession={select=>select({running:name==="live"})} useChat={select=>select(snapshot)} useChatNode={node} useChatNodeBottom={()=>true} useChatNodeProcess={()=>undefined}
   useChatGroup={(key,select=v=>v)=>select(grouped?.groupSource(key).getSnapshot())} usePresentation={select=>select(policy)} useConnectionState={select=>select("connected")}
   useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
   t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{["live","answer-live","settled","closed","replay"].map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);

@@ -162,6 +162,15 @@
       "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
       "commit": "d540b5d0be6337ceb1aa6f14953cfd1c400a9e7f",
       "reason": "The audit cites source lines at its explicitly pinned review commit, before the native embedding rewrite. These selectors describe that historical implementation, not the current worktree."
+    },
+    {
+      "source": "docs/verification/2026-11-14-codex-compatibility-recheck.md",
+      "prefixes": [
+        "src/"
+      ],
+      "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
+      "commit": "be6f77c2b9f5715a4437f29a45888d7c815fcc16",
+      "reason": "This compatibility audit pins all source selectors to the reviewed develop commit. It records unmodified runtime behavior at that version, not future source line locations."
     }
   ]
 }
