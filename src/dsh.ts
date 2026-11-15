@@ -4,7 +4,7 @@ import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema, to
 import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
 import { inputBudget, allocateTokens, DEFAULT_OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename, realpath } from "node:fs/promises";
 import { join, dirname, sep, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -18,6 +18,19 @@ import type { CodexInputSdk } from "./codex-input.js";
 import { codexProfile, codexProviders } from "./dsh-codex-model.js";
 import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
+function controllerPromptReceipt(session: any, requestId: string): Result | undefined {
+  let turn: number | undefined, inputTurn: number | undefined;
+  for (const event of session.snapshotEvents()) {
+    if (event.seq < (session.inheritedEventCount ?? 0)) continue;
+    if (event.type === "turn/start") turn = event.data.turn;
+    if (event.type === "user/message" && event.data.source?.rpcId === requestId) inputTurn = turn;
+    if (inputTurn !== undefined && event.type === "turn/end" && event.data.turn === inputTurn) {
+      return event.data.reason?.kind === "completed" ? { state: "done" } : {
+        state: "failed", error: "上次原生输入未完成，请在原对话核对后重新发送",
+      };
+    }
+  }
+}
 function supportedEffort(reasoning: Model["reasoning"], requested?: string) {
   return reasoning?.efforts.some(effort => effort.id === requested) ? requested : undefined;
 }
@@ -327,6 +340,7 @@ export class DshHost implements Host {
   }
   private async prompt(sessionId: string, text: string, requestId: string, images: WorkerImage[] = []) {
     text = this.loginRedactions.mask(text);
+    const watcher = this.watchers.get(sessionId);
     if (this.controllerSessions.has(sessionId)) this.internalPrompts.add(requestId);
     try {
       await this.ctx.sessionController.prompt(
@@ -343,10 +357,11 @@ export class DshHost implements Host {
         new AbortController().signal,
       );
       // Admission may synchronously emit a terminal event; never overwrite its receipt.
-      if (this.results.get(sessionId)?.state === "queued") this.results.set(sessionId, { state: "running" });
+      if ((!watcher || this.watchers.get(sessionId) === watcher) && this.results.get(sessionId)?.state === "queued")
+        this.results.set(sessionId, { state: "running" });
     } catch (error) {
       this.internalPrompts.delete(requestId);
-      await this.rejectStart(sessionId, error);
+      if (!watcher || this.watchers.get(sessionId) === watcher) await this.rejectStart(sessionId, error);
       throw error;
     }
   }
@@ -433,7 +448,7 @@ export class DshHost implements Host {
     signal: AbortSignal,
     sessionId?: string,
     requestId = randomUUID() as string,
-    submitted?: () => Promise<void>,
+    submitted?: (complete: (result: Result) => void) => Promise<void>,
   ) {
     signal.throwIfAborted();
     if (sessionId && this.owned.has(sessionId))
@@ -479,7 +494,13 @@ export class DshHost implements Host {
     void completion.catch(() => {});
     try {
       signal.throwIfAborted();
-      const request = this.prompt(id, prompt, requestId).then(() => submitted?.());
+      const watcher = this.watchers.get(id);
+      const complete = (receipt: Result) => {
+        if (watcher && this.watchers.get(id) === watcher) {
+          this.owned.delete(id); this.results.delete(id); watcher(receipt);
+        }
+      };
+      const request = this.prompt(id, prompt, requestId).then(() => submitted?.(complete));
       const result = await Promise.race([completion, request.then(() => completion)]);
       if (result.state !== "done")
         throw new Error(result.error ?? "助理处理失败");
@@ -757,13 +778,16 @@ export class DshHost implements Host {
     }
     return { records, afterSeq: events.at(-1)?.seq ?? afterSeq };
   }
-  async controllerRecord(id: string, text: string, key: string) {
+  async controllerRecord(id: string, text: string, key: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+    signal?.throwIfAborted();
     if ("error" in resolved) throw resolved.error;
     const session = resolved.agent.session, rpcId = "amr-record:" + key;
     if (!session.snapshotEvents().some((e: any) => e.type === "user/message" && e.data.source?.rpcId === rpcId))
       session.append("user/message", { id: rpcId, role: "user", source: { kind: "user", rpcId }, content: [{ type: "text", text }] }, { surfaceOp: "append" });
     await this.ctx.sessions.flush(session);
+    signal?.throwIfAborted();
   }
   onControllerMessage(listener: (id: string, text: string, sourceId?: string) => void) { this.controllerListener = listener; }
   private async modelLimits(assistant: Assistant, signal?: AbortSignal) {
@@ -907,10 +931,25 @@ export class DshHost implements Host {
       mode: 'followup', clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text }] }, signal);
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
-    const requestId = `amr-hikbot:${generation ?? "legacy"}:${randomUUID()}`;
+    const requestId = `amr-hikbot:${generation ?? "legacy"}:${hikbot?.messageId
+      ? createHash("sha256").update(hikbot.messageId).digest("hex") : randomUUID()}`;
     if (hikbot) this.hikbotInputs.set(requestId, hikbot);
     try {
-      await this.ask(assistant, text, signal, id, requestId);
+      signal.throwIfAborted();
+      const resolved = hikbot?.messageId ? await this.ctx.sessionController.agents.resolveAgent(id) : undefined;
+      signal.throwIfAborted();
+      if (resolved && "error" in resolved) throw resolved.error;
+      const session = resolved?.agent.session;
+      const previous = session && controllerPromptReceipt(session, requestId);
+      if (previous?.state === "done") { await this.ctx.sessions.flush(session); signal.throwIfAborted(); return; }
+      if (previous?.state === "failed") throw new Error(previous.error);
+      await this.ask(assistant, text, signal, id, requestId, async complete => {
+        // DSH acknowledges a repeated request without starting another turn.
+        // If its completion raced our watcher registration, recover that result
+        // from the native log instead of waiting for an event that already fired.
+        const receipt = session && controllerPromptReceipt(session, requestId);
+        if (receipt) complete(receipt);
+      });
     } finally { this.hikbotInputs.delete(requestId); }
   }
   async triage(assistant: Assistant, messages: Message[], signal: AbortSignal, history: Message[] = []) {

@@ -84,6 +84,7 @@ export class Cloud {
     body?: unknown,
     key?: string,
     method?: string,
+    signal?: AbortSignal,
   ): Promise<any> {
     if (!this.base || !this.token)
       throw new IntegrationError("请在设置中连接云端账号", "auth");
@@ -98,7 +99,7 @@ export class Cloud {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.any([AbortSignal.timeout(25000), ...(signal ? [signal] : [])]),
     });
     if (!r.ok) {
       const problem = await r.json().catch(() => ({}));

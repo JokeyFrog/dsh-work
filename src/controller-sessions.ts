@@ -70,6 +70,12 @@ export class ControllerSessions {
     const current=()=>!this.w.controllerSignal.aborted && this.w.controller.project===this.p && this.w.s.account?.username===owner && !this.w.s.paused;
     const pending=new Set(entries.filter(e=>e.input && e.time>=(state.captureSince ?? Infinity) &&
       !state.completedInputs?.includes("native:"+e.id) && !this.w.s.triaged.includes("native:"+e.id)).map(e=>e.id.slice(0,e.id.lastIndexOf(":"))));
+    for (const notice of this.w.s.channelNotices ?? [])
+      if (notice.native && notice.state === "pending" && notice.sessionId) pending.add(notice.sessionId);
+    for (const message of this.w.s.messages) {
+      const reply = message.controllerInput?.nativeReply;
+      if (reply?.state === "pending") pending.add(reply.sessionId);
+    }
     const recent=new Set(state.sessions.slice(-32).map(s=>s.id));
     const candidates=state.sessions.filter(s=>s.archivedAt && s.checkpoint && !s.nativeArchivedAt &&
       s.archivedAt<now-86400000 && (s.nativeArchiveRetryAt ?? 0)<=now && s.id!==this.p.chatSessionId && !recent.has(s.id) && !pending.has(s.id)).slice(0,8);
