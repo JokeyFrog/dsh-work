@@ -16,6 +16,7 @@ function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   </div>;
 }
 const primitiveFixture = {
+  Button: ({variant,children,...props}:any)=><button {...props} data-native-button={variant} style={{border:"1px solid #d5d9df",borderRadius:12,padding:"6px 14px",font:"inherit",background:"Canvas",color:"CanvasText",...props.style}}>{children}</button>,
   MarkdownText: ({text}:any)=><div data-native-markdown="" style={{whiteSpace:"pre-wrap"}}>{text}</div>,
   MenuItemButton: ({children,icon,onSelect,current}:any) => <button role="menuitem" aria-current={current ? "page" : undefined} onClick={onSelect} style={{display:"flex",alignItems:"center",gap:8}}>{icon}{children}</button>,
   HoverCard, HoverCardGroup: ({children}: any) => <>{children}</>,

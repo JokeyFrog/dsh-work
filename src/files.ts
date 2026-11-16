@@ -1,3 +1,4 @@
+import { hostPlatform } from "./host-platform.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -223,7 +224,7 @@ export class FileTransfers {
   }
   async reveal(owner: string, key: string, folder: boolean) {
     const path = await this.checkedPath(this.record(owner, key));
-    if (process.platform !== "darwin")
+    if (!hostPlatform.mac)
       throw new Error("当前打开文件功能仅在 macOS 可用");
     await promisify(execFile)("/usr/bin/open", folder ? ["-R", path] : [path], {
       timeout: 10000,

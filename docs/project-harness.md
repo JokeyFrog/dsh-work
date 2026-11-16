@@ -56,6 +56,6 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 `POST projects/create` 和 `POST projects/assistant` 接受可选 `harness: "dsh" | "codex"`；省略时创建用 DSH、修改保留原值。`WorkProject.harness` 保存项目选择，`Run.harness` 保存派发快照，`harness-sessions/<会话 ID>.json` 保存底座及自动任务的原生权限策略。
 
-主机需安装 Codex CLI；按 PATH 和常见安装位置查找，也可用绝对路径 `AMR_CODEX_BIN` 指定。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
 
 官方协议依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)。本项目不修改全局 Codex 或 DSH 配置。

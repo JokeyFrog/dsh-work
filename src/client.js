@@ -5,11 +5,12 @@ window.__ModuleLoader__.load({
     const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, MarkdownText, IconFolderOpenRegular, IconFolderCloseRegular,
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
-      IconDeliverDocRegular, IconSettingsOutlineRegular} = require("@deepseek-ai/dsh-client-ui-primitives");
+      IconDeliverDocRegular, IconSettingsOutlineRegular, Button} = require("@deepseek-ai/dsh-client-ui-primitives");
     const navigationGlyph = (props, children) => h("svg",{...props,width:props.size ?? 16,height:props.size ?? 16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},...children);
     const MemoryIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
     const BotIcon = props => navigationGlyph(props,[h("rect",{key:"head",x:4,y:7,width:16,height:13,rx:3}),h("path",{key:"antenna",d:"M12 3v4M9 3h3M1 13h3m16 0h3M9 17h6"}),h("circle",{key:"left-eye",cx:9,cy:12,r:1}),h("circle",{key:"right-eye",cx:15,cy:12,r:1})]);
     const CastIcon = props => navigationGlyph(props,[h("rect",{key:"screen",x:3,y:3,width:18,height:13,rx:2}),h("path",{key:"cast",d:"M7 21h10M12 16v5M9 9l3-3 3 3M12 6v7"})]);
+    const UpdateIcon = props => navigationGlyph(props,[h("path",{key:"download",d:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"})]);
     const menuIcons = {memory:MemoryIcon, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
       bots:BotIcon, cast:CastIcon, settings:IconSettingsOutlineRegular};
@@ -135,7 +136,7 @@ window.__ModuleLoader__.load({
           publish({continuousSession:nextController.chatSessionId});
           ctx.uiWorkspace.replaceMain(nextController.chatSessionId, new AbortController().signal, "preserve");
         }
-        publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0});
+        publish({projects:s.projects, account:s.account, newTodos:s.newTodos ?? 0, update:s.update});
         return s;
       };
       const openController = async (attempt = 0, request = ++navigation) => {
@@ -208,9 +209,7 @@ window.__ModuleLoader__.load({
         const busy = ["checking","starting","installing"].includes(cast.phase);
         const locked = ["starting","installing"].includes(cast.phase);
         const action = ["ready","downloaded"].includes(cast.phase) ? "download" : cast.phase === "error" ? cast.action : undefined;
-        const unavailable = cast.status?.platform === "darwin"
-          ? "暂未提供 macOS 投屏版本，当前系统无法下载或启动。"
-          : "暂未提供当前系统的投屏组件，当前无法在线下载。";
+        const unavailable = cast.status?.message ?? "暂未提供当前系统的投屏组件，当前无法在线下载。";
         const description = cast.browser
           ? cast.phase==="checking" ? "正在检查投屏程序…"
             : cast.phase==="installing" ? "正在准备下载投屏程序…"
@@ -241,8 +240,40 @@ window.__ModuleLoader__.load({
               ? action==="check" ? "重试" : cast.phase==="downloaded" ? "再次下载" : "下载 Windows 投屏程序"
               : action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
       }
+      const installUpdate = async () => {
+        publish({updateOpen:true});
+        if (["downloading","installing","ready"].includes(state.update?.phase)) return;
+        try { publish({update:await api("updates/install",{version:state.update.latestVersion})}); }
+        catch (error) { publish({update:{...state.update,phase:"error",error:error.message}}); }
+      };
+      function UpdateDialog() {
+        const {updateOpen,update} = useMode(), dialog=React.useRef(null);
+        React.useEffect(()=>{
+          if(!updateOpen)return;
+          const previous=document.activeElement, node=dialog.current;
+          node.showModal();
+          return ()=>{node.close();if(previous?.isConnected)previous.focus();};
+        },[updateOpen]);
+        if(!updateOpen || !update)return null;
+        const busy=["downloading","installing"].includes(update.phase), ready=update.phase==="ready";
+        return h("dialog",{ref:dialog,tabIndex:-1,className:"amr-update-dialog","aria-labelledby":"amr-update-title","aria-describedby":"amr-update-description",onCancel:event=>{event.preventDefault();publish({updateOpen:false});}},
+          h("h2",{id:"amr-update-title"},"工作台更新"),
+          h("p",{id:"amr-update-description",role:"status","aria-live":"polite"},ready
+            ? "已更新至 "+update.latestVersion+"，重启 DSH 后生效。"
+            : update.phase==="downloading" ? "正在下载 "+update.latestVersion+"…"
+            : update.phase==="installing" ? "正在校验并安装 "+update.latestVersion+"…"
+            : "新版本 "+update.latestVersion),
+          update.phase==="downloading" && h("progress",{"aria-label":"更新包下载进度",value:update.downloadedBytes??0,max:update.totalBytes??1,style:{width:"100%",marginTop:16}}),
+          update.error && h("p",{role:"alert"},update.error),
+          h("div",{className:"amr-update-actions"},
+            h(Button,{variant:"outline",onClick:()=>publish({updateOpen:false})},ready ? "知道了" : "关闭"),
+            !busy && !ready && h(Button,{variant:"primary",onClick:()=>void installUpdate()},"重试更新")));
+      }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h("style",null,`
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h(UpdateDialog),h("style",null,`
+            .amr-update-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));padding:24px;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
+            .amr-update-dialog::backdrop{background:#0006}.amr-update-dialog h2{font:600 20px/28px var(--dsw-font-family,system-ui);margin:0 0 12px}.amr-update-dialog p{margin:0;overflow-wrap:anywhere}.amr-update-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-update-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}
+            .amr-update-button{flex-shrink:0;display:inline-flex;align-items:center;gap:4px!important;min-height:32px!important;padding:4px 10px!important;font:14px/22px var(--dsw-font-family,system-ui)!important;color:var(--dsw-alias-state-info-primary,#4d7cfe)!important;border-color:color-mix(in srgb,currentColor 28%,transparent)!important;background:color-mix(in srgb,currentColor 6%,transparent)!important}
             body:has(.amr-mode-tabs[data-mode="amr"]) :focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog):focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :focus{outline:none;box-shadow:none}
@@ -379,7 +410,7 @@ window.__ModuleLoader__.load({
       // 48px band before the native conversation header, including long titles.
       decorate("conversation.header", NativeHeader => function ConversationHeader(props) {
         const native = h(NativeHeader, props);
-        return document.documentElement?.dataset.platform === "darwin"
+        return AmrCodexChat.platformInfo(document.documentElement?.dataset.platform ?? "").mac
           ? h("div", {"data-amr-mac-chrome":true,style:{flexShrink:0,paddingTop:48}}, native)
           : native;
       });
@@ -483,7 +514,7 @@ window.__ModuleLoader__.load({
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
-          const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
+          const {mode,view,account,logoutError,loggingOut,newTodos,update} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
           const entries = workPanels.map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
@@ -497,6 +528,7 @@ window.__ModuleLoader__.load({
               ? options.entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
               : mode==="amr" && name==="sidebar.settings" ? h("div",{className:"amr-account-actions",style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
+              update?.latestVersion && h(Button,{variant:"outline",className:"amr-update-button",title:"工作台 "+update.currentVersion+" → "+update.latestVersion,"aria-label":update.phase==="ready" ? "工作台已更新，重启后生效" : "更新工作台至 "+update.latestVersion,disabled:["downloading","installing"].includes(update.phase),onClick:()=>void installUpdate()},h(UpdateIcon,{size:16}),h("span",null,update.phase==="ready" ? "待重启" : ["downloading","installing"].includes(update.phase) ? "更新中" : update.phase==="error" ? "重试更新" : "新版本")),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });

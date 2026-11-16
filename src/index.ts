@@ -12,6 +12,7 @@ import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
 import { OaAuth } from "./oa-auth.js";
 import { dshCredentialEntries } from "./dsh-credential-store.js";
+import { PluginUpdates } from "./plugin-updates.js";
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
@@ -30,11 +31,15 @@ export const inject = [
   "tools",
   "credentials",
   "settings",
+  "profileContext",
 ];
 export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
+  const updates = new PluginUpdates(root, packageRoot, ctx.profileContext?.dir ?? join(homedir(), ".dsh", "profiles", "desktop"));
+  await updates.init();
+  ctx.effect(() => () => updates.stop());
   let isNativeRequest:((request:unknown)=>boolean)|undefined;
   let codexSdk: CodexInputSdk | undefined;
   const resources=(process as NodeJS.Process & {resourcesPath?:string}).resourcesPath;
@@ -66,7 +71,7 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const handler = createHandler(workbench, packageRoot, req => {
     const admission = ctx.connection.admit(req);
     return "rejection" in admission ? admission.rejection : admission.peer.principal.kind === "owner" ? undefined : 403;
-  });
+  }, updates);
   ctx.effect(() =>
     ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
   );

@@ -32,6 +32,8 @@ Work 模式复用 DSH 左侧导航，“消息”“待办事项”和其后的�
 
 ## 安装
 
+0.3.0 起支持 GitLab 发布包更新。Work 用户名右侧发现“新版本”后点击更新，完成后正常重启 DSH 生效。首版按下方安装一次；开发发布命令、凭据方式及 Windows 自测见[安装与更新发布](docs/plugin-updates.md)。
+
 需要 Node.js 22+ 和带原生凭据服务的 DSH 0.2.2-rc.2。内置 JavaScript CLI 处理业务请求，OA 登录直接使用公司加密协议；原官方二进制仅保留来源追溯，不再是运行依赖，见[来源说明](vendor/PROVENANCE.md)。
 
 ```sh

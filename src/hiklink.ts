@@ -1,26 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile, rename, chmod } from "node:fs/promises";
-import { join, dirname, basename } from "node:path";
+import { join } from "node:path";
+import { hostPlatform, nodeExecutable } from "./host-platform.js";
 import type { Attachment, Chat, Message, QuotedMessage } from "./types.js";
 import { OaAuth, OaLoginError } from "./oa-auth.js";
-
-function resolveNodeExecutable(execPath: string = process.execPath): string {
-  if (process.platform === "win32") {
-    const base = basename(execPath).toLowerCase();
-    if (base.startsWith("node")) return execPath;
-    const dshDir = dirname(execPath);
-    const candidates = [
-      join(dshDir, "resources", "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe"),
-      join(dshDir, "resources", "runtime", "bin", "node.exe"),
-      join(dshDir, "node.exe"),
-    ];
-    for (const c of candidates) {
-      if (existsSync(c)) return c;
-    }
-  }
-  return execPath;
-}
 
 export class IntegrationError extends Error {
   constructor(
@@ -196,7 +179,7 @@ export class Hiklink implements HiklinkPort {
     node = process.execPath,
     private oa = new OaAuth(root),
   ) {
-    this.node = resolveNodeExecutable(node);
+    this.node = nodeExecutable(node);
   }
   async call(args: string[], env: Record<string, string> = {}) {
     const before = await this.config();
@@ -275,7 +258,7 @@ export class Hiklink implements HiklinkPort {
           stdio: ["ignore", "pipe", "pipe"],
           shell: false,
           windowsHide: true,
-          detached: process.platform !== "win32",
+          detached: !hostPlatform.windows,
         },
       );
       let out = "",
@@ -284,7 +267,7 @@ export class Hiklink implements HiklinkPort {
       let timedOut = false;
       const terminate = () => {
         try {
-          if (process.platform !== "win32" && child.pid)
+          if (!hostPlatform.windows && child.pid)
             process.kill(-child.pid, "SIGKILL");
           else child.kill("SIGKILL");
         } catch {}
@@ -353,7 +336,7 @@ export class Hiklink implements HiklinkPort {
               ),
             );
           if (
-            process.platform === "darwin" &&
+            hostPlatform.mac &&
             /(?:Bad CPU type|EBADARCH|ENOEXEC|architecture|86.*Rosetta|架构)/i.test(
               err,
             )

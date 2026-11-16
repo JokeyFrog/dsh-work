@@ -1,3 +1,4 @@
+import { hostPlatform } from "./host-platform.js";
 import { memoryRoute } from "./memory-http.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
@@ -14,6 +15,7 @@ import { IntegrationError, rows } from "./hiklink.js";
 import { emptyState } from "./store.js";
 import { CastError } from "./cast-package.js";
 import { portableCastStatus } from "./cast-portable.js";
+import type { PluginUpdates } from "./plugin-updates.js";
 
 const network = z.enum([
   "blue",
@@ -64,7 +66,7 @@ function sameOrigin(req: IncomingMessage) {
   }
 }
 export type RequestAccess = (req: IncomingMessage) => 401 | 403 | undefined;
-export function createHandler(workbench: Workbench, packageRoot: string, access?: RequestAccess) {
+export function createHandler(workbench: Workbench, packageRoot: string, access?: RequestAccess, updates?: PluginUpdates) {
   const sendSnapshot=createSnapshotResponder();
   const previews = new Map<string, { args: string[]; expires: number }>();
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -143,12 +145,20 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       )
         return;
       const input = read ? {} : await body(req);
-      if (read && route === "navigation")
+      if (route.startsWith("updates/")) {
+        if (!updates) throw new Error("请从 DSH 打开插件更新");
+        if (read && route === "updates/status") result = updates.snapshot();
+        else if (!read && route === "updates/check") { z.object({}).strict().parse(input); await updates.check(true); result = updates.snapshot(); }
+        else if (!read && route === "updates/install") result = updates.begin(z.object({version:z.string().max(40)}).strict().parse(input).version);
+        else throw new Error("不支持的更新操作");
+      }
+      else if (read && route === "navigation")
         result = {
           account: workbench.s.account ? {username:workbench.s.account.username} : undefined,
           newTodos: workbench.progress.newTodos,
           botAuthenticated: Boolean(workbench.s.account && workbench.bots.authenticated(workbench.s.account.username)),
           projects: navigationProjects(workbench.s),
+          update: updates?.snapshot(),
         };
       else if (read && route === "state")
         result = {
@@ -166,8 +176,8 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
           hostAvailable: workbench.host.available,
           cloudConnected: Boolean(workbench.s.account && workbench.cloud.base),
           mode: "live",
-          platform: process.platform,
-          arch: process.arch,
+          platform: hostPlatform.platform,
+          arch: hostPlatform.arch,
           botAuthenticated: Boolean(
             workbench.s.account &&
               workbench.bots.authenticated(workbench.s.account.username),

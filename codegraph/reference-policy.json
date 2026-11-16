@@ -78,6 +78,14 @@
   ],
   "external_scopes": [
     {
+      "source": "docs/verification/2026-11-16-windows-plugin-updates.md",
+      "prefixes": [
+        ".agents/skills/webapp-testing/scripts/with_server.py"
+      ],
+      "repository": "gitlab:chenzhijie5/czj-home",
+      "reason": "Home owns the shared browser helper. The task's shared bindings were verified with check_projects.py; the project index does not traverse shared skill symlinks."
+    },
+    {
       "source": "codegraph/knowledge/sources/project-source-map.md",
       "prefixes": [
         "../../../docs/agents/triage-labels.md"
