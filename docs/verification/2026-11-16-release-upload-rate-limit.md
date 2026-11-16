@@ -24,3 +24,7 @@ updated: 2026-11-16
 - CodeGraph bootstrap、严格 audit/export 与 diff 检查通过，blocking/open local gaps 均为 0；项目绑定检查通过。记录 codegraph-final.log、knowledge-audit.log、knowledge-export.log。
 
 本轮固化仓库后续发布行为，已经发布的 0.3.2 原包与标签继续保留；不据本地回环测试追加新的真实外部发布结论。
+
+## 交付
+
+实现提交 `7e891ac936f213c9388e67b3395e73d079b9511a`，分支 `codex/release-upload-rate-limit-20261116` 已推送。交付入口为 [MR !121](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/121)，目标 develop；后续记录补充不改变上述已验实现和测试。合入状态以 GitLab 与远端提交包含关系核对。
