@@ -4,7 +4,7 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
-2026-11-16 Windows Codex 审批故障以[执行契约](../../../docs/project-harness.md#会话与交互)、[当前摘要](../current/project-harness.md)和[本轮差分与回归证据](../../../docs/verification/2026-11-16-codex-windows-interactions.md)为准：插件不再把普通交互异常伪装成取消，保留固定 SDK 分类提示且不泄露原始异常；三个 CLI 测试装置的 Windows 启动入口已修正。原版 CLI 与插件在本机 Codex 0.169.0 下均复现 1385；该系统登录策略故障尚未修复，不能以回合 completed、模型参数更新或历史 macOS 通过记录宣称 Windows 工具恢复。
+2026-11-16 Windows Codex 会话权限与审批故障以[执行契约](../../../docs/project-harness.md#执行归属)、[当前摘要](../current/project-harness.md)和[两阶段差分与回归证据](../../../docs/verification/2026-11-16-codex-windows-interactions.md)为准：用户已选完全权限，旧版未读取 DSH 原生权限是本轮修复重点；普通对话从权威会话服务显式映射线程及每回合策略，full / never 为 YOLO 等价权限，缺失服务整体只读 / never、未知值拒绝，自动任务显式受限策略优先。运行中权限变更取消旧 run 并释放旧 executor，独立 stop 截止计时不等挂起 steering；resume 保留历史而非旧权限终端。本机 DSH 0.2.2-rc.3 / Codex 0.169.0 的原版 CLI 与插件全权固定命令两路均 completed、exitCode=0、审批 0；默认只读仍 1385，不能据此要求用户修改 Windows 登录权，旧主修复建议撤回，未确认或推断用户改过策略。最终 44/44、构建通过，全量 1013 项中 976 过 / 37 败且存在新增 Store 并发失败名、因果未证；本轮只提交推送分支，未合入或安装，真实模型 API、人工 UI 审批、桌面部署与 wrapper 整进程树 P2 仍未验。第二阶段 CodeGraph bootstrap / explore 已通过，最终 canonical LF audit / export 已通过，严格引用检查无阻断，提交快照从暂存内容的 LF 副本导出；首阶段 29/29 与 998/961/37 仅保留历史。普通交互异常不再伪装成取消，固定诊断不泄露原始异常，三个 Windows CLI 测试装置入口修复继续保留。
 
 2026-11-16 主控三路并发以[配置契约](../../../docs/controller.md#后台并发配置2026-11-16)、[当前摘要](../current/work-surface.md#主控后台并发2026-11-16)及[验证与发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)为准：消息整理、事项复核、推荐回复默认均为 1，范围 1–2，旧配置与待生效值同时迁移；0.3.1 已由 MR !104 合入并从 9f34aa9e 发布稳定 Release，ZIP/清单逐字节回读和标签源提交一致；本机仍为 0.3.0，未重载。
 

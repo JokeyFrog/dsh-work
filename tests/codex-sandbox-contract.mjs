@@ -12,10 +12,12 @@ import { codexLaunch } from "../src/host-platform.ts";
 
 const root = resolve(".runtime/codex-sandbox-check", randomUUID());
 await mkdir(root, { recursive: true });
+// Full access is opt-in and affects this fixture's two threads only, never global config.
+const policy = { sandbox: process.argv.includes("--full-access") ? "danger-full-access" : "read-only", approvalPolicy: "never" };
 const marker = "DSH_CODEX_SANDBOX_OK";
 const command = process.platform === "win32" ? `Write-Output ${marker}` : `printf '${marker}\\n'`;
 const observed = new Map();
-const report = { startedAt: new Date().toISOString(), platform: process.platform, status: "running", probes: {} };
+const report = { startedAt: new Date().toISOString(), platform: process.platform, requestedPolicy: policy, status: "running", probes: {} };
 const save = () => writeFile(join(root, "result.json"), JSON.stringify(report, null, 2) + "\n");
 await save();
 console.log("Sandbox report: " + join(root, "result.json"));
@@ -44,7 +46,7 @@ const server = createServer(async (req, res) => {
       const tool = body.tools?.find(item => item.name === "exec_command") ?? body.tools?.find(item => item.name === "shell_command");
       assert.ok(tool, "native shell tool unavailable");
       output = [{ type: "function_call", id: "sandbox-call", call_id: "sandbox-call", name: tool.name,
-        arguments: JSON.stringify(tool.name === "exec_command" ? { cmd: command, max_output_tokens: 200 } : { command }), status: "completed" }];
+        arguments: JSON.stringify(tool.name === "exec_command" ? { cmd: command, max_output_tokens: 200, yield_time_ms: 10000 } : { command, timeout_ms: 10000 }), status: "completed" }];
     } else output = [{ type: "message", id: "sandbox-answer", role: "assistant", phase: "final_answer", status: "completed",
       content: [{ type: "output_text", text: "Sandbox probe complete", annotations: [] }] }];
     res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -105,9 +107,11 @@ async function stock(model, record, signal, baseURL) {
     signal.throwIfAborted();
     await request("initialize", { clientInfo: { name: "amr_sandbox_probe", version: "1" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized", params: {} });
-    const created = await request("thread/start", { cwd: root, model, modelProvider: "sandbox_probe", sandbox: "read-only", approvalPolicy: "never" });
+    const created = await request("thread/start", { cwd: root, model, modelProvider: "sandbox_probe", ...policy });
     record.threadId = created.thread.id;
-    await request("turn/start", { threadId: record.threadId, cwd: root, model, input: [{ type: "text", text: "Run the fixed read-only probe once.", text_elements: [] }] });
+    await request("turn/start", { threadId: record.threadId, cwd: root, model, approvalPolicy: policy.approvalPolicy,
+      sandboxPolicy: policy.sandbox === "danger-full-access" ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false },
+      input: [{ type: "text", text: "Run the fixed output-only probe once.", text_elements: [] }] });
     return await done;
   } finally {
     signal.removeEventListener("abort", reject);
@@ -137,7 +141,7 @@ try {
         let complete;
         const done = new Promise(resolve => { complete = resolve; });
         const control = await harness.start({ id: "sandbox-probe", root, cwd: root, model: { model, baseURL, headers: {}, contextWindow: 131072 },
-          prompt: "Run the fixed read-only probe once.", images: [], signal: deadline.signal, policy: { sandbox: "read-only", approvalPolicy: "never" }, message() {},
+          prompt: "Run the fixed output-only probe once.", images: [], signal: deadline.signal, policy, message() {},
           threadReady: async id => { record.threadId = id; }, notification: event => notification(record, event),
           request: async () => { record.approvals++; throw Error("Sandbox probe never grants an approval"); }, finished: async outcome => complete(outcome) });
         status = (await done).state; await control.settled;

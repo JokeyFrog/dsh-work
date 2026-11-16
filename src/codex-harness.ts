@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
+import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
 
 export type CodexNotification = { method: string; params?: any };
@@ -39,7 +40,7 @@ export interface CodexHarnessInput {
   request?: (method: string, params: any, signal: AbortSignal) => Promise<unknown>;
   thread?: { id: string; fork?: boolean; lastTurnId?: string; defaultEffort?: string | null };
   threadReady?: (id: string, defaultEffort: string | null) => Promise<void>;
-  policy?: { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
+  policy?: CodexPolicy;
 }
 
 /** A persistent, unmodified app-server per DSH conversation; Codex owns its live harness. */
@@ -89,6 +90,7 @@ export class CodexHarness {
     let resolveSettled = () => {};
     let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    let disposeTimer: ReturnType<typeof setTimeout> | undefined;
     const pending = new Map<number, Pending>();
     const interactions = new Map<string | number, AbortController>();
     const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
@@ -103,7 +105,7 @@ export class CodexHarness {
     const stop = () => {
       if (closed) return;
       closed = true;
-      clearTimeout(cancelTimer);
+      clearTimeout(cancelTimer); clearTimeout(disposeTimer);
       lifetime.abort(); abort.abort(); relay.close();
       for (const p of pending.values()) { clearTimeout(p.timer); p.reject(Error("Codex CLI 已退出")); }
       pending.clear();
@@ -148,7 +150,13 @@ export class CodexHarness {
       if (closed || disposing) return;
       disposing = true;
       if (terminal) stop();
-      else cancel();
+      else {
+        cancel();
+        // The receipt/presentation callback may itself await a stuck steering RPC.
+        // Releasing old permissions must close that RPC independently of finish().
+        disposeTimer = setTimeout(stop, 2000);
+        disposeTimer.unref();
+      }
     };
     this.disposers.add(dispose);
     const handle = async (message: any) => {
@@ -258,6 +266,7 @@ export class CodexHarness {
         submitted=true;
         const started = await request("turn/start", {
           threadId, cwd:input.cwd, model:input.model.model,
+          ...codexTurnPolicy(input.policy, input.cwd),
           ...(input.model.effort ? {effort:input.model.effort} : {}),
           input:[{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
         });
@@ -283,7 +292,7 @@ export class CodexHarness {
       const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
       const created=await request(method,{
         model:initial.model.model,cwd:initial.cwd,
-        ...(initial.policy ?? {}),
+        ...codexThreadPolicy(initial.policy),
         modelProvider:"amr_dsh",
         ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
         ...(initial.instructions?{developerInstructions:initial.instructions}:{}),

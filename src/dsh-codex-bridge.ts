@@ -7,6 +7,7 @@ import { codexProfile, resolveCodexModel } from "./dsh-codex-model.js";
 import { codexInput, type CodexInputSdk } from "./codex-input.js";
 import { codexInteraction } from "./codex-interactions.js";
 import { CodexMirror } from "./codex-mirror.js";
+import { codexSessionPolicy } from "./codex-policy.js";
 
 type Resolver = Parameters<NonNullable<Host["bindProjectHarness"]>>[0];
 type Policy = { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
@@ -16,6 +17,7 @@ type Active = {
   agent: any; position: { turn: number; step: number }; mirror: CodexMirror;
   ready: Promise<CodexRun>; control?: CodexRun; steering: Promise<void>; done: boolean;
   push: (value: any) => void; signal: AbortSignal; route: any; supportsImages: boolean; ended: boolean; steerError?: Error; nativeTurnId?: string;
+  permissionAbort: AbortController; permissionChanged?: boolean;
 };
 
 /** DSH admits input and paints events; the unmodified Codex app-server owns the harness. */
@@ -45,6 +47,22 @@ export class DshCodexBridge {
       if (status === "idle") this.executing.delete(agent.id);
     });
     ctx.on("session/event", (session: any, event: any) => {
+      if (event.type === "sandbox/mode" || event.type === "approval/policy") {
+        const agent = this.ctx.agents.get(session.id);
+        if (agent?.session !== session) return;
+        // A preset publishes both knobs synchronously. Never append during publication.
+        queueMicrotask(() => {
+          if (this.hints.get(session.id)?.policy) return; // Explicit unattended-task boundary.
+          const active = this.active.get(session.id);
+          if (active && active.agent.session === session && !active.done) {
+            active.permissionChanged = true;
+            active.permissionAbort.abort();
+          }
+          // New permissions must not reattach to an old privileged terminal process.
+          this.runner.release(this.sessionKey(agent));
+        });
+        return;
+      }
       const run = this.active.get(session.id);
       if (!run || run.agent.session !== session) return;
       if (event.type === "assistant/message" && run.done) {
@@ -240,7 +258,8 @@ export class DshCodexBridge {
     if (!this.sdk?.appendRecord) throw Error("当前 DSH SDK 缺少 Codex 原生聊天记录接口");
     const agent = this.ctx.agents.get(request.sessionId);
     if (!agent) throw Error("Codex CLI 对话已关闭");
-    const signal: AbortSignal = request.signal ?? new AbortController().signal;
+    const permissionAbort = new AbortController();
+    const signal = AbortSignal.any([request.signal ?? new AbortController().signal, permissionAbort.signal]);
     signal.throwIfAborted();
     this.uncertainSessions.delete(agent.id);
     const model = await resolveCodexModel(this.ctx, { ...request, name: "Codex CLI", path: this.root });
@@ -265,7 +284,7 @@ export class DshCodexBridge {
     const mirror = new CodexMirror(agent.session, position, randomUUID(), this.sdk.appendRecord);
     let resolveReady!: (run: CodexRun) => void, rejectReady!: (error: unknown) => void;
     const ready = new Promise<CodexRun>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-    const run: Active = { agent, position, mirror, signal, push, route, supportsImages:model.inputModalities?.includes("image") ?? false, ended:false, done: false, ready, steering: Promise.resolve() };
+    const run: Active = { agent, position, mirror, signal, permissionAbort, push, route, supportsImages:model.inputModalities?.includes("image") ?? false, ended:false, done: false, ready, steering: Promise.resolve() };
     void run.ready.catch(() => {});
     this.active.set(agent.id, run);
     let control: CodexRun | undefined;
@@ -274,7 +293,7 @@ export class DshCodexBridge {
       const started = this.runner.start({
         id: agent.id + "-" + randomUUID(), sessionId: this.sessionKey(agent), root: this.root,
         cwd: await this.ctx.workingDirectory.ensure(agent, signal), model, ...input, signal,
-        ...(selection.policy ? { policy: selection.policy } : {}),
+        policy: selection.policy ?? codexSessionPolicy(agent),
         ...(thread ? { thread: { id: thread.threadId, fork: thread.sessionId !== agent.id, lastTurnId:thread.lastTurnId, defaultEffort:thread.defaultEffort } } : {}),
         threadReady: async (threadId,defaultEffort) => {
           const link={sessionId:agent.id,sessionCreatedAt:agent.session.header.createdAt,threadId,defaultEffort,nativeCursor:log.at(-1)?.seq ?? -1,...(thread?.lastTurnId?{lastTurnId:thread.lastTurnId}:{})};
@@ -306,6 +325,7 @@ export class DshCodexBridge {
           await run.steering.catch(()=>{});
           run.done = finished = true;
           if(run.steerError)outcome={state:"unknown",error:run.steerError.message};
+          if(run.permissionChanged)outcome={...outcome,state:outcome.state==="unknown"?"unknown":"failed",error:"对话权限已变更，Codex 旧回合已请求中断；请核对原生执行回执后继续，新回合将使用当前权限"};
           mirror.end(outcome.state !== "done");
           if (outcome.state === "unknown") this.uncertainSessions.add(agent.id);
           if (outcome.state === "done") {
