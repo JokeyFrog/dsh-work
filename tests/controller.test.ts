@@ -5208,11 +5208,24 @@ for(const state of ["closed","dismissed"] as const)test(`terminal ${state} feedb
 });
 
 const reviewMessage = (id: string, age = 60000): Message => ({...message(id),time:Date.now()-age,text:"3.3版本对吧？"});
-const reviewResult = (input: any, confidence = .95): ControllerResult => ({...empty(),replyReview:input.newMessages.map((m:Message)=>({
+const reviewResult = (input: any, confidence = .95): ControllerResult => ({...empty(),replyReview:(input.entryMessages??input.newMessages).map((m:Message)=>({
   messageIds:[m.id],text:"你问的是3.3版本吗？",reason:"最新消息明确询问版本，可核实地追问",confidence,
   claims:[{text:"需核对版本",sourceIds:[m.id]}],
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
+
+for(const corrected of [true,false])test(`reply coverage: independent wording correction ${corrected?"recovers a manual draft":"remains bounded"}`,async t=>{
+  const {w,host,cli}=await fixture(t);const m=reviewMessage("source-list");m.text="清单中有五项资产，请核对入口。";w.s.messages.push(m);
+  let built=0,verified=0,sends=0;
+  cli.call=async()=>{sends++;return {};};
+  host.control=async(_a,json)=>{built++;const input=JSON.parse(json);
+    if(built===2){assert.match(input.verificationFeedback.reason,/计数/);assert.equal(input.verificationFeedback.previous.text,"据清单共有六项资产。");}
+    return {...empty(),replyReview:[{messageIds:[m.id],text:built===2&&corrected?"据你给的清单，有五项资产；需要展示入口吗？":"据清单共有六项资产。",reason:"核对目录入口",confidence:built===1?.95:1,claims:[{text:"清单项数与展示诉求",sourceIds:[m.id]}]}]};
+  };
+  host.verifyReply=async()=>{verified++;return {...supportedReply(),confidence:verified===2&&corrected?1:.72,reason:verified===2&&corrected?"原文与措辞准确":"计数与原文不一致，且应说明来自对方清单"};};
+  await w.controller.unanswered.run();assert.equal(built,2);assert.equal(verified,2);assert.equal(sends,0);
+  assert.equal(w.progress.draftReplies,corrected?1:0);assert.ok(w.s.replies.every(r=>!r.automatic));
+});
 
 for(const progress of [true,false])test(`reply coverage: a new recommendation preserves an existing ${progress?"progress recommendation":"personal draft"}`,async t=>{
   const {w,p,host}=await fixture(t);const m=reviewMessage("current-recommendation");w.s.messages.push(m);
@@ -5261,6 +5274,9 @@ for(const method of ["send","composer"] as const)test(`reply coverage: an unrela
   host.control=async(_a,json)=>{
     built++;const input=JSON.parse(json);assert.ok(input.sourceClarifications.some((r:any)=>r.id===clarification.id&&r.state==="draft"));
     assert.equal(input.replyTask.focus.todoId,todo.id);assert.equal(input.replyTask.focus.kind,"progress");
+    assert.ok(input.newMessages.some((m:Message)=>m.id===source.id));
+    assert.ok(!input.newMessages.some((m:Message)=>m.id===latest.id));
+    assert.deepEqual(input.entryMessages.map((m:Message)=>m.id),[latest.id]);
     assert.equal(input.workHistory[0].result,w.s.runs[0]!.result);
     return {...empty(),replyReview:[{messageIds:[latest.id],text:"重新生成的问题已完成调查：确认仍沿用了旧 JSON；代码还没有修改。",reason:"新的调查结果尚未告知",confidence:1,
       claims:[{text:"调查定位且尚未修改代码",sourceIds:[todo.runId!]}]}]};
@@ -5363,10 +5379,11 @@ test("reply coverage: private image and caption retain the original pending requ
 
 test("reply coverage: a native text model can confirm written custody without reading its photo",async t=>{
   const {w,host}=await fixture(t);const source={...imageMessage("text-custody"),time:Date.now()-60000,text:"先帮保管在原处，之后来贴标签"};w.s.messages.push(source);
+  source.attachment!.reading={state:"read",detail:"不能在文字核验出现的截图内容",attemptedAt:Date.now()};
   host.replyImageSupport=async()=>false;host.readImage=async()=>assert.fail("native text-only scope must not ask for image recognition");w.files.download=async()=>assert.fail("no image download for this scope");
-  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.replyTask.textOnly,true);return {...empty(),replyReview:[{messageIds:[source.id],text:"先留原处，贴标时同步一下登记编号。",confidence:.95,reason:"仅文字诉求",claims:[{text:"对方有原处保管和贴标要求",sourceIds:[source.id]}]}]};};
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.replyTask.textOnly,true);assert.doesNotMatch(json,/不能在文字核验出现的截图内容/);return {...empty(),replyReview:[{messageIds:[source.id],text:"先留原处，贴标时同步一下登记编号。",confidence:.95,reason:"仅文字诉求",claims:[{text:"对方有原处保管和贴标要求",sourceIds:[source.id]}]}]};};
   host.verifyReply=async(_a,json,images)=>{assert.deepEqual(images,[]);assert.equal(JSON.parse(json).proposal.textOnly,true);return supportedReply();};
-  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);assert.equal(w.s.replies[0]!.automatic,undefined);assert.equal(source.attachment!.reading,undefined);
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);assert.equal(w.s.replies[0]!.automatic,undefined);assert.equal(source.attachment!.reading?.state,"read");
 });
 
 test("reply coverage: a delivered clarification does not monopolize focus over another open request",async t=>{

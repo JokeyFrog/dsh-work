@@ -28,7 +28,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     return;
   }
   send({ id: message.id, result: message.method === "thread/start" ? { thread: { id: "thread" } } : {} });
-});`);
+});`, { mode: 0o700 });
   const previous = process.env.AMR_CODEX_BIN;
   process.env.AMR_CODEX_BIN = executable;
   const harness = new CodexHarness();
