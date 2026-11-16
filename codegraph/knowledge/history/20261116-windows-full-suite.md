@@ -14,7 +14,9 @@ updated: 2026-11-16
 - Windows 验收原入口 CODEX_HOME 未建即退出，还误用宿主 completed 状态。修为 done 结果外部断言、真实 commandExecution 完成/退出码、实际文件与精确读取 stdout。显式 --full-access 对应临时 fixture 的 danger-full-access/never，默认受限策略保留；首次五组检查通过。
 - 第一次集成全量为 1047 项、1046 过 / 1 败：另一个耐久输入测试也以 100 次轮询替代真实 save 完成。核对 ControllerInbox 确认生产在模型调度前 await save，测试改为等待真实成功保存信号，不改生产调度。同期原生验收 cleanup 超预算 EBUSY 且未更新报告；稍后目录自行消失、无 fixture 进程，不能确认 orphan/wrapper 因果。独立复核确认报告落盘为阻断，修为有界清理、失败非零、保留主错误并始终写新报告。
 
-提交前远端由 `c899665` 推进至 `abc79fe`（推荐回复覆盖），以 `939062e` 无损集成。只冲突源映射和生成快照，保留双方事实并重导出；生产与测试自动合并后独立复核确认上游 232 行变更未回退。重新完整运行 1075 项有 1074 过 / 1 个 core teardown EBUSY；构建、原生 full 和 YOLO 差分均通过。进一步在真实 fixture 的 rm 调用边界构造“stop 还未完成”确定性反例，旧版 20ms 红测；改为 await stop 的 Store drain 并有界清理，移除 disposed 后无效 save，不改生产业务。随后再完整运行组合门禁，结果以验证记录为准。
+提交前远端由 `c899665` 推进至 `abc79fe`（推荐回复覆盖），以 `939062e` 无损集成。只冲突源映射和生成快照，保留双方事实并重导出；生产与测试自动合并后独立复核确认上游 232 行变更未回退。重新完整运行 1075 项有 1074 过 / 1 个 core teardown EBUSY；构建、原生 full 和 YOLO 差分均通过。进一步在真实 fixture 的 rm 调用边界构造“stop 还未完成”确定性反例，旧版 20ms 红测；改为 await stop 的 Store drain 并有界清理，移除 disposed 后无效 save，不改生产业务。随后整轮 1076 项通过，但新增测试的关闭 Promise 类型未精确匹配原方法，构建检出 TS2322；按 ReturnType 精确修正且重新执行门禁。期间远端又推进至 `1914bb0`（本人进展/草稿保留），以 `3dbd4ec` 再次无损集成并复验，结果以验证记录为准。
+
+1914bb0 首轮组合构建通过、Windows full/YOLO 差分通过；1078 项 1077 过 / 1 cancelled，未误记为全绿。最后一条原生通知回归用固定 25ms 替代实际 settlement，而 AbortSignal.timeout 本身 unref；发布较慢时单元测试失去活动句柄。仅对测试加 40ms 发布延迟，123ms 确定性复现取消；改用现有有界 until 等真实 flush 完成，拒绝仍经 await attempt 传播，独立通知和原生弃置上限断言不变，不改生产 deadline/unref。随后完整组合的远端取证 Git fixture 仅在 teardown 出现同类 repo 目录 EBUSY，补同样有限 rm 预算。最终整文件、构建通过；1914bb0 组合连续两轮 1078/1078、0 fail/cancelled/skipped，历史 37/37 逐名闭环。原生 full、YOLO 差分通过；生产源在此后未改动。
 
 ## 验证与交付
 

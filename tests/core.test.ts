@@ -191,7 +191,8 @@ async function fixture(t: any) {
 test("core fixture drains asynchronous stop before deleting its state root", async t => {
   const {w,root}=await fixture(t);
   const stop=w.stop.bind(w), remove=fs.rm;
-  let drained=false, closing=Promise.resolve();
+  let drained=false;
+  let closing:ReturnType<typeof w.stop>=Promise.resolve(undefined);
   w.stop=()=>closing=stop().then(async()=>{
     await new Promise<void>(resolve=>setImmediate(resolve));
     drained=true;

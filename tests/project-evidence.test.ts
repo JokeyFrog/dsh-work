@@ -13,7 +13,7 @@ test("poll local Git, another host's origin commit, deployment status and scoped
   const bin = join(root,"bin"), repo = join(root,"repo");
   await Promise.all([mkdir(bin),mkdir(repo)]);
   const path = process.env.PATH;
-  t.after(async () => {process.env.PATH = path; await rm(root,{recursive:true,force:true});});
+  t.after(async () => {process.env.PATH = path; await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
   process.env.PATH = bin + delimiter + path;
   const git = (...args:string[]) => execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
   git("init","-q"); git("remote","add","origin","git@example.test:team/algo.git");
@@ -94,7 +94,7 @@ test("a tracked investigation retains explicitly linked cross-host commits and e
 async function remoteFixture(t:any) {
   const root=await mkdtemp(join(tmpdir(),"remote record 取证 &-")), bin=join(root,"bin"),repo=join(root,"repo");
   await Promise.all([mkdir(bin),mkdir(repo)]);
-  const path=process.env.PATH;t.after(async()=>{process.env.PATH=path;await rm(root,{recursive:true,force:true});});process.env.PATH=bin+delimiter+path;
+  const path=process.env.PATH;t.after(async()=>{process.env.PATH=path;await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});process.env.PATH=bin+delimiter+path;
   const git=(...args:string[])=>execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
   git("init","-q");git("remote","add","origin","git@example.test:team/algo.git");
   await writeFile(join(repo,"README.md"),"old local checkout");git("add","README.md");
