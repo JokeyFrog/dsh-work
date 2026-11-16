@@ -38,7 +38,7 @@ await writeFile(data, '{"keep":"existing user data"}\n');
 const preload = join(root, "home.mjs");
 await writeFile(preload, `import os from 'node:os'; import {syncBuiltinESMExports} from 'node:module'; os.homedir=()=>${JSON.stringify(home)}; syncBuiltinESMExports();`);
 function run(script) {
-  const result = spawnSync(process.execPath, ["--import", preload, join(source, "scripts", script)], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, join(source, "scripts", script)], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 }
 run("install.mjs");
