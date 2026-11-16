@@ -1,34 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { recordInvestigationEvidence } from "../src/project-activity.js";
 import { readProjectActivity } from "../src/project-evidence.js";
+import { writeNodeCli } from "./node-cli-fixture.js";
 
 test("poll local Git, another host's origin commit, deployment status and scoped environment receipts without changing the checkout", async t => {
   const root = await mkdtemp(join(tmpdir(),"project-evidence-"));
   const bin = join(root,"bin"), repo = join(root,"repo");
   await Promise.all([mkdir(bin),mkdir(repo)]);
   const path = process.env.PATH;
-  t.after(async () => {process.env.PATH = path; await rm(root,{recursive:true,force:true});});
-  process.env.PATH = bin + ":" + path;
+  t.after(async () => {process.env.PATH = path; await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
+  process.env.PATH = bin + delimiter + path;
   const git = (...args:string[]) => execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
   git("init","-q"); git("remote","add","origin","git@example.test:team/algo.git");
   await writeFile(join(repo,"readme"),"original");
   git("add","readme");git("-c","user.name=Test","-c","user.email=test@example.test","commit","-qm","local version");
   const head=git("rev-parse","HEAD");
   const remote="a".repeat(40);
-  const cli=join(bin,"glab");
-  await writeFile(cli,`#!/bin/sh
-case "$4" in
-  *repository/files*) printf '%s' 'HTTP 404' >&2; exit 1;;
-  *merge_requests*) printf '%s' '[]';;
-  *repository/commits*) printf '%s' '[{"id":"${remote}","title":"fix Excel draft on another host"}]';;
-  *deployments*) printf '%s' '[{"id":12,"environment":{"name":"test"},"sha":"${remote}","status":"failed"}]';;
-  *) exit 1;;
-esac\n`,{mode:0o700});
+  const cli=await writeNodeCli(bin,"glab",`
+const endpoint=process.argv[5];
+if(endpoint.includes('repository/files')){process.stderr.write('HTTP 404');process.exit(1);}
+else if(endpoint.includes('merge_requests')) console.log('[]');
+else if(endpoint.includes('repository/commits')) console.log(JSON.stringify([{id:'${remote}',title:'fix Excel draft on another host'}]));
+else if(endpoint.includes('deployments')) console.log(JSON.stringify([{id:12,environment:{name:'test'},sha:'${remote}',status:'failed'}]));
+else process.exit(1);
+`);
   await writeFile(join(repo,".environment-operations.json"),JSON.stringify({state_root:".runtime/operations"}));
   const release=join(repo,".runtime/operations/deployments/test/release1");
   await mkdir(release,{recursive:true});
@@ -44,7 +44,7 @@ esac\n`,{mode:0o700});
   assert.doesNotMatch(JSON.stringify(first),/must-never-enter/);
   const again=await readProjectActivity(repo,first,signal);
   assert.equal(again.version,first.version);
-  await writeFile(cli,"#!/bin/sh\nexit 1\n");
+  await writeFile(cli,"process.exit(1);\n");
   const offline=await readProjectActivity(repo,again,signal);
   assert.deepEqual(offline.unavailable,["deployments","mergeCandidates","remote","remoteRecords"]);
   assert.deepEqual(offline.sources.remote,first.sources.remote);
@@ -52,6 +52,35 @@ esac\n`,{mode:0o700});
   assert.equal(git("status","--porcelain"),before);
 });
 
+
+test("local deployment records use native path containment and reject a sibling junction", async t => {
+  const root = await mkdtemp(join(tmpdir(), "local records 取证 &-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const repo = join(root, "repo"), sibling = join(root, "repo-sibling");
+  await Promise.all([mkdir(repo), mkdir(sibling)]);
+  for (const dir of [repo, sibling]) execFileSync("git", ["init", "-q"], { cwd: dir });
+  const receipt = { schema_version: "environment-evidence.v1", status: "passed", source_revision: "a".repeat(40), deployed_at: "2026-11-16" };
+  const deployed = join(repo, "ops", "deployments", "test", "release");
+  await mkdir(deployed, { recursive: true });
+  await writeFile(join(deployed, "deployment-record.json"), JSON.stringify(receipt));
+  await writeFile(join(repo, ".environment-operations.json"), JSON.stringify({ state_root: "ops" }));
+  const first = await readProjectActivity(repo, undefined, new AbortController().signal);
+  assert.ok(!first.unavailable.includes("records"), "an in-repository record must be readable on the native platform");
+  assert.equal(first.sources.records?.[0]?.deployment?.revision, receipt.source_revision);
+  const outside = join(root, "repo-sibling-outside", "deployments", "test", "release");
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(outside, "deployment-record.json"), JSON.stringify(receipt));
+  await mkdir(join(sibling, "ops"));
+  await symlink(join(root, "repo-sibling-outside", "deployments"), join(sibling, "ops", "deployments"), process.platform === "win32" ? "junction" : "dir");
+  await writeFile(join(sibling, ".environment-operations.json"), JSON.stringify({ state_root: "ops" }));
+  const escaped = await readProjectActivity(sibling, undefined, new AbortController().signal);
+  assert.ok(escaped.unavailable.includes("records"));
+  assert.equal(escaped.sources.records, undefined);
+  await writeFile(join(sibling, ".environment-operations.json"), JSON.stringify({ state_root: "../repo/ops" }));
+  const traversal = await readProjectActivity(sibling, undefined, new AbortController().signal);
+  assert.ok(traversal.unavailable.includes("records"));
+  assert.equal(traversal.sources.records, undefined);
+});
 
 test("a tracked investigation retains explicitly linked cross-host commits and exact deployment receipts",()=>{
   const todo={id:"abc123",projectId:"project",state:"tracking"} as import("../src/types.js").Todo;
@@ -63,21 +92,21 @@ test("a tracked investigation retains explicitly linked cross-host commits and e
 });
 
 async function remoteFixture(t:any) {
-  const root=await mkdtemp(join(tmpdir(),"remote-record-")), bin=join(root,"bin"),repo=join(root,"repo");
+  const root=await mkdtemp(join(tmpdir(),"remote record 取证 &-")), bin=join(root,"bin"),repo=join(root,"repo");
   await Promise.all([mkdir(bin),mkdir(repo)]);
-  const path=process.env.PATH;t.after(async()=>{process.env.PATH=path;await rm(root,{recursive:true,force:true});});process.env.PATH=bin+":"+path;
+  const path=process.env.PATH;t.after(async()=>{process.env.PATH=path;await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});process.env.PATH=bin+delimiter+path;
   const git=(...args:string[])=>execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
   git("init","-q");git("remote","add","origin","git@example.test:team/algo.git");
   await writeFile(join(repo,"README.md"),"old local checkout");git("add","README.md");
   git("-c","user.name=Test","-c","user.email=test@example.test","commit","-qm","local");
   const calls=join(root,"calls.jsonl"),responses=join(root,"responses.json");
-  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+  await writeNodeCli(bin,"glab",`#!/usr/bin/env node
 const fs=require('node:fs');const endpoint=process.argv[5].slice('projects/team%2Falgo'.length);
 fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(endpoint)+'\\n');
 const rows=JSON.parse(fs.readFileSync(${JSON.stringify(responses)},'utf8'));const row=rows[endpoint];
 if(!row || row.error){process.stderr.write(row?.error || 'HTTP 404');process.exit(1);}
 process.stdout.write(JSON.stringify(row));
-`,{mode:0o700});
+`);
   const snapshot="d".repeat(40),revision="a".repeat(40),file="ops/deployments/production/20261106/deployment-record.json";
   const blob=(value:unknown)=>{const text=JSON.stringify(value);return {encoding:"base64",size:Buffer.byteLength(text),content:Buffer.from(text).toString("base64"),commit_id:snapshot};};
   const contract="/repository/files/.environment-operations.json?ref=HEAD";
@@ -235,10 +264,10 @@ test('GitHub commit evidence uses the exact SHA and the same restricted diff rea
   f.git('remote','set-url','origin','git@github.com:team/algo.git');
   const body={sha,files:[{filename:'src/replay.py',patch:'+testCarrierType = 21'},
     {filename:'src/config.py',previous_filename:'.env',patch:'+PRIVATE_VALUE'}]};
-  await writeFile(join(f.repo,'../bin/gh'),`#!/usr/bin/env node
+  await writeNodeCli(join(f.repo,'../bin'),'gh',`#!/usr/bin/env node
 if(!process.argv.join(' ').includes('repos/team/algo/commits/${sha}?per_page=12'))process.exit(1);
 process.stdout.write(${JSON.stringify(JSON.stringify(body))});
-`,{mode:0o700});
+`);
   const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject;
   const row=await readRemoteCommitEvidence(project,{id:'origin:'+sha,summary:'commit'},new AbortController().signal);
   assert.match(row.summary,/testCarrierType = 21/);assert.doesNotMatch(row.summary,/PRIVATE_VALUE/);
@@ -284,11 +313,11 @@ test('GitHub source windows bind the registered repository and SHA and reject sy
   const f=await remoteFixture(t),{readRemoteCommitEvidence}=await import('../src/project-evidence.js'),sha='f'.repeat(40),file='src/server.py';
   f.git('remote','set-url','origin','git@github.com:team/algo.git');
   const body={type:'file',path:file,encoding:'base64',size:20,content:Buffer.from('interval = float(0.5)').toString('base64')};
-  const cli=join(f.repo,'../bin/gh');
-  const set=async()=>writeFile(cli,`#!/usr/bin/env node
+  const bin=join(f.repo,'../bin');
+  const set=async()=>writeNodeCli(bin,'gh',`#!/usr/bin/env node
 if(!process.argv.join(' ').includes('repos/team/algo/contents/src/server.py?ref=${sha}'))process.exit(1);
 process.stdout.write(${JSON.stringify(JSON.stringify(body))});
-`,{mode:0o700});
+`);
   await set();
   const project={id:'test',target:{kind:'local',path:f.repo}} as import('../src/types.js').WorkProject,candidate={id:'origin:'+sha,summary:'source'};
   assert.match((await readRemoteCommitEvidence(project,candidate,new AbortController().signal,{file,query:'interval'})).summary,/float\(0.5\)/);

@@ -157,6 +157,7 @@ export async function verifyProjectMerge(
       }
     }
   } finally {
-    await rm(checkout, { recursive: true, force: true });
+    // A just-finished Windows command can briefly retain its cwd handle.
+    await rm(checkout, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }

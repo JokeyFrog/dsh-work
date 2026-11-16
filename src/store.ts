@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises"
 import { recoverTodoAnswers } from "./todo-answers.js";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { defaultAssistantName } from "./project-names.js";
 import type { State } from "./types.js";
 export const emptyState = (): State => ({
@@ -113,13 +114,27 @@ export class Store {
         try {
           await writeFile(temporary, snapshot, { mode: 0o600, flag: "wx" });
           if (this.disposed) return;
-          await rename(temporary, file);
+          await this.replace(temporary, file);
         } finally {
           await rm(temporary, { force: true });
         }
       });
     this.tail = next;
     return next;
+  }
+  private async replace(temporary: string, file: string) {
+    // Windows can briefly deny replacing a destination another rename/reader has open.
+    // Retry only the atomic operation: never unlink the published state or rewrite its bytes.
+    for (let attempt = 0; !this.disposed; attempt++) {
+      try {
+        await rename(temporary, file);
+        return;
+      } catch (error) {
+        if (process.platform !== "win32" || attempt >= 8 ||
+            !["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        await delay(Math.min(5 * 2 ** attempt, 100));
+      }
+    }
   }
   dispose() {
     // Late model/sync completions from an unloaded plugin must never overwrite

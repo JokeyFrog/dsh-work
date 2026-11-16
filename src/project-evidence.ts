@@ -7,6 +7,7 @@ import { mergedGitLabCandidates, readLinkedRequests, recentRequests, includesRev
 import { repository } from "./code-delivery.js";
 import type { Todo, WorkProject } from "./types.js";
 import { digest } from "./controller-context.js";
+import { commandLaunch } from "./host-platform.js";
 import { availableEvidence, fullRevision, type ActivitySource, type MergeDiff, type ProjectActivity, type ProjectEvidence } from "./project-activity.js";
 
 const exec = promisify(execFile);
@@ -15,8 +16,10 @@ const privateSourceText=/(?:password|passwd|credential|api[_-]?key|access[_-]?to
 function projectCommand(cwd: string, signal: AbortSignal) {
   const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin")].filter(Boolean).join(delimiter);
   const env = { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
-  return async (cmd: string, args: string[]) =>
-    (await exec(cmd, args, { cwd, signal, timeout: 8000, maxBuffer: 1024 * 1024, env })).stdout.trim();
+  return async (cmd: string, args: string[]) => {
+    const launch = await commandLaunch(cmd, { env, cwd });
+    return (await exec(launch.command, [...launch.args, ...args], { cwd, signal, timeout: 8000, maxBuffer: 1024 * 1024, env: launch.env })).stdout.trim();
+  };
 }
 
 function repositoryApi(repo: ReturnType<typeof repository> | undefined, run: ReturnType<typeof projectCommand>) {
@@ -250,7 +253,8 @@ async function deploymentRecords(path: string): Promise<ProjectEvidence[]> {
   let envs;
   try {
     const resolved = await realpath(join(root, folder));
-    if (!resolved.startsWith(root + "/")) throw Error("部署目录超出项目");
+    const rel = relative(root, resolved);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw Error("部署目录超出项目");
     envs = await readdir(resolved, { withFileTypes: true });
   } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const rows: { time: string; row: ProjectEvidence }[] = [];

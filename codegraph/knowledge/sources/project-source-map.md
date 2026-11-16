@@ -4,11 +4,15 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 Windows 全量失败续修以[开发工具当前事实](../current/development-tooling.md)、[开发记录](../history/20261116-windows-full-suite.md)和[续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)为准：保留原 Codex 权限修复和最新 develop，外部 CLI 明确解析入口且不经 shell，路径按宿主边界，Windows Store 只对同一原子替换有限重试，私有模式测试不伪称 NTFS ACL，受影响并发测试等待真实完成。最终全量与原生验收、MR 状态按续修记录核对；下面权限任务 1013 项 / 37 败是前轮历史，不代表续修结果。
+
 2026-11-16 推荐覆盖优化以[当前契约](../../../docs/controller.md#未决请求调查回告与文字核验2026-11-16)、[验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md)、[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)和[历史](../history/20261116-controller-reply-coverage.md)为准：逐事项覆盖替代整会话澄清阻断，图文请求合并、私聊十五天背景和人工文字范围核验生效于源码；原审计 A02 已关闭的漏读已更正。真实隔离模型覆盖 A01/A04 及关闭保护，A03 的技术结论仍缺调查证据，捕获候选的条件建议可按核验反馈修正后再核验。模型回放、本地回归与真实安装分别记录，不把其他事项的草稿算成原漏项通过。
 
 2026-11-16 项目关联后的原生对话隔离以[执行契约](../../../docs/project-harness.md)、[当前摘要](../current/project-harness.md)及[本轮验证](../../../docs/verification/2026-11-16-native-model-isolation.md)为准：项目默认 CLI 只初始化新对话，已有对话保留执行归属和模型，首次执行保存会话快照；运行中步骤、恢复、手动切换和任务冻结有回归覆盖。本轮为源码与隔离安装 SDK 验证，未重载运行中的插件。
 
 2026-11-16 项目通道对话关联与切换以[通道契约](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)、[当前摘要](../current/hikbot-platform-gateway.md)及[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)为准：普通项目增加 `/bind`、`/switch`，仅选择当前项目原生对话；保留待办命令和主控、云端归属。本轮仅本地与隔离 SDK 验证，未重载真实插件或发送通道测试消息。
+
+2026-11-16 Windows Codex 会话权限与审批故障以[执行契约](../../../docs/project-harness.md#执行归属)、[当前摘要](../current/project-harness.md)和[两阶段差分与回归证据](../../../docs/verification/2026-11-16-codex-windows-interactions.md)为准：用户已选完全权限，旧版未读取 DSH 原生权限是本轮修复重点；普通对话从权威会话服务显式映射线程及每回合策略，full / never 为 YOLO 等价权限，缺失服务整体只读 / never、未知值拒绝，自动任务显式受限策略优先。运行中权限变更取消旧 run 并释放旧 executor，独立 stop 截止计时不等挂起 steering；resume 保留历史而非旧权限终端。本机 DSH 0.2.2-rc.3 / Codex 0.169.0 的原版 CLI 与插件全权固定命令两路均 completed、exitCode=0、审批 0；默认只读仍 1385，不能据此要求用户修改 Windows 登录权，旧主修复建议撤回，未确认或推断用户改过策略。最终 44/44、构建通过，全量 1013 项中 976 过 / 37 败且存在新增 Store 并发失败名、因果未证；本轮只提交推送分支，未合入或安装，真实模型 API、人工 UI 审批、桌面部署与 wrapper 整进程树 P2 仍未验。第二阶段 CodeGraph bootstrap / explore 已通过，最终 canonical LF audit / export 已通过，严格引用检查无阻断，提交快照从暂存内容的 LF 副本导出；首阶段 29/29 与 998/961/37 仅保留历史。普通交互异常不再伪装成取消，固定诊断不泄露原始异常，三个 Windows CLI 测试装置入口修复继续保留。
 
 2026-11-16 主控三路并发以[配置契约](../../../docs/controller.md#后台并发配置2026-11-16)、[当前摘要](../current/work-surface.md#主控后台并发2026-11-16)及[验证与发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)为准：消息整理、事项复核、推荐回复默认均为 1，范围 1–2，旧配置与待生效值同时迁移；0.3.1 已由 MR !104 合入并从 9f34aa9e 发布稳定 Release，ZIP/清单逐字节回读和标签源提交一致；本机仍为 0.3.0，未重载。
 

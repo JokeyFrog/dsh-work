@@ -258,9 +258,14 @@ test("a stalled native sink neither blocks unrelated notices nor permits unbound
     await until(() => !!notice.error);
     await first;
     assert.equal(notice.state, "pending"); assert.ok(notice.error);
+    const save=w.store.save.bind(w.store);
+    // Make publication outlive the old 25ms sleep before the unref'ed native deadline starts.
+    w.store.save=async()=>{await new Promise(r=>setTimeout(r,40));await save();};
     for (let i = 0; i < 5; i++) {
       notice.nextAttemptAt = 0; const attempt = outbox.flush();
-      await new Promise(r => setTimeout(r, 25)); await attempt;
+      let settled=false;
+      void attempt.then(()=>{settled=true;},()=>{settled=true;});
+      await until(()=>settled); await attempt;
     }
     assert.ok(nativeCalls <= 2, "unacknowledged cancellation must bound abandoned writes");
     assert.equal(independent, 1);

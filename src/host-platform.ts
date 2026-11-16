@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ export interface ExecutableLookup {
   platform?: string;
   arch?: string;
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   home?: string;
   exists?: (file: string) => Promise<boolean>;
   read?: (file: string) => Promise<string>;
@@ -61,4 +62,33 @@ export async function codexLaunch(options: ExecutableLookup = {}) {
   const script = /\.(?:m?js|cjs)$/i.test(executable);
   return { executable, command: script ? nodeExecutable() : executable, args: script ? [executable] : [],
     env: { ...process.env, ...(script ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
+}
+
+/** Resolve PATH directory-by-directory and preserve argv; never interpret a shell shim. */
+export async function commandLaunch(command: string, options: ExecutableLookup = {}) {
+  const os = platformInfo(options.platform ?? process.platform, options.arch ?? process.arch);
+  const p = os.windows ? path.win32 : path.posix;
+  const env = options.env ?? process.env;
+  if (!command || /[\x00-\x1f\x7f]/.test(command) || /\.(?:cmd|bat|ps1)$/i.test(command)) throw Error("外部命令入口不受支持");
+  const absolute = p.isAbsolute(command), extension = p.extname(command);
+  if ((!absolute && /[\\/:]/.test(command)) || (os.windows && extension && !/^\.(?:exe|com|cjs|mjs|js)$/i.test(extension)))
+    throw Error("外部命令入口不受支持");
+  const exists = options.exists ?? (async (file: string) => {
+    try {
+      await access(file, os.windows ? constants.F_OK : /\.(?:cjs|mjs|js)$/i.test(file) ? constants.R_OK : constants.X_OK);
+      return (await stat(file)).isFile();
+    } catch { return false; }
+  });
+  const names = extension ? [command] : os.windows
+    ? [command + ".exe", command + ".com", command + ".cjs", command + ".mjs", command + ".js"]
+    : [command, command + ".cjs", command + ".mjs", command + ".js"];
+  const directories = (env.PATH ?? env.Path ?? "").split(os.pathDelimiter).filter(Boolean).map(dir => dir.replace(/^"(.*)"$/, "$1"));
+  const candidates = absolute ? [command] : directories.flatMap(dir => names.map(name => p.resolve(options.cwd ?? process.cwd(), dir, name)));
+  for (const executable of [...new Set(candidates)]) {
+    if (!await exists(executable)) continue;
+    const script = /\.(?:cjs|mjs|js)$/i.test(executable);
+    return { executable, command: script ? nodeExecutable() : executable, args: script ? [executable] : [],
+      env: { ...env, ...(script ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
+  }
+  throw Error("未找到可直接启动的外部命令");
 }
