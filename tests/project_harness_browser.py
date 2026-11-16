@@ -39,7 +39,7 @@ def verify_project_harness(page, goto, shot, checks, base):
     page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
     page.get_by_role('tab', name='Work', exact=True).click()
     page.get_by_role('button', name='添加项目', exact=True).click()
-    frame = page.frame_locator('iframe')
+    frame = page.get_by_role('dialog', name='新建项目').frame_locator('iframe')
     frame.get_by_role('combobox', name='执行底座', exact=True).select_option('codex')
     frame.get_by_label('已打开的项目').select_option('algo')
     frame.get_by_label('项目执行模型').select_option(label='回归测试模型 · fixture')

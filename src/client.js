@@ -120,12 +120,13 @@ window.__ModuleLoader__.load({
           if (request === castRequest) castBusy = false;
         }
       };
-      const showPage = (view, addProject = false, projectId, todoFilter) => {
+      const openProject = () => {navigation++;publish({projectOpen:true,projectHeight:520});};
+      const showPage = (view, projectId, todoFilter) => {
         if (view === "cast") {
           if (!state.cast) void runCast();
           return;
         }
-        navigation++; publish({view, projectId, todoFilter, todoOpening:view === "todos" ? navigation : undefined, addProject:addProject ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
+        navigation++; publish({view, projectId, todoFilter, todoOpening:view === "todos" ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
       };
       const refresh = async () => {
         const s = await api("navigation");
@@ -178,15 +179,15 @@ window.__ModuleLoader__.load({
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:".5px solid "+(mode===id?"var(--dsw-alias-border-l3,#0000001f)":"transparent"),borderRadius:"var(--dsw-radius-sm,8px)",height:28,padding:"0 12px",cursor:"pointer",font:"400 14px/20px var(--dsw-font-family, system-ui)",fontWeight:mode===id?600:400,color:mode===id?"var(--dsw-alias-label-primary, #0f1115)":"var(--dsw-alias-label-tertiary, #86909c)",background:mode===id?"var(--dsw-alias-bg-layer-3, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
-        const {view,account,addProject,mode,projectId,todoFilter,todoOpening} = useMode();
+        const {view,account,mode,projectId,todoFilter,todoOpening} = useMode();
         const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
-        const frameKey=view+":"+(account?.username??"")+":"+(addProject??"")+":"+(projectId??"")+":"+(todoOpening??"");
+        const frameKey=view+":"+(account?.username??"")+":"+(projectId??"")+":"+(todoOpening??"");
         const [ready,setReady]=React.useState(""),[attempt,setAttempt]=React.useState(0);
         const loaded=ready===frameKey+":"+attempt;
         if (mode !== "amr" || activePanel !== "amr-test-work") return null;
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0,position:"relative"}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:frameKey+":"+attempt,onLoad:()=>setReady(frameKey+":"+attempt),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(addProject ? "&addProject="+addProject : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,visibility:loaded?"visible":"hidden",border:0}}),
+          h("iframe",{key:frameKey+":"+attempt,onLoad:()=>setReady(frameKey+":"+attempt),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"amr-test-work 智能测试工作台",style:{width:"100%",flex:1,minHeight:0,visibility:loaded?"visible":"hidden",border:0}}),
           !loaded && h("div",{role:"status",style:{position:"absolute",inset:"48px 0 0",display:"grid",placeContent:"center",gap:12,textAlign:"center",color:"var(--dsw-alias-label-primary,#333)"}},
             h("span",null,"正在加载工作台…"),h("button",{onClick:()=>setAttempt(value=>value+1)},"重新加载")));
       }
@@ -240,12 +241,34 @@ window.__ModuleLoader__.load({
               ? action==="check" ? "重试" : cast.phase==="downloaded" ? "再次下载" : "下载 Windows 投屏程序"
               : action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
       }
+      function ProjectDialog() {
+        const {projectOpen,projectHeight} = useMode(), dialog=React.useRef(null);
+        React.useEffect(()=>{
+          if(!projectOpen)return;
+          const previousFocus=document.activeElement, node=dialog.current;
+          node.showModal();
+          return ()=>{node.close();if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});};
+        },[projectOpen]);
+        if(!projectOpen)return null;
+        return h("dialog",{ref:dialog,className:"amr-project-dialog",style:{height:"min("+projectHeight+"px,calc(100dvh - 48px))"},"aria-label":"新建项目",onCancel:event=>{event.preventDefault();publish({projectOpen:false});}},
+          h("iframe",{src:"amr-test-work/?embedded=1&createProject=1",title:"新建项目配置"}));
+      }
       const installUpdate = async () => {
+        if(!state.update?.latestVersion)return;
         publish({updateOpen:true});
         if (["downloading","installing","ready"].includes(state.update?.phase)) return;
         try { publish({update:await api("updates/install",{version:state.update.latestVersion})}); }
         catch (error) { publish({update:{...state.update,phase:"error",error:error.message}}); }
       };
+      function UpdateButton() {
+        const {update}=useMode();
+        if(!update?.currentVersion)return null;
+        if(!update.latestVersion)return h("span",{className:"amr-update-button",title:"工作台当前版本 "+update.currentVersion,"aria-label":"工作台当前版本 "+update.currentVersion},"v"+update.currentVersion);
+        const busy=["downloading","installing"].includes(update.phase);
+        return h(Button,{variant:"outline",className:"amr-update-button","data-available":true,title:"工作台 "+update.currentVersion+" → "+update.latestVersion,
+          "aria-label":update.phase==="ready" ? "工作台已更新，重启后生效" : "更新工作台至 "+update.latestVersion,disabled:busy,onClick:()=>void installUpdate()},
+          h(UpdateIcon,{size:14}),h("span",null,update.phase==="ready" ? "待重启" : busy ? "更新中" : update.phase==="error" ? "重试更新" : "新版本"));
+      }
       function UpdateDialog() {
         const {updateOpen,update} = useMode(), dialog=React.useRef(null);
         React.useEffect(()=>{
@@ -256,24 +279,34 @@ window.__ModuleLoader__.load({
         },[updateOpen]);
         if(!updateOpen || !update)return null;
         const busy=["downloading","installing"].includes(update.phase), ready=update.phase==="ready";
+        const total=update.totalBytes, downloaded=update.downloadedBytes??0;
+        const percent=total>0 ? Math.min(100,Math.floor(downloaded/total*100)) : undefined;
+        const status=ready ? "更新完成" : update.phase==="error" ? "更新未完成" : "正在更新";
         return h("dialog",{ref:dialog,tabIndex:-1,className:"amr-update-dialog","aria-labelledby":"amr-update-title","aria-describedby":"amr-update-description",onCancel:event=>{event.preventDefault();publish({updateOpen:false});}},
-          h("h2",{id:"amr-update-title"},"工作台更新"),
+          h("div",{className:"amr-update-heading"},
+            h("span",{className:"amr-update-symbol","data-ready":ready},ready ? navigationGlyph({size:22},[h("path",{key:"check",d:"m5 12 4 4L19 6"})]) : h(UpdateIcon,{size:22})),
+            h("div",null,h("h2",{id:"amr-update-title"},"工作台更新"),h("span",{className:"amr-update-caption"},status))),
+          h("div",{className:"amr-update-version"},h("span",null,"v"+update.currentVersion),h("span",{"aria-hidden":true},"→"),h("strong",null,"v"+update.latestVersion)),
           h("p",{id:"amr-update-description",role:"status","aria-live":"polite"},ready
             ? "已更新至 "+update.latestVersion+"，重启 DSH 后生效。"
             : update.phase==="downloading" ? "正在下载 "+update.latestVersion+"…"
             : update.phase==="installing" ? "正在校验并安装 "+update.latestVersion+"…"
             : "新版本 "+update.latestVersion),
-          update.phase==="downloading" && h("progress",{"aria-label":"更新包下载进度",value:update.downloadedBytes??0,max:update.totalBytes??1,style:{width:"100%",marginTop:16}}),
+          busy && h("div",{className:"amr-update-progress"},
+            h("progress",{"aria-label":update.phase==="installing" ? "正在校验并安装" : "更新包下载进度",value:update.phase==="downloading" && total>0 ? downloaded : undefined,max:total>0 ? total : 1}),
+            h("span",{className:"amr-update-caption"},update.phase==="installing" ? "正在准备新版本" : percent===undefined ? "正在下载更新包" : "已下载 "+percent+"%")),
           update.error && h("p",{role:"alert"},update.error),
           h("div",{className:"amr-update-actions"},
-            h(Button,{variant:"outline",onClick:()=>publish({updateOpen:false})},ready ? "知道了" : "关闭"),
-            !busy && !ready && h(Button,{variant:"primary",onClick:()=>void installUpdate()},"重试更新")));
+            h(Button,{variant:"outline",onClick:()=>publish({updateOpen:false})},ready ? "知道了" : busy ? "后台更新" : "关闭"),
+            !busy && !ready && h(Button,{variant:"primary","data-primary":true,onClick:()=>void installUpdate()},"重试更新")));
       }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h(UpdateDialog),h("style",null,`
-            .amr-update-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));padding:24px;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
-            .amr-update-dialog::backdrop{background:#0006}.amr-update-dialog h2{font:600 20px/28px var(--dsw-font-family,system-ui);margin:0 0 12px}.amr-update-dialog p{margin:0;overflow-wrap:anywhere}.amr-update-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-update-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}
-            .amr-update-button{flex-shrink:0;display:inline-flex;align-items:center;gap:4px!important;min-height:32px!important;padding:4px 10px!important;font:14px/22px var(--dsw-font-family,system-ui)!important;color:var(--dsw-alias-state-info-primary,#4d7cfe)!important;border-color:color-mix(in srgb,currentColor 28%,transparent)!important;background:color-mix(in srgb,currentColor 6%,transparent)!important}
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h(UpdateDialog),h(ProjectDialog),h("style",null,`
+            .amr-project-dialog{box-sizing:border-box;width:min(640px,calc(100vw - 48px));height:min(760px,calc(100dvh - 48px));padding:0;overflow:hidden;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}.amr-project-dialog::backdrop{background:#0006}.amr-project-dialog iframe{display:block;width:100%;height:100%;border:0}
+            .amr-update-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:24px;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
+            .amr-update-dialog::backdrop{background:#0006}.amr-update-heading{display:flex;align-items:center;gap:12px;margin-bottom:20px}.amr-update-symbol{display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,#f5f6f7);color:var(--dsw-alias-label-secondary,#61666b)}.amr-update-symbol[data-ready=true]{color:var(--dsw-alias-state-success-primary,#18864b)}.amr-update-dialog h2{font:600 18px/26px var(--dsw-font-family,system-ui);margin:0}.amr-update-caption{display:block;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary,#7d8795)}.amr-update-version{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px 14px;background:var(--dsw-alias-bg-layer-2,#f5f6f7);border-radius:var(--dsw-radius-sm,8px);font-variant-numeric:tabular-nums}.amr-update-version>span{color:var(--dsw-alias-label-secondary,#61666b)}.amr-update-dialog p{margin:0;overflow-wrap:anywhere}.amr-update-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-update-progress{margin-top:16px}.amr-update-progress progress{display:block;appearance:none;width:100%;height:6px;margin:0 0 8px;border:0;border-radius:3px;overflow:hidden;accent-color:var(--dsw-alias-label-primary,CanvasText)}.amr-update-progress progress::-webkit-progress-bar{background:var(--dsw-alias-bg-layer-3,#e5e7eb);border-radius:3px}.amr-update-progress progress::-webkit-progress-value{background:var(--dsw-alias-label-primary,#263246);border-radius:3px}.amr-update-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:24px;padding-top:20px;border-top:1px solid var(--dsw-alias-border-l3,#0000001f)}
+            .amr-update-actions button{box-sizing:border-box;min-height:36px;padding:6px 14px;border:1px solid var(--dsw-alias-border-l3,#0000001f)!important;border-radius:var(--dsw-radius-md,12px);font:inherit;cursor:pointer;background:var(--dsw-alias-bg-layer-1,Canvas)!important;color:var(--dsw-alias-label-primary,CanvasText)!important}.amr-update-actions button[data-primary]{background:var(--dsw-alias-label-primary,CanvasText)!important;color:var(--dsw-alias-bg-layer-1,Canvas)!important}.amr-update-actions button:hover{filter:brightness(.95)}.amr-update-actions button:focus-visible,.amr-update-button:focus-visible{outline:0;box-shadow:none;text-decoration:underline}
+            .amr-update-button{box-sizing:border-box;flex-shrink:0;display:inline-flex;align-items:center;gap:4px!important;height:26px!important;min-height:26px!important;padding:2px 7px!important;border:1px solid var(--dsw-alias-border-l3,#0000001f)!important;border-radius:var(--dsw-radius-sm,8px)!important;font:12px/20px var(--dsw-font-family,system-ui)!important;color:var(--dsw-alias-label-secondary,#61666b)!important;background:transparent!important}.amr-update-button[data-available=true]{color:var(--dsw-alias-state-info-primary,#4d7cfe)!important;border-color:color-mix(in srgb,currentColor 28%,transparent)!important;background:color-mix(in srgb,currentColor 6%,transparent)!important}.amr-update-button:disabled{opacity:.6;cursor:wait}
             body:has(.amr-mode-tabs[data-mode="amr"]) :focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog):focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :focus{outline:none;box-shadow:none}
@@ -514,7 +547,7 @@ window.__ModuleLoader__.load({
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
-          const {mode,view,account,logoutError,loggingOut,newTodos,update} = useMode();
+          const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
           const entries = workPanels.map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
@@ -528,7 +561,7 @@ window.__ModuleLoader__.load({
               ? options.entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
               : mode==="amr" && name==="sidebar.settings" ? h("div",{className:"amr-account-actions",style:{display:"flex",alignItems:"center",gap:8,padding:8}},
               h("button",{onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit",flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis"}},account?.username ?? "登录 OA"),
-              update?.latestVersion && h(Button,{variant:"outline",className:"amr-update-button",title:"工作台 "+update.currentVersion+" → "+update.latestVersion,"aria-label":update.phase==="ready" ? "工作台已更新，重启后生效" : "更新工作台至 "+update.latestVersion,disabled:["downloading","installing"].includes(update.phase),onClick:()=>void installUpdate()},h(UpdateIcon,{size:16}),h("span",null,update.phase==="ready" ? "待重启" : ["downloading","installing"].includes(update.phase) ? "更新中" : update.phase==="error" ? "重试更新" : "新版本")),
+              h(UpdateButton),
               account && h("button",{disabled:loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出当前 OA 登录",style:{font:"inherit",fontSize:14,lineHeight:"22px",border:0,borderRadius:"var(--dsw-radius-md,12px)",padding:"6px 8px",background:"transparent",color:"inherit"}},"退出登录"),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });
@@ -636,7 +669,7 @@ window.__ModuleLoader__.load({
           const {mode,projects,projectId} = useMode(), snapshot = props.useWorkspaces(x=>x), sessions = props.useSessions(x=>x);
           const shortcuts = props.useWorkspaceShortcuts(x=>x);
           React.useEffect(() => {
-            if (mode === "amr" && shortcuts.addRequested) {props.closeAddWorkspace();showPage("projects", true);}
+            if (mode === "amr" && shortcuts.addRequested) {props.closeAddWorkspace();openProject();}
           }, [mode, shortcuts.addRequested]);
           const ids = new Set(projects.flatMap(p=>[p.assistant.workspaceId,p.target.kind === "local" ? p.target.workspaceId : undefined]));
           const controller = projects.find(p=>p.controller);
@@ -658,12 +691,12 @@ window.__ModuleLoader__.load({
           const panelActive = props.usePanelInfo(x=>x.activePanelId) === "amr-test-work";
           return h(mode === "amr" ? ProjectTree : NativeWorkspaces,{...props, projects, NativeWorkspaces, activeProject:projectId, panelActive,
             open:(id)=>{navigation++;props.open(id);},
-            showProject:(p,view="todos")=>showPage(view,false,p.id),
+            showProject:(p,view="todos")=>showPage(view,p.id),
             openController,
             useWorkspaces:select=>select(mode === "amr" ? filtered : snapshot),
             useSessions:select=>select(mode === "amr" ? filteredSessions : sessions),
             useWorkspaceShortcuts: select=>select(mode === "amr" ? {...shortcuts,addRequested:false} : shortcuts),
-            requestAddWorkspace: mode === "amr" ? () => {props.closeAddWorkspace();showPage("projects", true);} : props.requestAddWorkspace,
+            requestAddWorkspace: mode === "amr" ? () => {props.closeAddWorkspace();openProject();} : props.requestAddWorkspace,
             actions: mode === "amr" ? {...props.actions,retainAccountKeys:()=>{},
               syncSessionOrders:orders=>props.actions.syncSessionOrders(mergeOrders(orders)),
               setSessionOrder:(key,order,initial)=>props.actions.setSessionOrder(key,mergeOrder(key,order),mergeOrders(initial)),
@@ -673,6 +706,24 @@ window.__ModuleLoader__.load({
           });
         }
         return Workspaces;
+      });
+      ctx.effect(() => {
+        const receive = async event => {
+          if(event.origin!==location.origin || !["amr-test-work/close-project","amr-test-work/project-created","amr-test-work/project-size"].includes(event.data?.type) ||
+            ![...document.querySelectorAll('iframe[title="新建项目配置"]')].some(frame=>frame.contentWindow===event.source))return;
+          if(event.data.type==="amr-test-work/project-size"){
+            if(Number.isFinite(event.data.height))publish({projectHeight:Math.max(320,Math.min(1600,event.data.height+2))});
+            return;
+          }
+          if(event.data.type==="amr-test-work/close-project"){publish({projectOpen:false});return;}
+          if(typeof event.data.projectId!=="string" || event.data.projectId.length>200)return;
+          try {await refresh();} catch {return;}
+          if(!state.projectOpen || !state.projects.some(p=>p.id===event.data.projectId) ||
+            ![...document.querySelectorAll('iframe[title="新建项目配置"]')].some(frame=>frame.contentWindow===event.source))return;
+          publish({projectOpen:false});showPage("project-settings",event.data.projectId);
+        };
+        window.addEventListener("message",receive);
+        return ()=>window.removeEventListener("message",receive);
       });
       ctx.effect(() => {
         const downloads = new Set();
@@ -696,8 +747,8 @@ window.__ModuleLoader__.load({
           if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos", "amr-test-work/open-owner-todos"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
-          if (event.data.type === "amr-test-work/open-owner-todos") {showPage("todos",false,undefined,"owner");return;}
-          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos",false,undefined,"pending");return;}
+          if (event.data.type === "amr-test-work/open-owner-todos") {showPage("todos",undefined,"owner");return;}
+          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos",undefined,"pending");return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };

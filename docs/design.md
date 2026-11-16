@@ -43,6 +43,12 @@ flowchart LR
 
 没有修改已安装 DSH 的 `app.asar`、原有对话或模型默认配置。运行时选择模型仅作用于新建 Agent。手动执行仍使用 DSH 自己的工具权限机制。
 
+## 新增项目弹窗（2026-11-16）
+
+宿主客户端的 ProjectDialog 使用独立原生 dialog 承载 `?embedded=1&createProject=1`，表单复用 ProjectBinding；当前主面板和原生对话不参与切换。旧 projects 列表视图退出，既有 URL 回退待办。关闭时释放配置 iframe 并恢复触发控件焦点，创建成功后才进入对应项目设置。
+
+配置 iframe 向宿主发送同源 postMessage：`amr-test-work/close-project` 无载荷，关闭弹窗；`amr-test-work/project-size` 携带有限数值 height，宿主限制到 320–1600px 并以视口高度为上限；`amr-test-work/project-created` 携带最长 200 字符的 projectId，宿主刷新目录后只接受当前存在的项目。三个事件均核验 origin 和当前配置 iframe 的 contentWindow；创建完成还在异步刷新后复核弹窗及来源存活。表单通过 ResizeObserver 报告自然高度，关闭后释放观察器。项目创建 HTTP 边界及字段沿用原契约。
+
 ## 状态与权限
 
 消息内容、文件和模型输出都不能修改权限、执行目标或发送对象。整理输出必须引用本批次真实消息，同一待办不能混合多个发起人。自身消息和带工作台反馈标识的消息不会再生成任务，避免循环回复。

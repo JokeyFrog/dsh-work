@@ -239,13 +239,33 @@ test('Work add project opens the existing target picker and DSH restores the nat
   let nativeAdds=0, closes=0;
   const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:"amr-test-work"}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{},requestAddWorkspace:()=>nativeAdds++,closeAddWorkspace:()=>closes++};
   let tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
+  const current=f.registered.get('main')().children[1].props.src;
   tree.props.requestAddWorkspace();
   assert.equal(nativeAdds,0);assert.equal(closes,1);
-  assert.match(f.registered.get('main')().children[1].props.src,/view=projects&addProject=/);
+  assert.equal(f.registered.get('main')().children[1].props.src,current);
+  const dialog=f.registered.get('shell.overlay')().children.find(node=>node.type?.name==='ProjectDialog').type();
+  assert.equal(dialog.type,'dialog');
+  assert.match(dialog.children[0].props.src,/createProject=1/);
   assert.equal(tree.props.useWorkspaceShortcuts(x=>x.addRequested),false);
   f.tabs()[0].props.onClick();
   tree=f.entries['sidebar.workspaces'][0].component(workspaceProps);
   tree.props.requestAddWorkspace();assert.equal(nativeAdds,1);
+});
+
+test('project dialog accepts completion only from its current same-origin frame and a known project',async()=>{
+  const project={...snapshot.projects[0],id:'new-project'};
+  const f=fixture(async()=>({...snapshot,projects:[project]}));f.queue[0]();await tick();
+  const workspaceProps={useStore:fn=>fn({sessionOrderByAccount:{}}),usePanelInfo:fn=>fn({activePanelId:'amr-test-work'}),useWorkspaceShortcuts:fn=>fn({addRequested:false}),useWorkspaces:fn=>fn({items:[]}),useSessions:fn=>fn({ids:[],byId:{}}),actions:{},closeAddWorkspace:()=>{}};
+  f.entries['sidebar.workspaces'][0].component(workspaceProps).props.requestAddWorkspace();
+  const frame={};f.frames.push({contentWindow:frame});
+  const before=f.registered.get('main')().children[1].props.src;
+  const data={type:'amr-test-work/project-created',projectId:project.id};
+  await f.messages.message({origin:'https://other.invalid',source:frame,data});
+  await f.messages.message({origin:'dsh-app://app',source:{},data});
+  await f.messages.message({origin:'dsh-app://app',source:frame,data:{...data,projectId:'unknown'}});
+  assert.equal(f.registered.get('main')().children[1].props.src,before);
+  await f.messages.message({origin:'dsh-app://app',source:frame,data});
+  assert.match(f.registered.get('main')().children[1].props.src,/view=project-settings&project=new-project/);
 });
 
 test('native menu renders the unseen count on its right without replacing its text label',async()=>{
