@@ -10,6 +10,7 @@ import { extractPlugin } from "../src/plugin-archive.js";
 import { switchPlugin } from "../src/plugin-installation.js";
 import { compareVersion, packageUrl, PLUGIN_NAME, RELEASE_MANIFEST } from "../src/plugin-release.js";
 import { hostPlatform } from "../src/host-platform.js";
+import { gitlabBytes } from "../src/gitlab-client.js";
 
 const commit="a".repeat(40);
 function archive(overrides: Record<string,string>={}) {
@@ -95,4 +96,8 @@ test("archive traversal, Windows aliases, symlinks and duplicate case paths are 
   }
   await assert.rejects(extractPlugin(Buffer.from(zipSync({"A":strToU8("1"),"a":strToU8("2")})),await mkdtemp(join(dir,"case-"))));
   await assert.rejects(extractPlugin(Buffer.from(zipSync({link:[strToU8("../outside"),{os:3,attrs:0o120777<<16}]})),await mkdtemp(join(dir,"case-"))));
+});
+test("relaxed company TLS never accepts another origin, project or normalized traversal",async()=>{
+  for(const url of ["http://iris.hikvision.com.cn/api/v4/projects/9123/releases", "https://external.invalid/api/v4/projects/9123/releases", "https://iris.hikvision.com.cn/api/v4/projects/9124/releases", "https://iris.hikvision.com.cn/api/v4/projects/9123/../9124/releases", "https://name@iris.hikvision.com.cn/api/v4/projects/9123/releases"])
+    await assert.rejects(gitlabBytes(url,1024,undefined,undefined,{verifyCertificate:false}),/不属于/);
 });

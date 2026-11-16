@@ -24,13 +24,14 @@ export async function gitlabCredential(signal?: AbortSignal): Promise<Record<str
   });
 }
 
-export async function gitlabBytes(url: string, maxBytes: number, signal?: AbortSignal, progress?: (bytes: number) => void): Promise<Buffer> {
-  if (!url.startsWith(`${GITLAB_ORIGIN}/api/v4/projects/${WORKBENCH_PROJECT}/`)) throw new UpdateError("UPDATE_SOURCE", "更新地址不属于工作台发布仓库。");
+export async function gitlabBytes(url: string, maxBytes: number, signal?: AbortSignal, progress?: (bytes: number) => void, options: { verifyCertificate?: boolean } = {}): Promise<Buffer> {
+  const source = new URL(url);
+  if (source.origin !== GITLAB_ORIGIN || source.username || source.password || !source.pathname.startsWith(`/api/v4/projects/${WORKBENCH_PROJECT}/`)) throw new UpdateError("UPDATE_SOURCE", "更新地址不属于工作台发布仓库。");
   const abort = AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]);
   const headers = await gitlabCredential(abort);
   try {
     return await new Promise<Buffer>((resolve, reject) => {
-      const req = request(url, { headers, signal: abort, rejectUnauthorized: true,
+      const req = request(source, { headers, signal: abort, rejectUnauthorized: options.verifyCertificate ?? true,
         ca: [...getCACertificates("default"), ...getCACertificates("system")] }, res => {
         if (res.statusCode !== 200) {
           res.destroy();
@@ -56,6 +57,8 @@ export async function gitlabBytes(url: string, maxBytes: number, signal?: AbortS
     });
   } catch (error) {
     if (error instanceof UpdateError) throw error;
+    if (["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw new UpdateError("UPDATE_CERTIFICATE", "GitLab 证书校验失败，请为 DSH 配置公司受信任 CA 后重试。");
     throw new UpdateError("UPDATE_NETWORK", "无法连接 GitLab，请检查公司网络、受信任证书和读取权限后重试。");
   }
 }

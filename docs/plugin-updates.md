@@ -18,7 +18,9 @@ Codex 检查 PATH、Mac 常用位置、Windows npm/pnpm 目录与用户 `.local/
 
 Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes 和 sha256。ZIP 不超过 100 MB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证包身份、版本、提交、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
 
-下载只访问固定 GitLab HTTPS 地址，校验证书，拒绝跳转。需要认证时沿用现有 Git 凭据管理器，凭据留在后台。清单提交须与 GitLab Release 的提交一致。更新为单飞，独占锁避免重复切换；安装配置并发变化时停止本次更新。配置提交失败恢复原链接和 manifest，保留备份。下载或校验失败可从原按钮重试。
+下载只访问固定 GitLab HTTPS 地址，拒绝跳转。需要认证时沿用现有 Git 凭据管理器，凭据留在后台。清单提交须与 GitLab Release 的提交一致。更新为单飞，独占锁避免重复切换；安装配置并发变化时停止本次更新。配置提交失败恢复原链接和 manifest，保留备份。下载或校验失败可从原按钮重试。
+
+用户确认允许忽略公司 GitLab 证书校验，因此随包配置 `gitlabTLSVerify: false`，仅应用于固定 HTTPS 主机和项目 9123 API；拒绝其他主机、其他项目和 URL 归一化后越界的地址，其他产品连接继续沿用自身设置。需要严格证书验证时将该配置改为 true；读取 Node 默认和系统 CA，也支持启动前配置 `NODE_EXTRA_CA_CERTS`。包的版本、Release 提交、大小和 SHA256 校验始终执行。
 
 ## 接口
 

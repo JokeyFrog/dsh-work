@@ -33,11 +33,11 @@ export const inject = [
   "settings",
   "profileContext",
 ];
-export async function apply(ctx: any, config: { dataDir?: string } = {}) {
+export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerify?: boolean } = {}) {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
-  const updates = new PluginUpdates(root, packageRoot, ctx.profileContext?.dir ?? join(homedir(), ".dsh", "profiles", "desktop"));
+  const updates = new PluginUpdates(root, packageRoot, ctx.profileContext?.dir ?? join(homedir(), ".dsh", "profiles", "desktop"), { verifyCertificate: config.gitlabTLSVerify ?? true });
   await updates.init();
   ctx.effect(() => () => updates.stop());
   let isNativeRequest:((request:unknown)=>boolean)|undefined;

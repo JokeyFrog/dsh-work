@@ -8,7 +8,7 @@ updated: 2026-11-16
 
 ## 已执行
 
-- `pnpm test`：967 项全部通过。新增受控 Windows PATH/Path、npm/pnpm cmd/ps1、原生 exe、中文与空格路径、显式路径错误和 Mac 常用目录测试。新增真实 Node 导入、完整更新事务、重复点击单飞、数据配置保留、篡改包拒绝、错误身份、Release 提交不匹配、配置写入失败回退、路径越界及 Windows 文件别名拒绝测试。更新写入接口验证 owner 准入、客户端标识和严格请求字段。
+- `pnpm test`：968 项全部通过。新增受控 Windows PATH/Path、npm/pnpm cmd/ps1、原生 exe、中文与空格路径、显式路径错误和 Mac 常用目录测试。新增真实 Node 导入、完整更新事务、重复点击单飞、数据配置保留、篡改包拒绝、错误身份、Release 提交不匹配、配置写入失败回退、路径越界及 Windows 文件别名拒绝测试。更新写入接口验证 owner 准入、客户端标识和严格请求字段。
 - `pnpm run build`（含类型检查）、`pnpm run test:copy`：通过。构建生成独立 Windows 验收入口；`node scripts/verify-windows.mjs --help` 和发布命令帮助可运行。
 - `node --import tsx tests/codex-native-runtime-contract.mjs`：真实 Codex CLI 0.147.0 通过原生工具目录一致、文件修改、skills/MCP、图片、表单/审批、终端跨轮次、resume/fork 和思考等级还原。
 - `node --import tsx tests/dsh-codex-contract.mjs <SDK>`：DSH/SDK 0.2.2-rc.2 实际 driver、原生执行、skill、steer、审批取消、上传文件、九张图片及后续文字、停止均通过，13 次合成请求。
@@ -20,6 +20,10 @@ updated: 2026-11-16
 浏览器复用 `.agents/skills/webapp-testing/scripts/with_server.py` 启动 fixture，使用 Home 的 `.runtime/verify-venv/bin/python`。原始日志保存于本工作区 `.runtime/` 下：tests-windows-updates.log、build-windows-updates.log、native-windows-updates.log、dsh-codex-updates.log、dsh-*-updates.log、plugin-update-browser.log；截图在 `.runtime/verification/work-surface/plugin-update-{darwin,win32}.png` 及对应 ready 图。
 
 ## 验收边界
+
+首个干净提交 32d77c97193416c34e94ea5dc2bdd5d039a76d68 已实际执行 `pnpm run release:prepare`：生成 15,685,763 字节的四目标包。用该 ZIP 与清单驱动真实更新服务，在临时 profile 完成全部解压、生产依赖的真实 Node 导入、安装切换和 Windows 验收入口帮助检查，原数据与无关配置保留。候选制品原始报告位于 `.runtime/plugin-releases/0.3.0/acceptance.json`；后续源码提交的最终制品以同目录清单中的 commit 与 sha256 为准。
+
+初次真实检查因本机缺少 HIK-RD-CERT-ROOT-NEW 而出现 UNABLE_TO_VERIFY_LEAF_SIGNATURE。用户随后明确允许忽略证书校验，随包配置仅对固定公司 GitLab 项目采用该设置。实际更新服务已成功读取真实 Release 列表；原始文件下载与 Git blob 逐字节一致，报告在 `.runtime/real-gitlab-update-check.json`。增加非目标主机/项目、HTTP、带用户名和路径越界拒绝测试。未修改 glab 的原有配置或其他产品连接。
 
 Windows 实机由用户后续自行验证，当前结果不代表 Windows 实机通过。入口为 `node scripts/verify-windows.mjs`，会调用真实 Codex 与临时合成服务，结果输出至 `.runtime/verification/windows/acceptance.json`。实际 Windows DSH 的按钮、更新后重启、原账号/模型/项目/会话保留按[验收步骤](../plugin-updates.md#windows-后续实机验收)执行。
 

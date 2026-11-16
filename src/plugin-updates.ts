@@ -28,7 +28,11 @@ export class PluginUpdates {
   private lastCheck = 0;
   private abort = new AbortController();
   constructor(private root: string, private packageRoot: string, private profile: string,
-    private options: { download?: Bytes; target?: string; smoke?: (root: string) => Promise<void> } = {}) {}
+    private options: { download?: Bytes; target?: string; smoke?: (root: string) => Promise<void>; verifyCertificate?: boolean } = {}) {}
+  private download(url: string, maxBytes: number, signal?: AbortSignal, progress?: (bytes: number) => void) {
+    return this.options.download ? this.options.download(url, maxBytes, signal, progress)
+      : gitlabBytes(url, maxBytes, signal, progress, { verifyCertificate: this.options.verifyCertificate ?? true });
+  }
   async init() {
     const pkg = JSON.parse(await readFile(join(this.packageRoot, "package.json"), "utf8"));
     this.state.currentVersion = stableVersion.parse(pkg.version);
@@ -54,7 +58,7 @@ export class PluginUpdates {
   private async checkLatest() {
     this.state.phase = "checking"; this.state.error = undefined;
     try {
-      const download = this.options.download ?? gitlabBytes;
+      const download = this.download.bind(this);
       const versions: { version: string; commit: string }[] = [];
       for (let page = 1; page <= 10; page++) {
         const releases = JSON.parse((await download(`${GITLAB_ORIGIN}/api/v4/projects/${WORKBENCH_PROJECT}/releases?per_page=100&page=${page}`, 4 * 1024 * 1024, this.abort.signal)).toString());
@@ -103,7 +107,7 @@ export class PluginUpdates {
   private async install(release: PluginRelease) {
     const updates = join(this.root, "updates");
     await updateLock(updates, async () => {
-      const bytes = await (this.options.download ?? gitlabBytes)(packageUrl(release.version, release.file), MAX_PACKAGE_BYTES, this.abort.signal, count => { this.state.downloadedBytes = count; });
+      const bytes = await this.download(packageUrl(release.version, release.file), MAX_PACKAGE_BYTES, this.abort.signal, count => { this.state.downloadedBytes = count; });
       if (bytes.length !== release.bytes || createHash("sha256").update(bytes).digest("hex") !== release.sha256)
         throw new UpdateError("UPDATE_CHECKSUM", "更新包校验失败，原插件未变更，请重试。");
       this.abort.signal.throwIfAborted();

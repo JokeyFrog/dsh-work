@@ -1,3 +1,5 @@
 - insert:
     - id: amr-test-work
       name: dsh-amr-test-work
+      config:
+        gitlabTLSVerify: false

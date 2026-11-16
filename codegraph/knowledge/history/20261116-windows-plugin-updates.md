@@ -10,4 +10,6 @@ updated: 2026-11-16
 
 更新采用 workbench-v 稳定 Release 和 Generic Package，清单绑定源码提交与 ZIP 摘要；完整包在隔离目录验证后切换当前插件安装，保留旧目录与配置备份，并提示重启。用户点击即执行更新，不额外增加批准步骤。开发发布脚本先复核干净源码和制品，再上传并回读，最后创建指向确切提交的 Release；项目专属发布入口通过拆分原共享技能目录链接接入，公共技能仍全部引用 Home。
 
-967 项、构建、文案、实际 CLI/driver、六 SDK、1920×1080 两种平台标识的更新交互通过。SDK 契约发现并补齐实际 Cordis profileContext 注入，测试包同步正式目录布局。完整证据与边界见[验证记录](../../../docs/verification/2026-11-16-windows-plugin-updates.md)，当前事实见[安装与更新](../current/plugin-updates.md)。本轮不宣称 Windows 实机、正式 GitLab 发布或真实 DSH 重载通过。
+968 项、构建、文案、实际 CLI/driver、六 SDK、1920×1080 两种平台标识的更新交互通过。SDK 契约发现并补齐实际 Cordis profileContext 注入，测试包同步正式目录布局。完整证据与边界见[验证记录](../../../docs/verification/2026-11-16-windows-plugin-updates.md)，当前事实见[安装与更新](../current/plugin-updates.md)。本轮不宣称 Windows 实机、正式 GitLab 发布或真实 DSH 重载通过。
+
+干净源码实际生成完整四目标包并经真实更新服务安装到临时 profile，保留数据与无关配置。真实 GitLab HTTPS 检查暴露当前 Mac 缺少公司根 CA；用户随后明确允许忽略公司 GitLab 证书校验，范围限定固定 HTTPS 主机与项目 API，随包提供可恢复严格校验的配置。真实版本检测与原始文件下载通过，正式 Release 包的远端安装仍待发布后取证。
