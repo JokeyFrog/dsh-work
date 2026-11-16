@@ -60,7 +60,7 @@ export async function codexInteraction(agent: any, method: string, params: any, 
   // Keep new/structured CLI requests usable without guessing their response protocol.
   const answers = await ask([{ id: "response", question: "Codex 需要结构化确认，请填写响应 JSON", detail: JSON.stringify({ method, request: params }, null, 2) }]);
   const raw = answers.find(a => a.id === "response")?.custom;
-  if (!raw) throw Error("Codex 交互已取消");
+  if (!raw) throw new DOMException("Codex 交互已取消", "AbortError");
   return JSON.parse(raw);
 }
 

@@ -163,12 +163,23 @@ export class CodexHarness {
       if (message.id !== undefined) {
         if (input.request) {
           const controller = new AbortController(); interactions.set(message.id, controller);
+          const parent = message.params?.threadId === threadId && message.params?.turnId === turnId && !terminal;
+          const signal = AbortSignal.any([lifetime.signal, controller.signal, ...(parent ? [abort.signal] : [])]);
           try {
-            const parent = message.params?.threadId === threadId && message.params?.turnId === turnId && !terminal;
-            const signal = AbortSignal.any([lifetime.signal, controller.signal, ...(parent ? [abort.signal] : [])]);
             const response = await input.request(message.method,message.params,signal);
             send({id:message.id,result:response});
-          } catch { send({id:message.id,error:{code:-32800,message:"Client interaction cancelled"}}); }
+          } catch (error) {
+            const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+            const cancelled = signal.aborted || error instanceof Error && error.name === "AbortError" || code === "ASK_CANCELLED" || code === "ASK_ABORTED";
+            // Only fixed, known SDK categories cross into the CLI; exception text may contain credentials.
+            const detail = code === "NO_PROVIDER" ? "NO_PROVIDER：没有可应答的 DSH 原生问答客户端，请打开或重新连接当前会话客户端后重试。"
+              : code === "CALLER_NOT_LIVE" ? "CALLER_NOT_LIVE：原 DSH 会话已失效，请在仍活动的会话重新发起审批。"
+              : code === "DELEGATED_CALLER" ? "DELEGATED_CALLER：DSH 子代理不能直接申请人工审批，请交由父代理发起。"
+              : "check the DSH client connection and user-question service before retrying.";
+            send({id:message.id,error:cancelled
+              ? {code:-32800,message:"Client interaction cancelled"}
+              : {code:-32603,message:"Client interaction failed: " + detail}});
+          }
           finally { interactions.delete(message.id); }
         } else send({id:message.id,error:{code:-32601,message:"Unsupported client interaction"}});
         return;

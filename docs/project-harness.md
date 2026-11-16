@@ -46,6 +46,8 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。普通 MCP `form` 保留单选/多选枚举、数组、数值与布尔类型，按原生 schema 校验后才返回 accept，错误输入可修正。网络审批展示目标 host/protocol 与额外权限。嵌套对象解析为 JSON；组合 schema 及允许任意 schema 的 `openai/form` 使用完整 JSON 输入，经相应 draft 的 Ajv 验证后返回，未支持的 schema 拒绝接受。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
 
+原生交互的取消与故障分开返回：中断信号、`AbortError`、`ASK_ABORTED`/`ASK_CANCELLED` 保持 `-32800 / Client interaction cancelled`；其他异常使用 `-32603 / Client interaction failed`。`NO_PROVIDER`、`CALLER_NOT_LIVE`、`DELEGATED_CALLER` 仅附固定的客户端重连、活动会话或交父代理处理提示，不向 CLI 透传异常正文、堆栈、嵌套原因或任意错误码。普通取消决策仍原样返回，结构化确认空回答按标准 `AbortError` 处理。
+
 原生用户问题通过编码 ID 保留 isSecret/isOther，客户端在原生 composer 槽位按该标识呈现；其他问题继续使用原组件。isOther 省略按原生默认 false 处理；有选项时仅显式 true 才允许自由回答，无选项问题保留文本入口。秘密回答使用 password 输入，仅存于组件内存，重挂载、关闭或提交后清空，不调用 DSH 持久草稿 store。禁止其他选项的题目不展示自由输入，宿主根据原问题再次验证选项。正常返回的秘密值仍交给原生 Codex 请求，其后处理由 Codex 管理。
 
 线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标、已完成的原生回合 ID 和原生默认 effort，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
@@ -66,6 +68,14 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 `POST sessions/harness` 接受 `{sessionId}`，返回 `{selection: {harness, source, running, available, reason?} | null}`。来源 source 为 project、conversation 或 task；available 为允许选择的底座数组。`POST sessions/harness/select` 接受 `{sessionId, harness: "dsh" | "codex"}`，成功返回同一 selection 结构。两者复用现有 owner Peer、登录及客户端请求头校验；会话 ID 只允许 1–256 个字母、数字、下划线或连字符，额外字段拒绝。运行中、自动任务与兼容性错误通过现有 HTTP 400 和 error 文案返回。普通对话在原子文件中标记 `source: "conversation"`；旧无标记文件继续视为派发快照，禁止该入口覆盖。
 
-主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。此前 macOS 本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**；Windows 的 DSH **0.2.2-rc.3** / Codex CLI **0.169.0** 及未解除的系统阻塞见下节，不沿用旧环境的通过结论。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+
+## Windows 沙箱登录故障（2026-11-16）
+
+Windows 10 Enterprise 10.0.19044 / DSH 0.2.2-rc.3 / Codex CLI 0.169.0 的[本轮复现与修复记录](verification/2026-11-16-codex-windows-interactions.md)确认：同一个固定只读命令，在原版 app-server 和插件中都返回 `CreateProcessWithLogonW failed: 1385`，用户命令尚未开始；不把原生回合 `completed` 当作工具执行成功。该结果不证明 0.169.0 的其他原生能力已验收，也不因模型配置调整而视为恢复。
+
+可在源码仓库运行 `node --import tsx tests/codex-sandbox-contract.mjs`，使用本机 Codex 配置与沙箱安装、回环合成模型，对照原版 CLI 和插件。两路均固定 `read-only` / `never`，只运行输出标记的命令，不申请或授予额外权限，不调用真实模型、不记录配置或原生提示词。仅匹配父线程/回合/调用 ID 的原生命令完成事件为 completed、退出码为 0、输出独立一行为标记、回合正常结束且没有审批请求才通过；1385 返回非零及固定排查提示。两路分别限时 45 秒，每次运行使用独立目录并记录 running/failed/passed，避免把旧结果当成本轮验收；脱敏结果位置由命令输出。该检查不构成完整原生能力或插件进程树收尾验收。
+
+[Codex 0.169.0 源码](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/windows-sandbox-rs/src/elevated/runner_client.rs)与 [Microsoft API 文档](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createprocesswithlogonw)将此入口指向目标账号的本地交互登录权。需管理员核对沙箱账号及其组的有效 `SeInteractiveLogonRight` / `SeDenyInteractiveLogonRight`、Security 4625 与最终生效的 GPO；Deny 优先于 Allow。本轮无权读取这些系统证据，尚未确认具体拒绝策略。插件不授予系统登录权、不重建账号、不刷新 ACL 或换 shell 重试，也不通过关闭沙箱或自动切换执行器绕过。系统处置后重跑上述差分验收。
 
 官方协议依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)。本项目不修改全局 Codex 或 DSH 配置。

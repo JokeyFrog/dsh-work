@@ -226,7 +226,7 @@ test("native compaction and model discovery use the configured route without rew
 });
 test("a lost turn-start acknowledgement remains unknown through the native DSH bridge", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "codex process contract "));
-  const executable = join(root, "fake codex");
+  const executable = join(root, "fake codex.mjs");
   await writeFile(
     executable,
     `#!/usr/bin/env node
