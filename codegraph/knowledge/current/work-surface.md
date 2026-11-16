@@ -218,3 +218,7 @@ Work 页面和宿主中的插件控件取消蓝色聚焦矩形、聚焦阴影及
 依据为[当前契约](../../../docs/controller.md#近期对话补强与待办协助2026-11-12)、[实现](../../../src/unanswered-replies.ts)与[本地验收](../../../docs/verification/2026-11-12-proactive-replies.md)。本机已加载 develop 的 2c508b4e562b，原生插件唯一组件运行，推荐队列实际处理；原数据与配置保留，真实增量建议语义仍待验收，见[部署记录](../../../docs/verification/2026-11-12-proactive-replies-deployment.md)。
 
 首次重载后发现的一项历史超时误冻结及新增两项兼容回归见[恢复验收](../../../docs/verification/2026-11-13-controller-timeout-recovery.md)，完整回归扩展为850项。
+
+## 推荐生成限制核对（2026-11-16）
+
+当前[推荐 worker](../../../src/unanswered-replies.ts)对完整七天输入另设 16000 tokens 上限，超过后不会调用生成模型；固定超限和其他失败一样以 60 秒退避重试。[独立复核](../../../src/dsh.ts)要求所选推荐模型声明 image 才能核对被引用的原图，已读视觉摘要不能代替该能力。见[本机诊断](../../../docs/analysis/2026-11-16-reply-generation-diagnosis.md)：运行 09d35bb6cabe 的模型声明与该限额分别稳定复现阻断，真实队列仍活动且存在当天新推荐；本轮仅诊断，无源码修复或配置变更。
