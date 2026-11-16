@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目知识入口
 
+- Codex 合入后权限完整性：[分层综合评审](../../docs/verification/2026-11-16-codex-permission-audit.md)、[开发记录](history/20261116-codex-permission-audit.md)。
+
 - 权威来源：[项目源映射](sources/project-source-map.md)。
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 插件安装与发布：[当前契约](current/plugin-updates.md)、[Windows 与更新开发记录](history/20261116-windows-plugin-updates.md)。

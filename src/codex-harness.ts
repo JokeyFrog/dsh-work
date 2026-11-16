@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
@@ -112,9 +113,7 @@ export class CodexHarness {
       for (const controller of interactions.values()) controller.abort();
       interactions.clear();
       input.signal?.removeEventListener("abort", cancel);
-      child.stdin.end(); child.kill();
-      const timer = setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 2000);
-      timer.unref();
+      stopCodexProcess(child);
       if (key && this.clients.get(key)?.dispose === dispose) this.clients.delete(key);
       this.disposers.delete(dispose);
     };
@@ -309,6 +308,30 @@ export class CodexHarness {
       throw error;
     }
   }
+}
+
+/** EOF lets the official npm launcher reap the native process and its resources. */
+function stopCodexProcess(child: ChildProcessWithoutNullStreams) {
+  child.stdin.end();
+  let forceTimer: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => child.exitCode === null && child.signalCode === null && child.pid !== undefined;
+  const timer = setTimeout(() => {
+    if (!alive()) return;
+    if (process.platform === "win32") {
+      // Windows kill() terminates the launcher without running its signal handlers.
+      // Target only this still-live, owned PID tree; never kill by executable name.
+      execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+        ["/PID", String(child.pid), "/T", "/F"], {windowsHide:true,timeout:3000}, () => {
+          if (alive()) child.kill("SIGKILL");
+        });
+    } else {
+      child.kill("SIGTERM");
+      forceTimer = setTimeout(() => { if (alive()) child.kill("SIGKILL"); }, 1000);
+      forceTimer.unref();
+    }
+  }, 1000);
+  timer.unref();
+  child.once("exit", () => { clearTimeout(timer); clearTimeout(forceTimer); });
 }
 
 // JSON strings are valid TOML basic strings; objects need TOML inline-table syntax.
