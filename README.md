@@ -32,7 +32,9 @@ Work 模式复用 DSH 左侧导航，“消息”“待办事项”和其后的�
 
 ## 安装
 
-需要 Node.js 22+ 和带原生凭据服务的 DSH 0.2.2-rc.2。内置 JavaScript CLI 处理业务请求，OA 登录直接使用公司加密协议；原官方二进制仅保留来源追溯，不再是运行依赖，见[来源说明](vendor/PROVENANCE.md)。
+0.3.0 起支持 GitLab 发布包更新。Work 用户名右侧发现“新版本”后点击更新，完成后正常重启 DSH 生效。首版按下方安装一次；开发发布命令、凭据方式及 Windows 自测见[安装与更新发布](docs/plugin-updates.md)。
+
+需要 Node.js 22.16+ 和带原生凭据服务的 DSH 0.2.2-rc.2。内置 JavaScript CLI 处理业务请求，OA 登录直接使用公司加密协议；原官方二进制仅保留来源追溯，不再是运行依赖，见[来源说明](vendor/PROVENANCE.md)。
 
 ```sh
 npm ci
@@ -42,7 +44,7 @@ npm run install:dsh
 
 退出并重新打开 DSH。安装脚本在 `~/.dsh/profiles/desktop` 建立插件链接，通过 `dsh.profile.bundles` 启用包内 `cordis.patch.yml`，使插件显示在原生“插件 → 已安装插件”列表。原来的直接加载块会迁移移除，避免重复加载；其他配置和数据保留，原配置备份到 `.runtime/install-backups/`，兼容旧包名称迁移。移动源码目录后需再次安装。
 
-打包后的 `.tgz` 可解压到固定目录，在 `package` 内运行 `npm install --omit=dev`、`npm run install:dsh`。包内包含构建结果与 macOS SSO 窗口程序。本机无需重复安装。
+GitLab Release 的 `.zip` 已包含运行依赖，解压到固定目录后运行 `node scripts/install.mjs`，再退出并重新打开 DSH。旧 `.tgz` 可解压到固定目录，在 `package` 内运行 `npm install --omit=dev`、`npm run install:dsh`。包内包含构建结果与 macOS SSO 窗口程序。本机无需重复安装。
 
 当前 DSH OA 登录使用官方加密协议直接取令牌，无需原始 Intel 登录程序、Rosetta 或独立钥匙串授权。OA、项目 SSH 和记忆中心凭据统一使用 DSH 原生服务；当前默认提供方将值存于仅本人可读的 `~/.dsh/.credentials.yaml`，并非系统加密。用户已明确选择此方式。
 

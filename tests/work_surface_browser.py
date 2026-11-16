@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
@@ -68,6 +69,14 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.plugin_updates_only:
+        from plugin_updates_browser import verify_plugin_updates
+        result = verify_plugin_updates(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
 
     if args.conversation_cli_only:
         from conversation_cli_browser import verify_conversation_cli

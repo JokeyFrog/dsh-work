@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 Windows 安装识别与 GitLab 更新发布以[安装与发布契约](../../../docs/plugin-updates.md)、[当前摘要](../current/plugin-updates.md)及[本轮验证](../../../docs/verification/2026-11-16-windows-plugin-updates.md)为准。0.3.0 支持 npm/pnpm Codex 入口和 Windows junction，用户名旁新版本按钮安装经提交/摘要校验的完整发布包，重启生效；977 项、真实 CLI/driver、六 SDK、受控浏览器及候选完整包的临时安装通过。用户确认忽略固定公司 GitLab 项目的证书校验后，真实版本检查和原始文件下载通过；Windows 实机由用户后续验证，本轮未发布 GitLab 工作台 Release 或切换实际安装。
+
 2026-11-16 对话 CLI 下拉及模型保持以[执行契约](../../../docs/project-harness.md)、[样式契约](../../../docs/ui-style.md)和[源码验收](../../../docs/verification/2026-11-16-conversation-cli.md)为准；用户随后授权立即重载，本机固定发布 04c9f986b12d 的实际下拉、新对话选模、46 制品及原数据/配置保留通过，见[本机验收](../../../docs/verification/2026-11-16-conversation-cli-deployment.md)。未向现有业务对话发测试消息。
 
 2026-11-16 [桌面重载与 Grok 4.5 真实 API 验收](../../../docs/verification/2026-11-16-codex-grok45-deployment.md)为当前安装依据：固定发布 191a4caf5965 已正常加载、唯一插件启用运行、43 制品一致。954 项、六 SDK、原生 CLI/driver、三个组件浏览器入口通过；DSH grok/grok-4.5 Responses 路由实际两轮、三次原生命令，文件读写/skill/同线程续聊及独立原生压缩通过。原数据、2398 个日志前缀、九份配置及默认模型/同步状态保留。完整备份、旧发布和验收会话保留；真实业务投递、长期中断及跨平台未验收。

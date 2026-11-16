@@ -1,6 +1,6 @@
 // Offline contract check against the installed DSH runtime; no profile, model or external traffic.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -13,8 +13,9 @@ const root=await mkdtemp(resolve('.runtime/channel-contract-'));
 try {
   const outfile=join(root,'host.mjs');
   await build({entryPoints:['src/dsh.ts'],outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
-  const pluginFile=join(root,'plugin.mjs');
+  const pluginFile=join(root,'lib/index.js');
   await build({entryPoints:['src/index.ts'],outfile:pluginFile,bundle:true,platform:'node',format:'esm',packages:'external'});
+  await cp('package.json',join(root,'package.json'));
   const {inject,apply:applyWorkbench}=await import(pathToFileURL(pluginFile));
   const {DshHost}=await import(pathToFileURL(outfile));
   const session=Session.create('channel-contract');

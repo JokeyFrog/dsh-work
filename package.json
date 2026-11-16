@@ -1,6 +1,6 @@
 {
   "name": "dsh-amr-test-work",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "amr-test-work 智能测试工作台 · DSH 本地插件",
@@ -21,7 +21,8 @@
     "cordis.patch.yml",
     "scripts/install.mjs",
     "scripts/uninstall.mjs",
-    "assets"
+    "assets",
+    "scripts/verify-windows.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -56,7 +57,10 @@
     "uninstall:dsh": "node scripts/uninstall.mjs",
     "test:ui": "python3 tests/work_surface_browser.py",
     "test:memory-live": "node --import tsx tests/memory-live.ts",
-    "test:memory-ui": "python3 tests/memory_live_browser.py"
+    "test:memory-ui": "python3 tests/memory_live_browser.py",
+    "release:prepare": "node --import tsx scripts/release-plugin.ts prepare",
+    "release:publish": "node --import tsx scripts/release-plugin.ts publish",
+    "test:windows": "node scripts/verify-windows.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -80,7 +84,11 @@
     "@types/yauzl": "3.4.0",
     "clsx": "2.1.1",
     "esbuild": "0.28.2",
+    "fflate": "0.8.2",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=22.16"
   }
 }

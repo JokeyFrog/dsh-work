@@ -1,4 +1,6 @@
-import { execFile } from "node:child_process";
+import { platformInfo } from "./platform.js";
+import { gitlabCredential } from "./gitlab-client.js";
+export { gitlabCredential } from "./gitlab-client.js";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -23,23 +25,7 @@ export class CastError extends Error {
 }
 
 export function castSupported(platform: string, arch: string) {
-  return platform === "win32" && (arch === "x64" || arch === "ia32");
-}
-
-/** Never invokes an interactive login or stores/returns credentials to the client. */
-export async function gitlabCredential(signal?: AbortSignal): Promise<Record<string, string>> {
-  return new Promise(resolve => {
-    const child = execFile("git", ["-c", "core.askPass=", "credential", "fill"], {
-      timeout: 8000, maxBuffer: 16 * 1024, windowsHide: true, signal,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" },
-    }, (error, stdout) => {
-      if (error) return resolve({});
-      const password = stdout.split(/\r?\n/).find(line => line.startsWith("password="))?.slice(9);
-      resolve(password ? { "PRIVATE-TOKEN": password } : {});
-    });
-    child.stdin?.on("error", () => {});
-    child.stdin?.end("protocol=https\nhost=iris.hikvision.com.cn\n\n");
-  });
+  return platformInfo(platform, arch).cast;
 }
 
 /** Fixed HTTPS origin, no redirects, trusted system CA + Node CA, bounded streaming. */

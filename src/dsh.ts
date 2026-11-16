@@ -1,3 +1,4 @@
+import { hostPlatform } from "./host-platform.js";
 import { LoginRedactions, redactLogin } from "./controller-credentials.js";
 import { AbortableCalls } from "./abortable-calls.js";
 import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema, todoIdentityReviewSchema } from "./controller-schema.js";
@@ -632,7 +633,7 @@ export class DshHost implements Host {
     ], signal));
   }
   private async saveImage(image: { bytes: Uint8Array; mime: string; name: string }) {
-    if (process.platform === "darwin" && process.versions.electron) {
+    if (hostPlatform.mac && process.versions.electron) {
       // DSH 0.2.1-rc.5 packs sharp's binary into asar despite also shipping an
       // unpacked copy. Load that copy so its sibling libvips can resolve via rpath.
       const hostRequire = createRequire(join(dirname(process.execPath), "../Resources/app.asar/dsh/package.json"));
@@ -1003,7 +1004,7 @@ export class DshHost implements Host {
     return answer;
   }
   async cloudSignIn(base: string): Promise<string> {
-    if (process.platform !== "darwin")
+    if (!hostPlatform.cloudLogin)
       throw new Error("平台登录窗口目前支持 macOS");
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");

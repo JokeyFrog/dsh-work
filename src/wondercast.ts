@@ -1,3 +1,5 @@
+import { hostPlatform } from "./host-platform.js";
+import { platformInfo } from "./platform.js";
 import http from "node:http";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -33,7 +35,7 @@ export class WonderCastDriver {
   private abort = new AbortController();
   private cleanups = new Set<Promise<void>>();
   constructor(private dataRoot: string, options: Partial<DriverOptions> = {}) {
-    this.options = { platform: process.platform, arch: process.arch,
+    this.options = { platform: hostPlatform.platform, arch: hostPlatform.arch,
       install: installCastPackage, launch: spawn, startupTimeoutMs: 10_000, ...options };
   }
   get isConnected() { return this.run?.ws?.readyState === WebSocket.OPEN; }
@@ -42,7 +44,7 @@ export class WonderCastDriver {
     const supported = castSupported(platform, arch);
     return { platform, arch, supported, installed: supported && !!this.detectExecutable(),
       downloadAvailable: supported, downloadUrl: CAST_PACKAGE.url, releaseUrl: CAST_PACKAGE.releaseUrl,
-      message: supported ? undefined : platform === "darwin"
+      message: supported ? undefined : platformInfo(platform, arch).mac
         ? "当前发布包尚未提供真正的 macOS 投屏组件，不能在 Mac 上下载安装；需补齐并验证官方 Mac 组件。"
         : `当前发布包暂不支持此系统或架构（${platform}/${arch}）。` };
   }
@@ -168,7 +170,7 @@ export class WonderCastDriver {
   }
   private async terminateChild(child: ChildProcess): Promise<void> {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    if (process.platform !== "win32" || !child.pid) { child.kill(); return; }
+    if (!hostPlatform.windows || !child.pid) { child.kill(); return; }
     // The Windows helper starts HChangeSoundCard/vscman children. Kill ONLY the
     // live PID we spawned and its descendants, never by image name or desktop PID.
     await new Promise<void>(resolve => {

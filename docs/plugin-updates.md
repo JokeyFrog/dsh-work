@@ -1,0 +1,65 @@
+---
+status: current
+updated: 2026-11-16
+---
+# 插件安装识别与更新发布
+
+工作台 0.3.0 引入 GitLab 更新。首版仍需按 [README](../README.md#安装)安装一次；后续在 Work 用户名右侧显示带下载图标的“新版本”。点击即下载、校验并准备新版本，完成后显示“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。
+
+## 统一系统能力
+
+[平台能力](../src/platform.ts)统一 Mac/Windows、路径分隔、可执行后缀、目录链接类型、平台登录和投屏能力；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。投屏仍只提供 Windows x86/x64 组件，平台 SSO 窗口仍为 Mac 功能；统一识别不改变这些组件本身的支持范围。客户端只用宿主提供的 data-platform 处理自身窗口布局，不用浏览器系统推断后台主机。
+
+Codex 检查 PATH、Mac 常用位置、Windows npm/pnpm 目录与用户 `.local/bin`。支持原生 exe、npm/pnpm 的 cmd/ps1 入口及绝对路径 AMR_CODEX_BIN。Windows 命令脚本只用于定位官方 codex.js，由 Node 启动官方入口，不把脚本文本交给命令解释器。保留 Codex 原生 app-server、权限、工具、skills/MCP、审批和压缩。源码安装和更新均使用 Windows junction，避免依赖管理员创建目录符号链接。
+
+## 版本来源和包
+
+固定仓库为公司 GitLab 的 chenzhijie5/amr-test-work（项目 ID 9123）。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定 Release，按数值版本选取，忽略投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台至多每十五分钟检查一次，失败保留现有工作台。
+
+Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes 和 sha256。ZIP 不超过 100 MB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证包身份、版本、提交、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
+
+下载只访问固定 GitLab HTTPS 地址，拒绝跳转。需要认证时沿用现有 Git 凭据管理器，凭据留在后台。清单提交须与 GitLab Release 的提交一致。更新为单飞，独占锁避免重复切换；安装配置并发变化时停止本次更新。配置提交失败恢复原链接和 manifest，保留备份。下载或校验失败可从原按钮重试。
+
+用户确认允许忽略公司 GitLab 证书校验，因此随包配置 `gitlabTLSVerify: false`，仅应用于固定 HTTPS 主机和项目 9123 API；拒绝其他主机、其他项目和 URL 归一化后越界的地址，其他产品连接继续沿用自身设置。需要严格证书验证时将该配置改为 true；读取 Node 默认和系统 CA，也支持启动前配置 `NODE_EXTRA_CA_CERTS`。包的版本、Release 提交、大小和 SHA256 校验始终执行。
+
+## 接口
+
+沿用工作台的 owner Peer 准入、客户端标识和 POST 边界。
+
+| 请求 | 输入 | 结果 |
+| --- | --- | --- |
+| GET navigation | 无 | 附加 update 状态；触发到期版本检查，不等待网络 |
+| GET updates/status | 无 | currentVersion、phase，以及可选 latestVersion、downloadedBytes、totalBytes、error、checkedAt |
+| POST updates/check | 空对象 | 明确刷新版本检查后返回状态 |
+| POST updates/install | version | 只接受当前已校验的目标版本，立即返回任务状态；后续由 navigation/status 读取 |
+
+phase 为 idle、checking、available、downloading、installing、ready 或 error。ready 表示安装入口已切换、需要重启，当前进程仍运行 currentVersion；只有新进程实际加载新包后 currentVersion 才变化。客户端不提交下载地址或安装路径。
+
+## 开发环境发布
+
+调用项目专属 [release-dsh-workbench](../.agents/skills/release-dsh-workbench/SKILL.md)，或直接要求 AI“发布工作台插件”。也可在当前项目执行：
+
+```sh
+pnpm run release:prepare
+pnpm run release:publish
+```
+
+发布机需要 Node.js 22.16+、npm、Git、已认证的 glab 和 Python 3（Mac 命令 python3，Windows 命令 python）；Mac 还需要 Xcode Command Line Tools。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序一同装入包；Mac 构建会生成 arm64/x64 通用登录组件，清单声明 Mac 两种架构及 Windows x64/ARM64。Windows 构建只声明 Windows 目标。
+
+publish 要求制品对应当前提交且该提交已进入最新查询的远端 develop。使用已有 glab 认证，先上传并回读校验 ZIP 与清单，再创建指向精确提交的 Release；已有相同包可以复核，不覆盖同版本的不同内容。制品和发布结果在忽略目录 `.runtime/plugin-releases/<版本>/`。发布包与本机 DSH 重载是两个操作。
+
+官方接口：[Releases](https://docs.gitlab.com/api/releases/)、[Generic Packages](https://docs.gitlab.com/user/packages/generic_packages/)。
+
+## Windows 后续实机验收
+
+用户已选择后续自行验收。本轮 macOS、受控 Windows 路径与浏览器布局验证不作为 Windows 实机通过证据。
+
+在已安装 DSH 和 Codex CLI 的 Windows 10/11 电脑上，进入已构建源码目录或解压的发布包运行：
+
+```powershell
+node scripts/verify-windows.mjs
+```
+
+该入口使用真实 Codex CLI 和隔离的合成 Responses 服务，不访问业务模型或现有会话。验证实际安装识别、原生命令、中文/空格路径、文件读写、skill、同线程续聊、停止，以及临时 profile 的 Windows junction 切换与失败回滚。沿用原生沙箱；若官方 CLI 提示 Windows 沙箱尚未完成初始化，先按其提示初始化后重试。结果保存到当前目录 `.runtime/verification/windows/acceptance.json`。
+
+再在 Windows DSH 中检查：选择 Codex 的真实项目对话能执行和续聊；发布高于当前版本的工作台 Release 后，用户名右侧出现“新版本”；点击并等到“待重启”，正常重启 DSH，确认加载新版本且原账号、模型、项目和会话保留。
