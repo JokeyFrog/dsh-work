@@ -20,7 +20,7 @@ import type {
   ControllerResult,
   DispatchRule,
 } from "../src/controller-schema.js";
-import type { Host, Message, Todo, WorkProject } from "../src/types.js";
+import type { Host, Message, Reply, Todo, WorkProject } from "../src/types.js";
 
 const config = {
   provider: "test",
@@ -5214,6 +5214,17 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
 
+for(const progress of [true,false])test(`reply coverage: a new recommendation preserves an existing ${progress?"progress recommendation":"personal draft"}`,async t=>{
+  const {w,p,host}=await fixture(t);const m=reviewMessage("current-recommendation");w.s.messages.push(m);
+  const {replySnapshot,currentUnansweredReply}=await import("../src/reply-feedback.js");
+  const original:Reply={id:"saved-draft",runId:"saved-draft",chatId:m.chatId,at:[m.senderId],state:"draft",text:"原先保留的草稿正文",
+    ...(progress?{recommendation:{owner:"owner",controllerId:p.id,sourceIds:[m.id],snapshot:replySnapshot(w.s,m.chatId),text:"原先保留的草稿正文",verifiedAt:Date.now()-16*60000,confidence:.95,reason:"已核实的历史进展"}}:{})};
+  w.s.replies.push(structuredClone(original));assert.equal(currentUnansweredReply(w.s,w.s.replies[0]!),true);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.deepEqual(w.s.replies.find(r=>r.id===original.id),original);
+  assert.equal(w.progress.draftReplies,1);assert.equal(w.s.replies.length,2);
+});
+
 for(const mode of ["closed","dismissed","other-request","new-request"] as const)test(`reply coverage: terminal request ${mode} respects the stopped topic`,async t=>{
   const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";
   const stopped=addLifecycleTodo(w,p,"stopped-request");stopped.state=mode==="dismissed"?"dismissed":"closed";
@@ -6006,16 +6017,18 @@ test("latest recommendation uses private history and skips obsolete drafts befor
   await w.controller.unanswered.run();
   const {pendingReplies}=await import("../src/reply-feedback.js");
   assert.equal(pendingReplies(w.s).length,1);
+  const original=structuredClone(w.s.replies[0]!);
   const newer={...reviewMessage("newest-topic",1000),seq:3};w.s.messages.push(newer);
   assert.equal(pendingReplies(w.s).length,0);
   await w.controller.unanswered.run();assert.equal(w.s.replies.length,1,"do not fall back to an older topic during the grace period");
   newer.time=Date.now()-4000;
   await w.controller.unanswered.run();
-  assert.equal(w.s.replies.length,1,"new recommendation replaces old drafts in the conversation");
+  assert.equal(w.s.replies.length,2,"new recommendation preserves the other source's history");
+  assert.deepEqual(w.s.replies.find(r=>r.id===original.id),original);
   assert.deepEqual(pendingReplies(w.s)[0]!.unanswered!.sourceIds,[newer.id]);
   w.s.messages.push({...reviewMessage("owner-answered"),seq:4,own:true});
   assert.equal(pendingReplies(w.s).length,0);
-  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1);
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,2);
 });
 
 test("a recommendation expires at the weekly boundary and when supporting context is edited",async t=>{
