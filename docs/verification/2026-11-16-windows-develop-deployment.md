@@ -26,7 +26,7 @@ updated: 2026-11-16
 | 原安装链接 | `~/.dsh/profiles/desktop/node_modules/dsh-amr-test-work` junction 原指向 `E:\知识汇总\projects\amr-test-work`（该目录 HEAD `f2501f6`，构建于 2026-11-06），未删除 |
 | 切换 | 先建新 junction 再删除旧链接并改名落位，路径不变，仅目标改为 `.runtime/releases/9f4dbbe` |
 | `node scripts/install.mjs` | 通过；`profile/package.json` 的依赖 link 指向新发布目录，`dsh.profile.bundles` 仍只含一次 `dsh-amr-test-work` |
-| `cordis.patch.yml` | 安装器读取内容与写入后一致（SHA256 均为 `653996BF…10A83B`），未增删用户配置；文件中不存在旧 `insert` 加载块 |
+| `cordis.patch.yml` | 安装器三次运行的读取内容与写入后内容逐次一致（SHA256 均为 `653996BF…10A83B`），未增删用户配置；文件中不存在旧 `insert` 加载块。会话期间该文件在 `yibu` provider 下多出 `retryPolicy.mode: always`（14:21 备份之后、首次安装之前已由运行中的 DSH 写入，YAML 结构与条目 id 未变），与本轮安装无关 |
 
 制品摘要（`84926ba` 实际安装内容，与 `995f511` 构建一致）：
 
