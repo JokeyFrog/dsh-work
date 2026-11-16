@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 项目关联后的原生对话隔离以[执行契约](../../../docs/project-harness.md)、[当前摘要](../current/project-harness.md)及[本轮验证](../../../docs/verification/2026-11-16-native-model-isolation.md)为准：项目默认 CLI 只初始化新对话，已有对话保留执行归属和模型，首次执行保存会话快照；运行中步骤、恢复、手动切换和任务冻结有回归覆盖。本轮为源码与隔离安装 SDK 验证，未重载运行中的插件。
+
 2026-11-16 项目通道对话关联与切换以[通道契约](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)、[当前摘要](../current/hikbot-platform-gateway.md)及[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)为准：普通项目增加 `/bind`、`/switch`，仅选择当前项目原生对话；保留待办命令和主控、云端归属。本轮仅本地与隔离 SDK 验证，未重载真实插件或发送通道测试消息。
 
 2026-11-16 主控三路并发以[配置契约](../../../docs/controller.md#后台并发配置2026-11-16)、[当前摘要](../current/work-surface.md#主控后台并发2026-11-16)及[验证与发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)为准：消息整理、事项复核、推荐回复默认均为 1，范围 1–2，旧配置与待生效值同时迁移；0.3.1 已由 MR !104 合入并从 9f34aa9e 发布稳定 Release，ZIP/清单逐字节回读和标签源提交一致；本机仍为 0.3.0，未重载。
