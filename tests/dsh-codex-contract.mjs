@@ -22,6 +22,9 @@ const {LlmError,createUserMessage,isAgentLoopRequest}=llmSdk;
 const {SystemPrompt}=await load("dsh-system-prompt");
 const {ToolsService}=await load("dsh-tools");
 const {UserQuestionService}=await load("dsh-user-questions");
+const {SessionProjectionRegistry}=await load("dsh-session-projection");
+const {SandboxPolicyService,setSandboxMode}=await load("dsh-sandbox-policy");
+const {ApprovalService,setApprovalPolicy}=await load("dsh-user-approval");
 const {NativeToolExecutor}=await load("dsh-tool-executor-native");
 const {ReactLoopAgent,inboxProjectionDefinition:inboxProjection}=await nativeLoop(sdk);
 await mkdir(".runtime/native-chat-compat",{recursive:true});
@@ -53,6 +56,8 @@ const server=createServer(async(req,res)=>{
    output=[message("先读取 README，再汇总结果。","commentary"),call(mode==="steer"?"A":"README.md")];
   }else if(mode==="steer"&&wire===2){
    assert.ok(inputs.includes("改读 B"),"native turn/steer must reach Codex before it plans another tool");output=[call("B")];
+  }else if(mode==="full-access"&&wire===1){
+   output=[{type:"function_call",id:"full-write",call_id:"full-write",name:"exec_command",arguments:JSON.stringify({cmd:"printf DSH_NATIVE_FULL > FULL_ACCESS_FILE",max_output_tokens:100}),status:"completed"}];
   }else if(mode==="approval-cancel"&&wire===1){
    output=[{type:"function_call",id:"cancel-approval",call_id:"cancel-approval",name:"exec_command",arguments:JSON.stringify({cmd:"touch NEVER_APPROVED",sandbox_permissions:"require_escalated",justification:"Synthetic native approval cancellation fixture",max_output_tokens:100}),status:"completed"}];
   }else if(mode==="file"&&wire===1){
@@ -82,6 +87,9 @@ new SystemPrompt(ctx,{includeHarnessIdentity:false,includeRuntimeContext:false})
 const tools=new ToolsService(ctx);tools.setExecutor(new NativeToolExecutor(ctx));
 tools.guard(()=>assert.fail("Codex tools must never enter the DSH executor"));
 new UserQuestionService(ctx);
+await ctx.plugin(SessionProjectionRegistry);
+await ctx.plugin(SandboxPolicyService,{mode:"read-only",workspaceRoot:cwd,additionalWritableRoots:[]});
+await ctx.plugin(ApprovalService,{policy:"ask"});
 ctx.on("user-questions/request",request=>{
  assert.equal(mode,"approval-cancel");
  const question=request.questions[0];assert.ok(question.options.some(o=>o.label==="拒绝并结束本轮"));
@@ -134,6 +142,8 @@ ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id,
 const harness=new CodexHarness({home});
 const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
 harness.start=async input=>{
+ assert.equal(input.policy.sandbox,mode==="full-access"?"danger-full-access":"read-only");
+ assert.equal(input.policy.approvalPolicy,mode==="full-access"?"never":"on-request");
  const control=await nativeStart(input),nativeSteer=control.steer;
  control.steer=async(...args)=>{
   const restored=session.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init());
@@ -182,6 +192,12 @@ try{
  assert.equal(nativeCalls,2);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
  results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
+ mode="full-access";setSandboxMode(session,"danger-full-access");setApprovalPolicy(session,"never");
+ await Promise.resolve();
+ assert.equal(await chat("按当前完全权限写入临时验证文件"),finalText);
+ assert.equal(await readFile(join(cwd,"FULL_ACCESS_FILE"),"utf8"),"DSH_NATIVE_FULL");
+ setSandboxMode(session,"read-only");setApprovalPolicy(session,"ask");await Promise.resolve();
+ results.nativeSessionPermissions=true;results.fullAccessFileWrite=true;
  mode="plain";
  agent.model.select({provider:"fixture",model:"fixture-alternate",reasoningEffort:"low"});
  assert.equal(await chat("使用手动选择的其他 Responses 模型"),finalText);

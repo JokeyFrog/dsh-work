@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目执行底座
 
+2026-11-16 合入后[综合复审](../../../docs/verification/2026-11-16-codex-permission-audit.md)确认 !114 已合入，但真实 SDK 又复现直接访问 sandboxPolicy 的 Cordis 作用域错误。本轮使用精确 Agent context 公共 get 读取 sandbox/approval/userQuestions，缺失服务整体收紧；MCP 回答校验问题和可选范围，取消后迟到回答拒绝。释放改为 EOF 优先及自有进程有界终止，Windows 使用本次 PID 子树。两版 CLI 0.147.0/0.169.0 的 macOS 分层矩阵、实际 DSH driver 已通过；Windows 1385、最新桌面/人工审批与整进程树另验。DSH 专属安装不等于 Codex 原生资源发现。本记录接续下方历史，不以旧全量通过认定完整权限验收。
+
 2026-11-16 全量续修保留下述 Codex 权限与交互修复，并与最新 develop 的通道命令、原生会话隔离共同集成；Windows 外部 CLI、路径、Store 原子替换和测试同步按[开发工具当前事实](development-tooling.md)核对，最新门禁和合入状态见[续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)。下面 1013 项 / 37 败与“只推送未合入”是前轮权限任务的历史结果，不作为续修结果。
 
 2026-11-16 项目关联隔离修复：项目底座只作为新对话的初始值；已有对话按独立选择或执行历史保留 CLI，原生 DSH 非 Responses 模型可继续。首次原生执行前保存对话底座与创建时间，运行中步骤、失败恢复及重启续聊保持选择，相同 ID 的新会话不继承旧快照；显式切换和自动派发规则保留。源码与安装 SDK 验证见[本轮记录](../../../docs/verification/2026-11-16-native-model-isolation.md)，本轮未更新运行中的 DSH 插件。

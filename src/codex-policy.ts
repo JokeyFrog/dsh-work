@@ -6,7 +6,11 @@ export type CodexPolicy = {
 
 /** Read the exact Session's native knobs, never a menu label or ambient Codex config. */
 export function codexSessionPolicy(agent: any): CodexPolicy {
-  const sandboxService = agent.ctx?.sandboxPolicy, approval = agent.ctx?.approval;
+  // Agent scopes do not inherit the plugin's injected services. Cordis get()
+  // resolves optional, active services in that exact scope without a property trap.
+  const ctx = agent.ctx;
+  const sandboxService = typeof ctx?.get === "function" ? ctx.get("sandboxPolicy") : ctx?.sandboxPolicy;
+  const approval = typeof ctx?.get === "function" ? ctx.get("approval") : ctx?.approval;
   const safe: CodexPolicy = { sandbox: "read-only", approvalPolicy: "never" };
   if (typeof sandboxService?.resolve !== "function" || typeof approval?.overrideOf !== "function") return safe;
   const resolved = sandboxService.resolve({ session: agent.session });

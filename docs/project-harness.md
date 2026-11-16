@@ -4,6 +4,14 @@ updated: 2026-11-16
 ---
 # 项目执行底座
 
+## 合入后分层验收（2026-11-16）
+
+最新完整性结论见[综合评审](verification/2026-11-16-codex-permission-audit.md)：!114 已合入，本轮又修正实际 Cordis Agent 作用域中的服务访问错误，sandbox/approval/userQuestions 通过同一上下文的公共 get 读取。MCP 授权回答必须匹配问题和本次提供的选项；问答返回后再检查取消。旧报告的全量通过不替代 Windows 受限登录、桌面加载和人工审批验收。
+
+executor 运行中释放先请求取消，独立两秒截止计时保证进入 stop；进入 stop 阶段即关闭 RPC，再向进程发送 EOF，给原生 CLI/启动器 1 秒清理。仍存活时只终止本次自有进程，Windows 用其 PID 子树（3 秒命令限时），其他系统 TERM 后最多再等 1 秒 KILL。Windows 整进程树仍需实机证明。
+
+`node --import tsx tests/codex-permission-matrix.mjs --all` 使用隔离 home、项目与回环模型/MCP 检查三种模式下的 Skill 正文/脚本、工具和项目内外读写；默认不带参数只验受限模式。实际成功需要原生命令回执和磁盘效果一致。DSH 专属 `.dsh/skills`、`.dsh/memory-center.json` 不自动转为 Codex 原生资源；Codex 使用自身发现路径及 MCP 配置。MCP 服务授权独立于文件沙箱，技能加载也不授予脚本执行权限。
+
 2026-11-15 已按[修复验收](verification/2026-11-15-always-on-codex-boundaries.md)处理[前轮再审](verification/2026-11-14-codex-compatibility-recheck.md)的原始样例。[独立落地复查](verification/2026-11-15-codex-landing-audit.md)保留的 isOther 默认值、dependentRequired 任意表单两项 P2 已按[本轮收敛](verification/2026-11-15-codex-p2-closure.md)修正。2026-11-16 已从固定发布 191a4caf5965 正常重载本机 DSH，954 项及原生 CLI/SDK/组件交互通过；DSH 配置的 Grok 4.5 实际原生工具、skill、同线程续聊及独立原生压缩通过，见[桌面与真实 API 验收](verification/2026-11-16-codex-grok45-deployment.md)。长期运行和真实业务投递仍分别验收。
 
 Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
@@ -24,7 +32,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 用户明确选择完整保留 Codex 原生能力：DSH 负责界面、会话入口和模型路由，官方 Codex CLI 的 `app-server` 负责完整 agent 循环、shell、终端会话、文件修改、skills、MCP、审批、上下文与压缩。插件不修改 CLI，不过滤其工具目录、工具调用或 Responses 载荷，不把调用转给 DSH 执行器，不关闭原生功能，也不另写一套工具循环。
 
-生产进程继承正常的环境、`CODEX_HOME`、个人配置和项目配置；当前模型使用 DSH 的自定义 HTTP Responses 提供方与上下文容量。普通手动对话的执行权限以 **DSH 当前会话**为准，不继承可能更宽或更窄的全局 Codex 权限；[权限适配](../src/codex-policy.ts)在每次新回合提交前从 `agent.ctx.sandboxPolicy.resolve({ session: agent.session })` 读取文件策略，从 `agent.ctx.approval.overrideOf(agent.session) ?? agent.ctx.approval.config.policy ?? "ask"` 读取审批策略。DSH 的 `ask` 映射 `on-request`，`never` 映射 `never`；菜单“完全权限”的默认组合为 `danger-full-access` / `never`，即 Codex YOLO 等价权限。任一必要服务缺失或沙箱解析无结果时，整体回退 `read-only` / `never`，未知枚举拒绝执行。
+生产进程继承正常的环境、`CODEX_HOME`、个人配置和项目配置；当前模型使用 DSH 的自定义 HTTP Responses 提供方与上下文容量。普通手动对话的执行权限以 **DSH 当前会话**为准，不继承可能更宽或更窄的全局 Codex 权限；[权限适配](../src/codex-policy.ts)在每次新回合提交前通过 `agent.ctx.get("sandboxPolicy")` 和 `agent.ctx.get("approval")` 取得当前作用域仍活动的权威服务，再由 `resolve({ session: agent.session })` 与 `overrideOf(agent.session) ?? config.policy ?? "ask"` 读取文件与审批策略。实际 Agent 作用域不能直接读取未 inject 的服务属性；缺失服务使用下述收紧规则。DSH 的 `ask` 映射 `on-request`，`never` 映射 `never`；菜单“完全权限”的默认组合为 `danger-full-access` / `never`，即 Codex YOLO 等价权限。任一必要服务缺失或沙箱解析无结果时，整体回退 `read-only` / `never`，未知枚举拒绝执行。
 
 线程创建、恢复或分叉显式传递原生 `sandbox` / `approvalPolicy`，每个 `turn/start` 另显式传递 `sandboxPolicy` / `approvalPolicy`；仅在线程创建时设置不能覆盖后续切换。workspace-write 的根来自 DSH resolver，Windows 子进程不扩展到仅文件工具支持的额外写根。自动派发的显式快照策略优先，继续固定只读或工作区写入及 `never`，原生权限菜单不能放宽或打断该任务边界。原生 skills/MCP 的准入仍由 Codex 自己的配置与审批决定。DSH 工具守卫只约束 DSH 底座。
 

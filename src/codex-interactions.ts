@@ -4,13 +4,21 @@ import { Ajv2019 } from "ajv/dist/2019.js";
 import addFormats from "ajv-formats";
 import { codexQuestionId, codexQuestionPolicy } from "./codex-question.js";
 
+function singleChoice(answers: {id:string;selected:string[]}[], id: string, labels: string[]) {
+  const matching=answers.filter(answer=>answer.id===id);
+  const selected=matching.length===1 && Array.isArray(matching[0]!.selected) ? matching[0]!.selected : [];
+  return selected.length===1 && labels.includes(selected[0]!) ? selected[0] : undefined;
+}
+
 /** Present Codex-owned decisions through DSH; do not replace Codex permission policy. */
 export async function codexInteraction(agent: any, method: string, params: any, signal: AbortSignal) {
-  const questions = agent.ctx.userQuestions;
-  if (!questions) throw Error("当前 DSH 缺少原生交互服务");
+  const ctx = agent.ctx;
+  const questions = typeof ctx?.get === "function" ? ctx.get("userQuestions") : ctx?.userQuestions;
+  if (typeof questions?.ask !== "function") throw Object.assign(Error("当前 DSH 缺少原生交互服务"), {code:"NO_PROVIDER"});
   const ask = async (items: any[]) => {
     signal.throwIfAborted();
     const result = await questions.ask({ agent, questions: items, signal });
+    signal.throwIfAborted();
     return result.answers as { id: string; selected: string[]; custom?: string }[];
   };
   if (method === "item/tool/requestUserInput" || method === "tool/requestUserInput") {
@@ -30,13 +38,13 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     const labels: Record<string, string> = { accept: "允许一次", acceptForSession: "本会话允许", decline: "拒绝此次操作", cancel: "拒绝并结束本轮" };
     const options = decisions.map((value, index) => ({ label: typeof value === "string" ? labels[value] ?? value : "应用规则 " + (index + 1), description: typeof value === "string" ? undefined : JSON.stringify(value) }));
     const answers = await ask([{ id: "decision", question: params.reason ?? "Codex 请求批准以下操作", detail: JSON.stringify({command:params.command,cwd:params.cwd,grantRoot:params.grantRoot,networkApprovalContext:params.networkApprovalContext,additionalPermissions:params.additionalPermissions},null,2), options }]);
-    const selected = answers.find(a => a.id === "decision")?.selected[0];
+    const selected = singleChoice(answers,"decision",options.map(option=>option.label));
     const index = options.findIndex(o => o.label === selected);
     return { decision: index >= 0 ? decisions[index] : "cancel" };
   }
   if (method === "item/permissions/requestApproval") {
     const answers=await ask([{id:"permissions",question:params.reason??"Codex 请求额外权限",detail:JSON.stringify({cwd:params.cwd,permissions:params.permissions},null,2),options:[{label:"允许本轮"},{label:"本会话允许"},{label:"拒绝"}]}]);
-    const choice=answers[0]?.selected[0];
+    const choice=singleChoice(answers,"permissions",["允许本轮","本会话允许","拒绝"]);
     return {permissions:choice==="允许本轮"||choice==="本会话允许"?params.permissions:{},scope:choice==="本会话允许"?"session":"turn"};
   }
   if (method === "mcpServer/elicitation/request") {
@@ -44,18 +52,18 @@ export async function codexInteraction(agent: any, method: string, params: any, 
       const scopes: Record<string,string>={"本会话允许":"session","始终允许":"always"};
       const options=[{label:"允许一次"},...Object.entries(scopes).filter(([,scope])=>params._meta.persist?.includes(scope)).map(([label])=>({label})),{label:"拒绝"}];
       const answers = await ask([{id:"mcp-approval",question:params.message,detail:JSON.stringify({description:params._meta.tool_description,arguments:params._meta.tool_params},null,2),options}]);
-      const selected=answers[0]?.selected[0];
+      const selected=singleChoice(answers,"mcp-approval",options.map(option=>option.label));
       return {action:selected==="允许一次"||selected&&scopes[selected]?"accept":"decline",content:{},...(selected&&scopes[selected]?{_meta:{persist:scopes[selected]}}:{})};
     }
     if (params.mode === "url") {
       const answers = await ask([{ id: "elicitation", question: params.message ?? "请完成 MCP 服务的授权", detail: params.url, options: [{ label: "已完成" }, { label: "拒绝" }] }]);
-      return { action: answers[0]?.selected.includes("已完成") ? "accept" : "decline", content: null };
+      return { action: singleChoice(answers,"elicitation",["已完成","拒绝"]) === "已完成" ? "accept" : "decline", content: null };
     }
     const schema = params.requestedSchema;
     const fields = Object.entries(schema?.properties ?? {});
     if (schema !== undefined) return mcpForm(ask,params,fields);
     const answers = await ask([{id:"elicitation",question:params.message??"MCP 服务请求确认",options:[{label:"确认"},{label:"拒绝"}]}]);
-    return {action:answers[0]?.selected.includes("确认")?"accept":"decline",content:{}};
+    return {action:singleChoice(answers,"elicitation",["确认","拒绝"])==="确认"?"accept":"decline",content:{}};
   }
   // Keep new/structured CLI requests usable without guessing their response protocol.
   const answers = await ask([{ id: "response", question: "Codex 需要结构化确认，请填写响应 JSON", detail: JSON.stringify({ method, request: params }, null, 2) }]);

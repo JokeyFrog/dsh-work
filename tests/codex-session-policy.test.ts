@@ -39,6 +39,20 @@ test("missing or unknown native settings cannot silently inherit a full-access C
   assert.throws(() => codexSessionPolicy({ ctx: { ...services, approval: { overrideOf: () => "unknown", config: {} } } }), /审批设置/);
 });
 
+test("native scoped service lookup is authoritative and missing services stay restricted", () => {
+  let live = true;
+  const ctx = new Proxy({get(name: string) {
+    if (!live) return undefined;
+    return name === "sandboxPolicy" ? {resolve:()=>({mode:"danger-full-access"})} : {overrideOf:()=>"never"};
+  }}, {get(target,key,receiver) {
+    if (key === "sandboxPolicy" || key === "approval") throw Error("cannot get property without inject");
+    return Reflect.get(target,key,receiver);
+  }});
+  assert.deepEqual(codexSessionPolicy({ctx}),{sandbox:"danger-full-access",approvalPolicy:"never"});
+  live=false;
+  assert.deepEqual(codexSessionPolicy({ctx}),{sandbox:"read-only",approvalPolicy:"never"});
+});
+
 async function bridgeFixture(t: TestContext, hold = false) {
   const root = await mkdtemp(join(tmpdir(), "codex-session-policy-"));
   const handlers = new Map<string, any>(), starts: any[] = [], releases: string[] = [];
