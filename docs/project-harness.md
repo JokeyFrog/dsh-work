@@ -14,7 +14,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 输入区从宿主读取选择与运行状态，运行中显示本回合实际使用的 CLI 并禁止切换；保存期间的新输入等待原子写入完成，保存失败保留原选择。Codex 选项根据当前对话模型的 Responses 路由、SDK 接口及主机可执行文件可用性确定。自动派发对话只展示派发时的 CLI，不允许从该入口改动底座或权限。主控及未登记的本地业务项目对话不展示该控件。
 
-项目模型和思考等级仅作为未配置新对话的初始值。宿主在 agent 创建时按工作目录定位项目，并在首次输入时补齐尚未初始化的选择；已有原生 model/selection 或 request/header 时保留该对话自己的模型与思考等级。用户在原生模型菜单选择其他 Responses 模型后，发送和续聊均使用该选择，不再逐次覆盖为项目默认模型。切换 CLI 保留该对话的模型，切回 Codex 继续原生线程及后台终端。原生上下文容量切换限制仍按下方模型路由约定处理。
+项目模型和思考等级仅作为未配置新对话的初始值。宿主在 agent 创建时按工作目录定位项目，并在首次输入时补齐尚未初始化的选择；已有原生 model/selection 或 request/header 时保留该对话自己的模型与思考等级。用户在原生模型菜单选择其他 Responses 模型后，发送和续聊均使用该选择，不再逐次覆盖为项目默认模型。切换 CLI 保留该对话的模型；权限未变时切回 Codex 继续原生线程及后台终端，权限变更后的恢复边界见下方会话约定。原生上下文容量切换限制仍按下方模型路由约定处理。
 
 2026-11-16 项目关联隔离修复：创建时在首条请求写入前捕获新对话的默认 CLI；没有独立选择记录的旧对话根据实际请求及 Codex 启动记录恢复原底座。首次项目原生执行前，将 CLI 原子保存为对话选择，并记录会话创建时间，失败回合、重启及相同 ID 的新会话均按所属会话处理。已有原生 DSH 对话继续使用自己的模型与工具，即使项目随后选择 Codex，非 Responses 模型也能继续；用户显式切换到 Codex 时仍校验 Responses 兼容性。运行中后续步骤保持已准入的 CLI。见[隔离修复与验证](verification/2026-11-16-native-model-isolation.md)。
 
@@ -24,7 +24,9 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 用户明确选择完整保留 Codex 原生能力：DSH 负责界面、会话入口和模型路由，官方 Codex CLI 的 `app-server` 负责完整 agent 循环、shell、终端会话、文件修改、skills、MCP、审批、上下文与压缩。插件不修改 CLI，不过滤其工具目录、工具调用或 Responses 载荷，不把调用转给 DSH 执行器，不关闭原生功能，也不另写一套工具循环。
 
-生产进程继承正常的环境、`CODEX_HOME`、个人配置和项目配置。仅覆盖当前项目的模型提供方与模型路由，以及 DSH 提供的上下文容量；使用自定义 HTTP Responses 提供方。手动项目对话继承 Codex 的权限配置。自动派发通过原生 `sandbox` 和 `approvalPolicy` 指定只读或工作区写入、禁止自动提权；原生 skills/MCP 的准入仍由 Codex 自己的配置与审批决定。DSH 工具守卫只约束 DSH 底座。
+生产进程继承正常的环境、`CODEX_HOME`、个人配置和项目配置；当前模型使用 DSH 的自定义 HTTP Responses 提供方与上下文容量。普通手动对话的执行权限以 **DSH 当前会话**为准，不继承可能更宽或更窄的全局 Codex 权限；[权限适配](../src/codex-policy.ts)在每次新回合提交前从 `agent.ctx.sandboxPolicy.resolve({ session: agent.session })` 读取文件策略，从 `agent.ctx.approval.overrideOf(agent.session) ?? agent.ctx.approval.config.policy ?? "ask"` 读取审批策略。DSH 的 `ask` 映射 `on-request`，`never` 映射 `never`；菜单“完全权限”的默认组合为 `danger-full-access` / `never`，即 Codex YOLO 等价权限。任一必要服务缺失或沙箱解析无结果时，整体回退 `read-only` / `never`，未知枚举拒绝执行。
+
+线程创建、恢复或分叉显式传递原生 `sandbox` / `approvalPolicy`，每个 `turn/start` 另显式传递 `sandboxPolicy` / `approvalPolicy`；仅在线程创建时设置不能覆盖后续切换。workspace-write 的根来自 DSH resolver，Windows 子进程不扩展到仅文件工具支持的额外写根。自动派发的显式快照策略优先，继续固定只读或工作区写入及 `never`，原生权限菜单不能放宽或打断该任务边界。原生 skills/MCP 的准入仍由 Codex 自己的配置与审批决定。DSH 工具守卫只约束 DSH 底座。
 
 原先的 DSH/PTC 动态工具路径已退出 Codex 分支。旧实现的 `concluded` 与 PTC 附加图片问题因此不再经过该路径：审批取消由原生 CLI 结束回合，原生 MCP 等工具的图片结果直接进入 Codex 上下文。[历史审查](verification/2026-11-14-codex-native-chat-compatibility.md)保留当时事实；本轮结果见[原生嵌入验收](verification/2026-11-14-codex-native-embedding.md)。
 
@@ -42,11 +44,13 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 [DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)，只接管带 SDK `isAgentLoopRequest` 标记且选择 Codex 的项目回合。未标记推理和带 `purpose` 的辅助调用直接走原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
-每个 DSH 会话对应一个持久的原生 app-server 和 thread，正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载或会话销毁才关闭对应进程。进程恢复通过原生 `thread/resume` 继续 CLI 自己的持久历史，不逐轮重放整段 DSH 对话。DSH 切换至 Codex 的旧历史仅作为迁移输入；DSH 的 system/developer 提示不覆盖原生 Codex 提示。
+每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。DSH 切换至 Codex 的旧历史仅作为迁移输入，不逐轮重放整段 DSH 对话；DSH 的 system/developer 提示不覆盖原生 Codex 提示。
 
 运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才通过 SDK 原子批次将对应输入写入可见记录并移出队列，后来插入的输入不受影响；DSH 最终完成等待本轮准入落盘。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止在提交前会阻止 `turn/start`；已提交但确认尚未返回时记住取消意图，在通知或 ACK 提供 turnId 后只发送一次 `turn/interrupt`。正常的 serverRequest/resolved 或父回合完成只撤销问题的等待，不转换成用户停止。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
 原生 shell/文件审批、权限授予、用户问题及 MCP elicitation 经 DSH 原生 `userQuestions` 呈现，原样返回 Codex 决策；一次/会话/规则选择由 Codex 处理。普通 MCP `form` 保留单选/多选枚举、数组、数值与布尔类型，按原生 schema 校验后才返回 accept，错误输入可修正。网络审批展示目标 host/protocol 与额外权限。嵌套对象解析为 JSON；组合 schema 及允许任意 schema 的 `openai/form` 使用完整 JSON 输入，经相应 draft 的 Ajv 验证后返回，未支持的 schema 拒绝接受。未知结构化交互保留 JSON 响应入口。只读/写入任务使用的是原生 sandbox，DSH 不代替 Codex 决定是否执行工具。
+
+原生交互的取消与故障分开返回：中断信号、`AbortError`、`ASK_ABORTED`/`ASK_CANCELLED` 保持 `-32800 / Client interaction cancelled`；其他异常使用 `-32603 / Client interaction failed`。`NO_PROVIDER`、`CALLER_NOT_LIVE`、`DELEGATED_CALLER` 仅附固定的客户端重连、活动会话或交父代理处理提示，不向 CLI 透传异常正文、堆栈、嵌套原因或任意错误码。普通取消决策仍原样返回，结构化确认空回答按标准 `AbortError` 处理。
 
 原生用户问题通过编码 ID 保留 isSecret/isOther，客户端在原生 composer 槽位按该标识呈现；其他问题继续使用原组件。isOther 省略按原生默认 false 处理；有选项时仅显式 true 才允许自由回答，无选项问题保留文本入口。秘密回答使用 password 输入，仅存于组件内存，重挂载、关闭或提交后清空，不调用 DSH 持久草稿 store。禁止其他选项的题目不展示自由输入，宿主根据原问题再次验证选项。正常返回的秘密值仍交给原生 Codex 请求，其后处理由 Codex 管理。
 
@@ -68,6 +72,16 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 `POST sessions/harness` 接受 `{sessionId}`，返回 `{selection: {harness, source, running, available, reason?} | null}`。来源 source 为 project、conversation 或 task；available 为允许选择的底座数组。`POST sessions/harness/select` 接受 `{sessionId, harness: "dsh" | "codex"}`，成功返回同一 selection 结构。两者复用现有 owner Peer、登录及客户端请求头校验；会话 ID 只允许 1–256 个字母、数字、下划线或连字符，额外字段拒绝。运行中、自动任务与兼容性错误通过现有 HTTP 400 和 error 文案返回。普通对话在原子文件中标记 `source: "conversation"`；旧无标记文件继续视为派发快照，禁止该入口覆盖。
 
-主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。此前 macOS 本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**；Windows 的 DSH **0.2.2-rc.3** / Codex CLI **0.169.0** 已完成下节所列的全权模式固定命令差分，受限模式仍有 1385，不沿用旧环境或其他模式的通过结论。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+
+## Windows 权限映射与差分验收（2026-11-16）
+
+用户明确原生对话菜单已选“完全权限”。[本轮复现与修复记录](verification/2026-11-16-codex-windows-interactions.md)据此纠正首阶段诊断：旧插件未读取 DSH 原生会话权限，且仅在线程初始化传递任务策略；固定 `read-only` / `never` 的原版 CLI 与插件均报 1385，只能证明受限沙箱路径在本机失败，不能推导用户选 full 后也应修改 Windows 登录权。该主修复方向已撤回，用户未确认执行过系统策略更改。
+
+Windows 10 Enterprise 10.0.19044 / DSH 0.2.2-rc.3 / Codex CLI 0.169.0 的最终差分中，显式 `danger-full-access` / `never` 的原版 app-server 与插件两路，原生命令均 completed、exitCode=0、输出标记匹配且审批数为 0；只读对照仍在命令启动前返回 `CreateProcessWithLogonW failed: 1385`。全权通过来自真实 CLI 与回环合成模型，不代表提供方真实 API、人工 UI 审批、桌面已部署或其他原生能力已经验收。
+
+在源码仓库运行 `node --import tsx tests/codex-sandbox-contract.mjs`，默认仍为 `read-only` / `never`；仅显式附加 `--full-access` 才对该次 fixture 的两个临时线程测试 `danger-full-access` / `never`。检查使用本机 Codex 配置与沙箱安装、回环合成模型，只运行输出标记的固定命令，不改全局配置，不自动由受限失败切为全权，不调用真实模型或授予审批。成功必须匹配父线程/回合/调用 ID 的原生命令完成事件、completed、exitCode=0、独立一行的输出标记及正常回合结束，不能只看回合 completed。两路分别限时 45 秒，每次独立目录记录 running/failed/passed；脱敏结果位置由命令输出。
+
+[Codex 0.169.0 源码](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/windows-sandbox-rs/src/elevated/runner_client.rs)与 [Microsoft API 文档](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createprocesswithlogonw)仍可用于后续独立排查受限模式的账号登录权；当前未证实具体本地/域拒绝策略。本轮不授予系统登录权、不重建账号、不刷新 ACL，不把这些操作作为用户已授权全权模式的修复前提。
 
 官方协议依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server)。本项目不修改全局 Codex 或 DSH 配置。

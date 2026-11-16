@@ -7,6 +7,7 @@ updated: 2026-11-16
 - 权威来源：[项目源映射](sources/project-source-map.md)。
 - 当前摘要：[开发工具与仓库](current/development-tooling.md)。
 - 插件安装与发布：[当前契约](current/plugin-updates.md)、[Windows 与更新开发记录](history/20261116-windows-plugin-updates.md)。
+- Windows Codex 会话权限映射、审批与沙箱：[当前契约](../../docs/project-harness.md#执行归属)、[开发记录](history/20261116-codex-windows-interactions.md)、[分阶段差分与回归证据](../../docs/verification/2026-11-16-codex-windows-interactions.md)。
 - 项目执行底座：[当前摘要](current/project-harness.md)、[开发记录](history/20261114-project-codex-harness.md)、[原生兼容审查](history/20261114-codex-native-chat-audit.md)、[原生嵌入修复](history/20261114-codex-native-embedding.md)、[兼容再审](history/20261114-codex-compat-recheck.md)、[合入后落地复查](history/20261115-codex-landing-audit.md)、[两项 P2 收敛](history/20261115-codex-p2-closure.md)、[桌面重载与 Grok 实测](history/20261116-codex-grok45-deployment.md)。
 - 项目助理：[当前契约](current/project-assistant.md)、[开发记录](history/20261102-project-assistant.md)。
 - 常驻运行：[运行契约](../../docs/controller-runtime.md)、[五项补强](history/20261115-controller-runtime-hardening.md)、[首次改进与兼容修复](history/20261115-always-on-codex-boundaries.md)、[SDK 定时器验收同步](history/20261115-dsh-sdk-timer-gate.md)。

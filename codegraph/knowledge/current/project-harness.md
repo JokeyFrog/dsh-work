@@ -6,6 +6,12 @@ updated: 2026-11-16
 
 2026-11-16 项目关联隔离修复：项目底座只作为新对话的初始值；已有对话按独立选择或执行历史保留 CLI，原生 DSH 非 Responses 模型可继续。首次原生执行前保存对话底座与创建时间，运行中步骤、失败恢复及重启续聊保持选择，相同 ID 的新会话不继承旧快照；显式切换和自动派发规则保留。源码与安装 SDK 验证见[本轮记录](../../../docs/verification/2026-11-16-native-model-isolation.md)，本轮未更新运行中的 DSH 插件。
 
+2026-11-16 Windows Codex 权限修复以[执行契约](../../../docs/project-harness.md#执行归属)和[两阶段验证记录](../../../docs/verification/2026-11-16-codex-windows-interactions.md)为准。用户明确原生菜单已选完全权限；普通对话改为读取精确 Agent Session 的 DSH sandbox/approval 权威服务，显式传入线程和每个原生回合，full + never 为 `danger-full-access` / `never`（YOLO 等价）。任一必要服务缺失整体回退只读 / never，未知枚举拒绝；自动任务显式受限快照优先。权限事件在微任务中取消普通对话旧 run、释放旧 executor；下一轮 resume 保留历史，不接旧权限终端，独立 stop 截止计时不等待挂起的 steering/展示收尾。
+
+Windows 10 Enterprise 10.0.19044 / DSH 0.2.2-rc.3 / Codex 0.169.0 的最终全权差分，原版 CLI / 插件均命令 completed、exitCode=0、审批 0；默认只读对照仍报 1385。只读复现不能代表用户 full 场景，撤回此前以修改 Windows 登录权为主修复方向的建议；用户未确认改过系统策略，不推断已改。聚焦最终 44/44、构建通过；全量 1013 项 976 过 / 37 败，逐名对照仍有新增 Store 并发失败、因果未证，不能声称零新回归。本轮仅提交推送分支，不合入、安装或重载；真实模型 API、人工 UI 审批与桌面端到端未验，第二阶段 CodeGraph bootstrap / explore 已通过，最终 canonical LF audit / export 已通过，严格引用检查无阻断，提交快照从暂存内容的 LF 副本导出。
+
+同轮审批异常按[交互契约](../../../docs/project-harness.md#会话与交互)区分取消（-32800）与交互故障（-32603），仅固定 SDK 分类提示可进入 CLI，异常正文不外传；三个 CLI 测试装置改用跨平台 `.mjs` 入口。第一阶段 29/29、998 项中 961 过 / 37 败及固定只读差分保留为历史，不替代最终权限验收。Windows npm wrapper 整个进程树的收尾 P2 仍待验证，不由新增 stop 截止计时宣称彻底解决。
+
 2026-11-16 CLI 控件按用户截图调整为紧随“标准模式”的原生 Menu，去掉 CLI 前缀并加终端图标；新/已有会话入口互斥，保留原执行和模型行为。977 项、安装插件契约及十七项原生控件浏览器检查通过；!96 合并提交 09d35bb6cabe 已从干净、锁定发布目录实际重载，原生新/已有对话菜单、双向切换、运行锁定、49 制品及原数据/2453 日志前缀/九份配置保留通过，见[样式及本机验收](../../../docs/verification/2026-11-16-conversation-cli-native-menu.md)。原模型默认保持，未发测试消息，旧发布和完整停机备份保留。
 
 2026-11-16 对话输入区新增 DSH / Codex CLI 持久选择，只影响当前对话；运行中和自动任务禁用，模型兼容性按该对话实际选择确定。项目模型仅初始化尚无原生选择或请求的新对话，手选模型在发送/续聊时保留。963 项、实际 SDK/CLI 合成模型请求及十一项浏览器检查通过；本机已按授权从固定发布 04c9f986b12d 重载，真实下拉、新对话选模、46 项制品及原数据/2452 日志前缀保留通过，见[源码验收](../../../docs/verification/2026-11-16-conversation-cli.md)和[本机验收](../../../docs/verification/2026-11-16-conversation-cli-deployment.md)。
@@ -18,12 +24,12 @@ updated: 2026-11-16
 
 Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。项目默认 CLI 和模型只初始化新对话，已有对话保持自己的执行底座，可在模式右侧的下拉菜单单独切换。派发冻结底座，未知执行结果保留待核对。
 
-用户明确完整保留 Codex 原生能力。官方 app-server 拥有工具循环、shell/终端、文件修改、skills/MCP、审批和压缩，DSH 负责 UI、会话入口和模型路由。生产继承原有 Codex home/config/env；不移除内置工具、不关闭功能、不改写 Responses 载荷、不使用 DSH/PTC 执行 Codex 工具。自动任务通过原生 sandbox/approvalPolicy 指定权限，DSH 工具守卫不属于 Codex 执行边界。
+用户明确完整保留 Codex 原生能力。官方 app-server 拥有工具循环、shell/终端、文件修改、skills/MCP、审批和压缩，DSH 负责 UI、会话入口、模型路由及当前会话的权限选择。生产继承原有 Codex home/config/env，但普通对话不继承 Codex 默认权限，而是显式映射 DSH 的两个原生权限旋钮；自动任务的受限快照优先。不移除内置工具、不改写 Responses 载荷、不使用 DSH/PTC 执行 Codex 工具；DSH 工具守卫本身不属于 Codex 执行边界。
 
-每个 DSH 会话保持原生进程和线程，正常结束不关闭，进程恢复用 thread/resume；线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。思考等级默认值使用原生完整 collaborationMode 无损还原；CLI 0.147.0 不支持 live 线程容量热改，不同容量模型在提交前提示新建对话，保持既有终端。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
+每个 DSH 会话在权限未变时保持原生进程、线程及后台终端，正常结束不关闭；权限切换释放旧 executor，进程恢复用 thread/resume 保留持久历史而非旧权限终端。线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。思考等级默认值使用原生完整 collaborationMode 无损还原；CLI 0.147.0 不支持 live 线程容量热改，不同容量模型在提交前提示新建对话，保持既有终端。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
 
 只投影新增文件/图片，沿用 SDK 文件句柄和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
 
 [历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。桌面真实模型覆盖以上方部署证据为准。
 
-来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[事件镜像](../../../src/codex-mirror.ts)、[客户端投影](../../../src/codex-chat-client.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)。
+来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[权限适配](../../../src/codex-policy.ts)、[事件镜像](../../../src/codex-mirror.ts)、[客户端投影](../../../src/codex-chat-client.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)。
