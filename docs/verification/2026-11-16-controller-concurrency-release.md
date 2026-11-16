@@ -27,6 +27,8 @@ updated: 2026-11-16
 
 原始日志位于本任务忽略目录 .runtime/verification/dsh-concurrency-limits/；截图与结构化浏览器结果在 .runtime/verification/work-surface/。
 
+代码提交为 33d7350；发布前同步 origin/develop 06068f3 的既有本机验收记录和 Windows 契约预载路径修正，文档图从合并后的原文重新导出。
+
 ## 发布范围
 
 发布目标为公司 GitLab 项目 9123 的插件更新包。只读核实当前本机安装源 b1196633f425、版本 0.3.0；本次使用 0.3.1，保证该安装能检测到更新。package.json 与 package-lock.json 同步变更。
