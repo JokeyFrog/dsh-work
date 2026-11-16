@@ -129,7 +129,7 @@ async function publish() {
       assets: { links: [manifest.file, RELEASE_MANIFEST].map(file => ({ name: file, url: packageUrl(manifest.version, file), link_type: "package" })) } };
     const input = join(directory, "release-request.json");
     await writeFile(input, JSON.stringify(body), { mode: 0o600 });
-    await api(`projects/${WORKBENCH_PROJECT}/releases`, ["--method", "POST", "--input", input]);
+    await api(`projects/${WORKBENCH_PROJECT}/releases`, ["--method", "POST", "--input", input, "--header", "Content-Type: application/json"]);
   }
   const release = await optionalRelease(tag);
   if (release?.commit?.id !== manifest.commit || !release.assets?.links?.some((link: { url: string }) => link.url === packageUrl(manifest.version, RELEASE_MANIFEST))) throw Error("Release 回读验收失败。");
