@@ -44,7 +44,7 @@ pnpm run release:prepare
 pnpm run release:publish
 ```
 
-发布机需要 Node.js 22.16+、npm、Git、已认证的 glab 和 Python 3（Mac 命令 python3，Windows 命令 python）；Mac 还需要 Xcode Command Line Tools。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖一同装入包；Mac 构建会生成 arm64/x64 通用登录组件，清单声明 Mac 两种架构及 Windows x64/ARM64。Windows 构建只声明 Windows 目标。
+发布机需要 Node.js 22.16+、npm、Git、已认证的 glab 和 Python 3（Mac 命令 python3，Windows 命令 python）；Mac 还需要 Xcode Command Line Tools。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序一同装入包；Mac 构建会生成 arm64/x64 通用登录组件，清单声明 Mac 两种架构及 Windows x64/ARM64。Windows 构建只声明 Windows 目标。
 
 publish 要求制品对应当前提交且该提交已进入最新查询的远端 develop。使用已有 glab 认证，先上传并回读校验 ZIP 与清单，再创建指向精确提交的 Release；已有相同包可以复核，不覆盖同版本的不同内容。制品和发布结果在忽略目录 `.runtime/plugin-releases/<版本>/`。发布包与本机 DSH 重载是两个操作。
 

@@ -21,9 +21,9 @@ updated: 2026-11-16
 
 ## 验收边界
 
-首个干净提交 32d77c97193416c34e94ea5dc2bdd5d039a76d68 已实际执行 `pnpm run release:prepare`：生成 15,685,763 字节的四目标包。用该 ZIP 与清单驱动真实更新服务，在临时 profile 完成全部解压、生产依赖的真实 Node 导入、安装切换和 Windows 验收入口帮助检查，原数据与无关配置保留。候选制品原始报告位于 `.runtime/plugin-releases/0.3.0/acceptance.json`；后续源码提交的最终制品以同目录清单中的 commit 与 sha256 为准。
+首个干净提交 32d77c97193416c34e94ea5dc2bdd5d039a76d68 已实际执行 `pnpm run release:prepare`：生成 15,685,763 字节的四目标包。用该 ZIP 与清单驱动真实更新服务，在临时 profile 完成全部解压、生产依赖的真实 Node 导入、安装切换和 Windows 验收入口帮助检查，原数据与无关配置保留。随后发布器补齐既有 Windows 投屏分发程序，已从真实 GitLab 下载并按固定清单大小和 SHA256 核对（release-cast-resource.log）；Release 创建使用明确的 application/json 内容类型。最终制品与报告位于 `.runtime/plugin-releases/0.3.0/`，以清单及 acceptance.json 中的 commit 与 sha256 为准。
 
-初次真实检查因本机缺少 HIK-RD-CERT-ROOT-NEW 而出现 UNABLE_TO_VERIFY_LEAF_SIGNATURE。用户随后明确允许忽略证书校验，随包配置仅对固定公司 GitLab 项目采用该设置。实际更新服务已成功读取真实 Release 列表；原始文件下载与 Git blob 逐字节一致，报告在 `.runtime/real-gitlab-update-check.json`。增加非目标主机/项目、HTTP、带用户名和路径越界拒绝测试。未修改 glab 的原有配置或其他产品连接。
+初次真实检查因本机缺少 HIK-RD-CERT-ROOT-NEW 而出现 UNABLE_TO_VERIFY_LEAF_SIGNATURE。用户随后明确允许忽略证书校验，随包配置仅对固定公司 GitLab 项目采用该设置。实际更新服务已成功读取真实 Release 列表；原始文件下载与 Git blob 逐字节一致，报告在 `.runtime/real-gitlab-update-check.json`。另用产品 gitlabBytes 从真实 Generic Registry 下载 46,774,272 字节的既有投屏程序，大小与固定 SHA256 一致，报告为 `.runtime/generic-download-verified.json`。增加非目标主机/项目、HTTP、带用户名和路径越界拒绝测试。未修改 glab 的原有配置或其他产品连接。
 
 Windows 实机由用户后续自行验证，当前结果不代表 Windows 实机通过。入口为 `node scripts/verify-windows.mjs`，会调用真实 Codex 与临时合成服务，结果输出至 `.runtime/verification/windows/acceptance.json`。实际 Windows DSH 的按钮、更新后重启、原账号/模型/项目/会话保留按[验收步骤](../plugin-updates.md#windows-后续实机验收)执行。
 

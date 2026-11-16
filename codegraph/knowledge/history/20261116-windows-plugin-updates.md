@@ -12,4 +12,4 @@ updated: 2026-11-16
 
 968 项、构建、文案、实际 CLI/driver、六 SDK、1920×1080 两种平台标识的更新交互通过。SDK 契约发现并补齐实际 Cordis profileContext 注入，测试包同步正式目录布局。完整证据与边界见[验证记录](../../../docs/verification/2026-11-16-windows-plugin-updates.md)，当前事实见[安装与更新](../current/plugin-updates.md)。本轮不宣称 Windows 实机、正式 GitLab 发布或真实 DSH 重载通过。
 
-干净源码实际生成完整四目标包并经真实更新服务安装到临时 profile，保留数据与无关配置。真实 GitLab HTTPS 检查暴露当前 Mac 缺少公司根 CA；用户随后明确允许忽略公司 GitLab 证书校验，范围限定固定 HTTPS 主机与项目 API，随包提供可恢复严格校验的配置。真实版本检测与原始文件下载通过，正式 Release 包的远端安装仍待发布后取证。
+发布器补齐既有 Windows 投屏分发文件，真实下载与固定清单校验通过，并明确 Release JSON 内容类型。干净源码实际生成完整四目标包并经真实更新服务安装到临时 profile，保留数据与无关配置。真实 GitLab HTTPS 检查暴露当前 Mac 缺少公司根 CA；用户随后明确允许忽略公司 GitLab 证书校验，范围限定固定 HTTPS 主机与项目 API，随包提供可恢复严格校验的配置。真实版本检测与原始文件下载通过，正式 Release 包的远端安装仍待发布后取证。

@@ -49,9 +49,24 @@ async function cleanCommit() {
   return run("git", ["rev-parse", "HEAD"]);
 }
 
+export async function ensureCastPortable() {
+  const manifest = JSON.parse(await readFile(join(root, "src", "cast-portable-manifest.json"), "utf8"));
+  const destination = join(root, ".runtime", "artifacts", "AmrMeetingCast.exe");
+  const matches = (bytes: Buffer) => bytes.length === manifest.bytes && digest(bytes) === manifest.sha256;
+  try { if (matches(await readFile(destination))) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const url = new URL(manifest.url);
+  if (manifest.fileName !== "AmrMeetingCast.exe" || url.origin !== GITLAB_ORIGIN || !url.pathname.startsWith(`/api/v4/projects/${WORKBENCH_PROJECT}/packages/generic/meeting-cast/`)) throw Error("投屏分发资源来源不正确。");
+  const bytes = (await exec("glab", ["api", url.pathname.slice("/api/v4/".length)], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000, windowsHide: true })).stdout;
+  if (!matches(bytes)) throw Error("投屏分发资源与固定来源清单不一致，未生成发布包。");
+  await mkdir(dirname(destination), { recursive: true });
+  await writeFile(destination, bytes, { mode: 0o600 });
+}
+
 async function prepare() {
   const commit = await cleanCommit(), pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const version = releaseManifest.shape.version.parse(pkg.version);
+  console.log("正在校验随包分发的 Windows 投屏程序…");
+  await ensureCastPortable();
   console.log("正在运行发布检查与构建…");
   await run("npm", ["test"]);
   await run("npm", ["run", "build"]);
