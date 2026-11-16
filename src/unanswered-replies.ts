@@ -234,7 +234,10 @@ export class UnansweredReplies {
             let outcome:"prepared"|"no_reply"|"insufficient_evidence"="no_reply",reason="",confidence=0;
             for(const row of result.replyReview) {
               reason=row.reason;confidence=row.confidence;
-              if(!row.text)continue;
+              if(!row.text){
+                if(row.confidence<RECOMMENDATION_THRESHOLD)outcome="insufficient_evidence";
+                continue;
+              }
               outcome="insufficient_evidence";
               if(!row.claims?.length || row.confidence<RECOMMENDATION_THRESHOLD)continue;
               const id=(followup?"answer:followup:":"answer:")+digest(followup ? [owner,seed.chatId,[...row.messageIds].sort(),before,beforeContext] : [owner,seed.chatId,[...row.messageIds].sort()]);
@@ -264,7 +267,7 @@ export class UnansweredReplies {
                   w.s.replies.push(reply);
                 }
               }
-              if(!prepared.length)w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered || !overlapsReply(r,sources.map(m=>m.id)));
+              if(!prepared.length && outcome==="no_reply")w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered || !overlapsReply(r,sources.map(m=>m.id)));
               for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence};
               await w.store.save();
             });

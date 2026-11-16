@@ -5201,6 +5201,36 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
 
+for(const verdict of ['weak-candidate','weak-no-reply','weak-verifier','weak-answered','weak-wait'] as const)
+test(`inconclusive reply rechecks preserve a still-current verified draft: ${verdict}`,async t=>{
+  const {w,host,p}=await fixture(t);let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const m=reviewMessage('preserve-verified');w.s.messages.push(m);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const original=structuredClone(w.s.replies[0]!);
+  assert.equal(w.progress.draftReplies,1);now+=15*60000+1;
+  host.control=async(_a,json)=>verdict==='weak-no-reply'?{...empty(),replyReview:[{messageIds:[m.id],reason:'尚不能确认需要补充',confidence:.86}]}:
+    reviewResult(JSON.parse(json),verdict==='weak-candidate'?.86:.95);
+  host.verifyReply=async()=>({...supportedReply(),confidence:.86,supported:false,alreadyAnswered:verdict==='weak-answered',waitRequested:verdict==='weak-wait'});
+  await w.controller.unanswered.run();
+  assert.equal(w.progress.draftReplies,1);assert.deepEqual(w.s.replies,[original]);
+  assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'insufficient_evidence');
+});
+
+test('a confident no-reply recheck withdraws the old draft, while changed facts keep it hidden after an inconclusive check',async t=>{
+  const {w,host,p}=await fixture(t);let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const m=reviewMessage('withdraw-verified');w.s.messages.push(m);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+  m.text='更新后的问题';assert.equal(w.progress.draftReplies,0);
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[m.id],reason:'新事实仍有缺口',confidence:.86}]});
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,0);
+  now+=30*60000+1;host.control=async(_a,json)=>reviewResult(JSON.parse(json));
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+  now+=15*60000+1;host.control=async()=>({...empty(),replyReview:[{messageIds:[m.id],reason:'确实没有新增内容',confidence:.9}]});
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,0);assert.equal(w.s.replies.length,0);
+  assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'no_reply');
+});
+
 test("proactive recommendations revisit a settled draft without new messages and stay manual",async t=>{
   const {w,host,p,cli}=await fixture(t);const m=reviewMessage("draft-to-strengthen");w.s.messages.push(m);
   let calls=0,sends=0;cli.call=async(args)=>{if(args.includes("send"))sends++;return {};};
