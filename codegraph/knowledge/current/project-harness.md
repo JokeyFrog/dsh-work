@@ -4,13 +4,15 @@ updated: 2026-11-16
 ---
 # 项目执行底座
 
+2026-11-16 对话输入区新增 DSH / Codex CLI 持久选择，只影响当前对话；运行中和自动任务禁用，模型兼容性按该对话实际选择确定。项目模型仅初始化尚无原生选择或请求的新对话，原生模型菜单手选的新模型与思考等级在发送/续聊时保留，修复逐次回到项目默认 MiniMax 的问题。963 项、实际 SDK/CLI 合成模型请求及十一项浏览器检查通过；真实桌面尚未加载本次改动，见[本轮验收](../../../docs/verification/2026-11-16-conversation-cli.md)。
+
 2026-11-16 本机已从固定发布 191a4caf5965 正常重载，唯一插件启用并运行，43 制品一致；954 项、六 SDK、原生 CLI/driver 及三个组件浏览器入口通过。DSH 的 grok/grok-4.5 Responses 路由实际完成两轮、三次原生命令，文件读写、自动 skill、同线程续聊和独立原生压缩均通过。原模型、业务数据、会话及配置保留，原默认模型和同步状态恢复。真实业务投递、长期中断和跨平台未验收，见[桌面与真实 API 证据](../../../docs/verification/2026-11-16-codex-grok45-deployment.md)。
 
 2026-11-15 已在[两项 P2 收敛](../../../docs/verification/2026-11-15-codex-p2-closure.md)修正[独立落地复查](../../../docs/verification/2026-11-15-codex-landing-audit.md)的剩余边界：isOther 省略按 false，前后端都仅在显式 true 时开放有选项题目的自由回答；openai/form 统一填写完整 JSON 并按原 schema 校验，普通 MCP 字段表单保留。当轮 943 项、原生 CLI/SDK、原生组件的封闭题及表单报错/修正/提交通过；固定发布已再次回归。
 
 2026-11-15，[前轮再审](../../../docs/verification/2026-11-14-codex-compatibility-recheck.md)的 4 项 P1、6 项 P2 已按[边界修复验收](../../../docs/verification/2026-11-15-always-on-codex-boundaries.md)逐项处理。正常交互清理保留最终消息；提交前取消无模型/工具调用，待 ACK 取消补发一次 interrupt；原生子线程按父回合保留提供方快照；切回 DSH 使用项目新模型。秘密问题采用内存密码输入，关闭选项在前后端验证；审批显示网络范围，嵌套和组合表单由完整 schema 校验。原生计划/MCP 进度及栅格图片均通过实际组件浏览器复核。该轮隔离证据与上方后续部署实测分别记录。
 
-Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。普通对话随项目下一次输入配置，派发冻结底座；未知执行结果保留待核对。
+Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆盖项目原生新建/继续对话和派发任务，模型来自 DSH Responses 路由，凭据由宿主解析。普通对话继承项目默认 CLI，可在对话输入区单独覆盖；模型只初始化新对话。派发冻结底座，未知执行结果保留待核对。
 
 用户明确完整保留 Codex 原生能力。官方 app-server 拥有工具循环、shell/终端、文件修改、skills/MCP、审批和压缩，DSH 负责 UI、会话入口和模型路由。生产继承原有 Codex home/config/env；不移除内置工具、不关闭功能、不改写 Responses 载荷、不使用 DSH/PTC 执行 Codex 工具。自动任务通过原生 sandbox/approvalPolicy 指定权限，DSH 工具守卫不属于 Codex 执行边界。
 

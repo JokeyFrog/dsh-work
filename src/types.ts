@@ -11,6 +11,13 @@ export type Target =
     };
 export type Action = "answer" | "summarize" | "investigate" | "test" | "change";
 export type Harness = "dsh" | "codex";
+export type ConversationHarness = {
+  harness: Harness;
+  source: "project" | "conversation" | "task";
+  running: boolean;
+  available: Harness[];
+  reason?: string;
+};
 export interface Message {
   id: string;
   chatId: string;
@@ -442,6 +449,8 @@ export interface Host {
   ): Promise<string>;
   dispose?(): void;
   bindProjectHarness?(resolve:(workspaceId:string)=>{harness:Harness;assistant:Assistant}|undefined):void;
+  conversationHarness?(sessionId: string): Promise<ConversationHarness | undefined>;
+  selectConversationHarness?(sessionId: string, harness: Harness): Promise<ConversationHarness>;
   observe(
     sessionId: string,
   ): Promise<{ state: Run["state"]; result?: string; error?: string }>;
