@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findCodex, codexLaunch } from "../src/host-platform.js";
+import { findCodex, codexLaunch, commandLaunch } from "../src/host-platform.js";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { platformInfo } from "../src/platform.js";
 
 function windows(files: Record<string, string>, env: NodeJS.ProcessEnv = {}) {
@@ -41,4 +46,42 @@ test("platform capabilities distinguish host functionality without conflating Wi
   assert.equal(platformInfo("win32","arm64").cast,false);
   assert.equal(platformInfo("win32").directoryLink,"junction");
   assert.equal(platformInfo("linux","x64").cloudLogin,false);
+});
+
+test("command launch honors PATH directory order and native priority within a directory", async () => {
+  const first="C:\\取证 Tools & space", second="D:\\native";
+  const script=first+"\\glab.cjs", native=second+"\\glab.exe";
+  const options=windows({[script]:"",[native]:""},{Path:`"${first}";${second}`});
+  assert.equal((await commandLaunch("glab",options)).executable,script);
+  const same=windows({[script]:"",[first+"\\glab.exe"]:""},{PATH:first});
+  const launch=await commandLaunch("glab",same);
+  assert.equal(launch.command,first+"\\glab.exe");assert.deepEqual(launch.args,[]);
+});
+
+for (const extension of ["cjs","mjs","js"]) test(`command launch treats .${extension} as an explicit Node entry, including relative PATH directories`, async () => {
+  const cwd="C:\\取证 workspace", script=cwd+"\\bin\\glab."+extension;
+  const launch=await commandLaunch("glab",{...windows({[script]:""},{PATH:".\\bin"}),cwd});
+  assert.equal(launch.executable,script);assert.deepEqual(launch.args,[script]);
+  assert.equal(launch.env.ELECTRON_RUN_AS_NODE,"1");
+});
+
+test("command launch fails closed for missing programs and shell-only shims", async () => {
+  const dir="C:\\tools", options=windows({[dir+"\\glab.cmd"]:"@echo private",[dir+"\\glab.bat"]:"echo private",[dir+"\\glab.ps1"]:"private"},{PATH:dir});
+  await assert.rejects(commandLaunch("glab",options),/未找到/);
+  for(const ext of ["cmd","bat","ps1"])
+    await assert.rejects(commandLaunch(dir+"\\glab."+ext,options),/不受支持/);
+  await assert.rejects(commandLaunch("missing",windows({},{PATH:""})),/未找到/);
+  await assert.rejects(commandLaunch("..\\glab.cjs",options),/不受支持/);
+});
+
+test("command launch preserves Unicode paths and argv metacharacters without a shell", async t => {
+  const root=await mkdtemp(join(tmpdir(),"command 取证 tools &-"));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50}));
+  await mkdir(join(root,"glab.exe")); // A same-named directory is not an executable.
+  const file=join(root,"glab.cjs");
+  await writeFile(file,"process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
+  const launch=await commandLaunch("glab",{env:{...process.env,PATH:root}});
+  const args=["api","--hostname","example.test","projects/team%2Falgo/commits?per_page=12&page=2","空 格",'quoted"value',"%PATH%","$(echo injected)","a;b|c&d"];
+  const result=await promisify(execFile)(launch.command,[...launch.args,...args],{env:launch.env,encoding:"utf8"});
+  assert.equal(launch.executable,file);assert.deepEqual(JSON.parse(result.stdout),args);
 });
