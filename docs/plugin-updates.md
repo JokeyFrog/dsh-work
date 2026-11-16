@@ -6,6 +6,10 @@ updated: 2026-11-16
 
 工作台 0.3.0 引入 GitLab 更新。首版仍需按 [README](../README.md#安装)安装一次；后续在 Work 用户名右侧显示带下载图标的“新版本”。点击即下载、校验并准备新版本，完成后显示“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。
 
+## 当前稳定分发（2026-11-16）
+
+首个稳定更新包为 [0.3.1](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.1)，源提交 9f34aa9ebaf11388e4e07ec28f5ee5af6c41d705。消息整理、事项复核和推荐回复默认并发均为 1、最大 2；旧配置按[当前主控契约](controller.md#后台并发配置2026-11-16)迁移。ZIP 和清单远端回读通过，发布来源、摘要及验收范围见[发布记录](verification/2026-11-16-controller-concurrency-release.md#实际发布回执)。已装 0.3.0 的客户端可检测升级，安装后正常重启 DSH 生效。
+
 ## 统一系统能力
 
 [平台能力](../src/platform.ts)统一 Mac/Windows、路径分隔、可执行后缀、目录链接类型、平台登录和投屏能力；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。投屏仍只提供 Windows x86/x64 组件，平台 SSO 窗口仍为 Mac 功能；统一识别不改变这些组件本身的支持范围。客户端只用宿主提供的 data-platform 处理自身窗口布局，不用浏览器系统推断后台主机。
