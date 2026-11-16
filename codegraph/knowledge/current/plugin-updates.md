@@ -4,7 +4,7 @@ updated: 2026-11-16
 ---
 # 安装识别与插件更新
 
-2026-11-16，0.3.2 的版本变更已由 !118 合入 develop，固定源码 4867c5b5e5b6f7987ea3c8153285fae2da8e8f92；1092 项、构建、文案及完整包隔离更新安装通过。ZIP 上传阶段发生网络超时，停止本次发布，查询无 0.3.2 Release 或 Package；**当前稳定发布仍为 0.3.1**。完整制品与中断现场保留，见[实际回执](../../../docs/verification/2026-11-16-workbench-032-release.md#实际结果包已完成上传中断未发布)。不将版本已合入等同发布成功，Windows 实机仍待验。
+2026-11-16 19:22，**稳定版 [0.3.2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.2) 已发布**，固定源码 4867c5b5e5b6f7987ea3c8153285fae2da8e8f92，由 !118 合入 develop；1092 项、构建、文案与完整包隔离安装通过。首次上传超时后，按用户要求以 8000 kbit/s 限速复用原包，HTTP 201、两项文件逐字节回读、Release/标签源码与真实 0.3.1→0.3.2 更新发现均通过，见[最终回执](../../../docs/verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)。本机实际运行版本不随发布自动改变，Windows 实机权限和进程树仍待验。
 
 工作台 0.3.0 的[安装与发布契约](../../../docs/plugin-updates.md)统一 Mac/Windows 系统能力和 Codex 入口查找，支持 Windows npm/pnpm cmd/ps1 映射到官方 Node 入口，目录安装采用 junction。原生 Codex 的工具、skills/MCP、审批、线程和模型路由继续沿用原底座。
 
