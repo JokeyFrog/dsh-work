@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, stat } from "node:fs/promises";
+import fs, { mkdtemp, rm, readFile, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
@@ -138,10 +139,9 @@ async function fixture(t: any) {
     resolve("."),
   );
   t.after(async () => {
-    w.stop();
+    await w.stop();
     while (w.s.triageActive) await new Promise(r => setImmediate(r));
-    await w.store.save();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   await w.init();
   w.bots.login = async () => {};
@@ -188,6 +188,27 @@ async function fixture(t: any) {
   ];
   return { w, root, host, cli, calls, starts: () => starts };
 }
+test("core fixture drains asynchronous stop before deleting its state root", async t => {
+  const {w,root}=await fixture(t);
+  const stop=w.stop.bind(w), remove=fs.rm;
+  let drained=false, closing=Promise.resolve();
+  w.stop=()=>closing=stop().then(async()=>{
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    drained=true;
+    return undefined;
+  });
+  t.mock.method(fs,"rm",async(...args:Parameters<typeof fs.rm>)=>{
+    if(args[0]===root)assert.equal(drained,true,"fixture must await Workbench.stop before deleting its state directory");
+    return remove(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(async()=>{
+    t.mock.restoreAll(); syncBuiltinESMExports();
+    await closing;
+    await remove(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+  });
+});
+
 test("source identity, expiry and exact scope govern automatic rules", () => {
   assert.equal(matchingPolicy(todo, [msg], [policy])?.id, policy.id);
   for (const changed of [

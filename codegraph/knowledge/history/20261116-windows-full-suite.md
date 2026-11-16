@@ -14,6 +14,8 @@ updated: 2026-11-16
 - Windows 验收原入口 CODEX_HOME 未建即退出，还误用宿主 completed 状态。修为 done 结果外部断言、真实 commandExecution 完成/退出码、实际文件与精确读取 stdout。显式 --full-access 对应临时 fixture 的 danger-full-access/never，默认受限策略保留；首次五组检查通过。
 - 第一次集成全量为 1047 项、1046 过 / 1 败：另一个耐久输入测试也以 100 次轮询替代真实 save 完成。核对 ControllerInbox 确认生产在模型调度前 await save，测试改为等待真实成功保存信号，不改生产调度。同期原生验收 cleanup 超预算 EBUSY 且未更新报告；稍后目录自行消失、无 fixture 进程，不能确认 orphan/wrapper 因果。独立复核确认报告落盘为阻断，修为有界清理、失败非零、保留主错误并始终写新报告。
 
+提交前远端由 `c899665` 推进至 `abc79fe`（推荐回复覆盖），以 `939062e` 无损集成。只冲突源映射和生成快照，保留双方事实并重导出；生产与测试自动合并后独立复核确认上游 232 行变更未回退。重新完整运行 1075 项有 1074 过 / 1 个 core teardown EBUSY；构建、原生 full 和 YOLO 差分均通过。进一步在真实 fixture 的 rm 调用边界构造“stop 还未完成”确定性反例，旧版 20ms 红测；改为 await stop 的 Store drain 并有界清理，移除 disposed 后无效 save，不改生产业务。随后再完整运行组合门禁，结果以验证记录为准。
+
 ## 验证与交付
 
 最终全量、构建、真实 CLI、故障注入对照、知识检查及 MR 状态统一按[验证记录](../../../docs/verification/2026-11-16-windows-full-suite.md)核对，不把前一轮红测改写成绿测。两个隔离工作树均通过 Home 接入校验；缺少 PyYAML 时仅向项目忽略运行目录安装 Home 已声明的依赖，未更改全局 Python。

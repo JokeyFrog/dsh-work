@@ -25,7 +25,7 @@ DeepSeek Harness 0.2.1-rc.5 的原生插件列表按 bundle 枚举；只有依�
 
 [主机适配](../../../src/host-platform.ts)提供无 shell 的 `commandLaunch`：[项目取证](../../../src/project-evidence.ts)按 PATH 逐目录选择入口，同目录优先 exe/com，其次明确的 Node cjs/mjs/js；Node/Electron 使用既有运行时适配，参数保持独立 argv，拒绝 cmd/bat/ps1 和隐式相对命令路径。POSIX 原生程序仍检查 X_OK，Node 脚本检查 R_OK。
 
-交付和本地取证按实际宿主路径判定 containment，保留父目录、同名前缀兄弟目录和链接逃逸拒绝。合入验证的临时 checkout 及受影响 Git fixture 使用原生有界 rm 重试，日志不随 checkout 删除。私有文件回归核对真实创建模式；POSIX 仍精确断言 0600，Windows 不将 stat.mode 当作 NTFS ACL 证明。完整证据见[全量续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)。
+交付和本地取证按实际宿主路径判定 containment，保留父目录、同名前缀兄弟目录和链接逃逸拒绝。合入验证的临时 checkout 及受影响 Git fixture 使用原生有界 rm 重试，日志不随 checkout 删除。[核心测试](../../../tests/core.test.ts)必须先等待 Workbench.stop 的异步 Store drain，不能以 disposed 后立即返回的 save 当作排空屏障；真实 rm 调用边界有回归覆盖。私有文件回归核对真实创建模式；POSIX 仍精确断言 0600，Windows 不将 stat.mode 当作 NTFS ACL 证明。完整证据见[全量续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)。
 
 ## 状态文件写入
 
