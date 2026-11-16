@@ -11,3 +11,5 @@ updated: 2026-11-16
 实现提交为 33d7350，发布前同步远端 develop 06068f3 的记录和 Windows 测试入口修正，保留双方原文并重建文档图。
 
 版本升至 0.3.1，以便本机已安装的 0.3.0 检测到更新。988 项测试、类型及构建、文案、配置页与推荐回复浏览器通过。发布包的源码提交、SHA256、远端回读结果及后续边界见[验证和发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)。本机 DSH 重载和 Windows 实机不包含在本次发布范围内。
+
+2026-11-16 14:48 已通过 MR !104 合入 develop，稳定 Release workbench-v0.3.1 实际发布，源提交 9f34aa9ebaf11388e4e07ec28f5ee5af6c41d705，ZIP 58248216 字节，SHA256 7f546d3a9d91ca6f2cc730280fbbcefeb6a92de4b1fe6137e44be6a91e202b02。上传包及清单逐字节回读一致，标签、Release 和源提交一致；当前本机安装未切换。详见上述实际发布回执。

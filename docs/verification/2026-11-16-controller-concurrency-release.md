@@ -33,4 +33,19 @@ updated: 2026-11-16
 
 发布目标为公司 GitLab 项目 9123 的插件更新包。只读核实当前本机安装源 b1196633f425、版本 0.3.0；本次使用 0.3.1，保证该安装能检测到更新。package.json 与 package-lock.json 同步变更。
 
-发布前查询远端尚无 workbench-v 稳定 Release，Generic Package dsh-amr-test-work 列表为空。完成提交推送、MR 合入后，使用 release:prepare / release:publish 生成、上传并回读 ZIP 和清单，再核对 Release 源提交。实际结果待发布后补记。本次不执行本机安装切换或 DSH 重载；Windows 实机仍由用户后续验收。
+发布前查询远端尚无 workbench-v 稳定 Release，Generic Package dsh-amr-test-work 列表为空。完成提交推送、MR 合入后，使用 release:prepare / release:publish 生成、上传并回读 ZIP 和清单，再核对 Release 源提交。实际结果见下方远端回执。本次不执行本机安装切换或 DSH 重载；Windows 实机仍由用户后续验收。
+
+## 实际发布回执
+
+2026-11-16 14:48（Asia/Shanghai），[MR !104](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/104) 已合入 develop，稳定版 [0.3.1](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.1) 发布成功。
+
+- 源提交：9f34aa9ebaf11388e4e07ec28f5ee5af6c41d705；workbench-v0.3.1 标签及 GitLab Release 均指向该提交，远端 develop 包含本轮改动。
+- ZIP：dsh-amr-test-work-0.3.1.zip，58,248,216 字节，9,465 个条目；SHA256 为 7f546d3a9d91ca6f2cc730280fbbcefeb6a92de4b1fe6137e44be6a91e202b02。
+- 清单：dsh-amr-test-work-manifest.json；源码提交、版本、目标平台、大小和摘要与 ZIP 一致。ZIP 和清单上传后均已逐字节回读校验，Release 资产链接再次核对通过。
+- 包内运行模块使用随包生产依赖实际导入通过；构建服务端包含默认 1、最大 2 的统一限制；Mac 登录程序包含 arm64/x64，随包包含固定摘要的 Windows 投屏程序和 Windows 验证入口。
+- 目标：darwin-arm64、darwin-x64、win32-x64、win32-arm64。跨目标声明源自构建产物，不代表 Windows 实机验收通过。
+- release:prepare 对合入提交再次运行测试、构建与文案检查成功；release:publish 复核干净源码、远端 develop 包含提交，并完成所有回读后才创建 Release。
+
+发布授权来自本次用户“默认配成 1 后进行发布、最大配置成 2”的请求；认证沿用已有 glab 管理方式，记录不包含凭据值。发布结果保存在 .runtime/plugin-releases/0.3.1/published.json，包内与导入核对见 .runtime/verification/dsh-concurrency-limits/package-check.json，过程为 release-prepare.log 与 release-publish.log。
+
+本轮仅发布更新包。真实本机安装入口保持在 b1196633f425 的 0.3.0，用户安装更新并正常重启 DSH 后才加载 0.3.1；没有切换链接、重启桌面、修改业务数据或新增真实消息。Windows 实机和真实业务模型语义仍按既定边界后续验收。

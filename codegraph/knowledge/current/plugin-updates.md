@@ -13,3 +13,5 @@ Work 用户名右侧的新版本按钮按固定 GitLab 项目 9123 的 workbench
 候选完整 ZIP 已经实际更新服务完成临时安装。因本机缺少公司 CA，用户明确允许忽略固定 GitLab 项目的证书校验；配置随包提供，其他来源与跳转仍拒绝。真实版本检测和原始文件下载已通过，正式 Release 包的远端安装及实际重启待发布后取证。
 
 来源：[平台能力](../../../src/platform.ts)、[主机识别](../../../src/host-platform.ts)、[更新服务](../../../src/plugin-updates.ts)、[安装事务](../../../src/plugin-installation.ts)、[发布脚本](../../../scripts/release-plugin.ts)、[Windows 入口](../../../scripts/verify-windows.ts)。
+
+2026-11-16，首个工作台稳定更新包 [0.3.1](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.1) 已发布，源码 9f34aa9ebaf11388e4e07ec28f5ee5af6c41d705 已经 MR !104 合入 develop。三项主控后台并发默认 1、上限 2，ZIP 与清单上传回读及标签源提交一致，包内依赖导入与 Mac 通用登录组件通过；本机已安装的 0.3.0 可检测此更新，实际安装重启及 Windows 实机后续验收。见[发布回执](../../../docs/verification/2026-11-16-controller-concurrency-release.md#实际发布回执)。
