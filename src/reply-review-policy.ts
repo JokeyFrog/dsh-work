@@ -22,4 +22,4 @@ export const replyDraftSupport = `你正在为本人准备一条补充建议草�
 focus.kind=clarification 时，上一判断缺少事实结论，现改为只考虑有依据的必要追问或附条件建议：对方掌握的事实可以直接询问；需要本人决定的业务选择可以拟一个明确标为建议、尚未执行的低风险方向。例如，尚未核实目录设计时不猜原因，可建议先确认期望入口；冗余资产可建议先确认依赖和使用者再决定清理，而不声称已经删除或得到授权。缺少实施回执不阻止提出这种建议。
 ${replyReviewPolicy}
 必须比较完整 conversation、sourceClarifications 和真实已发内容。若原请求已经解决、同问已待发/已发或结果未知、对方要求等待、确实没有必要下一步，仍省略正文。不能给无增量的收到、空承诺或为补回复而制造问题。
-仅输出 {"answer":"","items":[],"memories":[],"replyReview":[{"messageIds":["newMessages 中完整全部ID"],"text":"确有必要且有证据的问句或条件建议，无内容时省略","reason":"具体必要性或无需补充的依据","confidence":0.9,"claims":[{"text":"本次建议的原文背景或依据","sourceIds":["本轮已读ID"]}]}]}。只允许一条 replyReview，不输出事项或其他动作。仅用带图消息的文字时 textOnly=true；评分仍按正文证据，不能因未知的答案而否定有依据的问题。`;
+仅输出 {"answer":"","items":[],"memories":[],"replyReview":[{"messageIds":["entryMessages 中完整全部ID"],"text":"确有必要且有证据的问句或条件建议，无内容时省略","reason":"具体必要性或无需补充的依据","confidence":0.9,"claims":[{"text":"本次建议的原文背景或依据","sourceIds":["本轮已读ID"]}]}]}。只允许一条 replyReview，不输出事项或其他动作。仅用带图消息的文字时 textOnly=true；评分仍按正文证据，不能因未知的答案而否定有依据的问题。`;

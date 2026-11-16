@@ -269,7 +269,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const confidence = Math.min(check.confidence, proposal.confidence);
   const recommendable = check.supported && check.lowRisk && check.recipientClear && confidence >= RECOMMENDATION_THRESHOLD;
   if (reviewDraft && (!recommendable || p.controller?.autoProgress==="off" || check.confidence < AUTO_REPLY_THRESHOLD || proposal.confidence < AUTO_REPLY_THRESHOLD || !todo && sources.some(m=>Date.now()-m.time>24*3600000)))
-    return {suppressed:false, recommendable, reason:check.reason};
+    return {suppressed:false, recommendable, repairable:manualReview && check.supported && check.lowRisk && check.recipientClear && confidence<RECOMMENDATION_THRESHOLD, reason:check.reason};
   if (!recommendable)
     return { suppressed: false, reason: `候选及独立复核须达到 0.9，并核实事实、风险与收件人。${check.reason}` };
 
