@@ -4,7 +4,7 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
-2026-11-16 工作台 0.3.2 发布准备基于 develop `35b2c03466150bcb1324e2037576ca38cc9b5558`，版本与锁文件同步，含已合入的权限、Windows 与推荐覆盖修复。构建、上传回读、源码提交和实际发布状态以[发布记录](../../../docs/verification/2026-11-16-workbench-032-release.md)及[开发记录](../history/20261116-workbench-032-release.md)为准；不据发布包目标声明推导 Windows 实机通过。
+2026-11-16 工作台 0.3.2 版本与锁文件由 !118 合入，包源码 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。1092 项、构建、文案、完整包与隔离更新安装通过；ZIP 上传网络超时后已停止，查询无 0.3.2 Release/Package，稳定版仍 0.3.1。实际状态以[发布回执](../../../docs/verification/2026-11-16-workbench-032-release.md)和[开发记录](../history/20261116-workbench-032-release.md)为准；不据发布包目标声明推导 Windows 实机通过。
 
 2026-11-16 Codex 合入后权限完整性以[综合复审及验证](../../../docs/verification/2026-11-16-codex-permission-audit.md)、[执行契约](../../../docs/project-harness.md#合入后分层验收2026-11-16)、[当前摘要](../current/project-harness.md)和[开发记录](../history/20261116-codex-permission-audit.md)为准。实际 SDK 修正 Cordis 服务访问；补齐审批范围、迟到取消、EOF 优先退出及分层原生验收。!114 已合入，历史“未合入”与 37 败不作为当前结论；macOS 两版 CLI 通过不替代 Windows 受限登录、桌面生效和进程树验收。
 
