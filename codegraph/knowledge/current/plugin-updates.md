@@ -6,6 +6,8 @@ updated: 2026-11-16
 
 后续发布文件上传固定为 **8000 kbit/s（1,000,000 字节/秒）**，ZIP/清单及手工恢复统一遵守。release:publish 通过 Node 原生限速流串行上传，日志与成功回执记录速率；同版本一致性、完整回读和源码核对保留。项目入口和专属发布技能已同步，见[契约](../../../docs/plugin-updates.md#开发环境发布)与[验证](../../../docs/verification/2026-11-16-release-upload-rate-limit.md)。
 
+2026-11-16 的[窗口优化](../../../docs/verification/2026-11-16-project-upgrade-ui.md)将账号区入口收紧为 26px，未发现更新时显示 currentVersion；下载、安装及完成窗口使用宿主主题、版本对照和有边框的确认操作。服务状态与发布规则沿用[原契约](../../../docs/plugin-updates.md)，本轮未新增 Release 或重载真实宿主。
+
 2026-11-16 19:22，**稳定版 [0.3.2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.2) 已发布**，固定源码 4867c5b5e5b6f7987ea3c8153285fae2da8e8f92，由 !118 合入 develop；1092 项、构建、文案与完整包隔离安装通过。首次上传超时后，按用户要求以 8000 kbit/s 限速复用原包，HTTP 201、两项文件逐字节回读、Release/标签源码与真实 0.3.1→0.3.2 更新发现均通过，见[最终回执](../../../docs/verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)。本机实际运行版本不随发布自动改变，Windows 实机权限和进程树仍待验。
 
 工作台 0.3.0 的[安装与发布契约](../../../docs/plugin-updates.md)统一 Mac/Windows 系统能力和 Codex 入口查找，支持 Windows npm/pnpm cmd/ps1 映射到官方 Node 入口，目录安装采用 junction。原生 Codex 的工具、skills/MCP、审批、线程和模型路由继续沿用原底座。

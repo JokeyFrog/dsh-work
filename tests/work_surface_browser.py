@@ -14,6 +14,7 @@ BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/ru
 parser = argparse.ArgumentParser()
 parser.add_argument('--channel-commands-only', action='store_true')
 parser.add_argument('--plugin-updates-only', action='store_true')
+parser.add_argument('--project-dialog-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
@@ -110,6 +111,51 @@ with sync_playwright() as p:
         result = {'viewport': BROWSER_VIEWPORT, 'passed': True, 'checks': ['existing four commands', 'bind and switch',
             'keyboard expansion', 'single-line commands', 'unbound routing explanation', 'selected conversation', 'unlink instruction', 'cloud commands unchanged', 'no horizontal overflow'], 'pageErrors': errors}
         (out / 'channel-conversation-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
+
+    if args.project_dialog_only:
+        page.goto(base + '/shell')
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='消息', exact=True).click()
+        content = page.locator('main > div > iframe')
+        expect(content).to_be_visible()
+        original = content.get_attribute('src')
+        content.element_handle().evaluate('el => el.dataset.retained = "yes"')
+        for native in [False, True]:
+            if native:
+                page.get_by_role('button', name='主控 Agent', exact=True).click()
+                expect(page.locator('[data-test-composer]')).to_be_visible()
+            page.get_by_role('button', name='添加项目', exact=True).click()
+            dialog = page.get_by_role('dialog', name='新建项目', exact=True)
+            expect(dialog).to_be_visible()
+            form = dialog.frame_locator('iframe')
+            expect(form.get_by_label('已打开的项目')).to_be_visible()
+            expect(form.get_by_role('button', name='创建项目', exact=True)).to_be_visible()
+            expect(form.get_by_role('main', name='项目管理')).to_have_count(0)
+            if not native:
+                expect(content).to_have_attribute('src', original)
+                expect(content).to_have_attribute('data-retained', 'yes')
+            else:
+                expect(page.locator('[data-test-composer]')).to_be_visible()
+            page.screenshot(path=str(out / ('project-dialog-native.png' if native else 'project-dialog-messages.png')), full_page=True)
+            form.get_by_role('button', name='取消', exact=True).click()
+            expect(dialog).to_have_count(0)
+            expect(page.get_by_role('button', name='添加项目', exact=True)).to_be_focused()
+        page.get_by_role('button', name='添加项目', exact=True).click()
+        dialog = page.get_by_role('dialog', name='新建项目', exact=True)
+        form = dialog.frame_locator('iframe')
+        page.route('**/api/cloud/catalog', lambda route: route.fulfill(json={'projects': [], 'agents': []}))
+        form.get_by_role('button', name='云端 Agent', exact=True).click()
+        expect(form.locator('label').filter(has_text='云端项目').locator('select')).to_be_visible()
+        form.get_by_role('button', name='关闭', exact=True).focus()
+        page.keyboard.press('Escape')
+        expect(dialog).to_have_count(0)
+        expect(page.locator('[data-test-composer]')).to_be_visible()
+        assert not errors, errors
+        result = {'result': 'PASS', 'viewport': BROWSER_VIEWPORT, 'checks': ['messages iframe retained', 'native conversation retained', 'no project list', 'cancel and focus restoration', 'cloud selector and Escape'], 'pageErrors': errors}
+        (out / 'project-dialog-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
         browser.close()
         print(json.dumps(result, ensure_ascii=False))
         sys.exit(0)
@@ -2547,8 +2593,9 @@ with sync_playwright() as p:
 
     # The actual host adapter opens the existing project selection dialog.
     page.get_by_role('button', name='添加项目', exact=True).click()
-    frame = page.frame_locator('iframe')
-    expect(frame.get_by_role('dialog')).to_be_visible()
+    creation_dialog = page.get_by_role('dialog', name='新建项目', exact=True)
+    expect(creation_dialog).to_be_visible()
+    frame = creation_dialog.frame_locator('iframe')
     expect(frame.locator('label').filter(has_text='已打开的项目').locator('select')).to_contain_text('设备接入回归')
     expect(frame.locator('label').filter(has_text='已打开的项目').locator('select')).to_have_value('')
     expect(frame.locator('input[type=file]')).to_have_count(0)
@@ -2572,7 +2619,8 @@ with sync_playwright() as p:
     assert saved.value.ok, saved.value.text()
     project = saved.value.json()
     assert project['name'] == 'Algo-Test-Platform' and project['target']['path'] == '/example/Algo-Test-Platform'
-    expect(frame.get_by_role('dialog')).to_have_count(0)
+    expect(creation_dialog).to_have_count(0)
+    frame = page.frame_locator('main iframe')
     expect(frame.locator('.project-page-bar')).to_have_text('待办事项执行记录项目设置')
     page.unroute('**/api/cloud/catalog', cloud_catalog)
     checks.append('native add project opens DSH open-project selector and platform project/Agent selector, with no directory picker')

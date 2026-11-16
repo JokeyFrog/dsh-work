@@ -63,7 +63,6 @@ import { Documents } from "./documents.js";
 followHostTheme();
 type View =
   | "memory"
-  | "projects"
   | "controller"
   | "messages"
   | "todos"
@@ -227,6 +226,7 @@ function Login({
   );
 }
 function App() {
+  const creatingProject = new URLSearchParams(location.search).has("createProject");
   const [s, setS] = useState<Snapshot>();
   const [,setClock]=useState(0);
   useEffect(()=>{
@@ -234,7 +234,7 @@ function App() {
     return ()=>clearInterval(timer);
   },[]);
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "memory", "runs", "projects", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
+  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "memory", "runs", "project-settings", "calendar", "documents", "bots", "settings"].includes(value ?? "") ? value as View : "todos"; });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [reauth, setReauth] = useState<string>();
   const [error, setError] = useState("");
@@ -272,7 +272,7 @@ function App() {
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [refresh,view]);
-  const needsModelCatalog = !!binding || view === "controller" || view === "project-settings";
+  const needsModelCatalog = creatingProject || !!binding || view === "controller" || view === "project-settings";
   useEffect(() => {
     if (!needsModelCatalog) return;
     let disposed = false;
@@ -317,6 +317,14 @@ function App() {
     }
   };
   const visibleError = error || stateError || (needsModelCatalog && catalogError);
+  useEffect(() => {
+    if (!creatingProject || !s) return;
+    const content = document.getElementById("project-creation");
+    if (!content) return;
+    const observer = new ResizeObserver(() => window.parent.postMessage({type:"amr-test-work/project-size",height:content.getBoundingClientRect().height}, location.origin));
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [creatingProject, !!s]);
   if (!s)
     return (
       <div className="loading">
@@ -325,6 +333,17 @@ function App() {
         <button onClick={() => void refresh()}>重试</button>
       </div>
     );
+  if (creatingProject) {
+    const close = () => window.parent.postMessage({type:"amr-test-work/close-project"}, location.origin);
+    return <section id="project-creation" aria-label="项目配置" onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented) {event.preventDefault();close();}
+    }}>
+      <div className="modal-head"><h2>新建项目</h2><button className="icon" aria-label="关闭" onClick={close}><X size={19} aria-hidden="true" /></button></div>
+      {visibleError && <p role="alert" className="inline-error">{visibleError}</p>}
+      {!s.account || !s.botAuthenticated ? <Login s={s} run={fn => void run(fn)} /> : <ProjectBinding ids={[]} s={s} catalog={catalog} onClose={close}
+        onComplete={async id => {window.parent.postMessage({type:"amr-test-work/project-created",projectId:id}, location.origin);}} />}
+    </section>;
+  }
   const nav: [View, string][] = [
     ["controller", "主控配置"],
     ["messages", "消息"],
@@ -453,11 +472,6 @@ function App() {
                 </nav></div>
               </>}
               {view === "memory" && <MemoryCenterPanel key={s.account?.username} s={s} />}
-              {view === "projects" && <>
-                <button onClick={() => setBinding([])}>新建项目</button>
-                {s.projects.filter(p => !p.controller).map(p => <button key={p.id} onClick={() => {openTodos(p.id);}}>{p.name} · 待办事项</button>)}
-              </>}
-
               {view === "controller" && (
                 <ControllerPanel
                   key={s.projects.find((p) => p.controller)?.id ?? "setup"}

@@ -6,6 +6,8 @@ updated: 2026-11-16
 
 2026-11-16 后续发布必须固定限速 8000 kbit/s（1,000,000 字节/秒）。脚本、项目入口、专属发布技能和契约已统一；原生流覆盖 ZIP/清单及中断恢复，不积攒背压追赶额度。当前规则与证据见[发布契约](../../../docs/plugin-updates.md#开发环境发布)、[验证](../../../docs/verification/2026-11-16-release-upload-rate-limit.md)和[开发记录](../history/20261116-release-upload-rate-limit.md)，此前 0.3.2 真实限速成功证据仍按下方发布回执追溯。
 
+2026-11-16 项目创建与升级窗口优化以[界面契约](../../../docs/ui-style.md#新增项目弹窗2026-11-16)、[事件设计](../../../docs/design.md#新增项目弹窗2026-11-16)、[当前能力](../current/work-surface.md#项目创建与更新窗口2026-11-16)和[本轮验收](../../../docs/verification/2026-11-16-project-upgrade-ui.md)为准：创建弹窗保留当前主面板，无更新显示紧凑版本号，升级进度及确认按钮统一主题与边框。尚未发布新包或重载真实 DSH，全站样式检查的基线失败按验收保留。
+
 2026-11-16 19:22 工作台稳定版 0.3.2 已发布，包源码 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。1092 项、构建、文案、完整包与隔离安装通过；首次网络中断后按 8000 kbit/s 限速恢复原包上传，ZIP/清单完整回读、Release/标签/清单源码及真实更新发现一致。当前状态以[最终发布回执](../../../docs/verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)和[开发记录](../history/20261116-workbench-032-release.md)为准；不据发布包目标声明推导 Windows 实机通过。
 
 2026-11-16 Codex 合入后权限完整性以[综合复审及验证](../../../docs/verification/2026-11-16-codex-permission-audit.md)、[执行契约](../../../docs/project-harness.md#合入后分层验收2026-11-16)、[当前摘要](../current/project-harness.md)和[开发记录](../history/20261116-codex-permission-audit.md)为准。实际 SDK 修正 Cordis 服务访问；补齐审批范围、迟到取消、EOF 优先退出及分层原生验收。!114 已合入，历史“未合入”与 37 败不作为当前结论；macOS 两版 CLI 通过不替代 Windows 受限登录、桌面生效和进程树验收。
