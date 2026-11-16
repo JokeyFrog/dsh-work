@@ -25,6 +25,10 @@
     "docs/analysis/2026-11-12-controller-scheduling-audit.md": {
       "status": "evidence",
       "reason": "Fixed-revision scheduling diagnosis with controlled model and network substitutes; no runtime fix or deployment acceptance"
+    },
+    "docs/analysis/2026-11-16-reply-coverage-audit.md": {
+      "status": "evidence",
+      "reason": "Dated read-only message coverage audit with frozen gate replay and synthetic input capture; no runtime fix or delivery acceptance"
     }
   },
   "reference_dispositions": [
