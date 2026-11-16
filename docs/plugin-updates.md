@@ -50,7 +50,11 @@ pnpm run release:publish
 
 发布机需要 Node.js 22.16+、npm、Git、已认证的 glab 和 Python 3（Mac 命令 python3，Windows 命令 python）；Mac 还需要 Xcode Command Line Tools。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序一同装入包；Mac 构建会生成 arm64/x64 通用登录组件，清单声明 Mac 两种架构及 Windows x64/ARM64。Windows 构建只声明 Windows 目标。
 
-publish 要求制品对应当前提交且该提交已进入最新查询的远端 develop。使用已有 glab 认证，先上传并回读校验 ZIP 与清单，再创建指向精确提交的 Release；已有相同包可以复核，不覆盖同版本的不同内容。制品和发布结果在忽略目录 `.runtime/plugin-releases/<版本>/`。发布包与本机 DSH 重载是两个操作。
+publish 要求制品对应当前提交且该提交已进入最新查询的远端 develop。元数据沿用已有 glab 认证；发布脚本先上传并回读校验 ZIP 与清单，再创建指向精确提交的 Release，已有相同包可以复核，不覆盖同版本的不同内容。制品和发布结果在忽略目录 `.runtime/plugin-releases/<版本>/`。发布包与本机 DSH 重载是两个操作。
+
+**发布文件上传必须限速 8000 kbit/s（十进制 1,000,000 字节/秒）**，适用于 ZIP、清单及手工中断恢复。`release:publish` 统一经过[发布传输](../scripts/release-upload.ts)，用 Node 原生流按块等待后发送，顺序上传两项文件；背压或等待不会积攒后续突发额度。上限固定于代码，发布日志显示限速，published.json 记录 `uploadLimitBytesPerSecond`。
+
+上传使用现有 Git 凭据管理器，认证仅留在内存；元数据和远端回读继续使用 glab。目标仍限于固定公司 GitLab 项目/包地址，沿用该地址现有证书配置，拒绝跳转；HTTP 或网络失败停止发布并保留制品。同版本一致性、完整字节回读及 Release 源提交验证继续执行。限速实际传输和恢复边界验证见[固定限速记录](verification/2026-11-16-release-upload-rate-limit.md)。
 
 官方接口：[Releases](https://docs.gitlab.com/api/releases/)、[Generic Packages](https://docs.gitlab.com/user/packages/generic_packages/)。
 

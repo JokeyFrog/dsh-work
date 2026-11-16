@@ -5,9 +5,10 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { zipSync, type Zippable } from "fflate";
-import { GITLAB_ORIGIN, WORKBENCH_PROJECT } from "../src/gitlab-client.js";
+import { gitlabCredential, GITLAB_ORIGIN, WORKBENCH_PROJECT } from "../src/gitlab-client.js";
 import { MAX_PACKAGE_BYTES, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, packageUrl, releaseManifest } from "../src/plugin-release.js";
 import { hostPlatform } from "../src/host-platform.js";
+import { RELEASE_UPLOAD_BYTES_PER_SECOND, publishReleaseFiles } from "./release-upload.js";
 
 const exec = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
@@ -127,17 +128,12 @@ async function publish() {
   await run("git", ["merge-base", "--is-ancestor", manifest.commit, "origin/develop"]);
   const tag = RELEASE_PREFIX + manifest.version, existing = await optionalRelease(tag);
   if (existing && existing.commit?.id !== manifest.commit) throw Error("该版本已发布其他提交，请增加版本号；已发布版本不覆盖。");
-  for (const file of [manifest.file, RELEASE_MANIFEST]) {
+  console.log(`发布上传限速：${RELEASE_UPLOAD_BYTES_PER_SECOND * 8 / 1000} kbit/s（${RELEASE_UPLOAD_BYTES_PER_SECOND} 字节/秒）`);
+  await publishReleaseFiles(directory, manifest, async file => {
     const endpoint = `projects/${WORKBENCH_PROJECT}/packages/generic/${PLUGIN_NAME}/${manifest.version}/${file}`;
-    const local = await readFile(join(directory, file));
-    let remote: Buffer | undefined;
-    try { remote = (await exec("glab", ["api", endpoint], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000 })).stdout; }
+    try { return (await exec("glab", ["api", endpoint], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000 })).stdout; }
     catch (error) { if (!/HTTP 404/.test(String((error as { stderr?: string }).stderr))) throw error; }
-    if (remote && digest(remote) !== digest(local)) throw Error("GitLab 中已存在不同内容的同版本文件，请增加版本号。");
-    if (!remote) await api(endpoint, ["--method", "PUT", "--input", join(directory, file), "--header", "Content-Type: application/octet-stream"]);
-    const verified = (await exec("glab", ["api", endpoint], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000 })).stdout;
-    if (!verified.equals(local)) throw Error("GitLab 发布文件回读校验失败，未创建 Release。");
-  }
+  }, gitlabCredential);
   if (!existing) {
     const body = { name: `AMR 工作台 ${manifest.version}`, tag_name: tag, ref: manifest.commit,
       description: `工作台 ${manifest.version}\n\n源码提交：${manifest.commit}\n\n支持：${manifest.targets.join("、")}。发布包包含运行依赖；工作台可检测并安装更新，重启 DSH 生效。\n\nSHA256：${manifest.sha256}`,
@@ -149,6 +145,7 @@ async function publish() {
   const release = await optionalRelease(tag);
   if (release?.commit?.id !== manifest.commit || !release.assets?.links?.some((link: { url: string }) => link.url === packageUrl(manifest.version, RELEASE_MANIFEST))) throw Error("Release 回读验收失败。");
   const result = { result: "published", version: manifest.version, commit: manifest.commit, sha256: manifest.sha256,
+    uploadLimitBytesPerSecond: RELEASE_UPLOAD_BYTES_PER_SECOND,
     url: `${GITLAB_ORIGIN}/chenzhijie5/amr-test-work/-/releases/${tag}` };
   await writeFile(join(directory, "published.json"), JSON.stringify(result, null, 2) + "\n", { mode: 0o600 });
   console.log(JSON.stringify(result, null, 2));
