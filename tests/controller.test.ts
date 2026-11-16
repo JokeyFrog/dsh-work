@@ -828,7 +828,7 @@ test("controller structured requests inherit the current DSH model output settin
   const dsh=new DshHost({tokenMeter,on(){},llm:{
     resolveModelInfo:async()=>({context:{contextWindow:1000000},defaultMaxTokens:configured}),
     stream:async function* (input:any){
-      assert.equal(input.maxTokens,configured ?? 8192);
+      assert.equal(input.maxTokens,configured);
       assert.deepEqual(input.tools,[]);
       yield {type:'text-delta',text:JSON.stringify(empty())};
       yield {type:'finish',reason:{kind:'stop'}};
@@ -838,6 +838,21 @@ test("controller structured requests inherit the current DSH model output settin
     configured=maxTokens;
     await dsh.control(p.assistant,'{}',new AbortController().signal);
   }
+});
+
+test("controller input uses the full DSH window with only its configured output reservation", async t => {
+  const {root,p}=await fixture(t);
+  let capacity=1000000,calls=0;
+  const dsh=new DshHost({on(){},tokenMeter:{estimateMessage:(m:any)=>m.role==='system'?100:800000},llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:capacity},defaultMaxTokens:64000}),
+    stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};},
+  }},root,resolve('.'));
+  assert.equal(await dsh.controllerBudget(p.assistant),936000);
+  await dsh.control(p.assistant,'完整输入',new AbortController().signal);
+  assert.equal(calls,1);
+  capacity=700000;
+  await assert.rejects(dsh.control(p.assistant,'完整输入',new AbortController().signal),/超过 token 预算/);
+  assert.equal(calls,1);
 });
 
 test("configured output is reserved when assembling and sending controller context", async t => {
@@ -1622,7 +1637,7 @@ test('shared context carries assistant proposals and stable native inputs across
 
 test('context budget bounds growing tasks and splits batches without losing pending sources', async t => {
   const {w,p,host} = await fixture(t);
-  host.controllerBudget=async()=>inputBudget(32768);
+  host.controllerBudget=async()=>12000;
   w.s.messages=Array.from({length:20},(_,i)=>({...message('large-'+i),text:'重连验证'.repeat(1500)}));
   const submitted:string[]=[];
   host.control=async(_a,json)=>{
@@ -1706,6 +1721,7 @@ test('sending feedback during model inference invalidates the old reply context 
 
 for (const failure of ['create','commit'] as const) test(`session rotation resumes the same target after ${failure} interruption`, async t => {
   const {w,p,host,starts}=await fixture(t);
+  host.controllerBudget=async()=>12000;
   p.chatSessionId='old'; w.controller.sessions.bind('old');
   const rows=Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'用户已确定重连测试，尚未执行。待确认设备编号。'.repeat(70)+i,time:Date.now()}));
   const created=new Set<string>();let inject=true,calls=0;
@@ -1876,6 +1892,7 @@ test('summary progress resumes completed batches from the same verified snapshot
 
 test('controller accepts another input while the handoff model is still summarizing', async t => {
   const {w,p,host}=await fixture(t);p.chatSessionId='old';w.controller.sessions.bind('old');
+  host.controllerBudget=async()=>12000;
   const started=deferred(),release=deferred();
   host.controllerHistory=async id=>id==='old'?Array.from({length:40},(_,i)=>({id:'old:'+i,role:'assistant' as const,text:'旧对话'.repeat(500)+i,time:1})):[];
   host.summarizeController=async()=>{started.resolve();await release.promise;return '旧对话已归档，工作待确认';};
@@ -2098,6 +2115,7 @@ test('tracked group replies without a new personal mention never trigger a model
 
 test('linked todo that cannot fit is left pending instead of silently omitted', async t => {
   const {w,host,p}=await fixture(t);
+  host.controllerBudget=async()=>12000;
   const question=message('large-original');w.s.messages.push(question);
   host.control=async()=>({...empty(),items:[draft(question)]});
   await w.controller.run();
@@ -2135,6 +2153,7 @@ test('native context does not recall unmentioned untracked group archives', asyn
 
 test('native context remains usable after project memories are populated', async t => {
   const {w,host,local}=await fixture(t);
+  host.controllerBudget=async()=>12000;
   local.profile={summary:'设备职责说明。'.repeat(800),sources:['README.md'],fingerprint:'native-profile',available:true,updatedAt:Date.now()};
   let context!: (query:string)=>Promise<{text:string;limit:number}>;
   host.bindControllerContext=(_id,callback)=>{context=callback;};
@@ -2147,7 +2166,7 @@ test('native context remains usable after project memories are populated', async
   assert.ok(input.projects[0].description.length<local.profile.summary.length);
 });
 
-test('large-model context grows with declared capacity while reserving output and safety space', async t => {
+test('large-model context grows with declared capacity while reserving the configured output', async t => {
   const {w,host,local}=await fixture(t);
   host.controllerBudget=async()=>inputBudget(500000);
   local.profile={summary:'设备职责说明。'.repeat(40000),sources:['README.md'],fingerprint:'large-profile',available:true,updatedAt:Date.now()};
@@ -2155,16 +2174,17 @@ test('large-model context grows with declared capacity while reserving output an
   host.bindControllerContext=(_id,callback)=>{context=callback;};
   w.controller.sessions.bind('large-context-session');
   const result=await context('请调查设备编号');
-  assert.equal(result.limit,339760);
+  assert.equal(result.limit,500000);
   assert.ok(Buffer.byteLength(result.text)>84940,'project context is not capped at 85 KB');
   const normal=w.controller.project!.controller!.context!.lastBudget!;
   assert.equal(normal.unit,"tokens");assert.ok(countTokens(result.text)<=normal.limit-512);
   const deep=await context('深入分析跨模块根因');
   assert.ok(deep.text.length>result.text.length);assert.ok(w.controller.project!.controller!.context!.lastBudget!.limit>normal.limit);
-  assert.equal(inputBudget(1000000),689760);
-  assert.equal(inputBudget(500000,32768),315184);
-  assert.equal(inputBudget(32768),12697);
-  assert.throws(()=>inputBudget(8192),/容量不足/);
+  assert.equal(inputBudget(1000000),1000000);
+  assert.equal(inputBudget(500000,32768),467232);
+  assert.equal(inputBudget(32768),32768);
+  assert.equal(inputBudget(8192),8192);
+  assert.throws(()=>inputBudget(8192,8192),/容量不足/);
 });
 
 test('background extraction admits Unicode evidence by tokens rather than UTF-8 bytes', async t => {
@@ -2191,7 +2211,7 @@ test('complexity and evidence demand scale allocation within each model ceiling'
   const deep=allocateTokens(ceiling,contextComplexity('跨模块根因分析'));
   assert.ok(simple.limit<standard.limit && standard.limit<deep.limit);
   assert.equal(contextComplexity('分析',[{contextComplexity:'deep'}]),'deep');
-  assert.ok(allocateTokens(ceiling,'simple',220000).limit>standard.limit);
+  assert.ok(allocateTokens(ceiling,'simple',300000).limit>standard.limit);
   assert.equal(allocateTokens(ceiling,'simple',500000).limit,ceiling);
   assert.ok(allocateTokens(inputBudget(1000000),'deep').limit>deep.limit);
   for(const invalid of [NaN,Infinity,0,-1]) assert.throws(()=>inputBudget(invalid),/容量/);
@@ -2222,10 +2242,10 @@ test('investigation token allocation grows on tool-only steps and survives resta
   const step=()=>handlers.get('agent/pre-step')({agent,signal:new AbortController().signal},async()=>({kind:'enter',messages:[]}));
   const saved=async()=>JSON.parse(await readFile(join(root,'investigation-context',agent.id+'.json'),'utf8'));
   await step();const first=await saved();assert.equal(first.budget.unit,'tokens');assert.equal(first.complexity,'simple');
-  pressure=200000;await step();const grown=await saved();assert.ok(grown.budget.limit>first.budget.limit);assert.equal(grown.complexity,'deep');
-  new DshHost(ctx,root,resolve('.'));capacity=131072;pressure=90000;
+  pressure=350000;await step();const grown=await saved();assert.ok(grown.budget.limit>first.budget.limit);assert.equal(grown.complexity,'deep');
+  new DshHost(ctx,root,resolve('.'));capacity=131072;pressure=140000;
   await step();const smaller=await saved();assert.equal(smaller.budget.ceiling,inputBudget(capacity));assert.ok(smaller.budget.estimated<=smaller.budget.limit);assert.equal(compactions,1);
-  compact=false;pressure=100000;await assert.rejects(step(),/调查超过模型 token 容量/);
+  compact=false;pressure=140000;await assert.rejects(step(),/调查超过模型 token 容量/);
   assert.ok(allowed.every(tools=>JSON.stringify(tools)===JSON.stringify(['read','glob','grep'])));
 });
 
@@ -5848,11 +5868,31 @@ test("both reply passes see all 41 short weekly messages and only actual deliver
 });
 
 test("weekly history that exceeds the real token budget cannot yield a partial recommendation",async t=>{
-  const {w,host,p}=await fixture(t);const latest={...reviewMessage("latest-over-budget"),seq:2};
+  const {w,root,p}=await fixture(t);const latest={...reviewMessage("latest-over-budget"),seq:2};
   w.s.messages.push({...latest,id:"essential-old-instruction",seq:1,text:"请等我确认。".repeat(20000)},latest);
-  let calls=0;host.control=async()=>{calls++;return empty();};
+  let calls=0;
+  w.host=new DshHost({on(){},tokenMeter,llm:{
+    resolveModelInfo:async()=>({context:{contextWindow:32768},defaultMaxTokens:8192}),
+    stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};},
+  }},root,resolve('.'));
   await w.controller.unanswered.run();
   assert.equal(calls,0);assert.equal(w.s.replies.length,0);assert.match(p.controller!.replyReview!.checked[latest.id]!.error!,/预算/);
+});
+
+test("reply recommendations above 16000 tokens use the DSH input budget in both passes",async t=>{
+  const {w,host,p}=await fixture(t),latest={...reviewMessage('native-reply-budget'),seq:2};
+  const history={...latest,id:'complete-week-evidence',seq:1,text:'完整对话证据'.repeat(20000)};
+  w.s.messages.push(history,latest);
+  host.controllerBudget=async()=>200000;
+  let built=0,verified=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);built++;assert.ok(countTokens(input)>16000);
+    assert.equal(input.conversation[0].text,history.text);return reviewResult(input);
+  };
+  host.verifyReply=async(_a,json)=>{verified++;assert.equal(JSON.parse(json).context[0].text,history.text);return supportedReply();};
+  await w.controller.unanswered.run();
+  assert.equal(built,1);assert.equal(verified,1);assert.equal(w.progress.draftReplies,1);
+  assert.equal(p.controller!.replyReview!.checked[latest.id]!.outcome,'prepared');
 });
 
 test("a failed current run supersedes an older success in both reply passes",async t=>{
