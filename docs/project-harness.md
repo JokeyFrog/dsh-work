@@ -16,7 +16,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 项目模型和思考等级仅作为未配置新对话的初始值。宿主在 agent 创建时按工作目录定位项目，并在首次输入时补齐尚未初始化的选择；已有原生 model/selection 或 request/header 时保留该对话自己的模型与思考等级。用户在原生模型菜单选择其他 Responses 模型后，发送和续聊均使用该选择，不再逐次覆盖为项目默认模型。切换 CLI 保留该对话的模型，切回 Codex 继续原生线程及后台终端。原生上下文容量切换限制仍按下方模型路由约定处理。
 
-客户端使用公开 conversation.input.left 插槽，保留宿主草稿、附件和发送操作。本轮证据见[对话 CLI 与模型验收](verification/2026-11-16-conversation-cli.md)。
+客户端在公开 conversation.hero.agentPreset 入口保留原模式控件并紧随 CLI 选择；已有会话注册 conversation.session.header.actions，顺序 -9 紧随模式标签 -10。两处按是否空白会话互斥展示，使用原生 Menu 和浮层，不再占输入框工具行；草稿、附件和发送操作继续由宿主管理。原功能及本机首轮证据见[对话 CLI 与模型验收](verification/2026-11-16-conversation-cli.md)，新位置和原生菜单见[样式验收](verification/2026-11-16-conversation-cli-native-menu.md)。
 
 ## 执行归属
 

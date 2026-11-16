@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 CLI 原生菜单、模式旁位置与终端图标以[样式契约](../../../docs/ui-style.md)、[执行接口](../../../docs/project-harness.md)和[样式验收](../../../docs/verification/2026-11-16-conversation-cli-native-menu.md)为准：保留模式组件，原生 Menu/Toast，新会话及已有会话互斥，去掉输入行控件和 CLI 前缀。977 项、安装插件契约及十七项浏览器检查通过；此处为源码证据，实际运行版本另按本机环境记录。
+
 2026-11-16 Windows 安装识别与 GitLab 更新发布以[安装与发布契约](../../../docs/plugin-updates.md)、[当前摘要](../current/plugin-updates.md)及[本轮验证](../../../docs/verification/2026-11-16-windows-plugin-updates.md)为准。0.3.0 支持 npm/pnpm Codex 入口和 Windows junction，用户名旁新版本按钮安装经提交/摘要校验的完整发布包，重启生效；977 项、真实 CLI/driver、六 SDK、受控浏览器及候选完整包的临时安装通过。用户确认忽略固定公司 GitLab 项目的证书校验后，真实版本检查和原始文件下载通过；Windows 实机由用户后续验证，本轮未发布 GitLab 工作台 Release 或切换实际安装。
 
 2026-11-16 对话 CLI 下拉及模型保持以[执行契约](../../../docs/project-harness.md)、[样式契约](../../../docs/ui-style.md)和[源码验收](../../../docs/verification/2026-11-16-conversation-cli.md)为准；用户随后授权立即重载，本机固定发布 04c9f986b12d 的实际下拉、新对话选模、46 制品及原数据/配置保留通过，见[本机验收](../../../docs/verification/2026-11-16-conversation-cli-deployment.md)。未向现有业务对话发测试消息。
