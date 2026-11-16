@@ -81,4 +81,4 @@ node --import tsx tests/codex-sandbox-contract.mjs --full-access
 
 ## 交付版本
 
-实现提交 `cb875ab` 已推送任务分支 `codex/codex-windows-permission-audit-20261116`。随后集成远端 `5f0c577d5d7128b01e8e5dd69890cce628b1b6e1` 的推荐覆盖部署文档，仅源映射与派生快照冲突，保留双方内容并重建。生产代码和测试未变化，1092 项及原生验证结果仍对应本次交付代码。合入按 MR 与远端包含关系核对，不代表已经部署。
+实现提交 `cb875ab` 已推送任务分支 `codex/codex-windows-permission-audit-20261116`。随后集成远端 `5f0c577d5d7128b01e8e5dd69890cce628b1b6e1` 的推荐覆盖部署文档，仅源映射与派生快照冲突，保留双方内容并重建。生产代码和测试未变化，1092 项及原生验证结果仍对应本次交付代码。交付入口为 [MR !117](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/117)，目标 develop；合入按 MR 与远端包含关系核对，不代表已经部署。

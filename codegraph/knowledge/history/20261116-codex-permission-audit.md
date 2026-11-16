@@ -13,3 +13,5 @@ SDK driver 用真实权限服务及 session 事件覆盖 full/never 写入、rea
 版本、红绿证据与后续命令见[综合评审](../../../docs/verification/2026-11-16-codex-permission-audit.md)，长期契约见[执行底座](../../../docs/project-harness.md)。原始日志在忽略的 `.runtime/permission-audit/`；本轮不发布、不重载，不修改用户权限或凭据。
 
 实现提交 `cb875ab`；推送前复核远端发现 develop 推进至 `5f0c577d5d7128b01e8e5dd69890cce628b1b6e1`，其差异仅为推荐覆盖部署文档。保留两侧源映射并重导出文档图，生产代码与 1092 项最终验证版本一致。
+
+交付入口为 [MR !117](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/117)，整合提交 `9e8b106`；Windows 剩余验收随综合报告交接。
