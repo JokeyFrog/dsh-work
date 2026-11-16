@@ -15,6 +15,8 @@ await build({
   outfile: "lib/index.js",
   packages: "external",
 });
+await build({ entryPoints: ["src/platform.ts"], bundle: true, platform: "neutral", format: "esm", outfile: "lib/platform.js" });
+await build({ entryPoints: ["scripts/verify-windows.ts"], bundle: true, platform: "node", format: "esm", target: "node22", packages: "external", outfile: "scripts/verify-windows.mjs" });
 await build({
   entryPoints: ["web/main.tsx"],
   bundle: true,

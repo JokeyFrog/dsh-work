@@ -117,7 +117,7 @@ test('a lost write response is never automatically retried and its uncertainty i
   assert.equal(f.calls.filter(c=>c.method === 'POST').length,1);
 });
 
-for (const status of [{...available,platform:'darwin',supported:false,downloadAvailable:false},{...available,downloadAvailable:false}]) {
+for (const status of [{...available,platform:'darwin',supported:false,downloadAvailable:false,message:'暂未提供 macOS 投屏版本，当前系统无法下载或启动。'},{...available,downloadAvailable:false}]) {
   test(`unavailable ${status.platform} release has no download/start action or false success`,async()=>{
     const f=await fixture(async()=>response(status));f.open();await tick();
     assert.match(f.text(),status.platform === 'darwin' ? /未提供 macOS 投屏版本/ : /未提供当前系统/);

@@ -1,4 +1,5 @@
 import json
+import re
 from playwright.sync_api import expect
 
 
@@ -25,7 +26,7 @@ def verify_conversation_cli(page, base, out):
             choices[body['sessionId']] = selected
         route.fulfill(json={'selection': selected})
 
-    page.route('**/amr-test-work/api/sessions/harness**', respond)
+    page.route(re.compile(r'.*/amr-test-work/api/sessions/harness(?:/select)?$'), respond)
     page.goto(base + '/native-codex?audit=cli')
     page.wait_for_load_state('networkidle')
     control = page.get_by_role('combobox', name='对话 CLI', exact=True)

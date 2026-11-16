@@ -1,8 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { access } from "node:fs/promises";
-import { constants } from "node:fs";
-import { homedir } from "node:os";
-import { join, isAbsolute } from "node:path";
+import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
 import type { Host, WorkerImage } from "./types.js";
@@ -21,30 +18,7 @@ type Pending = {
 };
 
 export async function codexExecutable() {
-  const configured = process.env.AMR_CODEX_BIN;
-  if (configured && !isAbsolute(configured))
-    throw Error("AMR_CODEX_BIN 必须是 Codex CLI 可执行文件的绝对路径");
-  const paths = configured
-    ? [configured]
-    : [
-        ...(process.env.PATH ?? "")
-          .split(process.platform === "win32" ? ";" : ":")
-          .filter(Boolean)
-          .map((p) =>
-            join(p, process.platform === "win32" ? "codex.exe" : "codex"),
-          ),
-        join(homedir(), ".local", "bin", "codex"),
-        "/opt/homebrew/bin/codex",
-        "/usr/local/bin/codex",
-      ];
-  for (const path of paths)
-    try {
-      await access(path, constants.X_OK);
-      return path;
-    } catch {}
-  throw Error(
-    "未找到 Codex CLI，请在 DSH 运行主机安装 Codex CLI，或通过 AMR_CODEX_BIN 指定可执行文件",
-  );
+  return findCodex();
 }
 
 export interface CodexHarnessInput {
@@ -86,7 +60,7 @@ export class CodexHarness {
     const key = initial.sessionId;
     const cached = key && this.clients.get(key);
     if (cached) return cached.begin(initial);
-    const executable = await codexExecutable();
+    const launch = await codexLaunch();
     const lifetime = new AbortController();
     const relay = await codexRelay(initial.model, lifetime.signal);
     const config: Record<string, unknown> = {
@@ -98,11 +72,11 @@ export class CodexHarness {
       },
       ...(initial.model.contextWindow ? { model_context_window: initial.model.contextWindow } : {}),
     };
-    const env: NodeJS.ProcessEnv = { ...process.env, AMR_CODEX_RELAY_TOKEN: relay.token };
+    const env: NodeJS.ProcessEnv = { ...launch.env, AMR_CODEX_RELAY_TOKEN: relay.token };
     if (this.options.home) env.CODEX_HOME = this.options.home;
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(executable, ["app-server", "--listen", "stdio://", ...Object.entries(config).flatMap(([k,v]) => ["-c", k + "=" + toml(v)])], {
+      child = spawn(launch.command, [...launch.args, "app-server", "--listen", "stdio://", ...Object.entries(config).flatMap(([k,v]) => ["-c", k + "=" + toml(v)])], {
         cwd: initial.cwd, env, stdio: "pipe", windowsHide: true,
       });
     } catch { relay.close(); throw Error("Codex CLI 启动失败"); }

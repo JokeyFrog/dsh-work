@@ -8,6 +8,7 @@ import { Store } from "../src/store.js";
 import { Workbench, matchingPolicy } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { createHandler } from "../src/http.js";
+import { PluginUpdates } from "../src/plugin-updates.js";
 import {
   IntegrationError,
   normalizeChats,
@@ -393,6 +394,24 @@ test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out c
     ).status,
     401,
   );
+});
+test("plugin update writes require the admitted owner, client header and a strict version request", async t => {
+  const { w } = await fixture(t);
+  const updates = new PluginUpdates("unused", "unused", "unused");
+  let installed = "";
+  updates.begin = version => { installed = version; return { currentVersion:"0.2.0", latestVersion:version, phase:"downloading" }; };
+  const server = createServer(createHandler(w, resolve("."), req => req.headers["x-test-owner"] === "owner" ? undefined : 403, updates));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r)); t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/updates/install`;
+  const request = (headers:Record<string,string>, input:unknown) => fetch(url,{method:"POST",headers,body:JSON.stringify(input)});
+  assert.equal((await request({"X-Hikwork-Client":"1"},{version:"0.3.0"})).status,403);
+  assert.equal((await request({"X-Test-Owner":"owner"},{version:"0.3.0"})).status,403);
+  const headers={"X-Test-Owner":"owner","X-Hikwork-Client":"1"};
+  assert.equal((await request(headers,{version:"0.3.0",url:"https://external.invalid/file"})).status,400);
+  assert.equal((await request(headers,{})).status,400);
+  assert.equal(installed,"");
+  assert.equal((await request(headers,{version:"0.3.0"})).status,200);
+  assert.equal(installed,"0.3.0");
 });
 test("document roots need MOA authentication; unknown spaces never reach the service", async (t) => {
   const { w } = await fixture(t);

@@ -23,6 +23,7 @@ for (const file of ["lib/index.js", "dist/index.html"]) {
   await mkdir(dirname(join(source, file)), { recursive: true });
   await writeFile(join(source, file), "");
 }
+await cp("lib/platform.js", join(source, "lib/platform.js"));
 const original = { name: "test-profile", private: true, custom: { retained: true },
   dependencies: {}, dsh: { profile: { bundles: ["@deepseek-ai/dsh-base"], retained: "yes" } } };
 const unrelated = "# Preserve existing settings\n- id: terminal\n  config:\n    timeout: 12345\n";

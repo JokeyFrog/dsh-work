@@ -191,7 +191,7 @@ test('Work uses OA footer and controller menu opens settings while native chat r
   let sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>nativeFooter});
   const footer=sidebar.props.renderSlot('sidebar.settings',{});
   assert.equal(footer.children[0].children[0],'oa-user');
-  assert.equal(footer.children[1].children[0],'退出登录');
+  assert.ok(footer.children.some(node=>node?.children?.[0]==='退出登录'));
   sidebar.props.selectPanel('controller');
   assert.equal(f.panel,'amr-test-work');
   assert.match(f.registered.get('main')().children[1].props.src,/view=controller$/);

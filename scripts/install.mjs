@@ -1,3 +1,4 @@
+import { platformInfo } from "../lib/platform.js";
 import {
   readFile,
   writeFile,
@@ -60,7 +61,7 @@ try {
   )
     throw new Error("已有其他 amr-test-work 安装，请先检查");
 } catch (e) {
-  if (e.code === "ENOENT") await symlink(root, link, "dir");
+  if (e.code === "ENOENT") await symlink(root, link, platformInfo(process.platform).directoryLink);
   else throw e;
 }
 const oldLink = join(nodeModules, "dsh-hikwork"),
