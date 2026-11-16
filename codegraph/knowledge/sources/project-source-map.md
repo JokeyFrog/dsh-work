@@ -6,6 +6,8 @@ updated: 2026-11-16
 
 2026-11-16 Windows 全量失败续修以[开发工具当前事实](../current/development-tooling.md)、[开发记录](../history/20261116-windows-full-suite.md)和[续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)为准：保留原 Codex 权限修复和最新 develop，外部 CLI 明确解析入口且不经 shell，路径按宿主边界，Windows Store 只对同一原子替换有限重试，私有模式测试不伪称 NTFS ACL，受影响并发测试等待真实完成。最终全量与原生验收、MR 状态按续修记录核对；下面权限任务 1013 项 / 37 败是前轮历史，不代表续修结果。
 
+2026-11-16 推荐覆盖优化以[当前契约](../../../docs/controller.md#未决请求调查回告与文字核验2026-11-16)、[验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md)、[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)和[历史](../history/20261116-controller-reply-coverage.md)为准：逐事项覆盖替代整会话澄清阻断，图文请求合并、私聊十五天背景和人工文字范围核验生效于源码；原审计 A02 已关闭的漏读已更正。真实隔离模型覆盖 A01/A04 及关闭保护，A03 仍缺调查证据。模型回放、本地回归与真实安装分别记录，不把其他事项的草稿算成原漏项通过。
+
 2026-11-16 项目关联后的原生对话隔离以[执行契约](../../../docs/project-harness.md)、[当前摘要](../current/project-harness.md)及[本轮验证](../../../docs/verification/2026-11-16-native-model-isolation.md)为准：项目默认 CLI 只初始化新对话，已有对话保留执行归属和模型，首次执行保存会话快照；运行中步骤、恢复、手动切换和任务冻结有回归覆盖。本轮为源码与隔离安装 SDK 验证，未重载运行中的插件。
 
 2026-11-16 项目通道对话关联与切换以[通道契约](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)、[当前摘要](../current/hikbot-platform-gateway.md)及[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)为准：普通项目增加 `/bind`、`/switch`，仅选择当前项目原生对话；保留待办命令和主控、云端归属。本轮仅本地与隔离 SDK 验证，未重载真实插件或发送通道测试消息。

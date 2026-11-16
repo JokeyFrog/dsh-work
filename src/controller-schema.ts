@@ -57,6 +57,7 @@ const messageQuote = z.object({messageId: z.string().min(1), quote: z.string().t
 export const automaticReplySchema = z.object({
   purpose: z.literal("clarification").optional(),
   delivery: z.enum(["automatic", "draft"]).optional(),
+  textOnly: z.boolean().optional(),
   deploymentEvidenceId: z.string().min(1).optional(),
   messageIds: z.array(z.string().min(1)).min(1).max(8), text: z.string().trim().min(1).max(2000),
   confidence: z.number().min(0).max(1),
@@ -104,6 +105,7 @@ export const controllerResultSchema = z
       reason: z.string().trim().min(1).max(1000),
       confidence: z.number().min(0).max(1),
       claims: automaticReplySchema.shape.claims.optional(),
+      textOnly: z.boolean().optional(),
     }).strict()).max(8).optional(),
     answer: z.string().max(8000),
     ownerAttention: z.object({
@@ -182,10 +184,17 @@ export const todoIdentityReviewSchema = z.object({
   sameTodo: z.boolean(), reason: z.string().min(1).max(1200),
 }).strict();
 
-// Repair only a unique field placement. Conflicting or ambiguous routing stays invalid.
+// Normalize empty optional recommendation fields and unique field placement.
+// Conflicting or ambiguous routing and incomplete substantive replies stay invalid.
 export function controllerResultCandidate(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   let candidate = value as Record<string,unknown>;
+  if(Array.isArray(candidate.replyReview))candidate={...candidate,replyReview:candidate.replyReview.map(row=>{
+    if(!row || typeof row!=="object" || Array.isArray(row) || typeof row.text!=="string" || row.text.trim())return row;
+    const {text:_,...rest}=row;
+    if(Array.isArray(rest.claims) && !rest.claims.length){const {claims:__,...empty}=rest;return empty;}
+    return rest;
+  })};
   for(const field of ['ownerAttention','automaticReply'] as const){
     const review = candidate.lifecycleReview;
     if (review && typeof review === "object" && !Array.isArray(review) && Object.hasOwn(review, field)) {
