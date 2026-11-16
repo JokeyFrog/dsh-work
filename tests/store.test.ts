@@ -17,6 +17,33 @@ async function fixture(t: any) {
   return root;
 }
 
+test("controller loading defaults each lane to one and caps saved and pending limits at two", async t => {
+  const root = await fixture(t), store = new Store(root);
+  const fields = ["messageConcurrency", "reviewConcurrency", "replyConcurrency"] as const;
+  const legacy = [undefined, 1, 2, 3, 10, 0, 1.5, "2"];
+  const expected = [1, 1, 2, 2, 2, 1, 1, 1, 2];
+  const projects = legacy.map((value, i) => ({ id: String(i), controller: {
+    maxWorkers: 6,
+    ...Object.fromEntries(fields.map(field => [field, value])),
+    pendingConfiguration: { maxWorkers: 7, ...Object.fromEntries(fields.map(field => [field, value])) },
+  } }));
+  projects.push({id: "pending-omission", controller: {
+    maxWorkers: 6, ...Object.fromEntries(fields.map(field => [field, 2])), pendingConfiguration: {maxWorkers: 7},
+  }});
+  await fs.writeFile(join(root, "state.json"), JSON.stringify({...store.state, projects}));
+  await store.load();
+  for (const [i, project] of store.state.projects.entries()) {
+    for (const field of fields) {
+      assert.equal(project.controller![field], expected[i]);
+      assert.equal(project.controller!.pendingConfiguration![field], expected[i]);
+    }
+    assert.equal(project.controller!.maxWorkers, 6);
+    assert.equal(project.controller!.pendingConfiguration!.maxWorkers, 7);
+  }
+  const reloaded = new Store(root); await reloaded.load();
+  assert.deepEqual(reloaded.state.projects, store.state.projects);
+});
+
 test("overlapping Store loads do not steal each other's pending state file", async t => {
   const root = await fixture(t);
   const rename = fs.rename;

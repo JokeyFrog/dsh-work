@@ -4622,6 +4622,7 @@ test("todo review and independent supervision report overlapping activity and cl
 test("independent reviews publish and refill slots while a slow review and an owner conversation overlap", {timeout:10000}, async t => {
   const {w, p, host, starts} = await fixture(t);
   p.controller!.maxWorkers = 2;
+  p.controller!.reviewConcurrency = 2;
   const todos = ["slow", "fast", "next", "same-chat"].map((id, i) => {
     const todo = addLifecycleTodo(w, p, id);
     todo.chatId = i === 3 ? "slow" : id;
@@ -4749,9 +4750,10 @@ test("pending merge decisions notify once per head and obsolete queued reminders
   assert.deepEqual(w.s.channelNotices!.map(n=>n.state),["cancelled","cancelled"]);
 });
 
-test("a 117-item backlog fills three review slots and drains with periodic yields", {timeout:10000}, async t => {
+test("a 117-item backlog fills two review slots and drains with periodic yields", {timeout:10000}, async t => {
   const {w,p,host} = await fixture(t);
   p.controller!.maxWorkers = 3;
+  p.controller!.reviewConcurrency = 2;
   for (let i = 0; i < 117; i++) {
     const todo = addLifecycleTodo(w,p,"backlog-" + i);
     todo.chatId = "chat-" + (i % 12);
@@ -4763,7 +4765,7 @@ test("a 117-item backlog fills three review slots and drains with periodic yield
   host.control = async (_assistant, prompt) => {
     active++;
     peak = Math.max(active, peak);
-    if (active === 3) started.resolve();
+    if (active === 2) started.resolve();
     try {
       await release.promise;
       return lifecycleResult(JSON.parse(prompt));
@@ -4772,10 +4774,10 @@ test("a 117-item backlog fills three review slots and drains with periodic yield
   const first = w.controller.drain(), duplicate = w.controller.drain();
   try {
     await started.promise;
-    assert.equal(w.controller.backgroundActivity?.reviewIds.length, 3);
+    assert.equal(w.controller.backgroundActivity?.reviewIds.length, 2);
     assert.equal(first, duplicate);
   } finally { release.resolve(); await first; }
-  assert.equal(peak, 3);
+  assert.equal(peak, 2);
   assert.equal(lifecycleState(p).completed.length, 117);
   assert.equal(Object.keys(lifecycleState(p).pending).length, 0);
 });
@@ -4989,6 +4991,17 @@ test('new settings wait for both message and review models using the previous se
   assert.equal(p.controller!.pendingConfiguration,undefined);
 });
 
+test('new controller lanes default to one independently of worker capacity and retain explicit settings', async t => {
+  const {w,p} = await fixture(t);
+  const limits = () => [p.controller!.messageConcurrency,p.controller!.reviewConcurrency,p.controller!.replyConcurrency];
+  assert.deepEqual(limits(),[1,1,1]);
+  assert.equal(p.controller!.maxWorkers,3);
+  await w.controller.configure({...config,messageConcurrency:2,reviewConcurrency:2,replyConcurrency:2});
+  await w.controller.configure({...config,maxWorkers:6});
+  assert.deepEqual(limits(),[2,2,2]);
+  assert.equal(p.controller!.maxWorkers,6);
+});
+
 test('configured message and review concurrency use separate limits and survive loading', {timeout:10000}, async t => {
   const {w,p,host,root} = await fixture(t);
   await w.controller.configure({...config,messageConcurrency:2,reviewConcurrency:1,maxWorkers:3});
@@ -5031,7 +5044,7 @@ test('configured message and review concurrency use separate limits and survive 
   const stored=new Store(root);await stored.load();
   assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.messageConcurrency,2);
   assert.equal(stored.state.projects.find(p=>p.controller)!.controller!.reviewConcurrency,1);
-  for(const field of ['messageConcurrency','reviewConcurrency']) for(const invalid of [0,11,1.5])
+  for(const field of ['messageConcurrency','reviewConcurrency']) for(const invalid of [0,3,11,1.5])
     await assert.rejects(projectRoute(w,'controller/configure',false,{...config,[field]:invalid}));
 });
 
@@ -5816,8 +5829,9 @@ for(const mode of ["review-score","autonomy-off"] as const)test(`latest recommen
   await w.controller.unanswered.run();assert.equal(w.s.replies.length,1);assert.ok(w.s.replies[0]!.unanswered);
 });
 
-for(const limit of [1,2,3,10])test(`recommendation concurrency ${limit} bounds real model requests and reports live progress`,async t=>{
-  const {w,host,p}=await fixture(t);p.controller!.replyConcurrency=limit;
+for(const configured of [undefined,1,2,3,10])test(`recommendation concurrency ${configured ?? 'default'} bounds real model requests and reports live progress`,async t=>{
+  const {w,host,p}=await fixture(t);p.controller!.replyConcurrency=configured;
+  const limit = configured === undefined ? 1 : Math.min(configured,2);
   const total=Math.max(5,limit);
   for(let i=0;i<total;i++){
     w.s.chats.push({...w.s.chats[0]!,id:"concurrent-"+i,kind:"direct"});
@@ -5845,14 +5859,14 @@ test("reply configuration validates concurrency and waits for current recommenda
   const entered=deferred(),release=deferred();host.verifyReply=async()=>supportedReply();
   host.control=async(_a,json)=>{entered.resolve();await release.promise;return reviewResult(JSON.parse(json));};
   const work=w.controller.unanswered.run();await entered.promise;
-  await w.controller.configure({...config,replyConcurrency:5});
-  assert.equal(p.controller!.pendingConfiguration?.replyConcurrency,5);
-  assert.equal(p.controller!.replyConcurrency ?? 3,3);
+  await w.controller.configure({...config,replyConcurrency:2});
+  assert.equal(p.controller!.pendingConfiguration?.replyConcurrency,2);
+  assert.equal(p.controller!.replyConcurrency,1);
   release.resolve();await work;
   // A controller task applies the saved configuration before its model turn.
   host.control=async()=>empty();await w.controller.run("检查配置");
-  assert.equal(p.controller!.replyConcurrency,5);assert.equal(p.controller!.pendingConfiguration,undefined);
-  for(const replyConcurrency of [0,11,1.5])await assert.rejects(projectRoute(w,"controller/configure",false,{...config,replyConcurrency}));
+  assert.equal(p.controller!.replyConcurrency,2);assert.equal(p.controller!.pendingConfiguration,undefined);
+  for(const replyConcurrency of [0,3,11,1.5])await assert.rejects(projectRoute(w,"controller/configure",false,{...config,replyConcurrency}));
 });
 
 

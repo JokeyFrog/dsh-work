@@ -1,4 +1,5 @@
 import { ControllerInbox, type ControllerChannel } from "./controller-inbox.js";
+import { controllerConcurrency, DEFAULT_CONTROLLER_CONCURRENCY } from "./controller-concurrency.js";
 import { checkOwnerAttention } from "./controller-attention.js";
 import { controllerAssistant } from "./controller-models.js";
 import { evidenceRetry, messageRetryVersion, resumeRecoverableRetry } from "./controller-retries.js";
@@ -151,9 +152,9 @@ export class Controller {
       workModels: structuredClone(input.workModels ?? p.controller!.workModels),
       autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
       intervalSeconds: input.intervalSeconds, maxWorkers: input.maxWorkers,
-      messageConcurrency: input.messageConcurrency ?? p.controller!.messageConcurrency,
-      reviewConcurrency: input.reviewConcurrency ?? p.controller!.reviewConcurrency,
-      replyConcurrency:input.replyConcurrency ?? 3,
+      messageConcurrency: controllerConcurrency(input.messageConcurrency ?? p.controller!.messageConcurrency),
+      reviewConcurrency: controllerConcurrency(input.reviewConcurrency ?? p.controller!.reviewConcurrency),
+      replyConcurrency: controllerConcurrency(input.replyConcurrency ?? p.controller!.replyConcurrency),
       preferences: input.preferences, rules: input.rules, phase: "idle", error: undefined,
     });
     delete p.controller!.pendingConfiguration;
@@ -233,7 +234,9 @@ export class Controller {
             since: Date.now(),
             intervalSeconds: 60,
             maxWorkers: 3,
-            replyConcurrency:3,
+            messageConcurrency: DEFAULT_CONTROLLER_CONCURRENCY,
+            reviewConcurrency: DEFAULT_CONTROLLER_CONCURRENCY,
+            replyConcurrency: DEFAULT_CONTROLLER_CONCURRENCY,
             phase: "idle",
             rules: [],
             preferences: "",
@@ -583,7 +586,7 @@ export class Controller {
       };
       this.reviewGroupActive = true;
       try {
-        await this.reviewPool.run(c.reviewConcurrency ?? c.maxWorkers, take, async (event, release) => {
+        await this.reviewPool.run(controllerConcurrency(c.reviewConcurrency), take, async (event, release) => {
           const chat = this.w.s.todos.find(t => t.id === event.todoId)?.chatId;
           let leased = true;
           const done = () => { if (leased) { activeChats.delete(chat); leased = false; } release(); };
@@ -642,7 +645,7 @@ export class Controller {
         for (const m of incoming) { attempted.set(m.id,messageRetryVersion(this.w.s,m)); chats.add(m.chatId); }
         return incoming;
       };
-      await this.messagePool.run(c?.messageConcurrency ?? 1, take, async (incoming, release) => {
+      await this.messagePool.run(controllerConcurrency(c?.messageConcurrency), take, async (incoming, release) => {
         const anchor = incoming[0];
         let leased = true;
         const done = () => { if (leased) { for (const m of incoming) chats.delete(m.chatId); leased = false; } release(); };

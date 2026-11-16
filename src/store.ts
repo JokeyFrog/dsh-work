@@ -1,4 +1,5 @@
 import { verifiedMerge } from "./merge-state.js";
+import { controllerConcurrency } from "./controller-concurrency.js";
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
 import { recoverTodoAnswers } from "./todo-answers.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -153,6 +154,13 @@ export function migrateState(value: any): State {
   }
   for (const project of value.projects) {
     project.policies ??= [];
+    if (project.controller) {
+      for (const settings of [project.controller, project.controller.pendingConfiguration]) {
+        if (!settings) continue;
+        for (const field of ["messageConcurrency", "reviewConcurrency", "replyConcurrency"])
+          settings[field] = controllerConcurrency(settings[field] ?? project.controller[field]);
+      }
+    }
     if (project.controller || !project.assistant) continue;
     const assistant = project.assistant;
     if (assistant.followProjectName === undefined)
