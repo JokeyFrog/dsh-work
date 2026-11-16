@@ -23,3 +23,18 @@ updated: 2026-11-16
 版本变更后的 `npm test` 为 **1092/1092**，0 failed/cancelled/skipped；`npm run build`（含类型检查）、`npm run test:copy`、CodeGraph bootstrap 与严格 audit/export 通过。原始日志为 tests.log、build.log、copy.log、codegraph.log、knowledge-audit.log、knowledge-export.log。生产源码相对上述 develop 基线无改动。
 
 Windows 受限模式 1385、最新桌面权限菜单到工具、人工审批与完整进程树仍由实机后续验收。macOS 检查和包目标声明不代替 Windows 实测。本轮不切换本机安装或重启 DSH；用户安装更新并正常重启后才加载新版本。
+
+## 实际结果：包已完成，上传中断，未发布
+
+[MR !118](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/118) 已合入 develop。版本提交 `7436a94665cbe869c34d9cc48da9e20924c00602`，合并及包源码提交 **`4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`**。在该干净提交执行 `npm run release:prepare` 成功，脚本再次完成测试、构建和文案检查。
+
+- ZIP：`dsh-amr-test-work-0.3.2.zip`，**58,311,770 字节**，9,473 项，解压大小 111,726,356 字节。
+- SHA256：`77e4eba414d499c72321e794d24cbf71b28aff98bd120b911cd8d677f3f3eb65`。
+- 清单声明：win32-x64、win32-arm64、darwin-arm64、darwin-x64。
+- 真实更新器使用本次完整 ZIP 在隔离 profile 安装通过，含生产依赖真实导入、包/清单/源码一致、原模型配置与合成业务数据保留；Mac 登录组件 `x86_64 arm64`，Windows 投屏程序摘要及随包验收入口 `--help` 通过。Windows 实机未执行。
+
+`npm run release:publish` 在第一个 ZIP 的 Generic Package PUT 上传请求上发生 **network read timeout**，退出 1；保留 `.runtime/release-032/publish.log`，本次停止发布，未重复上传。随后只读查询确认：`workbench-v0.3.2` Release 为 404；版本 0.3.2 的 Generic Package 列表为空；本地 `published.json` 不存在。**0.3.2 尚未发布，最新稳定 Release 仍为 0.3.1。**
+
+完整制品在 `.runtime/plugin-releases/0.3.2/`；原始检查为 `.runtime/release-032/prepare.log`、`package-check-final.log`、`package-check.json`、`interrupted-state.json`。首次临时包检查脚本的相对导入路径错误已修正，失败日志 package-check.log 保留，不计为包验证结果。
+
+后续从同一固定提交和相同 ZIP 恢复发布，先查询同名 Release/包并确认字节一致；不重新生成不同内容覆盖 0.3.2。待上传及远端回读全部成功后才创建 Release。本轮版本与记录变更可回滚，没有切换运行中的 DSH。

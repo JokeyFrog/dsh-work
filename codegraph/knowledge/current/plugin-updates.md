@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 安装识别与插件更新
 
+2026-11-16，0.3.2 的版本变更已由 !118 合入 develop，固定源码 4867c5b5e5b6f7987ea3c8153285fae2da8e8f92；1092 项、构建、文案及完整包隔离更新安装通过。ZIP 上传阶段发生网络超时，停止本次发布，查询无 0.3.2 Release 或 Package；**当前稳定发布仍为 0.3.1**。完整制品与中断现场保留，见[实际回执](../../../docs/verification/2026-11-16-workbench-032-release.md#实际结果包已完成上传中断未发布)。不将版本已合入等同发布成功，Windows 实机仍待验。
+
 工作台 0.3.0 的[安装与发布契约](../../../docs/plugin-updates.md)统一 Mac/Windows 系统能力和 Codex 入口查找，支持 Windows npm/pnpm cmd/ps1 映射到官方 Node 入口，目录安装采用 junction。原生 Codex 的工具、skills/MCP、审批、线程和模型路由继续沿用原底座。
 
 Work 用户名右侧的新版本按钮按固定 GitLab 项目 9123 的 workbench-v 稳定 Release 工作。更新包自带运行依赖及 Windows 投屏分发程序，版本、Release 提交、大小、SHA256、路径和 Node 模块导入校验通过后切换插件链接和 profile 依赖；原数据、模型、会话和旧目录保留，正常重启 DSH 生效。开发者通过项目专属 release-dsh-workbench 技能或 release:prepare/release:publish 生成并发布 ZIP、清单和 GitLab Release，同版本不同内容拒绝覆盖。
