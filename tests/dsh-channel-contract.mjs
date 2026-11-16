@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import { createServer } from 'node:http';
 const sdk = process.argv[2] ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules';
 const {Session} = await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-session/lib/index.js')));
+const {createUserMessage,createAssistantMessage} = await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-llm/lib/index.js')));
 const {Context} = await import(pathToFileURL(join(sdk,'@deepseek-ai/cordis/lib/index.js')));
 await mkdir('.runtime',{recursive:true});
 const root=await mkdtemp(resolve('.runtime/channel-contract-'));
@@ -22,6 +23,9 @@ try {
   let flushed=0, persistenceLists=0;
   let handler;
   const ctx={on(){},connection:{admit(req){return req.headers.authorization==='fixture-owner' ? {peer:{principal:{kind:'owner'}}} : req.headers.authorization==='fixture-guest' ? {peer:{principal:{kind:'guest'}}} : {rejection:401};}},webServer:{register(route){handler=route.handler;return ()=>{handler=undefined;};}},sessions:{async flush(){flushed++;},get(id){return id===session.id?session:undefined;}},sessionPersistence:{async list(){persistenceLists++;return [{header:session.header,location:"fixture",revision:"fixture-revision"}];}},sessionController:{agents:{resolveAgent:async()=>({agent:{session}})}}};
+  const projectSession=Session.create('project-channel-contract',[],{...session.header,id:'project-channel-contract',cwd:root});
+  ctx.workspaceRegistry={list:()=>[{id:'project',path:root,sessionIds:[projectSession.id]}],archivedSessionIds:[]};
+  ctx.sessionController.list=async()=>({items:[{sessionId:projectSession.id,cwd:root,running:false,projections:{values:{title:'SDK 项目对话'}}}]});
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
@@ -100,6 +104,26 @@ try {
   assert.equal(projected.afterSeq,restored.snapshotEvents().at(-1).seq);
   assert.ok(restored.deriveMessages().some(m=>m.content.some(b=>b.text==='DSH-PRIVATE-CONTRACT')),'private input remains in local native history');
   await reloaded.dispose();
+  let projectHost;
+  const projectConsumer=await runtime.plugin({name:'project-conversation-channel',inject,apply(scoped){
+    projectHost=new DshHost(scoped,root,resolve('.'));
+  }});
+  const target={kind:'local',workspaceId:'project',path:root,name:'SDK 项目'};
+  assert.deepEqual(await projectHost.projectConversations(target,new AbortController().signal),[{id:projectSession.id,title:'SDK 项目对话',running:false}]);
+  let nativePrompts=0;
+  ctx.sessionController.agents.resolveAgent=async()=>({agent:{session:projectSession,status:'idle',model:{select(){assert.fail('must preserve native model');}},ctx:{tools:{restrict(){assert.fail('must preserve native tools');}}}}});
+  ctx.sessionController.prompt=async request=>{
+    nativePrompts++;
+    projectSession.append('turn/start',{turn:1});
+    projectSession.append('step/start',{turn:1,step:1});
+    projectSession.append('user/message',createUserMessage({source:{kind:'user',rpcId:request.requestId},content:request.content}),{surfaceOp:'append'});
+    projectSession.append('assistant/message',{turn:1,step:1,stream:[],message:createAssistantMessage({source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'text',text:'SDK 原生对话继续答复'}]})},{surfaceOp:'append'});
+    projectSession.append('step/end',{turn:1,step:1});
+    projectSession.append('turn/end',{turn:1,reason:{kind:'completed'}});
+  };
+  for(let replay=0;replay<2;replay++)assert.equal(await projectHost.promptProjectConversation(target,projectSession.id,'继续项目上下文','stable-project-input',new AbortController().signal),'SDK 原生对话继续答复');
+  assert.equal(nativePrompts,1,'real native log replay must not submit twice');
+  await projectConsumer.dispose();
   await services.dispose();await nativeCredentials.dispose();
-  console.log('PASS: real Cordis dependency recovery, append/flush, idempotent reload, private DSH input retained locally and excluded from channel');
+  console.log('PASS: real Cordis dependency recovery, append/flush, idempotent reload, private DSH input isolation, project conversation catalog and native continuation replay');
 } finally { await rm(root,{recursive:true,force:true}); }

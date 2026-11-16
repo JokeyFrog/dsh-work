@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-11
+updated: 2026-11-16
 ---
 # HikBot 集中网关
+
+2026-11-16，本地普通项目增加 `/bind [对话编号]` 和 `/switch [对话编号]`，仅关联及切换当前项目未归档的原生对话；`/bind off` 恢复项目助理处理。普通文字继续选定原生对话，保留模型、工具、CLI 与历史，待办命令仍由工作台处理；主控及云端保持各自对话归属。回执在投递前固定原对话与稳定请求，重投恢复原答复，切换和换绑停止旧结果。契约见[普通项目对话关联](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)，实际检查与未部署边界见[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)。
 
 当前契约为[平台网关与主控对话同步](../../../docs/hikbot-platform-gateway.md)。插件不再直连 MOA Bot Gateway、不保留 Bot Secret；平台统一绑定归属、跨进程 socket 独占、持久去重中继。设置接受可重复查看和吊销的 DSH 专用凭证，无需 SSO。
 
