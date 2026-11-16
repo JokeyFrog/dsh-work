@@ -11,3 +11,5 @@ updated: 2026-11-16
 代码入口：[通道选择](../../../src/bot-conversations.ts)、[原生续聊](../../../src/dsh-conversations.ts)、[工作台路由](../../../src/workbench.ts)。同时按用户截图将固定 100px 的命令列改为内容宽度，避免 `/bind`、`/switch` 参数折行。
 
 999 项回归、类型检查与构建、两项安装 SDK 契约、九项 1920×1080 浏览器检查和文案检查通过。实际验证、提交和交付状态见[验收记录](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)。未重载真实插件或发送真实通道测试消息。
+
+实现提交：`f4faa9986d339c04a61e4eb84af2a94e7ddc1111`，任务分支为 `codex/hikbot-conversation-commands-20261116`，目标 `develop`。
