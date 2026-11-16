@@ -143,7 +143,7 @@ export interface ControllerConfiguration {
 export interface ControllerState {
   workModels?: ControllerModels;
   replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
-    outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number }> };
+    outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number;reviewedFocusIds?:string[] }> };
   savedSshInputs?: string[];
   maskedLegacySshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;
@@ -297,7 +297,7 @@ export interface Run {
 export interface Reply {
   recommendation?: {purpose?:"clarification"; todoId?:string; confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
 
-  unanswered?: { kind?: "followup"; verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
+  unanswered?: { kind?: "followup"; focusTodoId?:string; verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
   automatic?: {purpose?:"clarification"; todoId?:string; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
@@ -496,6 +496,7 @@ export interface Host {
   reviewOwnerAttention?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").ownerAttentionReviewSchema>>;
   reviewTodoIdentity?(assistant: Assistant, input: string, signal: AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").todoIdentityReviewSchema>>;
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
+  replyImageSupport?(assistant: Assistant, signal: AbortSignal): Promise<boolean>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(

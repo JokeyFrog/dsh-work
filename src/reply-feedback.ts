@@ -1,6 +1,6 @@
 import type { Message, Reply, State } from "./types.js";
 import { digest } from "./digest.js";
-import { isTodoBlocked, isGroupMention, isBotMessage, todoReplyCounterpart } from "./message-context.js";
+import { isTodoBlocked, isGroupMention, isBotMessage, todoReplyCounterpart, messageCutoff } from "./message-context.js";
 
 export const replySnapshot = (s: State, chatId: string) => digest([
   s.messages.filter(m => m.chatId === chatId).map(m => [m.id,m.text,m.attachment?.key,m.attachment?.reading,...(m.quote ? [m.quote] : [])]),
@@ -26,6 +26,8 @@ export function evidenceVersion(s: State, binding: Pick<ReplyEvidenceBinding,"ki
 
 export const RECOMMENDATION_THRESHOLD = .9;
 export const replyCutoff = (now = Date.now()) => now - 7 * 86400000;
+export const replyContextCutoff = (s: Pick<State,"chats">, chatId: string) =>
+  s.chats.some(c=>c.id===chatId && c.kind==="direct") ? messageCutoff() : replyCutoff();
 export function latestReplySource(s: Pick<State,"messages">, chatId: string): Message | undefined {
   return s.messages.filter(m=>m.chatId===chatId).sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id)).at(-1);
 }
@@ -45,18 +47,35 @@ export function latestRecommendationRequest(s: State, chatId: string) {
 }
 
 // Routing refresh times and unrelated work are not evidence supplied to this reply.
-export function replyContextTodos(s: State, chatId: string, sourceIds?: string[], followup=false) {
+export function replyContextTodos(s: State, chatId: string, sourceIds?: string[]) {
   const peer=s.messages.find(m=>sourceIds?.includes(m.id))?.senderId;
   return s.todos.filter(t=>t.chatId===chatId && !isTodoBlocked(s,t) && !["closed","dismissed"].includes(t.state) &&
-    (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id)) || followup && t.autoAdvance!==false &&
+    (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id)) || t.autoAdvance!==false &&
       ["pending","tracking","failed","running"].includes(t.state) && todoReplyCounterpart(s,t)===peer &&
-      t.messageIds.some(id=>s.messages.some(m=>m.id===id && m.time>=replyCutoff()))))
+      t.messageIds.some(id=>s.messages.some(m=>m.id===id && m.time>=Math.max(replyContextCutoff(s,chatId),s.chatResumedAt?.[chatId]??0)))))
     .map(({routingCheckedAt,catalogReview,...todo})=>todo);
 }
-export function replyContextVersion(s: State, chatId: string, sourceIds?: string[], followup=false) {
-  const todos=replyContextTodos(s,chatId,sourceIds,followup);
+export function replyClarificationHistory(s: State, chatId: string) {
+  return s.replies.filter(r=>r.chatId===chatId && r.clarification?.owner===s.account?.username)
+    .map(({id,runId,state,text,sentAt,clarification})=>({id,runId,state,text,sentAt,clarification}));
+}
+export function replyClosedRequests(s: State, chatId: string) {
+  return s.todos.filter(t=>t.chatId===chatId && ["closed","dismissed"].includes(t.state))
+    .map(t=>({id:t.id,messageIds:t.messageIds,state:t.state,reason:t.closure?.reason}));
+}
+export function replyRequestClosed(s: State, chatId: string, ids: string[]) {
+  const stopped=replyClosedRequests(s,chatId);
+  return ids.length>0 && ids.every(id=>stopped.some(t=>t.messageIds.includes(id))) &&
+    !replyContextTodos(s,chatId,ids).some(t=>t.messageIds.some(id=>ids.includes(id)));
+}
+export function replyContextVersion(s: State, chatId: string, sourceIds?: string[]) {
+  const todos=replyContextTodos(s,chatId,sourceIds);
   const group=s.chats.find(chat=>chat.id===chatId && chat.kind==="group");
-  const context=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
+  const context:unknown[]=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
+  const clarifications=replyClarificationHistory(s,chatId);
+  if(clarifications.length)context.push(clarifications);
+  const closed=replyClosedRequests(s,chatId);
+  if(closed.length)context.push(closed);
   return digest(group ? [...context,[group.latestSeq,group.lastTime]] : context);
 }
 
@@ -80,7 +99,7 @@ export function currentUnansweredReply(s: State, r: Reply) {
   return !!source.verifiedAt && !!latest && !!request && source.sourceIds.includes(request.id) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
     snapshot === source.snapshot &&
     unansweredSourceVersion(s,source.sourceIds) === source.sourceVersion &&
-    replyContextVersion(s,r.chatId,source.sourceIds,source.kind==="followup") === source.contextVersion &&
+    replyContextVersion(s,r.chatId,source.sourceIds) === source.contextVersion &&
     (s.outgoingMessages?.filter(m=>m.chatId===r.chatId).length ?? 0) === source.outgoingCount &&
     s.replies.filter(other=>other.chatId===r.chatId && other.state!=="draft").length === source.replyCount &&
     source.sourceIds.every(id=>s.messages.some(m=>m.id===id && m.chatId===r.chatId && !m.own && m.time>=Math.max(replyCutoff(),s.chatResumedAt?.[r.chatId]??0))) &&

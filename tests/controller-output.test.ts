@@ -4,8 +4,17 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { attentionNotice, channelChunks, newTodoNotice, progressNotice } from '../src/controller-output.js';
-import { controllerResultSchema } from '../src/controller-schema.js';
+import { controllerResultCandidate, controllerResultSchema } from '../src/controller-schema.js';
 import { Store } from '../src/store.js';
+
+test('a no-reply model result can omit blank optional text without changing its reason or confidence', () => {
+  const value={answer:'',items:[],memories:[],replyReview:[{messageIds:['request'],text:'  ',claims:[],reason:'已答复且没有新增内容',confidence:.42}]};
+  const original=structuredClone(value),result=controllerResultSchema.parse(controllerResultCandidate(value));
+  assert.equal(result.replyReview![0]!.text,undefined);assert.equal(result.replyReview![0]!.claims,undefined);
+  assert.equal(result.replyReview![0]!.reason,value.replyReview[0]!.reason);assert.equal(result.replyReview![0]!.confidence,.42);assert.deepEqual(value,original);
+  for(const row of [{...value.replyReview[0],text:'有实际正文'},{...value.replyReview[0],messageIds:[]}])
+    assert.equal(controllerResultSchema.safeParse(controllerResultCandidate({...value,replyReview:[row]})).success,false);
+});
 
 test('Markdown progress keeps decisions and next steps without routing internals', () => {
   const text=progressNotice('检查 [组件]', '等待补充信息', '已定位失败位置', '回答后继续', ['预期值是多少？','是否保持现有兼容行为？']);
