@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 工作台 0.3.2 发布准备基于 develop `35b2c03466150bcb1324e2037576ca38cc9b5558`，版本与锁文件同步，含已合入的权限、Windows 与推荐覆盖修复。构建、上传回读、源码提交和实际发布状态以[发布记录](../../../docs/verification/2026-11-16-workbench-032-release.md)及[开发记录](../history/20261116-workbench-032-release.md)为准；不据发布包目标声明推导 Windows 实机通过。
+
 2026-11-16 Codex 合入后权限完整性以[综合复审及验证](../../../docs/verification/2026-11-16-codex-permission-audit.md)、[执行契约](../../../docs/project-harness.md#合入后分层验收2026-11-16)、[当前摘要](../current/project-harness.md)和[开发记录](../history/20261116-codex-permission-audit.md)为准。实际 SDK 修正 Cordis 服务访问；补齐审批范围、迟到取消、EOF 优先退出及分层原生验收。!114 已合入，历史“未合入”与 37 败不作为当前结论；macOS 两版 CLI 通过不替代 Windows 受限登录、桌面生效和进程树验收。
 
 2026-11-16 推荐覆盖最终运行源为 develop 的 cbf7f73c5b04，见[本机环境](../../../docs/environments/local-dsh.md)、[最终验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md#最终本机加载与数据保留)与[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)：1080 项、六 SDK、51 制品与唯一运行、数据保留通过；规范状态八条有效人工推荐，六条旧草稿恢复，一条普通派生建议完整留档，关闭请求保留。A03 修正阶段与整条新鲜生成分别取证；不声称所有遗漏稳定恢复。
