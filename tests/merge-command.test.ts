@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { mkdir, mkdtemp, writeFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -96,7 +97,7 @@ test("post-merge checks run on the exact revision in the target branch, includin
   await mkdir(resolve(".runtime"), { recursive: true });
   const root = await mkdtemp(resolve(".runtime/merge-command-")),
     repo = join(root, "repo");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   await mkdir(repo);
   const git = async (...args: string[]) => (await exec("git", args, { cwd: repo })).stdout.trim();
   await git("init", "-q", "-b", "develop");
@@ -141,4 +142,40 @@ test("post-merge checks run on the exact revision in the target branch, includin
   assert.equal(await git("status", "--porcelain"), "");
   const logs = join(root, ".runtime", "merge-validation");
   for (const dir of await readdir(logs)) assert.ok(!(await readdir(join(logs, dir))).includes("source"));
+});
+
+test("post-merge cleanup tolerates a transient cwd lock without hiding validation failure", async t => {
+  await mkdir(resolve(".runtime"), {recursive:true});
+  const root=await mkdtemp(resolve(".runtime/merge-cleanup-"));
+  let locker:ChildProcess|undefined, closed:Promise<void>|undefined, checkout="";
+  t.after(async()=>{
+    locker?.kill();
+    await closed;
+    await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+  });
+  const run:NonNullable<Parameters<typeof verifyProjectMerge>[6]>=async(cwd,cmd,args)=>{
+    if(cmd==="git") {
+      if(args[0]==="remote") return "git@git.example.test:org/app.git";
+      if(args[0]==="init") {
+        checkout=args.at(-1)!;
+        await mkdir(checkout);
+        await writeFile(join(checkout,".amr-validation.json"),JSON.stringify([{cwd:"",command:"node",args:[]}]));
+      }
+      return args[0]==="rev-parse" ? target.commit : "";
+    }
+    locker=spawn(process.execPath,["-e","process.stdout.write('ready\\n');process.stdin.once('data',()=>setTimeout(()=>process.exit(0),200));"],{cwd,stdio:["pipe","pipe","inherit"]});
+    closed=new Promise<void>((resolve,reject)=>{locker!.once("error",reject);locker!.once("close",()=>resolve());});
+    await Promise.race([
+      once(locker.stdout!,"data",{signal:AbortSignal.timeout(5000)}),
+      closed.then(()=>{throw Error("cwd-lock fixture exited before becoming ready");}),
+    ]);
+    throw Error("fixture validation failure");
+  };
+  const receipts:boolean[]=[];
+  await assert.rejects(verifyProjectMerge(root,target,target.commit,root,signal,async(_label,ok)=>{
+    receipts.push(ok);locker?.stdin!.end("release");
+  },run),/验证未通过/);
+  await closed;
+  assert.deepEqual(receipts,[false]);
+  await assert.rejects(readdir(checkout),{code:"ENOENT"});
 });

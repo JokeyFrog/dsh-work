@@ -13,7 +13,7 @@ import {CodexMirror} from '../src/codex-mirror.js';
 import {reduceCodexItem,codexImages} from '../src/codex-chat-state.js';
 
 test('cancellation during admission prevents submission; cancellation while awaiting ACK interrupts exactly once',async t=>{
- const root=await mkdtemp(join(tmpdir(),'codex-cancel-')),executable=join(root,'codex'),log=join(root,'rpc.jsonl');
+ const root=await mkdtemp(join(tmpdir(),'codex-cancel-')),executable=join(root,'codex.mjs'),log=join(root,'rpc.jsonl');
  await writeFile(executable,`#!/usr/bin/env node
 import {createInterface} from 'node:readline';import {appendFileSync} from 'node:fs';
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');

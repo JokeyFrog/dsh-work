@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
+import { writeNodeCli } from "./node-cli-fixture.js";
 import { randomUUID } from "node:crypto";
 import { Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
@@ -4302,7 +4303,7 @@ test("an unfulfilled deployment notice prevents automatic closure and requires a
 
 test("a human MR diff answers the original question, then an inclusive deployment notifies the same requester", async t=>{
   const {w,p,host,cli,local,root,starts}=await fixture(t);
-  const {mkdir,chmod}=await import("node:fs/promises");
+  const {mkdir}=await import("node:fs/promises");
   const {execFileSync}=await import("node:child_process");
   const repo=join(root,"checkout"),bin=join(root,"bin");
   await Promise.all([mkdir(repo),mkdir(bin)]);
@@ -4310,15 +4311,14 @@ test("a human MR diff answers the original question, then an inclusive deploymen
   execFileSync("git",["-C",repo,"remote","add","origin","git@git.example.test:team/wiki.git"]);
   const merge="a".repeat(40),release="b".repeat(40);
   const baseFile=join(root,"base.json");
-  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+  await writeNodeCli(bin,"glab",`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = process.argv[5];
 if (path.endsWith("/commits/${merge}/diff?per_page=12")) console.log(JSON.stringify([{new_path:"search.ts",diff:"-titleWeight = 1\\n+titleWeight = 3"}]));
 else if (path.includes("/repository/merge_base?")) console.log(fs.readFileSync(${JSON.stringify(baseFile)},"utf8"));
 else process.exit(1);
 `);
-  await chmod(join(bin,"glab"),0o700);
-  const oldPath=process.env.PATH;process.env.PATH=bin+":"+oldPath;t.after(()=>{process.env.PATH=oldPath;});
+  const oldPath=process.env.PATH;process.env.PATH=bin+delimiter+oldPath;t.after(()=>{process.env.PATH=oldPath;});
   assert.ok(local.target.kind==="local");local.target.path=repo;
   host.projects=async()=>[{id:"local",name:local.name,path:repo}];
   local.profile={available:true,summary:"知识库搜索",sources:[],fingerprint:"wiki",updatedAt:1};
@@ -5961,10 +5961,11 @@ test("parallel same-conversation review and intake keep unanswered scanning rese
   const a=addLifecycleTodo(w,p,"reserve-a");w.s.messages.push({...message('reserved-intake'),seq:2,time:Date.now()-60000});
   const state=reconcileLifecycle(w.s,p,()=>false),entered=deferred(),first=deferred(),second=deferred();let started=0;
   host.control=async(_a,json)=>{const input=JSON.parse(json);if(++started===2)entered.resolve();await(input.event?first.promise:second.promise);return input.event?lifecycleResult(input):empty();};
-  const work=Promise.all([w.controller.run(undefined,undefined,undefined,state.pending[a.id]),w.controller.run()]);
+  const review=w.controller.run(undefined,undefined,undefined,state.pending[a.id]),intake=w.controller.run();
+  const work=Promise.all([review,intake]);
   await entered.promise;assert.equal(w.controller.replyChats.get("group"),2);
   first.resolve();
-  for(let i=0;i<100 && w.controller.replyChats.get("group")!==1;i++)await new Promise<void>(resolve=>setImmediate(resolve));
+  await review; // Completion, not a platform-dependent number of event-loop turns.
   assert.equal(w.controller.replyChats.get("group"),1);
   const before=started;await w.controller.unanswered.run();assert.equal(started,before);
   second.resolve();await work;assert.equal(w.controller.replyChats.has("group"),false);
@@ -6766,13 +6767,13 @@ test('the controller reads the remote commit body through projectEvidence instea
   const sha = 'c'.repeat(40), candidate = {id:'origin:'+sha,summary:'enforce dispatch contract'};
   const oldPath = process.env.PATH;
   t.after(()=>{process.env.PATH=oldPath;});
-  await writeFile(join(bin,'git'), "#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n", {mode:0o700});
-  await writeFile(join(bin,'glab'), `#!/usr/bin/env node
+  await writeNodeCli(bin,"git", "#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n");
+  await writeNodeCli(bin,"glab", `#!/usr/bin/env node
 if(process.argv.join(' ').includes('/repository/commits/${sha}/diff?per_page=12'))process.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));
 else if(process.argv.join(' ').includes('/repository/files/src%2Freplay.py?ref=${sha}'))process.stdout.write(JSON.stringify({file_path:'src/replay.py',commit_id:'${sha}',encoding:'base64',size:24,content:Buffer.from('interval = float(0.5)').toString('base64')}));
 else process.exit(1);
-`, {mode:0o700});
-  process.env.PATH=bin+':'+oldPath;
+`);
+  process.env.PATH=bin+delimiter+oldPath;
   local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};
   host.projects=async()=>[{id:'local',name:'Replay',path:root}];
   local.activity={checkedAt:Date.now(),sources:{remote:[candidate]},unavailable:[]};
@@ -7058,8 +7059,8 @@ for(const changed of [false,true])test(`progress reply accepts a hydrated immuta
   const {w,p,host,local,cli,root}=await fixture(t),todo=addLifecycleTodo(w,p,'hydrated-reply');
   todo.projectId=local.id;todo.target=local.target;
   const bin=join(root,'bin');await mkdir(bin);const sha='c'.repeat(40),id='origin:'+sha,oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});
-  await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n",{mode:0o700});
-  await writeFile(join(bin,'glab'),"#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));\n",{mode:0o700});process.env.PATH=bin+':'+oldPath;
+  await writeNodeCli(bin,"git","#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');\n");
+  await writeNodeCli(bin,"glab","#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify([{new_path:'src/replay.py',diff:'+testCarrierType = 21'}]));\n");process.env.PATH=bin+delimiter+oldPath;
   local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
   local.profile={available:true,summary:'Replay source',sources:['README.md'],fingerprint:'source-fixture',updatedAt:Date.now()};
   local.activity={version:'observed',checkedAt:Date.now(),sources:{remote:[{id,summary:'new immutable commit'}]},unavailable:[]};
@@ -7532,15 +7533,15 @@ test('historical direct coordination retains every source, records a receipt onl
 for(const branch of ['contains','different','unavailable'] as const) test(`a disputed conclusion verifies an exact source and the current proposed state: ${branch}`,async t=>{
   const {w,p,host,local,root}=await fixture(t),todo=addLifecycleTodo(w,p,'flagged-resolution');
   const sha='c'.repeat(40),id='origin:'+sha,file='src/dashboard.py',query='interval',bin=join(root,'bin');
-  await mkdir(bin);const oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});process.env.PATH=bin+':'+oldPath;
-  await writeFile(join(bin,'git'),"#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');",{mode:0o700});
-  await writeFile(join(bin,'glab'),`#!/usr/bin/env node
+  await mkdir(bin);const oldPath=process.env.PATH;t.after(()=>{process.env.PATH=oldPath;});process.env.PATH=bin+delimiter+oldPath;
+  await writeNodeCli(bin,"git","#!/usr/bin/env node\nprocess.stdout.write('git@example.test:team/replay.git');");
+  await writeNodeCli(bin,"glab",`#!/usr/bin/env node
 const endpoint=process.argv.at(-1);
 if(endpoint.includes('/repository/files/')) console.log(JSON.stringify({file_path:'${file}',commit_id:'${sha}',encoding:'base64',size:15,content:Buffer.from('interval = 0.5').toString('base64')}));
 else if ('${branch}' === 'unavailable') process.exit(1);
 else if(endpoint.includes('/repository/branches/')) console.log(JSON.stringify({name:'develop',commit:{id:'d'.repeat(40)}}));
 else if(endpoint.includes('/repository/merge_base?')) console.log(JSON.stringify({id:'${branch}'==='contains' ? '${sha}' : 'e'.repeat(40)}));
-else console.log(JSON.stringify({default_branch:'develop'}));`,{mode:0o700});
+else console.log(JSON.stringify({default_branch:'develop'}));`);
   local.target={kind:'local',workspaceId:'local',path:root,name:'Replay'};host.projects=async()=>[{id:'local',name:'Replay',path:root}];
   local.activity={checkedAt:Date.now(),sources:{remote:[{id,summary:'新版控制台'}]},unavailable:[]};todo.projectId=local.id;
   todo.progression={phase:"waiting",inputKey:"original",summary:"已排除该看板"};
@@ -8113,13 +8114,13 @@ for (const mode of ["explicit","candidate","stale-citation","tail"]) test(`lifec
   execFileSync("git",["init","-q"],{cwd:repo});execFileSync("git",["remote","add","origin","git@example.test:team/repo.git"],{cwd:repo});
   local.target={kind:"local",workspaceId:"local",path:repo,name:"本地测试"};
   host.projects=async()=>[{id:"local",name:"本地测试",path:repo}];
-  const oldPath=process.env.PATH;process.env.PATH=bin+":"+oldPath;t.after(()=>{process.env.PATH=oldPath;});
+  const oldPath=process.env.PATH;process.env.PATH=bin+delimiter+oldPath;t.after(()=>{process.env.PATH=oldPath;});
   const sha="a".repeat(40),head="b".repeat(40),candidateId="gitlab-merge:https://example.test/team/repo/-/merge_requests/1";
   const row={iid:1,web_url:candidateId.slice(13),state:"merged",title:"修复重连",source_branch:"human/reconnect",target_branch:"develop",source_project_id:1,target_project_id:1,merge_commit_sha:sha,merged_at:"2026-11-13T00:00:00Z"};
   const rows={
     ["/merge_requests?scope=all&state=merged&target_branch=develop&order_by=updated_at&sort=desc&per_page=50&page=2&search="+encodeURIComponent("重连")]: [row],
   };
-  await writeFile(join(bin,"glab"),`#!/usr/bin/env node
+  await writeNodeCli(bin,"glab",`#!/usr/bin/env node
 const endpoint=process.argv[5].slice('projects/team%2Frepo'.length);
 const rows=${JSON.stringify(rows)};
 rows['/merge_requests/1']=${JSON.stringify(row)};
@@ -8127,7 +8128,7 @@ rows['/repository/branches/develop']={name:'develop',commit:{id:'${head}'}};
 rows['/repository/merge_base?refs%5B%5D=${sha}&refs%5B%5D=${head}']={id:'${sha}'};
 rows['/repository/commits/${sha}/diff?per_page=12']=[{new_path:'src/reconnect.ts',diff:'+reconnect()'}];
 if(!rows[endpoint]){process.stderr.write('HTTP 404');process.exit(1);}process.stdout.write(JSON.stringify(rows[endpoint]));
-`,{mode:0o700});
+`);
   const todo=addLifecycleTodo(w,p,"merge-completed");todo.projectId=local.id;todo.target=structuredClone(local.target);todo.acceptance=["重连恢复"];w.s.lastSync=Date.now();
   local.activity={checkedAt:Date.now(),version:"observed",unavailable:[],sources:{mergeCandidates:[]}};
   if(mode==="tail")for(let i=0;i<30;i++)w.s.messages.push({...message("closure-tail-"+i),seq:i+2});
@@ -8175,9 +8176,15 @@ test('native controller context stays available for memory during HikLink recove
   await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
 });
 
-test('controller input is durable before waiting for the model lane and duplicate delivery shares admission', async t=>{
+test('controller input is durable before waiting for the model lane and duplicate delivery shares admission', {timeout:30000}, async t=>{
   const {w,host,root}=await fixture(t);
-  const entered=deferred(),release=deferred();let calls=0;
+  const entered=deferred(),release=deferred(),persisted=deferred();let calls=0;
+  const save=w.store.save.bind(w.store);
+  w.store.save=async()=>{
+    const admitted=w.s.messages.some(m=>m.id==='durable-second');
+    await save();
+    if(admitted)persisted.resolve();
+  };
   host.control=async()=>{calls++;if(calls===1){entered.resolve();await release.promise;}return empty();};
   const first=w.controller.run('first',undefined,'durable-first');
   await entered.promise;
@@ -8185,11 +8192,7 @@ test('controller input is durable before waiting for the model lane and duplicat
   const duplicate=w.controller.run('second',undefined,'durable-second');
   assert.equal(second,duplicate);
   await assert.rejects(w.controller.run('conflicting',undefined,'durable-second'),/正文不一致/);
-  for(let i=0;i<100;i++){
-    const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
-    if(disk.state.messages.some((m:Message)=>m.id==='durable-second'))break;
-    await new Promise(r=>setImmediate(r));
-  }
+  await persisted.promise;
   const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
   assert.deepEqual(disk.state.messages.filter((m:Message)=>m.id.startsWith('durable-')).map((m:Message)=>m.id),['durable-first','durable-second']);
   assert.equal(calls,1);

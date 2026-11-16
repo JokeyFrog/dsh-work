@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,rm,readFile,stat} from "node:fs/promises";
+import {mkdtemp,rm,readFile} from "node:fs/promises";
+import {privateFiles} from "./helpers/private-files.js";
 import {tmpdir} from "node:os";
 import {join,basename,dirname} from "node:path";
 import {Store} from "../src/store.js";
@@ -131,7 +132,7 @@ test("focused project evidence preserves newest failed and tied deployment recei
 });
 
 test("long worker evidence stays complete and privately readable outside the brief",async t=>{
-  const {w,todo,project}=await fixture(t);const summary="PRIVATE_LONG_REPORT ".repeat(400);
+  const {w,todo,project}=await fixture(t), privateFile=privateFiles(t);const summary="PRIVATE_LONG_REPORT ".repeat(400);
   project.activity={checkedAt:1,unavailable:[],sources:{records:[{id:"report",summary,document:{path:"report.md",commit:"a".repeat(40),excerpt:true}}]}};
   const {prompt,evidenceFiles}=await workerHandoff(w,todo,project);
   assert.doesNotMatch(prompt,/PRIVATE_LONG_REPORT/);
@@ -141,7 +142,7 @@ test("long worker evidence stays complete and privately readable outside the bri
   const index=saved.find(({row})=>Array.isArray(row.value))!.row.value;
   assert.equal(index.find((row:any)=>row.id==="report").path,basename(path));
   assert.equal(JSON.parse(await readFile(path,"utf8")).value.summary,summary);
-  assert.equal((await stat(path)).mode & 0o777,0o600);
+  await privateFile(path);
 });
 
 test("native thinking excludes another conversation's sent replies and project memory",async t=>{

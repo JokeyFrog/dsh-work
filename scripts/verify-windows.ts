@@ -11,7 +11,7 @@ import { switchPlugin } from "../src/plugin-installation.js";
 import { PLUGIN_NAME } from "../src/plugin-release.js";
 
 if (process.argv.includes("--help")) {
-  console.log("Windows 本机验收：node scripts/verify-windows.mjs。使用真实 Codex CLI、本机沙箱及临时合成项目；不访问业务模型、账号或现有会话。证据保存在 .runtime/verification/windows/。");
+  console.log("Windows 本机验收：node scripts/verify-windows.mjs [--full-access]。默认 workspace-write；显式 --full-access 仅让临时合成项目使用 danger-full-access/never，匹配 DSH 完全权限。使用真实 Codex CLI，不访问业务模型、账号或现有会话。证据保存在 .runtime/verification/windows/。");
 } else if (!hostPlatform.windows) {
   console.error("此入口需要在 Windows 实机运行；其他系统不会被记录为 Windows 验收通过。");
   process.exitCode = 2;
@@ -19,10 +19,14 @@ if (process.argv.includes("--help")) {
   const output = resolve(".runtime/verification/windows"); await mkdir(output, { recursive: true });
   const root = await mkdtemp(join(tmpdir(), "DSH Windows 验证 "));
   const checks: string[] = [];
+  const policy = { sandbox: process.argv.includes("--full-access") ? "danger-full-access" : "workspace-write", approvalPolicy: "never" } as const;
+  const outcomes = new Map<number, {state:string;error?:string}>();
+  const nativeCommands: {turn:number;status:string;exitCode:number|null;aggregatedOutput:string|null}[] = [];
   const harness = new CodexHarness({ home: join(root, "codex-home") });
   const server = createServer();
-  const report: Record<string, unknown> = { platform: hostPlatform.platform, arch: hostPlatform.arch, os: release(), node: process.versions.node, checks };
+  const report: Record<string, unknown> = { platform: hostPlatform.platform, arch: hostPlatform.arch, os: release(), node: process.versions.node, policy, checks, nativeCommands };
   try {
+    await mkdir(join(root, "codex-home"), {recursive:true,mode:0o700});
     const launch = await codexLaunch();
     const { stdout } = await promisify(execFile)(launch.command, [...launch.args, "--version"], { env: launch.env, windowsHide: true, timeout: 30_000 });
     report.codex = stdout.trim(); checks.push("实际安装识别与版本读取");
@@ -62,12 +66,22 @@ if (process.argv.includes("--help")) {
     const address = server.address() as { port: number };
     const input = (prompt: string) => ({ id: `windows-${turn}`, sessionId: "windows-verification", root, cwd, prompt, images: [],
       model: { model: "windows-fixture", baseURL: `http://127.0.0.1:${address.port}/v1`, headers: {} },
-      policy: { sandbox: "workspace-write" as const, approvalPolicy: "never" as const }, message() {},
-      async finished(outcome: { state: string }) { if (turn !== 3) assert.equal(outcome.state, "completed"); },
+      policy, message() {},
+      async finished(outcome: { state: string; error?: string }) { outcomes.set(turn,outcome); },
+      notification(event: {method:string;params?:any}) {
+        const p=event.params;
+        if(event.method==="item/completed" && p?.threadId===threadId && p.item?.type==="commandExecution" && p.item.id===`call-${turn}`)
+          nativeCommands.push({turn,status:p.item.status,exitCode:p.item.exitCode,aggregatedOutput:p.item.aggregatedOutput});
+      },
       async threadReady(id: string) { if (threadId) assert.equal(id, threadId); else threadId = id; } });
     turn=1; const first=await harness.start(input("按 $windows-verification 在当前临时项目写入验证文件。")); await first.settled;
+    assert.equal(outcomes.get(1)?.state,"done",outcomes.get(1)?.error);
+    assert.deepEqual(nativeCommands.map(c=>[c.turn,c.status,c.exitCode]),[[1,"completed",0]]);
     assert.equal(await readFile(file,"utf8"),"WINDOWS_CODEX_OK"); checks.push("原生命令、中文与空格路径、文件写入及 skill");
     turn=2; requestInTurn=0; const next=await harness.start(input("读取临时验证文件并返回其内容。")); await next.settled;
+    assert.equal(outcomes.get(2)?.state,"done",outcomes.get(2)?.error);
+    assert.deepEqual(nativeCommands.map(c=>[c.turn,c.status,c.exitCode]),[[1,"completed",0],[2,"completed",0]]);
+    assert.equal(nativeCommands[1]!.aggregatedOutput?.trim(),"WINDOWS_CODEX_OK");
     assert.equal(next.threadId,first.threadId); assert.equal(commands,2); checks.push("同一原生线程续聊与文件读取");
     turn=3; requestInTurn=0; const cancelled=await harness.start(input("等待取消验收。"));
     let cancelTimer: NodeJS.Timeout | undefined;
@@ -91,8 +105,15 @@ if (process.argv.includes("--help")) {
     report.result="failed"; report.error=error instanceof Error?error.message:String(error); process.exitCode=1;
   } finally {
     harness.dispose(); server.closeAllConnections(); await new Promise<void>(resolve=>server.close(()=>resolve()));
-    await rm(root,{recursive:true,force:true});
-    await writeFile(join(output,"acceptance.json"),JSON.stringify(report,null,2)+"\n");
-    console.log(JSON.stringify(report,null,2));
+    try {
+      // Native Windows terminal teardown can outlive the app-server wrapper.
+      await rm(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});
+    } catch(error) {
+      report.result="failed"; report.cleanupError=error instanceof Error?error.message:String(error); process.exitCode=1;
+    } finally {
+      // Never leave an older passed report when this run failed to clean up.
+      await writeFile(join(output,"acceptance.json"),JSON.stringify(report,null,2)+"\n");
+      console.log(JSON.stringify(report,null,2));
+    }
   }
 }

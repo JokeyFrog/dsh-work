@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { privateFiles } from "./helpers/private-files.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, emptyState, migrateState } from "../src/store.js";
@@ -32,7 +33,7 @@ test("v1 migration partitions rules by project, keeps the original backup, and i
     ],
   };
   await writeFile(join(root, "state.json"), JSON.stringify(old));
-  const store = new Store(root);
+  const privateFile = privateFiles(t), store = new Store(root);
   await store.load();
   assert.equal(store.state.version, 2);
   assert.equal("assistant" in store.state, false);
@@ -45,10 +46,7 @@ test("v1 migration partitions rules by project, keeps the original backup, and i
     JSON.parse(await readFile(join(root, "state-v1-backup.json"), "utf8")),
     old,
   );
-  assert.equal(
-    (await stat(join(root, "state-v1-backup.json"))).mode & 0o777,
-    0o600,
-  );
+  await privateFile(join(root, "state-v1-backup.json"));
   const once = JSON.stringify(store.state);
   await store.load();
   assert.equal(JSON.stringify(store.state), once);

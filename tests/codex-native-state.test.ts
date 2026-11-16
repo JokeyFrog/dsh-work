@@ -8,7 +8,7 @@ import { codexInteraction } from "../src/codex-interactions.js";
 import { CodexMirror } from "../src/codex-mirror.js";
 
 test("persistent native runs isolate child completion, child approvals and stale controls", async (t) => {
-  const root=await mkdtemp(join(tmpdir(),"codex-state-")), executable=join(root,"codex"), log=join(root,"rpc.jsonl");
+  const root=await mkdtemp(join(tmpdir(),"codex-state-")), executable=join(root,"codex.mjs"), log=join(root,"rpc.jsonl");
   await writeFile(executable,`#!/usr/bin/env node
 import {createInterface} from 'node:readline';import {appendFileSync} from 'node:fs';
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');let turn=0;
