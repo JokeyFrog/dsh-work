@@ -1,15 +1,22 @@
 import type { ConversationHarness, Harness } from "./types.js";
 
 type Api = (path: string, input: Record<string, unknown>) => Promise<{ selection: ConversationHarness | null }>;
+type Decorate = (slot: string, wrap: (Native: any) => any) => void;
 
-/** The host owns admission and persistence; the native composer keeps its draft and actions. */
-export function installConversationHarness(ctx: any, React: any, api: Api, useAccess = () => true) {
+/** Native preset-row controls; execution and persistence remain owned by the host. */
+export function installConversationHarness(ctx: any, React: any, primitives: any, api: Api, useAccess = () => true, decorate?: Decorate) {
   const h = React.createElement;
+  const { Menu, Toast, IconChevronDownOutlineRegular } = primitives;
+  const CliIcon = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.25, strokeLinecap: "round", strokeLinejoin: "round", className: "amr-conversation-cli-icon", "aria-hidden": true },
+    h("rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 2 }),
+    h("path", { d: "M4.5 6 6.5 8l-2 2m4 0h3" }));
   function Picker({ sessionId, useSession }: any) {
-    const running = useSession((session: any) => session.running);
+    const running = useSession((session: any) => session?.running ?? false);
     const [selection, setSelection] = React.useState(undefined as ConversationHarness | null | undefined);
     const [error, setError] = React.useState("");
     const [saving, setSaving] = React.useState(false);
+    const [open, setOpen] = React.useState(false);
+    const anchor = React.useRef(null);
     const current = React.useRef({ alive: true, revision: 0, saving: false });
     const load = async () => {
       const state = current.current;
@@ -28,9 +35,12 @@ export function installConversationHarness(ctx: any, React: any, api: Api, useAc
       return () => { current.current.alive = false; current.current.revision++; clearInterval(timer); };
     }, []);
     React.useEffect(() => { void load(); }, [running]);
+    const disabled = Boolean(saving || running || selection?.running || selection?.source === "task");
+    React.useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
     const change = async (harness: Harness) => {
       const state = current.current;
-      if (!selection || state.saving || running || selection.running || selection.source === "task") return;
+      setOpen(false);
+      if (!selection || state.saving || running || selection.running || selection.source === "task" || !selection.available.includes(harness) || harness === selection.harness) return;
       state.saving = true; state.revision++; setSaving(true); setError("");
       try {
         const result = await api("sessions/harness/select", { sessionId, harness });
@@ -39,24 +49,34 @@ export function installConversationHarness(ctx: any, React: any, api: Api, useAc
       finally { state.saving = false; if (state.alive) setSaving(false); }
     };
     if (selection === null) return null;
-    const disabled = saving || running || selection?.running || selection?.source === "task";
     const hint = selection?.source === "task" ? selection.reason : running || selection?.running
       ? "对话正在运行，结束当前回合后可切换 CLI" : selection?.reason ?? "仅切换当前对话的 CLI，下次输入生效";
+    const label = selection?.harness === "codex" ? "Codex CLI" : "DSH";
+    const trigger = h("button", { ref: anchor, type: "button", className: "amr-conversation-cli-trigger", "aria-label": selection ? "对话 CLI，当前 " + label : "重新读取对话 CLI", title: hint, disabled: selection ? disabled : !error, "aria-haspopup": selection ? "menu" : undefined, "aria-expanded": selection ? open : undefined, onClick: () => selection ? setOpen((value: boolean) => !value) : void load() },
+      h(CliIcon),
+      h("span", { className: "amr-conversation-cli-label" }, selection ? label : error ? "重新读取" : "读取中…"),
+      selection ? h(IconChevronDownOutlineRegular, { size: 14, className: "amr-conversation-cli-chevron", "aria-hidden": true }) : null);
+    const items = ([
+      ["dsh", "DSH", "使用 DSH 原生执行"],
+      ["codex", "Codex CLI", "使用本机 Codex CLI 执行"],
+    ] as const).map(([id, name, description]) => ({ id, disabled: !selection?.available.includes(id), label: h("span", { className: "amr-conversation-cli-option" }, h("span", { className: "amr-conversation-cli-option-name" }, name), h("span", { className: "amr-conversation-cli-option-description" }, description)) }));
     return h("div", { className: "amr-conversation-cli", "data-conversation-cli": selection?.harness ?? "loading", "aria-busy": saving },
-      h("style", null, `.amr-conversation-cli{position:relative;display:inline-flex;align-items:center;gap:5px;flex-shrink:0;color:var(--dsw-alias-label-secondary,#61666b);font:14px/20px var(--dsw-font-family,system-ui)}.amr-conversation-cli select{font:inherit;color:var(--dsw-alias-label-primary,#0f1115);background:var(--dsw-alias-bg-layer-1,Canvas);border:1px solid transparent;border-radius:var(--dsw-radius-sm,8px);padding:4px 3px;max-width:132px;cursor:pointer}.amr-conversation-cli select:disabled{cursor:default;opacity:.65}body .amr-conversation-cli[data-conversation-cli] select:focus-visible,body .amr-conversation-cli[data-conversation-cli] button:focus-visible{outline:1px solid var(--dsw-alias-label-secondary,#61666b);outline-offset:2px}.amr-conversation-cli button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}.amr-conversation-cli small{font-size:12px;white-space:nowrap}.amr-conversation-cli-error{position:absolute;bottom:calc(100% + 8px);left:0;z-index:5;box-sizing:border-box;width:280px;max-width:calc(100vw - 48px);padding:10px 12px;background:var(--dsw-alias-bg-layer-3,Canvas);border:1px solid var(--dsw-alias-border-l3,#0003);border-radius:8px;color:var(--dsw-alias-state-error-primary,#b42318);font-size:12px;line-height:18px;overflow-wrap:anywhere}`),
-      selection ? h(React.Fragment, null,
-        h("span", { "aria-hidden": true }, "CLI"),
-        h("select", { "aria-label": "对话 CLI", title: hint, value: selection.harness, disabled, onChange: (event: any) => void change(event.target.value) },
-          h("option", { value: "dsh" }, "DSH"),
-          h("option", { value: "codex", disabled: !selection.available.includes("codex") }, "Codex CLI")),
-        saving ? h("small", { role: "status" }, "保存中…") : running || selection.running ? h("small", null, "运行中") : null,
-      ) : error ? h("button", { type: "button", onClick: () => void load(), "aria-label": "重新读取对话 CLI" }, "CLI · 重新读取")
-        : h("small", { role: "status" }, "CLI · 读取中…"),
-      error ? h("div", { className: "amr-conversation-cli-error", role: "alert" }, error) : null,
+      h("style", null, `.amr-conversation-cli{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;font-family:var(--dsw-font-family,system-ui)}.amr-conversation-cli-anchor{min-width:54px;max-width:100%}.amr-conversation-cli-trigger{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:min(100%,240px);min-height:28px;padding:0 8px;border:none;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:500 13px/20px var(--dsw-font-family,system-ui);white-space:nowrap;cursor:pointer}.amr-conversation-cli-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover)}@media(hover:hover){.amr-conversation-cli-trigger:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}}.amr-conversation-cli-trigger:disabled{cursor:default;color:var(--dsw-alias-label-quaternary)}body .amr-conversation-cli[data-conversation-cli] button:focus-visible{outline:1px solid var(--dsw-alias-label-secondary,#61666b);outline-offset:2px}.amr-conversation-cli-icon,.amr-conversation-cli-chevron{flex:none}.amr-conversation-cli-chevron{color:var(--dsw-alias-label-caption)}.amr-conversation-cli-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.amr-conversation-cli small{font-size:12px;white-space:nowrap;color:var(--dsw-alias-label-caption)}.amr-conversation-cli-option{display:flex;flex-direction:column;gap:2px;max-width:280px}.amr-conversation-cli-option-name{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}.amr-conversation-cli-option-description{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption);white-space:normal}`),
+      selection ? h(Menu, { open: open && !disabled, onClose: () => setOpen(false), items, selectedId: selection.harness, onSelect: (id: Harness) => void change(id), align: "start", portal: true, className: "amr-conversation-cli-anchor", anchor: trigger }) : trigger,
+      saving ? h("small", { role: "status" }, "保存中…") : running || selection?.running ? h("small", null, "运行中") : null,
+      error ? h(Toast, { text: error, holdMs: 8000, anchor: anchor.current, onDone: () => setError("") }) : null,
     );
   }
   function Control(props: any) {
     return useAccess() && props.sessionId ? h(Picker, { ...props, key: props.sessionId }) : null;
   }
-  ctx.slots.inject("conversation.input.left", () => ctx.slots.register({ name: "conversation.input.left", id: "amr-conversation-cli" }, Control));
+  // Preset and CLI share one row, without the right-aligned hero options seat.
+  decorate?.("conversation.hero.agentPreset", Native => function PresetAndCli(props: any) {
+    const blank = props.useSession((session: any) => session?.blank ?? true);
+    return h(React.Fragment, null, h(Native, props), blank ? h(Control, props) : null);
+  });
+  ctx.slots.inject("conversation.session.header.actions", () => ctx.slots.register({ name: "conversation.session.header.actions", id: "amr-conversation-cli", order: -9 }, function HeaderCli(props: any) {
+    const blank = props.useSession((session: any) => session.blank);
+    return blank ? null : h(Control, props);
+  }));
 }

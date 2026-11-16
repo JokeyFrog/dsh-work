@@ -3,6 +3,11 @@ import React,{useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {Context} from "@deepseek-ai/cordis";
 import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
+import {installIconSprite} from "@native/theme/icon-sprite.ts";
+import "@native/theme/../styles/base.css";
+import "@native/theme/../styles/design-platform.css";
+import "@native/theme/../styles/focus.css";
+import "@native/theme/../styles/corner-shape.css";
 import {inspectSystemPrompt} from "@native/conversation/contract/system-prompt.ts";
 import {inspectRequestPrompt} from "@native/conversation/contract/request-inspection.ts";
 import {ConversationEventRegistry} from "@native/conversation/conversation/event-registry.ts";
@@ -24,12 +29,15 @@ import {installConversationHarness} from "../src/conversation-harness-client.js"
 import {codexQuestionId} from "../src/codex-question.js";
 import {codexInteraction} from "../src/codex-interactions.js";
 import {QuestionComposer} from "@native/user-questions/QuestionComposer.tsx";
+import {AgentPresetSeat} from "@native/agent-preset/AgentPresetSeat.tsx";
+import {AgentPresetLabel} from "@native/agent-preset/AgentPresetLabel.tsx";
 import {zh as questionLocale} from "@native/user-questions/locales.ts";
 import {PendingQuestion,createWaterfallRequest} from "@native/user-questions/contract/slots.ts";
 
 function describeError(error){return {message:error?.message,stack:error?.stack,cause:error?.cause?describeError(error.cause):undefined,errors:error?.errors?.map(describeError)};}
 window.addEventListener("error",event=>{globalThis.__nativeFixtureError=describeError(event.error);});
 const ctx=new Context();
+installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
 let Flow=ChatFlow,Questions=QuestionComposer;installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer")Questions=wrap(Questions);});
@@ -42,19 +50,27 @@ const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m
 function useDisclosure(){const [expanded,setExpanded]=useState(true);return {expanded,setExpanded,toggle:()=>setExpanded(v=>!v)};}
 function useGroupAction(){return useRef(null);}
 const noop=()=>{};
-let ConversationCli;
-installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{ConversationCli=component;}}},React,
+let HeroWithCli,HeaderCli;
+installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{HeaderCli=component;}}},React,primitives,
  async(path,input)=>{
   const response=await fetch('/amr-test-work/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','x-hikwork-client':'1'},body:JSON.stringify(input)});
   const result=await response.json();if(!response.ok)throw Error(result.error);return result;
- });
+ },()=>true,(name,wrap)=>{if(name==='conversation.hero.agentPreset')HeroWithCli=wrap(AgentPresetSeat);});
+const standardPreset={id:'standard',name:'标准模式',description:'完整工具与原生对话'};
 function CliCase(){
- const [sessionId,setSessionId]=useState('conversation'),[running,setRunning]=useState(false);
- globalThis.__cliFixture={select:setSessionId,running:setRunning};
- return <section data-native-case="cli"><h2>对话 CLI</h2><div style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:16,padding:16}}>
-  <textarea aria-label="对话草稿" defaultValue="保留当前草稿" style={{width:'100%',height:90,background:'transparent',color:'inherit',border:0,resize:'none'}}/>
-  <div style={{display:'flex',alignItems:'center',gap:16}}><ConversationCli sessionId={sessionId} useSession={select=>select({running})}/><span>MiniMax-M3.1-Flash</span></div>
- </div></section>;
+ const [sessionId,setSessionId]=useState('conversation'),[running,setRunning]=useState(false),[blank,setBlank]=useState(true);
+ globalThis.__cliFixture={select:setSessionId,running:setRunning,blank:setBlank};
+ const props={sessionId,useSession:select=>select({running,blank}),useSessionRetainInfo:select=>select({retainedBy:{mainView:1}}),load:async()=>{},select:async()=>{},dismissRefusal:noop,introduced:noop,useAgentPresetSeat:select=>select({options:[standardPreset],current:'standard',busy:false,error:null,introduce:false}),useDeveloperTools:select=>select(false),t:key=>key};
+ return <section data-native-case="cli"><h2>对话设置</h2>
+  <div data-native-cli-row style={{display:'flex',alignItems:'center',gap:2,padding:'0 16px 8px 20px'}}>
+   <span style={{marginRight:12,fontSize:13}}>question-answer</span>
+   {blank?<HeroWithCli {...props}/>:<><AgentPresetLabel {...props} useSessions={select=>select({byId:{[sessionId]:{projectionValues:{agentPreset:'standard'}}}})} useAgentPresets={select=>select({options:[standardPreset]})}/><HeaderCli {...props}/></>}
+  </div>
+  <div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:16,padding:16}}>
+   <textarea aria-label="对话草稿" defaultValue="保留当前草稿" style={{width:'100%',height:90,background:'transparent',color:'inherit',border:0,resize:'none'}}/>
+   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16}}><span>完全权限</span><span>MiniMax-M3.1-Flash</span></div>
+  </div>
+ </section>;
 }
 function buildCase(name){
  const a=new ConversationNodeAssembler(events,views,groups);
