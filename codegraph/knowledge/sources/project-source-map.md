@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 推荐覆盖最终运行源为 develop 的 cbf7f73c5b04，见[本机环境](../../../docs/environments/local-dsh.md)、[最终验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md#最终本机加载与数据保留)与[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)：1080 项、六 SDK、51 制品与唯一运行、数据保留通过；规范状态八条有效人工推荐，六条旧草稿恢复，一条普通派生建议完整留档，关闭请求保留。A03 修正阶段与整条新鲜生成分别取证；不声称所有遗漏稳定恢复。
+
 2026-11-16 Windows 全量失败续修以[开发工具当前事实](../current/development-tooling.md)、[开发记录](../history/20261116-windows-full-suite.md)和[续修验证](../../../docs/verification/2026-11-16-windows-full-suite.md)为准：保留原 Codex 权限修复和最新 develop，外部 CLI 明确解析入口且不经 shell，路径按宿主边界，Windows Store 只对同一原子替换有限重试，私有模式测试不伪称 NTFS ACL，受影响并发测试等待真实完成。最终全量与原生验收、MR 状态按续修记录核对；下面权限任务 1013 项 / 37 败是前轮历史，不代表续修结果。
 
 2026-11-16 推荐覆盖优化以[当前契约](../../../docs/controller.md#未决请求调查回告与文字核验2026-11-16)、[验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md)、[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)和[历史](../history/20261116-controller-reply-coverage.md)为准：逐事项覆盖替代整会话澄清阻断，图文请求合并、私聊十五天背景和人工文字范围核验生效于源码；原审计 A02 已关闭的漏读已更正。真实隔离模型覆盖 A01/A04 及关闭保护，A03 的技术结论仍缺调查证据，捕获候选的条件建议可按核验反馈修正后再核验。模型回放、本地回归与真实安装分别记录，不把其他事项的草稿算成原漏项通过。
