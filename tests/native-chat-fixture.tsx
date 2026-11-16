@@ -20,6 +20,7 @@ import {zh as chatLocale} from "@native/chat/locale.ts";
 import {zh as toolLocale} from "@native/conversation/locales.ts";
 import {ClientAssistantStream} from "@native-api/sessions/assistant-stream.ts";
 import {installCodexChat} from "../src/codex-chat-client.js";
+import {installConversationHarness} from "../src/conversation-harness-client.js";
 import {codexQuestionId} from "../src/codex-question.js";
 import {codexInteraction} from "../src/codex-interactions.js";
 import {QuestionComposer} from "@native/user-questions/QuestionComposer.tsx";
@@ -34,13 +35,27 @@ ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectReq
 let Flow=ChatFlow,Questions=QuestionComposer;installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer")Questions=wrap(Questions);});
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
-const data=audit&&!["questions","form"].includes(audit)?dataset.auditCases[audit]:dataset;
+const data=audit&&!["questions","form","cli"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
 const dictionary={...chatLocale,...toolLocale,...questionLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
 function useDisclosure(){const [expanded,setExpanded]=useState(true);return {expanded,setExpanded,toggle:()=>setExpanded(v=>!v)};}
 function useGroupAction(){return useRef(null);}
 const noop=()=>{};
+let ConversationCli;
+installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{ConversationCli=component;}}},React,
+ async(path,input)=>{
+  const response=await fetch('/amr-test-work/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','x-hikwork-client':'1'},body:JSON.stringify(input)});
+  const result=await response.json();if(!response.ok)throw Error(result.error);return result;
+ });
+function CliCase(){
+ const [sessionId,setSessionId]=useState('conversation'),[running,setRunning]=useState(false);
+ globalThis.__cliFixture={select:setSessionId,running:setRunning};
+ return <section data-native-case="cli"><h2>对话 CLI</h2><div style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:16,padding:16}}>
+  <textarea aria-label="对话草稿" defaultValue="保留当前草稿" style={{width:'100%',height:90,background:'transparent',color:'inherit',border:0,resize:'none'}}/>
+  <div style={{display:'flex',alignItems:'center',gap:16}}><ConversationCli sessionId={sessionId} useSession={select=>select({running})}/><span>MiniMax-M3.1-Flash</span></div>
+ </div></section>;
+}
 function buildCase(name){
  const a=new ConversationNodeAssembler(events,views,groups);
  a.replaceWindow(name==="replay"?data.history.map(event=>({type:"event",event})):[],false);a.activateTarget("chat");
@@ -117,4 +132,4 @@ function FormCase(){
  return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
   useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);

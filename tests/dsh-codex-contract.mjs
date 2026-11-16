@@ -158,6 +158,13 @@ try{
  assert.equal(nativeCalls,0);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
  results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
+ mode="plain";
+ agent.model.select({provider:"fixture",model:"fixture-alternate",reasoningEffort:"low"});
+ assert.equal(await chat("使用手动选择的其他 Responses 模型"),finalText);
+ assert.equal(agent.model.current().model,"fixture-alternate");assert.equal(agent.model.current().reasoningEffort,"low");
+ assert.equal(requests.at(-1).model,"fixture-alternate");assert.equal(requests.at(-1).reasoning.effort,"low");
+ assert.equal(await chat("继续使用该对话的模型"),finalText);assert.equal(requests.at(-1).model,"fixture-alternate");
+ results.manualResponseModelPreserved=true;
  mode="steer";await chat("依次读取 A 并等待纠偏");
  assert.ok(JSON.stringify(requests.at(-1).input).includes("SYNTHETIC_B"));assert.equal(agent.inbox.nextStep.length,0);assert.ok(steerBeforeAck);results.steer=true;results.steerDurableUntilAck=true;
  mode="approval-cancel";wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"原生审批取消"}]}));await agent.whenIdle();
@@ -172,6 +179,13 @@ try{
  for await(const _ of ctx.llm.stream(plain)){};for await(const _ of ctx.llm.stream({...plain,purpose:"compact"})){};
  assert.equal(requests.length,startRequests);results.unmarkedAndAuxiliaryPassThrough=true;
  projectHarness="dsh";assert.equal(await chat("切回 DSH"),"Native DSH call");
+ const firstThread=JSON.parse(await readFile(join(root,"codex-threads",session.id+".json"),"utf8")).threadId;
+ await bridge.selectConversation(session.id,"codex");
+ assert.equal((await bridge.conversation(session.id)).source,"conversation");
+ assert.equal(await chat("由对话下拉选择 Codex 后继续"),finalText);
+ assert.equal(JSON.parse(await readFile(join(root,"codex-threads",session.id+".json"),"utf8")).threadId,firstThread);
+ await bridge.selectConversation(session.id,"dsh");assert.equal(await chat("由对话下拉切回 DSH"),"Native DSH call");
+ results.conversationCliSwitch=true;results.nativeThreadPreserved=true;
  await bridge.configure(session.id,"codex");mode="plain";assert.equal(await chat("已派发底座仍冻结为 Codex"),finalText);results.frozenDispatch=true;
  mode="cancel";const reached=new Promise(r=>cancelReached=r);wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"暂停这一轮"}]}));
  await reached;agent.cancel({kind:"user"});await agent.whenIdle();
