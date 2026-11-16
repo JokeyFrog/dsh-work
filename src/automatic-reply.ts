@@ -232,7 +232,8 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   signal.throwIfAborted();
   if (clarification && check.clarificationOnly !== true)
     return { suppressed: false, reason: "独立复核未确认这是仅原发起人可回答、无业务取舍或授权请求的事实澄清" };
-  if (check.alreadyAnswered || check.waitRequested) return { suppressed: true, reason: check.reason };
+  if (check.alreadyAnswered || check.waitRequested)
+    return { suppressed: !reviewDraft || check.confidence >= RECOMMENDATION_THRESHOLD, reason: check.reason };
   if(reviewDraft && (replySnapshot(w.s,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w.s,b)!==b.version)))
     throw Error("推荐回复核对期间来源或执行证据已变化");
   const confidence = Math.min(check.confidence, proposal.confidence);
