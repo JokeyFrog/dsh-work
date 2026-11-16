@@ -64,6 +64,6 @@ publish 要求制品对应当前提交且该提交已进入最新查询的远端
 node scripts/verify-windows.mjs
 ```
 
-该入口使用真实 Codex CLI 和隔离的合成 Responses 服务，不访问业务模型或现有会话。验证实际安装识别、原生命令、中文/空格路径、文件读写、skill、同线程续聊、停止，以及临时 profile 的 Windows junction 切换与失败回滚。沿用原生沙箱；若官方 CLI 提示 Windows 沙箱尚未完成初始化，先按其提示初始化后重试。结果保存到当前目录 `.runtime/verification/windows/acceptance.json`。
+该入口使用真实 Codex CLI 和隔离的合成 Responses 服务，不访问业务模型或现有会话。验证实际安装识别、原生命令完成/退出码、中文/空格路径、文件读写及读取 stdout、skill、同线程续聊、停止，以及临时 profile 的 Windows junction 切换与失败回滚。默认为 `workspace-write` / `never`；要单独验证 DSH 完全权限对应的原生路径，显式运行 `node scripts/verify-windows.mjs --full-access`（源码也可用 `npm run test:windows -- --full-access`）。此选项仅将新建临时合成项目设为 `danger-full-access` / `never`，不修改全局 CLI、系统策略或已有会话。报告记录请求权限，受限沙箱失败不能替代完全权限的结论；仍需受限场景时按官方 CLI 提示核对其初始化。结果保存到当前目录 `.runtime/verification/windows/acceptance.json`。
 
 再在 Windows DSH 中检查：选择 Codex 的真实项目对话能执行和续聊；发布高于当前版本的工作台 Release 后，用户名右侧出现“新版本”；点击并等到“待重启”，正常重启 DSH，确认加载新版本且原账号、模型、项目和会话保留。

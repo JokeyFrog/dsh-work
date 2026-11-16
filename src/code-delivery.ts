@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { Todo, Target } from "./types.js";
 const exec=promisify(execFile);
 export interface Delivery {
@@ -71,7 +71,7 @@ export async function validationChecks(path: string, postMerge = false): Promise
     checks.length=0;
     for(const c of declared) {
       if(typeof c.command!=="string" || !/^[\w.-]+$/.test(c.command) || !Array.isArray(c.args) || c.args.some((x:unknown)=>typeof x!=="string") ||
-        typeof c.cwd!=="string" || !resolve(path,c.cwd).startsWith(path+"/") && resolve(path,c.cwd)!==path)throw new Error("项目验证入口无效");
+        typeof c.cwd!=="string" || !resolve(path,c.cwd).startsWith(path+sep) && resolve(path,c.cwd)!==path)throw new Error("项目验证入口无效");
       checks.push({cwd:c.cwd,command:c.command,args:c.args});
     }
   }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
@@ -87,7 +87,7 @@ export async function publishDelivery(delivery:Delivery,todo:Todo, persist:()=>P
   for(let i=0;i<d.checks.length;i++) {
     const c=d.checks[i]!;
     const cwd=await realpath(resolve(d.path,c.cwd));
-    if(cwd!==root && !cwd.startsWith(root+"/"))throw new Error("验证目录超出任务工作副本");
+    if(cwd!==root && !cwd.startsWith(root+sep))throw new Error("验证目录超出任务工作副本");
     try {const output=await run(cwd,c.command,c.args);c.passed=true;await writeFile(join(d.path,"..",`validation-${todo.id}-${i}.log`),output,{mode:0o600});}
     catch(e){c.passed=false;await persist();throw new Error(`本地验证失败：${c.command} ${c.args.join(" ")}`,{cause:e});}
     await persist();

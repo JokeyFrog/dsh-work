@@ -9,6 +9,7 @@ import { Workbench, matchingPolicy } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { createHandler } from "../src/http.js";
 import { PluginUpdates } from "../src/plugin-updates.js";
+import { privateFiles } from "./helpers/private-files.js";
 import {
   IntegrationError,
   normalizeChats,
@@ -327,7 +328,7 @@ test("paused message sync still observes runs, without auto replies", async (t) 
   assert.equal(w.s.replies[0]!.state, "draft");
 });
 test("crash recovery preserves uncertain operations and private file modes", async (t) => {
-  const { w, root } = await fixture(t);
+  const { w, root } = await fixture(t), privateFile = privateFiles(t);
   w.s.replies = [
     {
       id: "r",
@@ -342,7 +343,7 @@ test("crash recovery preserves uncertain operations and private file modes", asy
   const restored = new Store(root);
   await restored.load();
   assert.equal(restored.state.replies[0]!.state, "unknown");
-  assert.equal((await stat(join(root, "state.json"))).mode & 0o777, 0o600);
+  await privateFile(join(root, "state.json"));
 });
 test("legacy running tasks can finish after project-scoped migration without automatic replies", async (t) => {
   const { w } = await fixture(t);

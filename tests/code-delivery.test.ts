@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {mkdtemp,writeFile,readFile,rm,symlink} from "node:fs/promises";
+import {mkdtemp,writeFile,readFile,rm,symlink,mkdir} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {prepareDelivery,publishDelivery,protectedBranch} from "../src/code-delivery.js";
 import type {Todo,Target} from "../src/types.js";
 const exec=promisify(execFile);
 async function fixture(t:any, github=false) {
-  const root=await mkdtemp(join(tmpdir(),"code-delivery-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  const root=await mkdtemp(join(tmpdir(),"code-delivery-"));t.after(()=>rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50}));
   const source=join(root,"source"),remote=join(root,"remote.git"),calls:{cmd:string;args:string[]}[]=[];
   const real=async(cwd:string,cmd:string,args:string[])=>(await exec(cmd,args,{cwd,env:{...process.env,GIT_AUTHOR_NAME:"Fixture",GIT_AUTHOR_EMAIL:"fixture@example.test",GIT_COMMITTER_NAME:"Fixture",GIT_COMMITTER_EMAIL:"fixture@example.test"}})).stdout.trim();
   await real(root,"git",["init","--initial-branch=develop",source]);await real(root,"git",["init","--bare",remote]);
@@ -104,4 +104,20 @@ test("resuming a prepared copy retains local edits and rejects a switched branch
   assert.equal(await readFile(join(d.path,"value.txt"),"utf8"),"unfinished");
   await f.real(d.path,"git",["switch","-c","another-task"]);
   await assert.rejects(resumeDelivery(f.root,f.target,f.todo,id,d,f.run),/任务副本/);
+});
+
+test("nested verification directories retain the native path boundary",async t=>{
+  const f=await fixture(t);
+  await mkdir(join(f.source,"nested"));
+  await writeFile(join(f.source,"nested","fixture.txt"),"nested");
+  await writeFile(join(f.source,".amr-validation.json"),JSON.stringify([{cwd:"nested",command:"node",args:["-e","if(require('fs').readFileSync('../value.txt','utf8')!=='after')process.exit(1)"]}]));
+  await f.real(f.source,"git",["add","--","nested/fixture.txt",".amr-validation.json"]);
+  await f.real(f.source,"git",["commit","-m","nested validation"]);
+  await f.real(f.source,"git",["push",f.remote,"develop"]);
+  const d=await prepareDelivery(f.root,f.target,f.todo,"12345678-nested",f.run);
+  await writeFile(join(d.path,"value.txt"),"after");
+  await publishDelivery(d,f.todo,async()=>{},f.run);
+  assert.equal(d.checks[0]!.cwd,"nested");
+  assert.equal(d.checks[0]!.passed,true);
+  assert.equal(d.state,"submitted");
 });

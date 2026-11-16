@@ -5729,10 +5729,11 @@ test("parallel same-conversation review and intake keep unanswered scanning rese
   const a=addLifecycleTodo(w,p,"reserve-a");w.s.messages.push({...message('reserved-intake'),seq:2,time:Date.now()-60000});
   const state=reconcileLifecycle(w.s,p,()=>false),entered=deferred(),first=deferred(),second=deferred();let started=0;
   host.control=async(_a,json)=>{const input=JSON.parse(json);if(++started===2)entered.resolve();await(input.event?first.promise:second.promise);return input.event?lifecycleResult(input):empty();};
-  const work=Promise.all([w.controller.run(undefined,undefined,undefined,state.pending[a.id]),w.controller.run()]);
+  const review=w.controller.run(undefined,undefined,undefined,state.pending[a.id]),intake=w.controller.run();
+  const work=Promise.all([review,intake]);
   await entered.promise;assert.equal(w.controller.replyChats.get("group"),2);
   first.resolve();
-  for(let i=0;i<100 && w.controller.replyChats.get("group")!==1;i++)await new Promise<void>(resolve=>setImmediate(resolve));
+  await review; // Completion, not a platform-dependent number of event-loop turns.
   assert.equal(w.controller.replyChats.get("group"),1);
   const before=started;await w.controller.unanswered.run();assert.equal(started,before);
   second.resolve();await work;assert.equal(w.controller.replyChats.has("group"),false);
