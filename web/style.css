@@ -1636,11 +1636,14 @@ dialog::backdrop {
 }
 .command-list {
   display: grid;
-  grid-template-columns: 100px 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px;
   margin: 18px 0;
   font-size: var(--work-font-caption);
   color: var(--muted);
+}
+.command-list code {
+  white-space: nowrap;
 }
 .linked-chat {
   display: flex;

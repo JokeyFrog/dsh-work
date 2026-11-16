@@ -10,7 +10,7 @@ import { CodexMirror } from "./codex-mirror.js";
 
 type Resolver = Parameters<NonNullable<Host["bindProjectHarness"]>>[0];
 type Policy = { sandbox: "read-only" | "workspace-write"; approvalPolicy: "never" };
-type Selection = { harness: Harness; policy?: Policy; source?: "conversation" };
+type Selection = { harness: Harness; policy?: Policy; source?: "conversation"; sessionCreatedAt?: number };
 type ThreadLink = { sessionId: string; sessionCreatedAt: number; threadId: string; nativeCursor: number; lastTurnId?: string; defaultEffort?: string | null };
 type Active = {
   agent: any; position: { turn: number; step: number }; mirror: CodexMirror;
@@ -28,6 +28,7 @@ export class DshCodexBridge {
   private writes = new Map<string, Promise<void>>();
   private selections = new Map<string, Promise<void>>();
   private executing = new Map<string, Harness>();
+  private inherited = new WeakMap<object, Harness>();
   constructor(
     private ctx: any, private root: string,
     private isNativeRequest?: (request: unknown) => boolean,
@@ -124,7 +125,7 @@ export class DshCodexBridge {
       if (this.ctx.agents.get(id)?.status === "running" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
       // New input waits in enabled() until this atomic selection write settles.
       // A rejected write leaves the previous CLI and its native thread intact.
-      await this.saveSelection(id, { harness, source: "conversation" });
+      await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: this.ctx.agents.get(id)?.session?.header.createdAt });
     } finally { this.selections.delete(id); release(); }
     return (await this.conversation(id))!;
   }
@@ -138,16 +139,30 @@ export class DshCodexBridge {
   private defaultModel(agent: any) {
     if ((this.hints.has(agent.id) && this.hints.get(agent.id)?.source !== "conversation") || agent.id.startsWith("session-codex-")) return;
     const events = agent.session?.snapshotEvents();
+    // SessionController attaches workspace membership after agent/created.
+    const workspace = this.ctx.workspaceRegistry?.list().find((w: any) => w.path && w.path === agent.session?.header?.cwd);
+    const project = this.project(agent.id) ?? (workspace && this.resolveProject?.(String(workspace.id)));
+    this.inheritHarness(agent.session, project);
     // A native choice (even before the first send) and prior requests belong to
     // this conversation. Project settings only seed an untouched new session.
     if (!events || events.some((event: any) => event.type === "model/selection" || event.type === "request/header")) return;
-    // SessionController attaches workspace membership after agent/created.
-    const workspace = this.ctx.workspaceRegistry?.list().find((w: any) => w.path && w.path === agent.session.header?.cwd);
-    const project = this.project(agent.id) ?? (workspace && this.resolveProject?.(String(workspace.id)));
     if (project) agent.model.select({
       provider: project.assistant.provider, model: project.assistant.model,
       ...(project.assistant.reasoningEffort ? { reasoningEffort: project.assistant.reasoningEffort } : {}),
     });
+  }
+  private inheritHarness(session: any, project: ReturnType<Resolver>): Harness {
+    if (!session) return project?.harness ?? "dsh";
+    const inherited = this.inherited.get(session);
+    if (inherited) return inherited;
+    // Resolve restored conversations from their durable execution history before
+    // a new request/header is appended. Codex writes its start after that header.
+    const previous = session.snapshotEvents?.().findLast((event: any) =>
+      event.type === "request/header" || event.type === "plugin:amr-codex/start");
+    const harness = previous ? previous.type === "plugin:amr-codex/start" ? "codex" : "dsh" : project?.harness ?? "dsh";
+    // An unbound, empty session can still be attached to its project at first input.
+    if (previous || project) this.inherited.set(session, harness);
+    return harness;
   }
   private async thread(session: any): Promise<ThreadLink | undefined> {
     if(this.threads.get(session.id)?.sessionCreatedAt !== session.header.createdAt) this.threads.delete(session.id);
@@ -174,16 +189,23 @@ export class DshCodexBridge {
     return next;
   }
   private async selection(id: string): Promise<Selection> {
+    const session = this.ctx.agents?.get(id)?.session ?? this.ctx.sessions?.get?.(id);
+    const current = this.hints.get(id);
+    const matches = (hint: Selection) => hint.sessionCreatedAt === undefined || !session || hint.sessionCreatedAt === session.header.createdAt;
+    if (current && !matches(current)) this.hints.delete(id);
     if (!this.hints.has(id)) {
       try {
         const hint = JSON.parse(await readFile(join(this.root, "harness-sessions", id + ".json"), "utf8"));
         if (!["dsh", "codex"].includes(hint.harness)) throw Error("执行底座记录无效");
         if ((hint.source !== undefined && hint.source !== "conversation") || (hint.source === "conversation" && hint.policy)) throw Error("执行底座来源无效");
+        if (hint.sessionCreatedAt !== undefined && (!Number.isSafeInteger(hint.sessionCreatedAt) || hint.sessionCreatedAt < 0)) throw Error("执行对话创建时间无效");
         if (hint.policy && (!["read-only", "workspace-write"].includes(hint.policy.sandbox) || hint.policy.approvalPolicy !== "never")) throw Error("执行权限记录无效");
-        this.hints.set(id, hint);
+        if (matches(hint)) this.hints.set(id, hint);
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
-    return this.hints.get(id) ?? { harness: this.project(id)?.harness ?? "dsh" };
+    return this.hints.get(id) ?? { harness: this.executing.get(id) ?? this.inheritHarness(
+      session, this.project(id),
+    ) };
   }
   private sessionKey(agent: any) { return `${agent.id}:${agent.session.header.createdAt}`; }
   private input(route: any, messages: any[], signal: AbortSignal) {
@@ -230,6 +252,14 @@ export class DshCodexBridge {
   private async *stream(request: any, next: () => AsyncIterable<any>) {
     if (!request.sessionId || request.purpose || !/^[\w-]+$/.test(request.sessionId)) { yield* next(); return; }
     const enabled = await this.enabled(request.sessionId);
+    if (this.isNativeRequest?.(request) && this.project(request.sessionId) && !this.hints.has(request.sessionId)) {
+      // Persist the admitted CLI before execution, including failed/interrupted
+      // turns. Later project edits and restarts must not reassign this session.
+      await this.saveSelection(request.sessionId, {
+        harness: enabled ? "codex" : "dsh", source: "conversation",
+        sessionCreatedAt: this.ctx.agents.get(request.sessionId)?.session?.header.createdAt,
+      });
+    }
     if (!enabled) {
       if (this.isNativeRequest?.(request)) this.executing.set(request.sessionId, "dsh");
       yield* next(); return;

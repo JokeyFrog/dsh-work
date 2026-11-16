@@ -16,6 +16,7 @@ import { draftSchema } from "./validation.js";
 import { z } from "zod";
 import { controllerMemoryToolName } from './memory-tools.js';
 import { DshCodexBridge } from "./dsh-codex-bridge.js";
+import { DshConversations } from "./dsh-conversations.js";
 import type { CodexInputSdk } from "./codex-input.js";
 import { codexProfile, codexProviders } from "./dsh-codex-model.js";
 import type { Harness } from "./types.js";
@@ -67,10 +68,13 @@ type InvestigationContext = z.infer<typeof investigationContextSchema>;
 export class DshHost implements Host {
   available = true;
   private codex: DshCodexBridge;
+  private conversations: DshConversations;
+  projectConversations: NonNullable<Host["projectConversations"]> = (target, signal) => this.conversations.list(target, signal);
+  promptProjectConversation: NonNullable<Host["promptProjectConversation"]> = (target, id, text, requestId, signal) => this.conversations.prompt(target, id, text, requestId, signal);
   bindProjectHarness(resolve:Parameters<NonNullable<Host["bindProjectHarness"]>>[0]) {this.codex.bind(resolve);}
   conversationHarness(id: string) { return this.codex.conversation(id); }
   selectConversationHarness(id: string, harness: Harness) { return this.codex.selectConversation(id, harness); }
-  dispose() { this.codex.dispose(); }
+  dispose() { this.conversations.dispose(); this.codex.dispose(); }
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
@@ -103,6 +107,7 @@ export class DshHost implements Host {
     codexSdk?: CodexInputSdk,
   ) {
     this.codex = new DshCodexBridge(ctx,root,isNativeRequest,codexSdk);
+    this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
       await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
@@ -189,6 +194,7 @@ export class DshHost implements Host {
       }
     });
     ctx.on("session/event", (session: any, event: any) => {
+        this.conversations.onEvent(session, event);
         this.transcripts.delete(session.id);
         if (event.type === 'turn/end') void this.memoryTools?.finished(session.id).catch(() => {});
         if (this.controllerSessions.has(session.id)) {

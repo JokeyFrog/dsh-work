@@ -6,6 +6,10 @@ updated: 2026-11-16
 
 2026-11-16 推荐覆盖优化以[当前契约](../../../docs/controller.md#未决请求调查回告与文字核验2026-11-16)、[验收](../../../docs/verification/2026-11-16-controller-reply-coverage.md)、[当前摘要](../current/work-surface.md#推荐覆盖语义审计2026-11-16)和[历史](../history/20261116-controller-reply-coverage.md)为准：逐事项覆盖替代整会话澄清阻断，图文请求合并、私聊十五天背景和人工文字范围核验生效于源码；原审计 A02 已关闭的漏读已更正。真实隔离模型覆盖 A01/A04 及关闭保护，A03 仍缺调查证据。模型回放、本地回归与真实安装分别记录，不把其他事项的草稿算成原漏项通过。
 
+2026-11-16 项目关联后的原生对话隔离以[执行契约](../../../docs/project-harness.md)、[当前摘要](../current/project-harness.md)及[本轮验证](../../../docs/verification/2026-11-16-native-model-isolation.md)为准：项目默认 CLI 只初始化新对话，已有对话保留执行归属和模型，首次执行保存会话快照；运行中步骤、恢复、手动切换和任务冻结有回归覆盖。本轮为源码与隔离安装 SDK 验证，未重载运行中的插件。
+
+2026-11-16 项目通道对话关联与切换以[通道契约](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)、[当前摘要](../current/hikbot-platform-gateway.md)及[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)为准：普通项目增加 `/bind`、`/switch`，仅选择当前项目原生对话；保留待办命令和主控、云端归属。本轮仅本地与隔离 SDK 验证，未重载真实插件或发送通道测试消息。
+
 2026-11-16 主控三路并发以[配置契约](../../../docs/controller.md#后台并发配置2026-11-16)、[当前摘要](../current/work-surface.md#主控后台并发2026-11-16)及[验证与发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)为准：消息整理、事项复核、推荐回复默认均为 1，范围 1–2，旧配置与待生效值同时迁移；0.3.1 已由 MR !104 合入并从 9f34aa9e 发布稳定 Release，ZIP/清单逐字节回读和标签源提交一致；本机仍为 0.3.0，未重载。
 
 2026-11-16 CLI 原生菜单、模式旁位置与终端图标以[样式契约](../../../docs/ui-style.md)、[执行接口](../../../docs/project-harness.md)和[样式及本机验收](../../../docs/verification/2026-11-16-conversation-cli-native-menu.md)为准：保留模式组件，原生 Menu/Toast，新会话及已有会话互斥，去掉输入行控件和 CLI 前缀。977 项、安装插件契约及十七项浏览器检查通过；!96 的固定发布 09d35bb6cabe 已正常加载，实际原生入口、双向切换、运行锁、49 制品及原数据/2453 会话前缀/九份配置保留通过，旧发布与完整备份保留，未发测试消息。当前安装按[本机环境](../../../docs/environments/local-dsh.md)核对。

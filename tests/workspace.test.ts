@@ -211,6 +211,103 @@ test("bot commands only list and dispatch current project tasks", async (t) => {
   await w.botCommand(a, inbound("4", "/run " + foreign.id.slice(0, 8)));
   assert.equal(sessions.length, 0);
 });
+async function conversationFixture(t: any) {
+  const f = await fixture(t);
+  const p = await f.w.createProject({ provider: "test", model: "model", id: randomUUID(), target, chatIds: [] });
+  p.bot = { channelId: "robot1", appId: "robot1", generation: "generation-one", mode: "local", state: "online" };
+  const rows = [
+    { id: "session-11111111-aaaa", title: "需求讨论", running: false },
+    { id: "session-22222222-bbbb", title: "回归检查", running: false },
+  ];
+  const prompts: { sessionId: string; text: string; requestId: string }[] = [], sent: string[] = [];
+  f.host.projectConversations = async supplied => { assert.equal(supplied.workspaceId, target.workspaceId); return rows; };
+  f.host.promptProjectConversation = async (_target, sessionId, text, requestId) => {
+    prompts.push({ sessionId, text, requestId }); return "原对话答复：" + text;
+  };
+  (f.w as any).gateways.set(p.id, { send: async (text: string) => { sent.push(text); }, stop() {} });
+  return { ...f, p, rows, prompts, sent };
+}
+test("channel binding lists only project conversations, switches and survives state reload", async t => {
+  const { w, p, rows, prompts, root } = await conversationFixture(t);
+  assert.match(await w.botCommand(p, inbound("list", "/bind")), /11111111 需求讨论/);
+  assert.match(await w.botCommand(p, inbound("first-switch", "/switch 11111111")), /先发送 \/bind/);
+  assert.match(await w.botCommand(p, inbound("bind", "/bind 11111111")), /已关联对话：需求讨论/);
+  await w.botCommand(p, inbound("talk", "继续刚才的需求"));
+  assert.equal(prompts[0]!.sessionId, rows[0]!.id);
+  assert.equal(w.s.todos.length, 0, "native continuation does not also triage the same input");
+  await w.botCommand(p, inbound("switch", "/switch " + rows[1]!.id));
+  await w.botCommand(p, inbound("talk-next", "检查这一项"));
+  assert.equal(prompts[1]!.sessionId, rows[1]!.id);
+  const store = new Store(root); await store.load();
+  assert.deepEqual(store.state.projects[0]!.bot!.conversation, p.bot!.conversation);
+  assert.match(await w.botCommand(p, inbound("current", "/switch")), /当前关联：回归检查/);
+  assert.match(await w.botCommand(p, inbound("off", "/bind off")), /已解除对话关联/);
+  assert.equal(p.bot!.conversation, undefined);
+});
+test("bound channel retains todo commands and rejects foreign, short and ambiguous conversation IDs", async t => {
+  const { w, p, rows, prompts } = await conversationFixture(t);
+  await w.botCommand(p, inbound("bind", "/bind 11111111"));
+  const selected = { ...p.bot!.conversation! };
+  for (const selector of ["foreign-conversation", "111", "session-99999999-missing"])
+    assert.match(await w.botCommand(p, inbound(selector, "/switch " + selector)), /编号无效/);
+  rows.push({ ...rows[0]!, id: "session-11111111-collision" });
+  assert.match(await w.botCommand(p, inbound("collision", "/switch 11111111")), /编号无效/);
+  assert.deepEqual(p.bot!.conversation, selected);
+  await w.botCommand(p, inbound("task", "/task 核对项目接口"));
+  assert.match(await w.botCommand(p, inbound("todos", "/todos")), /核对项目接口/);
+  assert.match(await w.botCommand(p, inbound("status", "/status")), /1 项待办/);
+  assert.match(await w.botCommand(p, inbound("help", "/help")), /\/bind.*\n\/switch/);
+  assert.equal(prompts.length, 0);
+  assert.equal(w.s.todos.length, 1);
+});
+test("conversation commands and forwarding require the authenticated owner and keep controller routing", async t => {
+  const { w, p, prompts } = await conversationFixture(t);
+  assert.match(await w.botCommand(p, { ...inbound("other", "/bind 11111111"), sender: "other" }), /绑定账号本人/);
+  assert.equal(p.bot!.conversation, undefined);
+  await w.botCommand(p, inbound("bind", "/bind 11111111"));
+  assert.match(await w.botCommand(p, { ...inbound("other-message", "继续"), session: "other" }), /绑定账号本人/);
+  w.s.paused = true;
+  assert.match(await w.botCommand(p, inbound("paused", "/switch 22222222")), /已暂停/);
+  assert.equal(prompts.length, 0);
+  w.s.paused = false;
+  p.controller = { enabled: true } as any;
+  let controllerCalls = 0;
+  w.controller.run = async () => { controllerCalls++; return "主控答复"; };
+  await w.onBotMessage(p.id, inbound("controller-bind", "/bind"));
+  await w.onBotMessage(p.id, inbound("controller-switch", "/switch 22222222"));
+  assert.equal(controllerCalls, 0, "management commands are answered without entering controller input");
+  await w.onBotMessage(p.id, inbound("controller-input", "查看当前进展"));
+  assert.equal(controllerCalls, 1);
+});
+test("replayed channel input recovers the same native request without forwarding after selection changes", async t => {
+  const { w, p, prompts, sent } = await conversationFixture(t);
+  await w.onBotMessage(p.id, inbound("bind", "/bind 11111111"));
+  const message = inbound("chat", "继续需求");
+  await w.onBotMessage(p.id, message);
+  await w.onBotMessage(p.id, message);
+  assert.equal(prompts.length, 1); assert.equal(sent.length, 2);
+  const receipt = p.botMessages.find(m => m.conversation)!;
+  receipt.state = "unknown"; delete receipt.answer; receipt.replyQueued = false;
+  await w.onBotMessage(p.id, message);
+  assert.equal(prompts[0]!.requestId, prompts[1]!.requestId, "recovery reuses the durable native request ID");
+  receipt.state = "unknown"; delete receipt.answer; receipt.replyQueued = false;
+  await w.botCommand(p, inbound("switch", "/switch 22222222"));
+  const sentBefore = sent.length;
+  await w.onBotMessage(p.id, message);
+  assert.equal(sent.length, sentBefore, "old replies stop when the selected conversation changes");
+  assert.equal(prompts.length, 2, "an interrupted message never migrates into the newly selected conversation");
+});
+test("removed conversations and binding changes during native work cannot deliver to a new destination", async t => {
+  const { w, p, rows, prompts, host, sent } = await conversationFixture(t);
+  await w.botCommand(p, inbound("bind", "/bind 11111111"));
+  rows.shift();
+  assert.match(await w.botCommand(p, inbound("gone", "继续")), /归档、移除/);
+  assert.equal(prompts.length, 0);
+  await w.botCommand(p, inbound("switch", "/switch 22222222"));
+  host.promptProjectConversation = async () => { p.bot = { ...p.bot!, generation: "replacement" }; return "旧对话答复"; };
+  await assert.rejects(w.onBotMessage(p.id, inbound("changed", "继续")), /通道或关联对话已变化/);
+  assert.equal(sent.length, 0);
+});
 test("invalid bot model batch is atomic and results after unlink are discarded", async (t) => {
   const { w, host } = await fixture(t);
   const p = await w.createProject({
