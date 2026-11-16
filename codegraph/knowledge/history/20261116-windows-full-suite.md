@@ -20,6 +20,8 @@ updated: 2026-11-16
 
 ## 验证与交付
 
+交付入口为 [MR !114](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/114)，目标 develop；实际 source/merge SHA 和状态以 MR 回执及远端包含关系核对。分支最终两轮代码相同，后续仅关联 MR 与重导出文档快照。
+
 最终全量、构建、真实 CLI、故障注入对照、知识检查及 MR 状态统一按[验证记录](../../../docs/verification/2026-11-16-windows-full-suite.md)核对，不把前一轮红测改写成绿测。两个隔离工作树均通过 Home 接入校验；缺少 PyYAML 时仅向项目忽略运行目录安装 Home 已声明的依赖，未更改全局 Python。
 
 交叉只读复核覆盖命令/PATH、固定 SHA 与私密拒绝、路径逃逸、Store 原子替换与 dispose，以及实际 Windows 命令回执。报告落盘阻断已修复并复核；没有为未证实的进程树归因改生产 harness。保留完全权限→YOLO 映射、自动任务受限快照和未知结果不自动重试。没有安装/重载桌面、发布 Release、修改系统策略/ACL，或向业务通道发消息。

@@ -72,4 +72,4 @@ Windows full 实测是实际原生 CLI 配合回环合成 Responses，不是业�
 
 ## 交付状态
 
-最终两轮全量、构建、原生验收与历史 37 项闭环已通过；通过任务分支的 MR 交付 develop，关联入口将在创建后补充。只有实际远端 develop 包含本次已验证提交后，才记录为已合入；不发布 Release、不安装或重载桌面插件。
+最终两轮全量、构建、原生验收与历史 37 项闭环已通过。交付入口为 [MR !114](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/114)，源分支 `codex/fix-windows-full-suite-20261116`，目标 `develop`；合入状态及 source/merge SHA 按 MR 实际回执与远端 develop 包含关系核对。MR 关联后的文档变更与 LF 快照再次通过严格 audit/export（windows-suite-mr-canonical-audit.log、windows-suite-mr-canonical-export.log），不改变两轮所验生产代码。未发布 Release、安装或重载桌面插件。
