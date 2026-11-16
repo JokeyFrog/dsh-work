@@ -4,7 +4,7 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
-2026-11-16 对话 CLI 下拉选择及手选模型保持以[执行契约](../../../docs/project-harness.md)、[样式契约](../../../docs/ui-style.md)和[本轮验收](../../../docs/verification/2026-11-16-conversation-cli.md)为准：按对话持久覆盖、运行与派发锁、当前模型兼容性，以及新对话初始化后保留原生模型选择。963 项、实际 SDK/CLI 合成模型请求及十一项控件浏览器检查通过；真实桌面尚未加载此次新改动。
+2026-11-16 对话 CLI 下拉及模型保持以[执行契约](../../../docs/project-harness.md)、[样式契约](../../../docs/ui-style.md)和[源码验收](../../../docs/verification/2026-11-16-conversation-cli.md)为准；用户随后授权立即重载，本机固定发布 04c9f986b12d 的实际下拉、新对话选模、46 制品及原数据/配置保留通过，见[本机验收](../../../docs/verification/2026-11-16-conversation-cli-deployment.md)。未向现有业务对话发测试消息。
 
 2026-11-16 [桌面重载与 Grok 4.5 真实 API 验收](../../../docs/verification/2026-11-16-codex-grok45-deployment.md)为当前安装依据：固定发布 191a4caf5965 已正常加载、唯一插件启用运行、43 制品一致。954 项、六 SDK、原生 CLI/driver、三个组件浏览器入口通过；DSH grok/grok-4.5 Responses 路由实际两轮、三次原生命令，文件读写/skill/同线程续聊及独立原生压缩通过。原数据、2398 个日志前缀、九份配置及默认模型/同步状态保留。完整备份、旧发布和验收会话保留；真实业务投递、长期中断及跨平台未验收。
 
