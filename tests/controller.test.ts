@@ -20,7 +20,7 @@ import type {
   ControllerResult,
   DispatchRule,
 } from "../src/controller-schema.js";
-import type { Host, Message, WorkProject } from "../src/types.js";
+import type { Host, Message, Todo, WorkProject } from "../src/types.js";
 
 const config = {
   provider: "test",
@@ -5214,6 +5214,227 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
 
+for(const mode of ["closed","dismissed","other-request","new-request"] as const)test(`reply coverage: terminal request ${mode} respects the stopped topic`,async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const stopped=addLifecycleTodo(w,p,"stopped-request");stopped.state=mode==="dismissed"?"dismissed":"closed";
+  stopped.closure={at:Date.now(),reason:"用户停止跟进",messageIds:[],actor:"user"};
+  const source=w.s.messages.find(m=>stopped.messageIds.includes(m.id))!;source.time=Date.now()-60000;
+  let active:Todo|undefined;
+  if(mode==="other-request"){
+    active=addLifecycleTodo(w,p,"other-active-request");const m=w.s.messages.find(m=>active!.messageIds.includes(m.id))!;
+    m.time=source.time-60000;m.seq=source.seq-1;
+  }
+  if(mode==="new-request")w.s.messages.push({...reviewMessage("new-after-close"),seq:source.seq+1});
+  let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);
+    assert.ok(input.closedRequests.some((r:any)=>r.id===stopped.id));
+    if(active)assert.equal(input.replyTask.focus.todoId,active.id);
+    else assert.deepEqual(input.replyTask.focus.messages.map((m:Message)=>m.id),["new-after-close"]);
+    return reviewResult(input);
+  };host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();assert.equal(calls,mode==="closed"||mode==="dismissed"?0:1);
+  assert.equal(stopped.state,mode==="dismissed"?"dismissed":"closed");
+});
+
+for(const method of ["send","composer"] as const)test(`reply coverage: an unrelated clarification draft permits a manual investigation update through ${method}`,async t=>{
+  const {w,p,host,cli,local}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"regenerate-feedback");todo.projectId=local.id;
+  const source=w.s.messages.find(m=>m.id===todo.messageIds[0])!;source.text="重新生成还是沿用了旧 JSON";
+  todo.runId="investigation-result";
+  w.s.runs.push({id:todo.runId,todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:Date.now()-10000,requestId:"investigation",result:"调查确认沿用旧 JSON；没有改代码、没有测试或发布。"});
+  const latest={...reviewMessage("later-cli-question",20000),seq:2,text:"这个 CLI 要重新安装吗？"};
+  w.s.messages.push(latest,{...reviewMessage("later-cli-answer",10000),seq:3,own:true,senderId:"owner",text:"需要，装记忆中心提供的版本。"});
+  const clarification={id:"other-question",runId:"older-run",chatId:source.chatId,at:[source.senderId],text:"请确认另一项字段的规则？",state:"draft" as const,
+    clarification:{todoId:"other-todo",owner:"owner",contentKey:"older",questions:["另一项字段的规则是什么？"]}};
+  w.s.replies.push(clarification);
+  let built=0,sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,json)=>{
+    built++;const input=JSON.parse(json);assert.ok(input.sourceClarifications.some((r:any)=>r.id===clarification.id&&r.state==="draft"));
+    assert.equal(input.replyTask.focus.todoId,todo.id);assert.equal(input.replyTask.focus.kind,"progress");
+    assert.equal(input.workHistory[0].result,w.s.runs[0]!.result);
+    return {...empty(),replyReview:[{messageIds:[latest.id],text:"重新生成的问题已完成调查：确认仍沿用了旧 JSON；代码还没有修改。",reason:"新的调查结果尚未告知",confidence:1,
+      claims:[{text:"调查定位且尚未修改代码",sourceIds:[todo.runId!]}]}]};
+  };
+  host.verifyReply=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.sourceClarifications[0].id,clarification.id);return supportedReply();};
+  await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.equal(built,1,"an unsent question about another topic must not block review");
+  const reply=pendingReplies(w.s)[0]!;assert.ok(reply);assert.equal(sends,0);assert.equal(reply.automatic,undefined);
+  const saved=structuredClone(clarification);
+  if(method==="send")await w.send(reply.id,reply.text);
+  else await w.sendMessage("owner",source.chatId,"adopt-investigation",{text:reply.text,reply:{id:reply.id,text:reply.text}});
+  assert.equal(sends,1);assert.deepEqual(clarification,saved);assert.equal(pendingReplies(w.s).length,0);
+});
+
+for(const ageDays of [1,8])test(`reply coverage: a closing latest message still reviews ${ageDays}-day private requests`,async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"unanswered-interface");const source=w.s.messages.find(m=>m.id===todo.messageIds[0])!;
+  source.time=Date.now()-ageDays*86400000;source.text="这个 agent 能按 VIP 提供接入吗，入参出参怎么约定？";
+  w.s.messages.push({...reviewMessage("later-topic-closed"),seq:2,text:"刚才另一个问题解决了，谢谢"});
+  const other=addLifecycleTodo(w,p,"other-counterpart");other.senderId="bob";
+  const paused=addLifecycleTodo(w,p,"paused-counterpart");paused.autoAdvance=false;
+  w.s.messages=w.s.messages.filter(m=>!other.messageIds.includes(m.id)&&!paused.messageIds.includes(m.id));
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);const request=input.conversation.find((m:Message)=>m.id===source.id);
+    assert.deepEqual(input.existingTodos.map((t:any)=>t.id),[todo.id]);assert.equal(request?.text,source.text);
+    return {...empty(),replyReview:[{messageIds:input.newMessages.map((m:Message)=>m.id),text:"关于前面按 VIP 接入的问题，请确认需要哪些环境字段？",reason:"后一个话题结束，接口请求仍未回答",confidence:.95,
+      claims:[{text:"对方询问了按 VIP 接入及字段约定",sourceIds:[source.id]}]}]};
+  };
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();
+  assert.equal(w.progress.draftReplies,1,JSON.stringify(p.controller!.replyReview));
+});
+
+test("reply coverage: an old group request does not enter through a new unrelated mention",async t=>{
+  const {w,p,host}=await fixture(t);const old=addLifecycleTodo(w,p,"old-group-request");
+  w.s.messages[0]!.time=Date.now()-8*86400000;
+  const fresh={...reviewMessage("new-group-request"),seq:2};w.s.messages.push(fresh);
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.ok(!input.existingTodos.some((t:any)=>t.id===old.id));assert.ok(!input.conversation.some((m:Message)=>old.messageIds.includes(m.id)));return reviewResult(input);};
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+});
+
+test("reply coverage: new pending clarification content invalidates an adopted recommendation",async t=>{
+  const {w,host}=await fixture(t);const source=reviewMessage("clarification-race");w.s.messages.push(source);
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const {pendingReplies}=await import("../src/reply-feedback.js");const reply=pendingReplies(w.s)[0]!;assert.ok(reply);
+  w.s.replies.push({id:"new-source-question",runId:"another-run",chatId:source.chatId,at:[source.senderId],state:"draft",text:"这项信息已经有一个待发问题",
+    clarification:{todoId:"another-item",owner:"owner",contentKey:"new",questions:["请确认版本？"]}});
+  assert.equal(pendingReplies(w.s).length,0,"new queued questions must be rechecked for duplication");
+  await assert.rejects(w.send(reply.id,reply.text),/来源会话已变化/);
+});
+
+for(const related of [true,false])test(`reply coverage: uncertain clarification ${related?"blocks its own":"does not block unrelated"} progress`,async t=>{
+  const {w,p,host,local}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"uncertain-progress");todo.projectId=local.id;todo.runId="progress-report";
+  w.s.runs.push({id:todo.runId,todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:1,requestId:"progress-report",result:"调查返回，未修改代码"});
+  const latest={...reviewMessage("uncertain-latest"),seq:2};w.s.messages.push(latest,{...reviewMessage("uncertain-own",30000),seq:3,own:true,senderId:"owner"});
+  w.s.replies.push({id:"uncertain-question",runId:"past",chatId:latest.chatId,at:[latest.senderId],state:"unknown",text:"先前的问题发送结果不明",
+    clarification:{todoId:related?todo.id:"unrelated-item",owner:"owner",contentKey:"past",questions:["请确认来源？"]}});
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[latest.id],text:"调查已有结论，代码尚未修改。",confidence:.95,reason:"有调查结果",claims:[{text:"调查状态",sourceIds:[todo.runId!]}]}]});
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();
+  assert.equal(w.progress.draftReplies,related?0:1);
+});
+
+test("reply coverage: text-only custody confirmation verifies the request without image facts",async t=>{
+  const {w,host}=await fixture(t);const source={...imageMessage("custody-request"),time:Date.now()-2*86400000,text:"这台先放原处，帮我保管，之后来贴标签"};
+  source.attachment!.reading={state:"read",detail:"图片里有一台设备，完整型号不清楚",attemptedAt:1};w.s.messages.push(source);
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[source.id],text:"先按你说的留在原处；贴好标签后同步一下登记编号。",textOnly:true,reason:"仅确认文字请求，不声称已经完成保管",confidence:.95,
+    claims:[{text:"对方要求留在原处并等待贴标",sourceIds:[source.id]}]}]});
+  w.files.preview=async()=>assert.fail("text-only verification must not retrieve an image");
+  let verified=0;host.verifyReply=async(_a,json,images)=>{verified++;const input=JSON.parse(json);assert.deepEqual(images,[]);assert.equal(input.proposal.textOnly,true);
+    assert.equal(input.context[0].attachment.reading,undefined);assert.doesNotMatch(json,/图片里有一台设备/);return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(verified,1);assert.equal(w.progress.draftReplies,1);
+  assert.equal(w.s.replies[0]!.automatic,undefined);
+});
+
+test("reply coverage: text-only verification cannot widen automatic delivery",async t=>{
+  const {w,host}=await fixture(t);const source=reviewMessage("automatic-text-only");w.s.messages.push(source);host.verifyReply=async()=>assert.fail("automatic path must reject text-only review");
+  const {prepareAutomaticReply}=await import("../src/automatic-reply.js");
+  await assert.rejects(prepareAutomaticReply(w,{messageIds:[source.id],text:"收到",textOnly:true,delivery:"draft",confidence:1,claims:[{text:"请求",sourceIds:[source.id]}]},[source],[source],w.controllerSignal),/仅供人工推荐/);
+});
+
+for(const supported of [true,false])test(`reply coverage: native text-model evidence fallback ${supported?"accepts text grounds":"refuses visual claims"}`,async t=>{
+  const {w,host}=await fixture(t);const source={...imageMessage("native-text-evidence"),time:Date.now()-2*86400000,text:"先帮我保管，之后来贴标签"};
+  source.attachment!.reading={state:"read",detail:"不能作为文字事实的视觉摘要",attemptedAt:1};w.s.messages.push(source);
+  host.replyImageSupport=async()=>false;w.files.preview=async()=>assert.fail("native text model must not load original images");
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[source.id],text:supported?"先留原处，贴标时同步一下编号。":"照片中的型号确定为 WR5220。",confidence:.95,reason:"需独立核对",claims:[{text:"待核对的正文",sourceIds:[source.id]}]}]});
+  host.verifyReply=async(_a,json,images)=>{assert.deepEqual(images,[]);const input=JSON.parse(json);assert.equal(input.proposal.textOnly,true);assert.equal(input.proposal.delivery,"draft");assert.doesNotMatch(json,/不能作为文字事实/);return {...supportedReply(),supported};};
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,supported?1:0);
+});
+
+test("reply coverage: private image and caption retain the original pending request",async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const photo={...imageMessage("private-selection"),time:Date.now()-60000,seq:1};
+  const caption={...reviewMessage("private-caption"),time:photo.time+1000,seq:2,text:"这个模板"};w.s.messages.push(photo,caption);
+  const todo=addLifecycleTodo(w,p,"private-deployment");todo.messageIds=[photo.id];todo.questions=["最近这次是否用了指定模板，停在哪一步？"];
+  w.s.messages=w.s.messages.filter(m=>m.id!=="source-"+todo.id);
+  w.files.download=async()=>{};w.files.preview=async()=>({bytes:png,mime:"image/png"});host.readImage=async()=>({state:"read",detail:"创建页截图"});
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.deepEqual(input.newMessages.map((m:Message)=>m.id),[photo.id,caption.id]);assert.equal(input.replyTask.focus.todoId,todo.id);return {...empty(),replyReview:[{messageIds:[photo.id,caption.id],text:"这次实际使用的是指定模板吗，创建停在哪一步？",confidence:.95,reason:"必要事实缺口",claims:[{text:"需要核对当前模板及创建情况",sourceIds:[photo.id,caption.id]}]}]};};
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+});
+
+test("reply coverage: a native text model can confirm written custody without reading its photo",async t=>{
+  const {w,host}=await fixture(t);const source={...imageMessage("text-custody"),time:Date.now()-60000,text:"先帮保管在原处，之后来贴标签"};w.s.messages.push(source);
+  host.replyImageSupport=async()=>false;host.readImage=async()=>assert.fail("native text-only scope must not ask for image recognition");w.files.download=async()=>assert.fail("no image download for this scope");
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.replyTask.textOnly,true);return {...empty(),replyReview:[{messageIds:[source.id],text:"先留原处，贴标时同步一下登记编号。",confidence:.95,reason:"仅文字诉求",claims:[{text:"对方有原处保管和贴标要求",sourceIds:[source.id]}]}]};};
+  host.verifyReply=async(_a,json,images)=>{assert.deepEqual(images,[]);assert.equal(JSON.parse(json).proposal.textOnly,true);return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);assert.equal(w.s.replies[0]!.automatic,undefined);assert.equal(source.attachment!.reading,undefined);
+});
+
+test("reply coverage: a delivered clarification does not monopolize focus over another open request",async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const old=addLifecycleTodo(w,p,"already-asked");old.runId="asked-run";old.questions=["已向对方问过的问题"];
+  w.s.runs.push({id:old.runId,projectId:p.id,todoIds:[old.id],target:p.target,state:"done",createdAt:Date.now()-10000,requestId:"asked",result:"已经形成澄清问题"});
+  w.s.replies.push({id:"asked-receipt",runId:old.runId,chatId:old.chatId,at:[old.senderId],text:"已向对方发过的问题",state:"sent",sentAt:Date.now()-5000,
+    clarification:{todoId:old.id,owner:"owner",contentKey:"asked",questions:old.questions}});
+  const next=addLifecycleTodo(w,p,"other-open-request"),entry={...reviewMessage("another-entry"),seq:3};
+  w.s.messages.push(entry,{...reviewMessage("another-own",30000),seq:4,own:true,senderId:"owner"});
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.replyTask.focus.todoId,next.id);return reviewResult(input);};
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();assert.equal(w.progress.draftReplies,1);
+});
+
+for(const repaired of [true,false])test(`reply coverage: output scope correction ${repaired?"recovers once":"remains bounded"}`,async t=>{
+  const {w,p,host}=await fixture(t);const source=reviewMessage("scope-request");w.s.messages.push(source);
+  let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);
+    if(calls===2){assert.deepEqual(input.formatCorrection.requiredMessageIds,[source.id]);assert.equal(input.conversation[0].text,source.text);}
+    if(repaired&&calls===2)return reviewResult(input);
+    return {...empty(),replyReview:[{messageIds:["incorrect-source"],reason:"来源格式需要纠正",confidence:.9}]};
+  };
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();
+  assert.equal(calls,2);assert.equal(w.progress.draftReplies,repaired?1:0);
+  assert.equal(p.controller!.replyReview!.checked[source.id]!.outcome,repaired?"prepared":"failed");
+});
+
+for(const answered of [false,true])test(`reply coverage: conditional draft support ${answered?"still respects a resolved request":"can clarify an unanswered choice"}`,async t=>{
+  const {w,p,host,cli}=await fixture(t);w.s.chats[0]!.kind="direct";
+  const todo=addLifecycleTodo(w,p,"asset-choice");todo.questions=["演示资产是否还在使用？"];
+  const latest={...reviewMessage("later-address"),seq:2};w.s.messages.push(latest,{...reviewMessage("address-answer",30000),seq:3,own:true,senderId:"owner"});
+  let calls=0,sends=0;cli.call=async()=>{sends++;return {};};
+  host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);assert.equal(input.replyTask.focus.todoId,todo.id);
+    if(!input.draftSupport)return {...empty(),replyReview:[{messageIds:[latest.id],reason:"尚无技术结论",confidence:.9}]};
+    return {...empty(),replyReview:[{messageIds:[latest.id],text:"演示资产建议先确认是否还有使用者，再决定是否清理。",reason:"条件建议，无已执行承诺",confidence:.95,
+      claims:[{text:"原请求中有待确认的资产选择",sourceIds:[todo.messageIds[0]!]}]}]};
+  };
+  host.verifyReply=async()=>({...supportedReply(),alreadyAnswered:answered});
+  await w.controller.unanswered.run();assert.equal(calls,2);assert.equal(sends,0);assert.equal(w.progress.draftReplies,answered?0:1);
+});
+
+for(const positive of [true,false])test(`reply coverage: focus IDs ${positive?"bind a verified manual draft to the current entry":"cannot authorize a negative verdict"}`,async t=>{
+  const {w,p,host,cli}=await fixture(t);w.s.chats[0]!.kind="direct";const todo=addLifecycleTodo(w,p,"focus-binding");
+  const old=todo.messageIds[0]!,entry={...reviewMessage("binding-entry"),seq:2};w.s.messages.push(entry,{...reviewMessage("binding-own",30000),seq:3,own:true,senderId:"owner"});
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[old],reason:"针对原请求的判断",confidence:.95,...(positive?{text:"关于前面的原请求，请确认当前实际使用的版本。",claims:[{text:"原请求仍有需要确认的内容",sourceIds:[old]}]}:{})}]});
+  let verified=0,sends=0;host.verifyReply=async(_a,json)=>{verified++;const input=JSON.parse(json);assert.deepEqual(input.proposal.messageIds,[old]);assert.deepEqual(input.entryMessageIds,[entry.id]);assert.ok(input.reviewFocus.messages.some((m:Message)=>m.id===old));return supportedReply();};
+  cli.call=async()=>{sends++;return {};};await w.controller.unanswered.run();
+  assert.equal(w.progress.draftReplies,positive?1:0);assert.equal(verified,positive?1:0);assert.equal(sends,0);
+  if(positive){assert.deepEqual(w.s.replies[0]!.unanswered!.sourceIds,[entry.id]);entry.text="当前请求变化";assert.equal(w.progress.draftReplies,0);}
+});
+
+test("reply coverage: a resolved focus advances to another request without a new message",async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";let now=Date.now();t.mock.method(Date,"now",()=>now);
+  const first=addLifecycleTodo(w,p,"resolved-focus"),second=addLifecycleTodo(w,p,"unanswered-focus");
+  w.s.messages.find(m=>m.id===first.messageIds[0])!.time=now-20000;
+  w.s.messages.find(m=>m.id===second.messageIds[0])!.time=now-40000;
+  const entry={...reviewMessage("cursor-entry",10000),seq:10};w.s.messages.push(entry,{...reviewMessage("cursor-own",5000),seq:11,own:true,senderId:"owner"});
+  const seen:string[]=[];host.control=async(_a,json)=>{const input=JSON.parse(json);seen.push(input.replyTask.focus.todoId);
+    return input.replyTask.focus.todoId===first.id?{...empty(),replyReview:[{messageIds:[entry.id],reason:"这一项已经答过",confidence:1}]}:
+      {...empty(),replyReview:[{messageIds:[entry.id],text:"关于另一项，先确认当前实际使用的版本。",reason:"仍有必要事实缺口",confidence:.95,claims:[{text:"另一项的原始诉求",sourceIds:[second.messageIds[0]!]}]}]};
+  };
+  host.verifyReply=async()=>supportedReply();await w.controller.unanswered.run();assert.deepEqual(seen,[first.id]);
+  assert.ok(p.controller!.replyReview!.checked[entry.id]!.reviewedFocusIds?.includes(first.id));
+  now+=1100;await w.controller.unanswered.run();assert.deepEqual(seen,[first.id,second.id]);assert.equal(w.progress.draftReplies,1);
+  assert.equal(first.state,"pending");assert.equal(second.state,"pending");
+});
+
+test("reply coverage: a weak focused recheck retains its draft without immediate repeated model calls",async t=>{
+  const {w,p,host}=await fixture(t);w.s.chats[0]!.kind="direct";let now=Date.now();t.mock.method(Date,"now",()=>now);
+  const first=addLifecycleTodo(w,p,"retained-focus"),second=addLifecycleTodo(w,p,"other-focus");
+  w.s.messages.find(m=>m.id===first.messageIds[0])!.time=now-20000;
+  w.s.messages.find(m=>m.id===second.messageIds[0])!.time=now-40000;
+  const entry={...reviewMessage("retained-entry",10000),seq:10};w.s.messages.push(entry,{...reviewMessage("retained-own",5000),seq:11,own:true,senderId:"owner"});
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const original=structuredClone(w.s.replies[0]!);now+=15*60000+1;
+  let calls=0;host.control=async()=>{calls++;return {...empty(),replyReview:[{messageIds:[entry.id],reason:"本轮依据不足",confidence:.8}]};};
+  await w.controller.unanswered.run();assert.deepEqual(w.s.replies,[original]);now+=1100;await w.controller.unanswered.run();
+  assert.equal(calls,1);assert.equal(p.controller!.replyReview!.checked[entry.id]!.retryAt,undefined);
+});
+
 for(const verdict of ['weak-candidate','weak-no-reply','weak-verifier','weak-answered','weak-wait'] as const)
 test(`inconclusive reply rechecks preserve a still-current verified draft: ${verdict}`,async t=>{
   const {w,host,p}=await fixture(t);let now=Date.now();t.mock.method(Date,'now',()=>now);
@@ -5769,17 +5990,17 @@ test(`latest weekly recommendation withholds ${mode} content`,async t=>{
   if(mode==="outside-week")assert.equal(calls,0);
 });
 
-test("latest recommendation uses weekly context and skips obsolete drafts before the newest source settles",async t=>{
+test("latest recommendation uses private history and skips obsolete drafts before the newest source settles",async t=>{
   const {w,host}=await fixture(t);
   w.s.chats[0]!.kind="direct";
   const old=reviewMessage("old-topic",8*86400000),first={...reviewMessage("first-topic",60000),seq:2};
   w.s.messages.push(old,first);host.verifyReply=async()=>supportedReply();
   host.control=async(_a,json,_signal,prompt)=>{
     const input=JSON.parse(json);
-    assert.ok(input.conversation.every((m:Message)=>m.time>=Date.now()-7*86400000));
+    assert.ok(input.conversation.some((m:Message)=>m.id===old.id));
+    assert.ok(input.conversation.some((m:Message)=>m.id===first.id));
     assert.equal(input.newMessages.length,1);
     assert.ok(input.replyHistory.every((r:any)=>r.state!=="draft"));
-    assert.match(prompt!,/不补答历史问题/);
     return reviewResult(input);
   };
   await w.controller.unanswered.run();
@@ -5883,13 +6104,14 @@ test("new execution evidence invalidates and regenerates the latest recommendati
 test("reply recommendations load the current report without filling the budget with old reports",async t=>{
   const {w,host,p,local}=await fixture(t);const m=reviewMessage("focused-reply");w.s.messages.push(m);
   const todo=addLifecycleTodo(w,p,"focused-reply-todo");todo.messageIds=[m.id];todo.projectId=local.id;todo.runId="current-reply-run";
+  w.s.messages=w.s.messages.filter(row=>row.id!=="source-"+todo.id);
   w.s.runs.push({id:"old-reply-run",requestId:"old",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:1,result:"UNRELATED_OLD_REPORT ".repeat(20000)},
     {id:"current-reply-run",requestId:"current",todoIds:[todo.id],projectId:local.id,target:local.target,state:"done",createdAt:2,result:"CURRENT_REPLY_REPORT"});
   let calls=0;host.control=async(_a,json)=>{calls++;const input=JSON.parse(json);
     assert.deepEqual(input.workHistory.map((r:any)=>r.id),["current-reply-run"]);assert.doesNotMatch(json,/UNRELATED_OLD_REPORT/);
     return {...empty(),replyReview:[{messageIds:[m.id],reason:"合成回归不发信",confidence:0}]};
   };
-  await w.controller.unanswered.run();assert.equal(calls,1);assert.equal(w.s.replies.length,0);
+  await w.controller.unanswered.run();assert.equal(calls,2);assert.equal(w.s.replies.length,0);
 });
 
 

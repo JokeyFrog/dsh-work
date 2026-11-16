@@ -6,7 +6,7 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion, replyClarificationHistory, replyClosedRequests } from "./reply-feedback.js";
 import { memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
@@ -18,6 +18,10 @@ export interface AutomaticReplySources {
   memoryEvidence?: MemoryEvidence[];
   existingTodos: Todo[];
   workHistory: Run[];
+  sourceClarifications?: ReturnType<typeof replyClarificationHistory>;
+  closedRequests?: ReturnType<typeof replyClosedRequests>;
+  reviewRequestIds?: string[];
+  reviewFocus?: {todoId?:string;kind:"request"|"progress"|"clarification";messages:Message[];runId?:string;questions?:string[];sourceQuestions?:string[];result?:string;noReplyAfterResult?:boolean};
   projectActivities: Record<string, ProjectActivity>;
   mergeDiffs?: MergeDiff[];
   followupTodoId?: string;
@@ -40,7 +44,7 @@ export function currentAutomaticReply(w: Workbench, r: Reply) {
 }
 
 // Called only inside the state transaction after checking the read versions.
-export function recordPreparedReply(w:Workbench, reply:Reply, followup=false) {
+export function recordPreparedReply(w:Workbench, reply:Reply, followup=false, focusTodoId?:string) {
   const prepared=(reply.automatic ?? reply.recommendation)!;
   prepared.snapshot=replySnapshot(w.s,reply.chatId);
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
@@ -49,7 +53,7 @@ export function recordPreparedReply(w:Workbench, reply:Reply, followup=false) {
   const request=followup ? latestRecommendationRequest(w.s,reply.chatId) : latestReplyRequest(w.s,reply.chatId);
   if(reply.recommendation && prepared.sourceIds.includes(request?.id ?? "") &&
     prepared.sourceIds.every(id=>w.s.messages.some(m=>m.id===id && m.time>=replyCutoff()))) {
-    reply.unanswered={...(followup ? {kind:"followup" as const} : {}),verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId,prepared.sourceIds,followup),
+    reply.unanswered={...(followup ? {kind:"followup" as const} : {}),...(focusTodoId?{focusTodoId}:{}),verifiedAt:prepared.verifiedAt,contextVersion:replyContextVersion(w.s,reply.chatId,prepared.sourceIds),
       sourceIds:prepared.sourceIds,sourceVersion:unansweredSourceVersion(w.s,prepared.sourceIds),snapshot:prepared.snapshot,
       latestMessageId:latestReplyMessage(w.s,reply.chatId),outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===reply.chatId).length??0,
       replyCount:w.s.replies.filter(r=>r.chatId===reply.chatId && r.state!=="draft").length};
@@ -67,7 +71,7 @@ export function recordPreparedReply(w:Workbench, reply:Reply, followup=false) {
 }
 
 function collectReplyEvidence(w: Workbench, source: Message, history: Message[], claimIds: string[],
-  todo: Todo | undefined, context?: AutomaticReplySources, clarification = false) {
+  todo: Todo | undefined, context?: AutomaticReplySources, clarification = false, reviewDraft = false) {
   const known = new Map<string, unknown>(history.filter(m => m.chatId === source.chatId).map(m => [m.id, m]));
   const bindings: ReplyEvidenceBinding[] = [];
   for (const row of context?.memoryEvidence ?? []) {
@@ -82,7 +86,7 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
 
   for (const related of context?.existingTodos ?? []) {
     if (related.chatId !== source.chatId || todoReplyCounterpart(w.s,related) !== source.senderId || todo && related.id !== todo.id) continue;
-    if (context?.recommendationReview && claimIds.includes(related.id)) {
+    if (reviewDraft && claimIds.includes(related.id)) {
       known.set(related.id,related);
       bind("todo",related.id);
     }
@@ -123,6 +127,8 @@ function collectReplyEvidence(w: Workbench, source: Message, history: Message[],
 
 export async function prepareAutomaticReply(w: Workbench, candidate: unknown, messages: Message[], evidence: Message[], signal: AbortSignal, context?: AutomaticReplySources, reviewDraft = false) {
   const proposal = automaticReplySchema.parse(candidate);
+  if(proposal.textOnly && (!reviewDraft || proposal.delivery!=="draft"))
+    throw new InvalidReplyProposal("仅依据文字的核对仅供人工推荐");
   const clarification = proposal.purpose === "clarification";
   if (clarification && proposal.deploymentEvidenceId) throw new InvalidReplyProposal("事实澄清不能兼作上线通知");
   const p = w.controller.project!, owner = w.s.account!.username;
@@ -150,9 +156,13 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   }))
     return { suppressed: true, reason: "该事实澄清已发送或发送结果待核对" };
   const claimIds = [...new Set(proposal.claims.flatMap(claim => claim.sourceIds))];
-  const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context, clarification);
-  const ids = [...new Set([...proposal.messageIds, ...claimIds])];
+  const { known, bindings } = collectReplyEvidence(w, source, evidence, claimIds, todo, context, clarification, reviewDraft);
+  const ids = [...new Set([...proposal.messageIds, ...claimIds, ...(reviewDraft?context?.reviewRequestIds??[]:[])])];
   if (ids.some(id => !known.has(id))) throw new InvalidReplyProposal("自动答复引用了未读取的证据");
+  if(reviewDraft && w.s.replies.some(reply=>["sending","unknown"].includes(reply.state) && reply.chatId===source.chatId &&
+    (overlapsReply(reply,ids) || reply.clarification?.owner===owner && context?.existingTodos.some(t=>t.id===reply.clarification?.todoId &&
+      (ids.includes(t.id) || t.messageIds.some(id=>ids.includes(id)) || context.workHistory.some(r=>r.todoIds.includes(t.id) && ids.includes(r.id)))))))
+    return {suppressed:true,reason:"相关事项的答复或澄清发送结果待核对，不换入口重复准备"};
   const notice = context?.deploymentNotice ?? todo?.deploymentNotice;
   const evidenceId = proposal.deploymentEvidenceId;
   const activity = todo?.projectId ? context?.projectActivities[todo.projectId] : undefined;
@@ -172,7 +182,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     const claims = [...claimIds].sort().map(id => [id, known.get(id)]);
     id = "answer:update:" + digest([owner, todo.id, source.chatId, messageIds, claims]);
   } else if (followup) {
-    id="answer:followup:"+digest([owner,source.chatId,messageIds,replySnapshot(w.s,source.chatId),replyContextVersion(w.s,source.chatId,messageIds,true)]);
+    id="answer:followup:"+digest([owner,source.chatId,messageIds,replySnapshot(w.s,source.chatId),replyContextVersion(w.s,source.chatId,messageIds)]);
   } else {
     id = "answer:" + digest([owner, source.chatId, messageIds]);
   }
@@ -198,10 +208,16 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
 
   const snapshot = replySnapshot(w.s, source.chatId);
   const latest = reviewDraft ? evidence : w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
+  const manualReview=reviewDraft && (proposal.delivery==="draft" || !!context?.recommendationReview || proposal.confidence<AUTO_REPLY_THRESHOLD || sources.some(m=>Date.now()-m.time>24*3600000));
+  if(manualReview && !proposal.textOnly && ids.some(id=>evidence.find(m=>m.id===id)?.attachment?.kind==="image") &&
+    await w.host.replyImageSupport?.(controllerAssistant(p,"replies"),signal)===false){
+    proposal.textOnly=true;proposal.delivery="draft";
+  }
   const images: WorkerImage[] = [];
   let remaining = 20 * 1024 * 1024;
   for (const id of ids) {
     const attachment = evidence.find(m => m.id === id)?.attachment;
+    if(proposal.textOnly)continue;
     if (attachment?.kind === "file") return { suppressed: false, reason: "引用的文件正文尚未读取" };
     if (attachment?.kind !== "image") continue;
     if (attachment.reading?.state !== "read" || images.length === 8) return { suppressed: false, reason: "原图证据不完整" };
@@ -209,11 +225,25 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     remaining -= image.bytes.length;
     images.push({ ...image, name: attachment.name, sourceId: id });
   }
+  const focus=context?.reviewFocus;
+  const focusClaimed=focus && claimIds.some(id=>id===focus.todoId || id===focus.runId || focus.messages.some(m=>m.id===id));
+  const semanticIds=context?.reviewRequestIds?.length ? context.reviewRequestIds : focusClaimed ?
+    focus.messages.filter(m=>claimIds.includes(m.id)).map(m=>m.id) : [];
+  if(focusClaimed && !semanticIds.length){const original=focus.messages.toReversed().find(m=>m.text.trim()&&!m.attachment)??focus.messages.at(-1);if(original)semanticIds.push(original.id);}
   const verification = {
-    proposal, purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences, context: latest, todo, deploymentNotice: notice, verifiedMerges,
+    proposal:reviewDraft && semanticIds.length?{...proposal,messageIds:semanticIds}:proposal,
+    entryMessageIds:reviewDraft?proposal.messageIds:undefined,
+    purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences,
+    context: proposal.textOnly ? latest.map(m=>({...m,attachment:m.attachment && {...m.attachment,reading:undefined}})) : latest,
+    todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
     existingTodos: reviewDraft ? context?.existingTodos : undefined,
     workHistory: reviewDraft ? context?.workHistory : undefined,
+    sourceClarifications: reviewDraft ? context?.sourceClarifications : undefined,
+    closedRequests: reviewDraft ? context?.closedRequests : undefined,
+    reviewRequestIds: reviewDraft ? context?.reviewRequestIds : undefined,
+    reviewFocus: reviewDraft && context?.reviewFocus ? {...context.reviewFocus,messages:proposal.textOnly ?
+      context.reviewFocus.messages.map(m=>({...m,attachment:m.attachment && {...m.attachment,reading:undefined}})) : context.reviewFocus.messages} : undefined,
     recommendationReview: reviewDraft ? context?.recommendationReview : undefined,
     // Weekly verification already contains the complete messages and linked runs.
     evidence: reviewDraft ? undefined : ids.map(id => known.get(id)),
