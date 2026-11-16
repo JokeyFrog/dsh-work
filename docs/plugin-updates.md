@@ -8,7 +8,7 @@ updated: 2026-11-16
 
 ## 当前稳定分发（2026-11-16）
 
-首个稳定更新包为 [0.3.1](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.1)，源提交 9f34aa9ebaf11388e4e07ec28f5ee5af6c41d705。消息整理、事项复核和推荐回复默认并发均为 1、最大 2；旧配置按[当前主控契约](controller.md#后台并发配置2026-11-16)迁移。ZIP 和清单远端回读通过，发布来源、摘要及验收范围见[发布记录](verification/2026-11-16-controller-concurrency-release.md#实际发布回执)。已装 0.3.0 的客户端可检测升级，安装后正常重启 DSH 生效。
+当前稳定更新包为 [0.3.2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.2)，源提交 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。包含 Codex 权限服务/审批/退出修复、Windows 路径与原子文件处理、已有对话模型隔离及推荐覆盖/草稿保留。1092 项、构建、文案与完整包隔离安装通过；原 ZIP 按 8000 kbit/s 限速恢复上传，清单/ZIP 完整回读、标签源提交与真实版本发现均通过，见[最终发布回执](verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)。0.3.1 的真实更新检查可发现 0.3.2；用户安装后正常重启 DSH 生效。Windows 实机权限及进程树继续按[完整性评审](verification/2026-11-16-codex-permission-audit.md)验收。
 
 ## 统一系统能力
 
