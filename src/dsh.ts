@@ -4,7 +4,7 @@ import { AbortableCalls } from "./abortable-calls.js";
 import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema, todoIdentityReviewSchema } from "./controller-schema.js";
 import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
-import { inputBudget, allocateTokens, DEFAULT_OUTPUT_TOKENS, type ContextComplexity } from "./context-budget.js";
+import { inputBudget, allocateTokens, type ContextComplexity } from "./context-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, rename, realpath } from "node:fs/promises";
 import { join, dirname, sep, resolve } from "node:path";
@@ -119,7 +119,7 @@ export class DshHost implements Host {
           } else agent.ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
           const selection = agent.model.current();
           const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-          const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
+          const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? 0);
           const attachReport = investigation.reportRequestId && decision.messages.some((m: any) =>
             m.source?.kind === "user" && m.source.rpcId === investigation.reportRequestId);
           const messages = attachReport ? [...decision.messages, {
@@ -158,7 +158,7 @@ export class DshHost implements Host {
         const query = inputs.filter((m: any) => m.source?.kind === "user").flatMap((m: any) => m.content.filter((b: any) => b.type === "text").map((b: any) => b.text)).join("\n");
         const selection = agent.model.current();
         const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
-        const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS);
+        const modelLimit = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? 0);
         const hikbot = inputs.map(m => this.hikbotInputs.get(m.source?.rpcId)).findLast(Boolean);
         const supplied = await provider!(query, { limit: modelLimit, hikbot });
         if (this.loginRedactions.inSession(agent.session?.deriveMessages?.() ?? []))
@@ -795,8 +795,8 @@ export class DshHost implements Host {
   onControllerMessage(listener: (id: string, text: string, sourceId?: string) => void) { this.controllerListener = listener; }
   private async modelLimits(assistant: Assistant, signal?: AbortSignal) {
     const info = await this.ctx.llm.resolveModelInfo(assistant.provider, assistant.model, signal);
-    const maxTokens = info.defaultMaxTokens ?? DEFAULT_OUTPUT_TOKENS;
-    return { maxTokens, reasoningEffort: supportedEffort(info.reasoning, assistant.reasoningEffort), inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens) };
+    const maxTokens = info.defaultMaxTokens;
+    return { maxTokens, reasoningEffort: supportedEffort(info.reasoning, assistant.reasoningEffort), inputTokens: inputBudget(info.context?.contextWindow ?? 0, maxTokens ?? 0) };
   }
   async controllerBudget(assistant: Assistant, signal?: AbortSignal) {
     const bounded=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(ASSISTANT_TIMEOUT_MS)]);

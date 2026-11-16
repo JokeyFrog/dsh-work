@@ -174,3 +174,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 2026-11-13 本机最终加载 `eb0b32cb531c`；原生三项迁移、旧系统项清理、重启续登、设置去重与全部图标已实际通过，见[最终发布关闭](../../../docs/verification/2026-11-13-dsh-native-credentials-settings.md#最终加载与关闭)。
 
 2026-11-16 推荐生成的固定输入限额、复核图片能力及本机低产出以[当前限制](../current/work-surface.md#推荐生成限制核对2026-11-16)和[诊断证据](../../../docs/analysis/2026-11-16-reply-generation-diagnosis.md)为准。实际加载 09d35bb6cabe，仍有两路活动及当天新推荐；本轮仅检查与隔离回放，无运行修复，超时的服务侧原因尚未确认。
+
+2026-11-16 用户随后要求输入遵循 DSH 原生配置，源码已移除推荐 16000 上限、共享 70% 折扣、2048 预留和未配置输出时的 8192 代填；当前实现以[上下文契约](../../../docs/controller-context.md#共享上下文与预算)、[推荐契约](../../../docs/controller.md#按工作配置模型2026-11-12)和[原生预算验收](../../../docs/verification/2026-11-16-native-input-budget.md)为准。前述诊断限额仅适用于修复前运行版；本机实际生效单独核对。

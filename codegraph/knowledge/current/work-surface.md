@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-14
+updated: 2026-11-16
 ---
 # Work 页面与个人请求
 
@@ -221,4 +221,4 @@ Work 页面和宿主中的插件控件取消蓝色聚焦矩形、聚焦阴影及
 
 ## 推荐生成限制核对（2026-11-16）
 
-当前[推荐 worker](../../../src/unanswered-replies.ts)对完整七天输入另设 16000 tokens 上限，超过后不会调用生成模型；固定超限和其他失败一样以 60 秒退避重试。[独立复核](../../../src/dsh.ts)要求所选推荐模型声明 image 才能核对被引用的原图，已读视觉摘要不能代替该能力。见[本机诊断](../../../docs/analysis/2026-11-16-reply-generation-diagnosis.md)：运行 09d35bb6cabe 的模型声明与该限额分别稳定复现阻断，真实队列仍活动且存在当天新推荐；本轮仅诊断，无源码修复或配置变更。
+用户随后明确要求输入遵循 DSH 原生配置。[推荐 worker](../../../src/unanswered-replies.ts)已移除固定 16000 tokens 与重复的局部预算检查，生成和[独立复核](../../../src/dsh.ts)统一按宿主当前模型窗口减已配置输出预算检查完整请求；共享预算同时取消 70% 折扣、2048 预留及未配置输出时的 8192 代填。见[原生预算验收](../../../docs/verification/2026-11-16-native-input-budget.md)。[此前本机诊断](../../../docs/analysis/2026-11-16-reply-generation-diagnosis.md)适用于旧运行版 09d35bb6cabe。模型的 image 声明仍是原图复核依据；该能力缺口与输入限额分别核对。

@@ -213,7 +213,7 @@ try {
     assert.equal(models.find(m=>m.id==='configured-32768').reasoning,undefined);
     for(const maxTokens of [64000,32768]) {
       const assistant={provider:'fixture',model:'configured-'+maxTokens,reasoningEffort:'high'};
-      assert.equal(await configuredHost.controllerBudget(assistant),700000-maxTokens-2048);
+      assert.equal(await configuredHost.controllerBudget(assistant),1000000-maxTokens);
       assert.equal((await configuredHost.control(assistant,'{}',new AbortController().signal)).answer,'configured output');
     }
     assert.deepEqual(wireLimits,[64000,32768]);

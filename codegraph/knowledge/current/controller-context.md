@@ -24,7 +24,7 @@ updated: 2026-11-16
 
 2026-11-04 新增表达习惯持续学习：本人历史样本独立于工作入口，明确偏好和多条表达观察分别记录，支持纠正、停用、重启去重；原生主控、后台整理和来源澄清共享有效风格摘要。普通工作习惯不能替代表达记录；学习不会授予工作或发信权限。详见[当前契约](../../../docs/controller-context.md#表达习惯持续学习)、[实现](../../../src/communication-style.ts)、[本地验证](../../../docs/verification/2026-11-04-communication-style.md)。本次未部署到真实 DSH，未验证真实语义学习与联系人发送。
 
-2026-11-04 统一按 DSH tokenMeter 计量后台、原生资料和调查上下文。模型硬上限为窗口的 70% 扣除输出预留与 2048；复杂度 simple / standard / deep 初始分配 35% / 60% / 85%，证据增长自动扩容至硬上限。原生资料不再受 85KB 限制，说明按 JSON token 裁剪；后台完整提示再次检查。调查每个步骤重查当前模型及会话占用，策略持久化并支持重启、模型切换；预算不改变交办和发信权限。真实 Gemini 已完成 142KB / 1200 条记录的只读调查，调查分配 538859 tokens，估算占用 63021 tokens；仅 glob/read，未向真实联系人发信。详见[当前契约](../../../docs/controller-context.md)及[token 验证](../../../docs/verification/2026-11-04-token-context.md)。
+当前统一按 DSH tokenMeter 计量后台、原生资料和调查上下文。2026-11-16 按用户要求移除窗口 70% 折扣和固定 2048 预留，输入容量采用 DSH 当前模型窗口减实际配置的输出预算；无输出配置时不额外预留。复杂度 simple / standard / deep 初始分配 35% / 60% / 85%，证据增长自动扩容至模型容量。原生资料不受 85KB 限制，说明按 JSON token 裁剪；后台完整提示再次检查。调查每个步骤重查当前模型及会话占用，策略持久化并支持重启、模型切换。见[当前契约](../../../docs/controller-context.md)及[原生预算验收](../../../docs/verification/2026-11-16-native-input-budget.md)。2026-11-04 的真实 Gemini 142KB / 1200 条记录只读调查是[历史验证](../../../docs/verification/2026-11-04-token-context.md)，其旧预算数值不代表当前策略。
 
 权威契约：[上下文与记忆](../../../docs/controller-context.md)、[决策](../../../docs/adr/0001-controller-context-lifecycle.md)。验证：[本地记录](../../../docs/verification/2026-11-03-controller-context.md)、[本机真实部署](../../../docs/verification/2026-11-03-controller-context-deployment.md)。DSH 0.2.1-rc.5 / Grok 4.7 已完成真实压缩、94 条来源交接、自动轮换、重启后记忆复述及中断重试；分批进度和发布阶段故障由本地合成测试覆盖。请求前统一使用宿主 tokenMeter，估算不等同供应商最终 usage；有效记忆优先于可选历史。有限实测不代表长期语义准确率；文件扫描检索与无自动清理是当前容量边界。
 
@@ -32,7 +32,7 @@ updated: 2026-11-16
 
 上述后续回复修复已按 35bbe6b 构建安装到本机并重启 DSH，原数据与配置保留，自动整理已恢复；真实模型对截图事项的更新结果仍待验收。见[本机升级记录](../../../docs/verification/2026-11-03-controller-followup-deployment.md)。
 
-2026-11-04 模型输出参数修复：后台整理、读图、项目职责和交接总结每次使用 DSH 模型的 defaultMaxTokens；仅模型未声明时默认 8192。输入组装、分批、轮换及发送校验共享扣除实际输出预留后的额度，移除原分离的容量/原生预算接口。1000000 窗口、64000 输出的输入硬上限为 633952 tokens。228 项本地测试和安装 SDK 合成 Responses 请求验证通过，实际请求字段为 64000 / 32768；未重载真实 DSH 或开展真实模型恢复验收。见[验证记录](../../../docs/verification/2026-11-04-controller-model-output.md)。
+后台整理、读图、项目职责和交接总结每次使用 DSH 模型的 defaultMaxTokens，原生会话优先保留自己的 maxTokens。2026-11-16 同步取消插件在未配置时代填 8192 的行为；1000000 窗口、64000 输出的可用输入容量为 936000 tokens。[历史输出参数验证](../../../docs/verification/2026-11-04-controller-model-output.md)中的旧容量与回退默认已被[当前验收](../../../docs/verification/2026-11-16-native-input-budget.md)替代；已配置的 64000 / 32768 输出继续原样传给 DSH。
 
 2026-11-04 批次交接：自动处理新消息前（最多 40 条，含不足 40 条与缩批）先完成已有活动会话的总结、原文归档和新建；空会话复用，无新消息不额外轮换。交接等待在输入队列外，重复扫描合并；失败保留待处理消息和进度，正常间隔重试，重启复用目标。已被总结覆盖的原生来源不重复进入下一轮上下文，晚到的未覆盖输入保留。见[当前契约](../../../docs/controller-context.md#归档与轮换)、[本地验证](../../../docs/verification/2026-11-04-controller-batch-handoff.md)。未部署或进行真实模型超时恢复验收。
 

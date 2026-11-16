@@ -5,7 +5,6 @@ import type { Workbench } from "./workbench.js";
 import type { Message, Reply } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
 import { communicationStyle, digest } from "./controller-context.js";
-import { ControllerSessions } from "./controller-sessions.js";
 import { isBotMessage, isGroupMention, originalMessage } from "./message-context.js";
 import { readControllerImages } from "./controller-images.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, currentUnansweredReply, latestReplyMessage, latestRecommendationRequest, latestReplySource, replyCutoff, replyContextVersion, replyContextTodos, overlapsReply, replyHistory, unansweredSourceVersion } from "./reply-feedback.js";
@@ -184,8 +183,6 @@ export class UnansweredReplies {
             const followup=this.followup(seed),draft=this.draft(seed);
             const kind=followup ? "followup" : draft ? "refine" : "answer";
             const recommendationReview:AutomaticReplySources["recommendationReview"]=kind==="answer" ? undefined : {kind,...(draft ? {existingDraft:{text:draft.text}} : {})};
-            const sessions=new ControllerSessions(w,p);
-            const limit=Math.min(16000,await sessions.budget(controllerAssistant(p,"replies"),signal)-sessions.count(instructions)-512);
             assertCurrent();
             const existingTodos=replyContextTodos(w.s,seed.chatId,sources.map(source=>source.id),followup);
             const runs=w.s.runs.toSorted((a,b)=>b.createdAt-a.createdAt);
@@ -199,7 +196,6 @@ export class UnansweredReplies {
               .sort((a,b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
             const input={...evidenceContext,mode:"unanswered-replies",replyTask:{kind,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
               communicationStyle:communicationStyle(c.memories),newMessages:sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
-            if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
             assertCurrent();
             const imageInputVersion=()=>{
               const state={...w.s,messages:w.s.messages.map(originalMessage)};
@@ -225,7 +221,6 @@ export class UnansweredReplies {
             }
             if (sources.some(m=>m.attachment && (m.attachment.kind!=="image" || m.attachment.reading?.state!=="read")))
               throw Error("推荐回复的附件证据尚未完整读取");
-            if(sessions.count(input)>limit) throw Error("七天内的完整回复上下文超过模型预算");
             active.stage="构建回复";
             const result=controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(input),signal,instructions));
             assertCurrent();
