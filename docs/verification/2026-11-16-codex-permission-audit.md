@@ -78,3 +78,7 @@ node --import tsx tests/codex-sandbox-contract.mjs --full-access
 矩阵默认只验 read-only/workspace-write；`--full-access` 仅全权；`--all` 明确验三种模式。项目外探针在本次专属用户目录，避开 sandbox 原本允许的系统临时目录；有界清理、独立 CODEX_HOME 与回环模型/MCP，不改个人配置、用户组或登录权，不因 1385 自动放宽权限。
 
 分别保留当前桌面实际加载提交/版本、菜单到工具的权限、人工允许/拒绝/关闭及 MCP 问答、Skill 脚本、权限切换/退出后的进程树、真实业务 MCP 凭据与资源授权。1385 保留失败并用 Windows/域策略证据定位，不能用全权通过覆盖。!114 Windows 1078/1078 和全权三轮通过，与本轮 macOS 证据各自记录，不合并计数。
+
+## 交付版本
+
+实现提交 `cb875ab` 已推送任务分支 `codex/codex-windows-permission-audit-20261116`。随后集成远端 `5f0c577d5d7128b01e8e5dd69890cce628b1b6e1` 的推荐覆盖部署文档，仅源映射与派生快照冲突，保留双方内容并重建。生产代码和测试未变化，1092 项及原生验证结果仍对应本次交付代码。合入按 MR 与远端包含关系核对，不代表已经部署。
