@@ -21,7 +21,7 @@ if (process.argv.includes("--help")) {
   const checks: string[] = [];
   const policy = { sandbox: process.argv.includes("--full-access") ? "danger-full-access" : "workspace-write", approvalPolicy: "never" } as const;
   const outcomes = new Map<number, {state:string;error?:string}>();
-  const nativeCommands: {turn:number;status:string;exitCode:number;aggregatedOutput:string}[] = [];
+  const nativeCommands: {turn:number;status:string;exitCode:number|null;aggregatedOutput:string|null}[] = [];
   const harness = new CodexHarness({ home: join(root, "codex-home") });
   const server = createServer();
   const report: Record<string, unknown> = { platform: hostPlatform.platform, arch: hostPlatform.arch, os: release(), node: process.versions.node, policy, checks, nativeCommands };
@@ -81,7 +81,7 @@ if (process.argv.includes("--help")) {
     turn=2; requestInTurn=0; const next=await harness.start(input("读取临时验证文件并返回其内容。")); await next.settled;
     assert.equal(outcomes.get(2)?.state,"done",outcomes.get(2)?.error);
     assert.deepEqual(nativeCommands.map(c=>[c.turn,c.status,c.exitCode]),[[1,"completed",0],[2,"completed",0]]);
-    assert.equal(nativeCommands[1]!.aggregatedOutput.trim(),"WINDOWS_CODEX_OK");
+    assert.equal(nativeCommands[1]!.aggregatedOutput?.trim(),"WINDOWS_CODEX_OK");
     assert.equal(next.threadId,first.threadId); assert.equal(commands,2); checks.push("同一原生线程续聊与文件读取");
     turn=3; requestInTurn=0; const cancelled=await harness.start(input("等待取消验收。"));
     let cancelTimer: NodeJS.Timeout | undefined;
@@ -105,8 +105,15 @@ if (process.argv.includes("--help")) {
     report.result="failed"; report.error=error instanceof Error?error.message:String(error); process.exitCode=1;
   } finally {
     harness.dispose(); server.closeAllConnections(); await new Promise<void>(resolve=>server.close(()=>resolve()));
-    await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});
-    await writeFile(join(output,"acceptance.json"),JSON.stringify(report,null,2)+"\n");
-    console.log(JSON.stringify(report,null,2));
+    try {
+      // Native Windows terminal teardown can outlive the app-server wrapper.
+      await rm(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});
+    } catch(error) {
+      report.result="failed"; report.cleanupError=error instanceof Error?error.message:String(error); process.exitCode=1;
+    } finally {
+      // Never leave an older passed report when this run failed to clean up.
+      await writeFile(join(output,"acceptance.json"),JSON.stringify(report,null,2)+"\n");
+      console.log(JSON.stringify(report,null,2));
+    }
   }
 }

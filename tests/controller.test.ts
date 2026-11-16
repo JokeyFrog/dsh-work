@@ -7941,9 +7941,15 @@ test('native controller context stays available for memory during HikLink recove
   await assert.rejects(provider!('请安装技能', {limit:100000}), /账号或主控状态/);
 });
 
-test('controller input is durable before waiting for the model lane and duplicate delivery shares admission', async t=>{
+test('controller input is durable before waiting for the model lane and duplicate delivery shares admission', {timeout:30000}, async t=>{
   const {w,host,root}=await fixture(t);
-  const entered=deferred(),release=deferred();let calls=0;
+  const entered=deferred(),release=deferred(),persisted=deferred();let calls=0;
+  const save=w.store.save.bind(w.store);
+  w.store.save=async()=>{
+    const admitted=w.s.messages.some(m=>m.id==='durable-second');
+    await save();
+    if(admitted)persisted.resolve();
+  };
   host.control=async()=>{calls++;if(calls===1){entered.resolve();await release.promise;}return empty();};
   const first=w.controller.run('first',undefined,'durable-first');
   await entered.promise;
@@ -7951,11 +7957,7 @@ test('controller input is durable before waiting for the model lane and duplicat
   const duplicate=w.controller.run('second',undefined,'durable-second');
   assert.equal(second,duplicate);
   await assert.rejects(w.controller.run('conflicting',undefined,'durable-second'),/正文不一致/);
-  for(let i=0;i<100;i++){
-    const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
-    if(disk.state.messages.some((m:Message)=>m.id==='durable-second'))break;
-    await new Promise(r=>setImmediate(r));
-  }
+  await persisted.promise;
   const disk={state:JSON.parse(await readFile(join(root,'state.json'),'utf8'))};
   assert.deepEqual(disk.state.messages.filter((m:Message)=>m.id.startsWith('durable-')).map((m:Message)=>m.id),['durable-first','durable-second']);
   assert.equal(calls,1);
