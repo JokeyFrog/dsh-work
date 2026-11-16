@@ -113,6 +113,7 @@ export interface BotChannel {
   localTarget?: { project_name: string; online: boolean; last_seen: string | null };
 }
 export interface ProjectBot {
+  conversation?: { sessionId: string; title: string; selectionId: string };
   introductionQueued?: boolean;
   channelId: string;
   appId: string;
@@ -192,6 +193,7 @@ export interface WorkProject {
     mergeTodoId?: string;
     answer?: string;
     replyQueued?: boolean;
+    conversation?: { sessionId: string; selectionId: string; requestId: string; textHash: string };
   }[];
   memory: string;
 }
@@ -424,6 +426,8 @@ export interface WorkerImage {
 export interface Host {
   available: boolean;
   projects(): Promise<{ id: string; name: string; path: string }[]>;
+  projectConversations?(target: Extract<Target, { kind: "local" }>, signal: AbortSignal): Promise<{ id: string; title: string; running: boolean }[]>;
+  promptProjectConversation?(target: Extract<Target, { kind: "local" }>, sessionId: string, text: string, requestId: string, signal: AbortSignal): Promise<string>;
   models(): Promise<Model[]>;
   openWorkspace(path: string, name: string): Promise<string>;
   renameWorkspace?(id: string, name: string): Promise<void>;

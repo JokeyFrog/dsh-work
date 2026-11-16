@@ -1,5 +1,6 @@
 import { ControllerOutbox } from "./controller-outbox.js";
 import { PeriodicTask } from "./periodic-task.js";
+import { BotConversations, isConversationCommand } from "./bot-conversations.js";
 import { WorkPool } from "./work-pool.js";
 import { mergeConfirmation, confirmNotifiedMerge } from "./hikbot-merge.js";
 import { awaitsMergeReview, pullRequestName } from "./merge-state.js";
@@ -83,6 +84,7 @@ export function matchingPolicy(
 }
 export class Workbench {
   memory = new MemoryCenter(this);
+  readonly botConversations = new BotConversations(this);
   merges = new ProjectMergeQueue(this);
   delivery = {prepare:prepareDelivery, resume:resumeDelivery, publish:publishDelivery};
   private busy = false;
@@ -861,7 +863,12 @@ export class Workbench {
     }
     message = { ...message, id: legacyId };
     const prior = p.botMessages.find((m) => m.id === message.id);
-    if (p.controller && !this.s.paused && !message.unsupported && message.text.trim() &&
+    if (prior?.conversation && prior.conversation.selectionId !== binding.conversation?.selectionId) {
+      prior.replyQueued = true;
+      await this.store.save();
+      return;
+    }
+    if (p.controller && !isConversationCommand(message.text) && !this.s.paused && !message.unsupported && message.text.trim() &&
         message.sender === owner && message.session === owner &&
         (!prior || prior.inputId || prior.state !== "processed" && prior.answer === undefined)) {
       // ControllerInbox commits the complete input and this linked receipt in
@@ -873,30 +880,32 @@ export class Workbench {
       }, "hikbot-input:" + digest([p.id, binding.appId, binding.generation, message.id]));
       return;
     }
-    if (prior) {
+    if (prior && !(prior.conversation && prior.state !== "processed" && prior.answer === undefined)) {
       if (prior.replyQueued) return;
       await gateway.send(prior.answer ?? "这条消息缺少已完成的处理回执，请在原事项核对执行进度。", message.id);
       prior.replyQueued = true;
       await this.store.save();
       return;
     }
-    const receipt = {
+    const receipt: WorkProject["botMessages"][number] = prior ?? {
       id: message.id,
       state: "received" as "received" | "processed" | "unknown",
       receivedAt,
       answer: undefined as string | undefined,
       replyQueued: false,
     };
-    p.botMessages.push(receipt);
+    if (!prior) p.botMessages.push(receipt);
     await this.store.save();
     try {
       const answer = await this.botCommand(p, message, receipt.receivedAt);
       if (p.bot !== binding || this.s.account?.username !== owner)
         throw new Error("通道关联已变化，已停止回复");
+      if (receipt.conversation && receipt.conversation.selectionId !== binding.conversation?.selectionId)
+        throw new Error("关联对话已变化，已停止回复");
       receipt.answer = answer;
       receipt.state = "processed";
       await this.store.save();
-      if (p.controller && p.chatSessionId && this.host.controllerRecords && this.host.controllerChat && !message.unsupported && !this.s.paused) {
+      if (p.controller && !isConversationCommand(message.text) && p.chatSessionId && this.host.controllerRecords && this.host.controllerChat && !message.unsupported && !this.s.paused) {
         receipt.replyQueued = true;
         await this.store.save();
         await this.syncControllerConversation();
@@ -918,8 +927,10 @@ export class Workbench {
     if (message.unsupported && message.quoteSeq !== undefined) return "未能定位这条引用的原消息，请重新引用或补充原文。";
     if (message.unsupported)
       return "请使用文字管理项目；文件可在 amr-test-work 消息页下载后使用。";
-    if (p.controller && (message.sender !== owner || message.session !== owner))
-      return "主控指令仅接受通道绑定账号本人发送。";
+    if ((p.controller || isConversationCommand(text) || binding?.conversation) && (message.sender !== owner || message.session !== owner))
+      return "通道指令仅接受通道绑定账号本人发送。";
+    const conversationCommand = await this.botConversations.command(p, text);
+    if (conversationCommand !== undefined) return conversationCommand;
     if (p.controller)
       return (
         (await this.controller.run(
@@ -932,7 +943,7 @@ export class Workbench {
       );
     const todos = this.s.todos.filter((t) => t.projectId === p.id);
     if (/^(\/help|帮助)$/.test(text))
-      return `${p.name}\n/todos 查看待办\n/status 查看进度\n/task 事项内容 新增待办\n/run 待办编号 执行任务\n也可直接描述需要处理的事项。`;
+      return `${p.name}\n/todos 查看待办\n/status 查看进度\n/task 事项内容 新增待办\n/run 待办编号 执行任务\n/bind [对话编号] 查看并关联当前项目对话\n/switch [对话编号] 查看并切换当前项目对话\n/bind off 解除对话关联\n关联后普通文字进入选定对话；未关联时由项目助理处理。`;
     if (/^(\/todos|待办|待办事项|列出待办事项|查看待办)$/.test(text))
       return (
         todos
@@ -967,6 +978,7 @@ export class Workbench {
       return "已提交所选待办，可用 /status 查看进度。";
     }
     const task = /^(?:\/task|新增待办|下发事项)\s+([\s\S]+)$/.exec(text);
+    if (!task && binding?.conversation) return this.botConversations.forward(p, message, receivedAt);
     const source: Message = {
       id: `bot:${p.id}:${message.id}`,
       chatId: `bot:${p.id}`,

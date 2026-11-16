@@ -325,8 +325,18 @@ export function ProjectSettings({ s, p, catalog, run, children }: {
                 <span>确认执行</span>
                 <code>/status</code>
                 <span>查看进度</span>
+                {p.target.kind === "local" && <>
+                  <code>/bind [对话编号]</code>
+                  <span>查看并关联项目对话</span>
+                  <code>/switch [对话编号]</code>
+                  <span>查看并切换项目对话</span>
+                </>}
               </div></details>
             )}
+            {!p.controller && p.target.kind === "local" && <p className="muted">
+              {p.bot?.conversation ? `当前关联对话：${p.bot.conversation.title}。` : "当前未关联具体对话，普通消息由项目助理处理。"}
+              关联后普通消息在选定对话继续；使用 /bind off 解除关联。
+            </p>}
             {p.target.kind === "local" && (
               <small className="muted">本地通道在 DSH 运行时接收本人消息。</small>
             )}

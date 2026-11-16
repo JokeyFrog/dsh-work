@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--channel-commands-only', action='store_true')
 parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
@@ -69,6 +70,49 @@ with sync_playwright() as p:
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
     page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+
+    if args.channel_commands_only:
+        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+        project = next(p for p in snapshot['projects'] if not p.get('controller'))
+        project.pop('bot', None)
+        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
+        url = base + '/amr-test-work/?view=project-settings&project=' + project['id']
+        page.goto(url)
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='通道与会话', exact=True).click()
+        commands = page.locator('.project-commands')
+        commands.locator('summary').focus()
+        page.keyboard.press('Enter')
+        expect(commands.locator('code')).to_have_count(6)
+        for text in ['/todos', '/task 事项', '/run 编号', '/status', '/bind [对话编号]', '/switch [对话编号]']:
+            expect(commands.get_by_text(text, exact=True)).to_be_visible()
+        for code in commands.locator('code').all():
+            assert code.evaluate('el => getComputedStyle(el).whiteSpace === "nowrap"')
+        expect(page.get_by_text('当前未关联具体对话，普通消息由项目助理处理。', exact=False)).to_be_visible()
+        page.screenshot(path=str(out / 'channel-conversation-commands.png'), full_page=True)
+        project['bot'] = {'channelId': 'fixture-bot-1', 'appId': 'fixture-app-1', 'mode': 'local', 'state': 'online',
+            'generation': 'fixture', 'conversation': {'sessionId': 'session-selected', 'title': '项目需求讨论', 'selectionId': 'fixture-selection'}}
+        page.reload()
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='通道与会话', exact=True).click()
+        expect(page.get_by_text('当前关联对话：项目需求讨论。', exact=False)).to_be_visible()
+        expect(page.get_by_text('使用 /bind off 解除关联。', exact=False)).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(path=str(out / 'channel-conversation-selected.png'), full_page=True)
+        project['target'] = {'kind': 'cloud', 'projectId': 'cloud', 'agentId': 'agent', 'name': '云端项目'}
+        project['bot']['mode'] = 'cloud'
+        page.reload()
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='通道与会话', exact=True).click()
+        commands.locator('summary').click()
+        expect(commands.locator('code')).to_have_count(4)
+        assert not errors, errors
+        result = {'viewport': BROWSER_VIEWPORT, 'passed': True, 'checks': ['existing four commands', 'bind and switch',
+            'keyboard expansion', 'single-line commands', 'unbound routing explanation', 'selected conversation', 'unlink instruction', 'cloud commands unchanged', 'no horizontal overflow'], 'pageErrors': errors}
+        (out / 'channel-conversation-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
 
     if args.plugin_updates_only:
         from plugin_updates_browser import verify_plugin_updates
