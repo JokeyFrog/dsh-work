@@ -1,4 +1,5 @@
 import { WorkPool } from "./work-pool.js";
+import { controllerConcurrency } from "./controller-concurrency.js";
 import { AbortableCalls } from "./abortable-calls.js";
 import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
@@ -41,7 +42,7 @@ export class UnansweredReplies {
         return {messageId:a.source.id,chatName:chat ? chatDisplayName(chat,w.s.inbox,w.s.messages) : a.source.chatId,
           senderName:a.source.senderName,text:a.source.text.slice(0,280),startedAt:a.startedAt,stage:a.stage};
       });
-    return {limit:p?.controller?.replyConcurrency ?? 3, waiting:this.candidates().length, running};
+    return {limit:controllerConcurrency(p?.controller?.replyConcurrency), waiting:this.candidates().length, running};
   }
   private sources(m: Message) {
     const s=this.w.s;
@@ -130,7 +131,7 @@ export class UnansweredReplies {
     const present=new Set(w.s.messages.filter(m=>m.time>=replyCutoff()).map(m=>m.id));
     for (const id of Object.keys(state.checked)) if (!present.has(id)) delete state.checked[id];
     const current=()=>w.s.account?.username===owner && w.controller.project===p && p.controller===c && c.enabled && !w.s.paused;
-    const concurrency=c.replyConcurrency ?? 3;
+    const concurrency=controllerConcurrency(c.replyConcurrency);
     const visited=new Set<string>();
     const take=()=>{
       const candidate=this.candidates().find(m=>!visited.has(m.id));

@@ -160,20 +160,22 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
 
     # The controller's reply pool has an independent, persisted concurrency setting.
     goto('controller')
+    page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='推荐回复', exact=True).click()
     concurrency = page.get_by_role('spinbutton', name='推荐回复并发数', exact=True)
-    expect(concurrency).to_have_value('3')
-    concurrency.fill('5')
+    expect(concurrency).to_have_value('1')
+    expect(concurrency).to_have_attribute('max', '2')
+    concurrency.fill('2')
     with page.expect_response('**/api/controller/configure') as saved:
         page.get_by_role('button', name='保存配置', exact=True).click()
     assert saved.value.ok
     configured = next(p['controller'] for p in snapshot()['projects'] if p.get('controller'))
-    assert (configured.get('pendingConfiguration') or configured)['replyConcurrency'] == 5
+    assert (configured.get('pendingConfiguration') or configured)['replyConcurrency'] == 2
     shot('reply-concurrency-settings')
     checks.append('controller settings persist an independent reply concurrency limit')
 
     current = snapshot()
     next(p['controller'] for p in current['projects'] if p.get('controller'))['enabled'] = True
-    current['replyActivity'] = {'limit':5, 'waiting':2, 'running':[{
+    current['replyActivity'] = {'limit':2, 'waiting':2, 'running':[{
         'messageId':'live-reply', 'chatName':'设备测试协作群', 'senderName':'测试同事',
         'text':'请核对最新回归结果', 'startedAt':int(time.time()*1000)-5000, 'stage':'核对依据'}]}
     def live_status(route):
@@ -182,7 +184,7 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     goto('messages')
     page.get_by_role('button', name='助理整理提示', exact=True).hover()
     expect(page.locator('.pixel-triage')).to_have_class(re.compile(r'\bactive\b'))
-    expect(page.get_by_text('1 个会话处理中 · 2 个等待 · 并发上限 5', exact=True)).to_be_visible()
+    expect(page.get_by_text('1 个会话处理中 · 2 个等待 · 并发上限 2', exact=True)).to_be_visible()
     expect(page.get_by_text('核对依据 · 已用', exact=False)).to_be_visible()
     expect(page.get_by_text('请核对最新回归结果', exact=True)).to_be_visible()
     page.get_by_role('button', name='助理整理提示', exact=True).focus()

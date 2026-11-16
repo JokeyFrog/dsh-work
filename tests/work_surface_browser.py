@@ -215,6 +215,12 @@ with sync_playwright() as p:
             category(name)
             expect(region(name).get_by_role('heading', name='模型配置', exact=True)).to_be_visible()
             expect(region(name).get_by_role('heading', name='工作配置', exact=True)).to_be_visible()
+        for name, label in [('消息整理','消息处理并行上限'), ('事项回顾','待办复核并行上限'), ('推荐回复','推荐回复并发数')]:
+            category(name)
+            field = page.get_by_label(label, exact=True)
+            expect(field).to_have_value('1')
+            expect(field).to_have_attribute('min', '1')
+            expect(field).to_have_attribute('max', '2')
         category('消息整理')
         page.get_by_label('消息整理模型', exact=True).select_option('["fixture","fixture-model"]')
         page.get_by_label('消息整理思考等级', exact=True).select_option('low')
@@ -223,11 +229,11 @@ with sync_playwright() as p:
         category('事项回顾')
         page.get_by_label('事项回顾模型', exact=True).select_option('["fixture","review-model"]')
         page.get_by_label('事项回顾思考等级', exact=True).select_option('high')
-        page.get_by_label('待办复核并行上限', exact=True).fill('4')
+        page.get_by_label('待办复核并行上限', exact=True).fill('2')
         category('推荐回复')
         page.get_by_label('推荐回复模型', exact=True).select_option('["fixture","fixed"]')
         expect(page.get_by_label('推荐回复思考等级', exact=True)).to_have_count(0)
-        page.get_by_label('推荐回复并发数', exact=True).fill('5')
+        page.get_by_label('推荐回复并发数', exact=True).fill('2')
         category('通用设置')
         page.get_by_label('任务执行并行上限', exact=True).fill('6')
         category('派发规则')
@@ -243,11 +249,12 @@ with sync_playwright() as p:
             'review': {'provider':'fixture', 'model':'review-model', 'reasoningEffort':'high'},
             'replies': {'provider':'fixture', 'model':'fixed'},
         }, config
-        assert [config[key] for key in ['intervalSeconds','messageConcurrency','reviewConcurrency','replyConcurrency','maxWorkers']] == [120,2,4,5,6]
+        assert [config[key] for key in ['intervalSeconds','messageConcurrency','reviewConcurrency','replyConcurrency','maxWorkers']] == [120,2,2,2,6]
         page.reload(); page.wait_for_load_state('networkidle')
-        for name, model in [('消息整理','fixture-model'), ('事项回顾','review-model'), ('推荐回复','fixed')]:
+        for name, model, label in [('消息整理','fixture-model','消息处理并行上限'), ('事项回顾','review-model','待办复核并行上限'), ('推荐回复','fixed','推荐回复并发数')]:
             category(name)
             expect(page.get_by_label(name+'模型', exact=True)).to_have_value('["fixture","'+model+'"]')
+            expect(page.get_by_label(label, exact=True)).to_have_value('2')
         category('事项回顾')
         expect(page.get_by_label('事项回顾思考等级', exact=True)).to_have_value('high')
         category('消息整理')

@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { MAX_CONTROLLER_CONCURRENCY } from "./controller-concurrency.js";
 import type { Workbench } from "./workbench.js";
 import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
 import { dispatchRuleSchema } from "./controller-schema.js";
@@ -151,9 +152,9 @@ export async function projectRoute(
           autoProgress: z.enum(["off", "investigate", "execute"]).optional(),
           intervalSeconds: z.number().int().min(30).max(3600),
           maxWorkers: z.number().int().min(1).max(10).default(3),
-          messageConcurrency: z.number().int().min(1).max(10).optional(),
-          reviewConcurrency: z.number().int().min(1).max(10).optional(),
-          replyConcurrency:z.number().int().min(1).max(10).default(3),
+          messageConcurrency: z.number().int().min(1).max(MAX_CONTROLLER_CONCURRENCY).optional(),
+          reviewConcurrency: z.number().int().min(1).max(MAX_CONTROLLER_CONCURRENCY).optional(),
+          replyConcurrency:z.number().int().min(1).max(MAX_CONTROLLER_CONCURRENCY).optional(),
           preferences: z.string().max(10000),
           rules: z.array(dispatchRuleSchema).max(30),
         })

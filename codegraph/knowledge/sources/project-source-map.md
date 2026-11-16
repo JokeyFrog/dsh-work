@@ -4,6 +4,8 @@ updated: 2026-11-16
 ---
 # 项目源映射
 
+2026-11-16 主控三路并发以[配置契约](../../../docs/controller.md#后台并发配置2026-11-16)、[当前摘要](../current/work-surface.md#主控后台并发2026-11-16)及[验证与发布记录](../../../docs/verification/2026-11-16-controller-concurrency-release.md)为准：消息整理、事项复核、推荐回复默认均为 1，范围 1–2，旧配置与待生效值同时迁移；插件目标版本 0.3.1，实际发布以验收回执为证。
+
 2026-11-16 CLI 原生菜单、模式旁位置与终端图标以[样式契约](../../../docs/ui-style.md)、[执行接口](../../../docs/project-harness.md)和[样式及本机验收](../../../docs/verification/2026-11-16-conversation-cli-native-menu.md)为准：保留模式组件，原生 Menu/Toast，新会话及已有会话互斥，去掉输入行控件和 CLI 前缀。977 项、安装插件契约及十七项浏览器检查通过；!96 的固定发布 09d35bb6cabe 已正常加载，实际原生入口、双向切换、运行锁、49 制品及原数据/2453 会话前缀/九份配置保留通过，旧发布与完整备份保留，未发测试消息。当前安装按[本机环境](../../../docs/environments/local-dsh.md)核对。
 
 2026-11-16 Windows 安装识别与 GitLab 更新发布以[安装与发布契约](../../../docs/plugin-updates.md)、[当前摘要](../current/plugin-updates.md)及[本轮验证](../../../docs/verification/2026-11-16-windows-plugin-updates.md)为准。0.3.0 支持 npm/pnpm Codex 入口和 Windows junction，用户名旁新版本按钮安装经提交/摘要校验的完整发布包，重启生效；977 项、真实 CLI/driver、六 SDK、受控浏览器及候选完整包的临时安装通过。用户确认忽略固定公司 GitLab 项目的证书校验后，真实版本检查和原始文件下载通过；Windows 实机由用户后续验证，本轮未发布 GitLab 工作台 Release 或切换实际安装。

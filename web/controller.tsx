@@ -1,4 +1,5 @@
 import { newRequestId } from "./request-id.js";
+import { controllerConcurrency, MAX_CONTROLLER_CONCURRENCY } from "../src/controller-concurrency.js";
 import { useModelChoice } from "./model-choice.js";
 import React, { useEffect, useState } from "react";
 import type { Snapshot, Catalog, RunAction } from "./ui.js";
@@ -57,10 +58,10 @@ export function ControllerPanel({
   const ready = messageModel.selection && reviewModel.selection && replyModel.selection;
   const [enabled, setEnabled] = useState(settings?.enabled ?? true),
     [interval, setInterval] = useState(settings?.intervalSeconds ?? 60);
-  const [messageConcurrency, setMessageConcurrency] = useState(settings?.messageConcurrency ?? 1);
-  const [reviewConcurrency, setReviewConcurrency] = useState(settings?.reviewConcurrency ?? settings?.maxWorkers ?? 3);
+  const [messageConcurrency, setMessageConcurrency] = useState(controllerConcurrency(settings?.messageConcurrency));
+  const [reviewConcurrency, setReviewConcurrency] = useState(controllerConcurrency(settings?.reviewConcurrency));
   const [maxWorkers, setMaxWorkers] = useState(settings?.maxWorkers ?? 3);
-  const [replyConcurrency, setReplyConcurrency] = useState(settings?.replyConcurrency ?? 3);
+  const [replyConcurrency, setReplyConcurrency] = useState(controllerConcurrency(settings?.replyConcurrency));
   const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
@@ -118,20 +119,20 @@ export function ControllerPanel({
           <div className="controller-config-group"><h2>模型配置</h2>{messageModel.fields}</div>
           <div className="controller-config-group"><h2>工作配置</h2>
             <label>整理间隔（秒）<input type="number" min={30} max={3600} value={interval} onChange={e=>setInterval(Number(e.target.value))}/></label>
-            <label>消息处理并行上限<input type="number" min={1} max={10} value={messageConcurrency} onChange={e=>setMessageConcurrency(Number(e.target.value))}/></label>
+            <label>消息处理并行上限<input type="number" min={1} max={MAX_CONTROLLER_CONCURRENCY} value={messageConcurrency} onChange={e=>setMessageConcurrency(Number(e.target.value))}/></label>
             <label className="check-label controller-toggle">定时整理所有新消息<input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/></label>
           </div>
         </section>}
         {section === "事项回顾" && <section className="project-preference-group" aria-label="事项回顾">
           <div className="controller-config-group"><h2>模型配置</h2>{reviewModel.fields}</div>
           <div className="controller-config-group"><h2>工作配置</h2>
-            <label>待办复核并行上限<input type="number" min={1} max={10} value={reviewConcurrency} onChange={e=>setReviewConcurrency(Number(e.target.value))}/></label>
+            <label>待办复核并行上限<input type="number" min={1} max={MAX_CONTROLLER_CONCURRENCY} value={reviewConcurrency} onChange={e=>setReviewConcurrency(Number(e.target.value))}/></label>
           </div>
         </section>}
         {section === "推荐回复" && <section className="project-preference-group" aria-label="推荐回复">
           <div className="controller-config-group"><h2>模型配置</h2>{replyModel.fields}</div>
           <div className="controller-config-group"><h2>工作配置</h2>
-            <label>推荐回复并发数<input type="number" min={1} max={10} value={replyConcurrency} onChange={e=>setReplyConcurrency(Number(e.target.value))}/></label>
+            <label>推荐回复并发数<input type="number" min={1} max={MAX_CONTROLLER_CONCURRENCY} value={replyConcurrency} onChange={e=>setReplyConcurrency(Number(e.target.value))}/></label>
           </div>
         </section>}
         {section === "通用设置" && <section className="project-preference-group" aria-label="通用设置">
