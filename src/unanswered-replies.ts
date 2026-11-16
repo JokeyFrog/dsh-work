@@ -340,7 +340,8 @@ export class UnansweredReplies {
               for(const reply of prepared) {
                 if(reply.automatic || reply.recommendation)recordPreparedReply(w,reply,followup,reviewFocus.todoId);
                 else {
-                  w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || r.chatId!==seed.chatId || r.clarification);
+                  w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || r.chatId!==seed.chatId || r.clarification ||
+                    r.id!==reply.id && (!r.unanswered || !overlapsReply(r,reply.unanswered!.sourceIds)));
                   w.s.replies.push(reply);
                 }
               }
