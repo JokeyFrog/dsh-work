@@ -8,7 +8,15 @@ updated: 2026-11-16
 
 Work 本地业务项目可选择 `dsh` 或 `codex`。旧项目缺少 `harness` 时使用 DSH。添加项目和“项目设置 → 常规 → 执行模型”共用选择；底座、模型、思考等级一起保存，配置校验失败时保留原值。
 
-Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行，以及项目下手动新建和继续的原生工作对话。普通项目对话在下一次输入时采用项目配置；派发执行保存自己的底座快照。云端 Agent、主控整理/复核/推荐，以及标题等辅助推理保留现有链路。
+Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行，以及项目下手动新建和继续的原生工作对话。普通项目对话默认采用项目底座；输入区的 CLI 下拉框可单独选择 DSH / Codex CLI，持久保存后从下一次输入生效。新建对话继续使用项目默认值，其他对话及项目设置不受影响；派发执行保存自己的底座快照。云端 Agent、主控整理/复核/推荐，以及标题等辅助推理保留现有链路。
+
+## 对话 CLI 与模型选择（2026-11-16）
+
+输入区从宿主读取选择与运行状态，运行中显示本回合实际使用的 CLI 并禁止切换；保存期间的新输入等待原子写入完成，保存失败保留原选择。Codex 选项根据当前对话模型的 Responses 路由、SDK 接口及主机可执行文件可用性确定。自动派发对话只展示派发时的 CLI，不允许从该入口改动底座或权限。主控及未登记的本地业务项目对话不展示该控件。
+
+项目模型和思考等级仅作为未配置新对话的初始值。宿主在 agent 创建时按工作目录定位项目，并在首次输入时补齐尚未初始化的选择；已有原生 model/selection 或 request/header 时保留该对话自己的模型与思考等级。用户在原生模型菜单选择其他 Responses 模型后，发送和续聊均使用该选择，不再逐次覆盖为项目默认模型。切换 CLI 保留该对话的模型，切回 Codex 继续原生线程及后台终端。原生上下文容量切换限制仍按下方模型路由约定处理。
+
+客户端使用公开 conversation.input.left 插槽，保留宿主草稿、附件和发送操作。本轮证据见[对话 CLI 与模型验收](verification/2026-11-16-conversation-cli.md)。
 
 ## 执行归属
 
@@ -55,6 +63,8 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 ## 配置与验证
 
 `POST projects/create` 和 `POST projects/assistant` 接受可选 `harness: "dsh" | "codex"`；省略时创建用 DSH、修改保留原值。`WorkProject.harness` 保存项目选择，`Run.harness` 保存派发快照，`harness-sessions/<会话 ID>.json` 保存底座及自动任务的原生权限策略。
+
+`POST sessions/harness` 接受 `{sessionId}`，返回 `{selection: {harness, source, running, available, reason?} | null}`。来源 source 为 project、conversation 或 task；available 为允许选择的底座数组。`POST sessions/harness/select` 接受 `{sessionId, harness: "dsh" | "codex"}`，成功返回同一 selection 结构。两者复用现有 owner Peer、登录及客户端请求头校验；会话 ID 只允许 1–256 个字母、数字、下划线或连字符，额外字段拒绝。运行中、自动任务与兼容性错误通过现有 HTTP 400 和 error 文案返回。普通对话在原子文件中标记 `source: "conversation"`；旧无标记文件继续视为派发快照，禁止该入口覆盖。
 
 主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。当前本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
 

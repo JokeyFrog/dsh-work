@@ -99,3 +99,4 @@ function codexTool(item: any): { name: string; args: Record<string, any>; output
   if (["collabToolCall", "imageView", "imageGeneration"].includes(item.type)) return { name: item.type, args: item, output: JSON.stringify(item, null, 2) };
   return undefined;
 }
+export { installConversationHarness } from "./conversation-harness-client.js";

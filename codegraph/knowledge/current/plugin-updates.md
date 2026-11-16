@@ -8,7 +8,7 @@ updated: 2026-11-16
 
 Work 用户名右侧的新版本按钮按固定 GitLab 项目 9123 的 workbench-v 稳定 Release 工作。更新包自带运行依赖及 Windows 投屏分发程序，版本、Release 提交、大小、SHA256、路径和 Node 模块导入校验通过后切换插件链接和 profile 依赖；原数据、模型、会话和旧目录保留，正常重启 DSH 生效。开发者通过项目专属 release-dsh-workbench 技能或 release:prepare/release:publish 生成并发布 ZIP、清单和 GitLab Release，同版本不同内容拒绝覆盖。
 
-[本轮验证](../../../docs/verification/2026-11-16-windows-plugin-updates.md)覆盖 968 项、实际 CLI/driver、六 SDK 和两种平台标识的浏览器回归。Windows 实机由用户后续验证，本轮未创建 GitLab 工作台 Release 或重载真实 DSH。
+[本轮验证](../../../docs/verification/2026-11-16-windows-plugin-updates.md)覆盖 977 项、实际 CLI/driver、六 SDK 和两种平台标识的浏览器回归。Windows 实机由用户后续验证，本轮未创建 GitLab 工作台 Release 或重载真实 DSH。
 
 候选完整 ZIP 已经实际更新服务完成临时安装。因本机缺少公司 CA，用户明确允许忽略固定 GitLab 项目的证书校验；配置随包提供，其他来源与跳转仍拒绝。真实版本检测和原始文件下载已通过，正式 Release 包的远端安装及实际重启待发布后取证。
 

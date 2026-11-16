@@ -1,2 +1,2 @@
-export { installCodexChat } from "./codex-chat-client.js";
+export { installCodexChat, installConversationHarness } from "./codex-chat-client.js";
 export { platformInfo } from "./platform.js";

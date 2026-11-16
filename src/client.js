@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
             h("span",{className:"amr-todo-badge","aria-label":newTodos+" 项新增待办",style:{position:"absolute",right:size>16?-6:8,top:size>16?-6:"50%",transform:size>16?undefined:"translateY(-50%)",background:"var(--dsw-alias-state-error-primary,#de493e)",color:"#fff",borderRadius:12,minWidth:20,padding:"0 5px",fontSize:12,lineHeight:"20px",textAlign:"center"}},newTodos));
         }));
       const api = async (path, data) => {
-        const readOnly = data === undefined || path === "controller/transcript";
+        const readOnly = data === undefined || path === "controller/transcript" || path === "sessions/harness";
         const body = data === undefined ? undefined : JSON.stringify(data);
         for (let attempt = 0; ; attempt++) {
           try {

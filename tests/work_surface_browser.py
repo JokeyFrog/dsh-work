@@ -15,6 +15,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
+parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
@@ -75,6 +76,14 @@ with sync_playwright() as p:
         assert not errors, errors
         browser.close()
         print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
+
+    if args.conversation_cli_only:
+        from conversation_cli_browser import verify_conversation_cli
+        result = verify_conversation_cli(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps({'result':'PASS','conversationCli':result},ensure_ascii=False))
         sys.exit(0)
 
     if args.native_chat_audit_only:

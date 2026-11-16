@@ -22,6 +22,15 @@ export async function projectRoute(
   read: boolean,
   input: unknown,
 ) {
+  if (!read && route === "sessions/harness") {
+    const { sessionId } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/) }).strict().parse(input);
+    return { selection: await w.host.conversationHarness?.(sessionId) ?? null };
+  }
+  if (!read && route === "sessions/harness/select") {
+    const { sessionId, harness } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), harness: z.enum(["dsh", "codex"]) }).strict().parse(input);
+    if (!w.host.selectConversationHarness) throw Error("当前宿主不支持对话 CLI 切换");
+    return { selection: await w.host.selectConversationHarness(sessionId, harness) };
+  }
   if(!read && route==="controller/segments")return controllerSegments(w,z.object({before:text.optional()}).strict().parse(input).before);
   if (!read && route === "controller/transcript") return controllerTranscript(w,z.object({
     before:z.object({sessionId:text,entryId:text.optional()}).strict().optional(),excludeSessionId:text.optional(),

@@ -4,18 +4,20 @@ updated: 2026-11-16
 ---
 # Windows 安装识别与插件更新验证
 
-基线为 origin/develop 的 5069fd8948d2cf70c25a02caa1a5e4c98611dafe，任务分支 codex/windows-plugin-updates-20261116，插件版本 0.3.0。实现契约见[安装与发布](../plugin-updates.md)。本轮未切换正在使用的 DSH 安装，也未向 GitLab 创建工作台 Release。
+基线为 origin/develop 的 5069fd8948d2cf70c25a02caa1a5e4c98611dafe，任务分支 codex/windows-plugin-updates-20261116，插件版本 0.3.0。合入前合并 origin/develop 的 04c9f98，保留同期对话 CLI 选择及手选模型改动，重新验证。实现契约见[安装与发布](../plugin-updates.md)。本轮未切换正在使用的 DSH 安装，也未向 GitLab 创建工作台 Release。
 
 ## 已执行
 
-- `pnpm test`：968 项全部通过。新增受控 Windows PATH/Path、npm/pnpm cmd/ps1、原生 exe、中文与空格路径、显式路径错误和 Mac 常用目录测试。新增真实 Node 导入、完整更新事务、重复点击单飞、数据配置保留、篡改包拒绝、错误身份、Release 提交不匹配、配置写入失败回退、路径越界及 Windows 文件别名拒绝测试。更新写入接口验证 owner 准入、客户端标识和严格请求字段。
+- `pnpm test`：977 项全部通过。新增受控 Windows PATH/Path、npm/pnpm cmd/ps1、原生 exe、中文与空格路径、显式路径错误和 Mac 常用目录测试。新增真实 Node 导入、完整更新事务、重复点击单飞、数据配置保留、篡改包拒绝、错误身份、Release 提交不匹配、配置写入失败回退、路径越界及 Windows 文件别名拒绝测试。更新写入接口验证 owner 准入、客户端标识和严格请求字段。
 - `pnpm run build`（含类型检查）、`pnpm run test:copy`：通过。构建生成独立 Windows 验收入口；`node scripts/verify-windows.mjs --help` 和发布命令帮助可运行。
 - `node --import tsx tests/codex-native-runtime-contract.mjs`：真实 Codex CLI 0.147.0 通过原生工具目录一致、文件修改、skills/MCP、图片、表单/审批、终端跨轮次、resume/fork 和思考等级还原。
-- `node --import tsx tests/dsh-codex-contract.mjs <SDK>`：DSH/SDK 0.2.2-rc.2 实际 driver、原生执行、skill、steer、审批取消、上传文件、九张图片及后续文字、停止均通过，13 次合成请求。
+- `node --import tsx tests/dsh-codex-contract.mjs <SDK>`：DSH/SDK 0.2.2-rc.2 实际 driver、原生执行、skill、steer、审批取消、上传文件、九张图片及后续文字、停止均通过，合并对话 CLI 后为 16 次合成请求，并验证手选模型和原生线程保留。
 - 六项安装 SDK 契约（dsh-plugin、dsh-channel、dsh-controller、dsh-memory、dsh-image、dsh-credentials）：全部通过。实际 Cordis 入口显式声明 profileContext 依赖；channel 测试使用与正式包一致的 lib/index.js 和 package.json 布局，覆盖完整启动和释放。真实安装器验证 bundle 发现、幂等安装、卸载、旧配置迁移及数据配置保留。
 - 现有 Python 浏览器入口增加 `--plugin-updates-only`；1920×1080 Chromium 的 darwin/win32 两种宿主标识都通过：无更新不显示、用户名右侧对齐、键盘打开、下载禁用重复点击、错误重试、待重启提示，共四次合成安装。人工复核截图。浏览器服务与安装结果为受控替身，未下载 GitLab 更新包或执行 Windows 程序。
 - 实际安装 SDK 前端包含 Button 导出且支持 outline/primary，更新按钮沿用该组件。通过 glab 回读远端原始 package.json，与 Git blob 逐字节一致，核对发布器原始文件读取方式。
 - Home 检查、当前任务 check_projects、项目专属发布技能结构校验和差异空白检查通过。
+
+合并后亦通过对话 CLI 的十一项浏览器检查，原生 fixture 显式设置 FIXTURE_NATIVE_CHAT=1 和 DSH_SDK；修正该测试的路由匹配，使读取及 /select 保存请求都进入同一合成接口。报告为 conversation-cli-merge-browser.log。浏览器 helper 用 exec 启动既有 fixture 入口，避免父进程退出后端口残留。
 
 浏览器复用 `.agents/skills/webapp-testing/scripts/with_server.py` 启动 fixture，使用 Home 的 `.runtime/verify-venv/bin/python`。原始日志保存于本工作区 `.runtime/` 下：tests-windows-updates.log、build-windows-updates.log、native-windows-updates.log、dsh-codex-updates.log、dsh-*-updates.log、plugin-update-browser.log；截图在 `.runtime/verification/work-surface/plugin-update-{darwin,win32}.png` 及对应 ready 图。
 

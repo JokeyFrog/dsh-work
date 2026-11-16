@@ -67,6 +67,8 @@ export class DshHost implements Host {
   available = true;
   private codex: DshCodexBridge;
   bindProjectHarness(resolve:Parameters<NonNullable<Host["bindProjectHarness"]>>[0]) {this.codex.bind(resolve);}
+  conversationHarness(id: string) { return this.codex.conversation(id); }
+  selectConversationHarness(id: string, harness: Harness) { return this.codex.selectConversation(id, harness); }
   dispose() { this.codex.dispose(); }
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
