@@ -130,7 +130,7 @@ const sessions=new SessionStore(ctx);sessions.flush=async()=>{};const leave=sess
 const agents=new AgentRegistry(ctx);
 agent=new ReactLoopAgent(ctx,session.id,{provider:"fixture",model:"fixture-coder"},session,{modelSelection:()=>modelState,inbox:()=>inboxState},0,new AbortController().signal);
 const detach=agents.enter(agent);await agents.announce(agent,"startup");
-ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id]}]});
+ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id,"native-dsh-preserved"]}]});
 const harness=new CodexHarness({home});
 const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
 harness.start=async input=>{
@@ -154,8 +154,32 @@ async function chat(text,content=[]){
 }
 const results={};
 try{
+ projectHarness="dsh";
+ const nativeSession=Session.create("native-dsh-preserved");
+ const leaveNative=sessions.enter(nativeSession);await sessions.announce(nativeSession);
+ const nativeAgent=new ReactLoopAgent(ctx,nativeSession.id,{provider:"native-chat",model:"non-responses"},nativeSession,{
+  modelSelection:()=>nativeSession.snapshotEvents().reduce((state,event)=>modelProjection.apply(state,event),modelProjection.init()),
+  inbox:()=>nativeSession.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init()),
+ },0,new AbortController().signal);
+ const detachNative=agents.enter(nativeAgent);await agents.announce(nativeAgent,"startup");
+ try{
+  nativeAgent.model.select({provider:"native-chat",model:"non-responses",reasoningEffort:"high"});
+  for(const label of ["before-association","after-association"]){
+   if(label==="after-association")projectHarness="codex";
+   const beforeRequests=requests.length;
+   nativeAgent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:label}]}));
+   await nativeAgent.whenIdle();
+   assert.equal(nativeSession.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"completed");
+   assert.equal(nativeSession.snapshotEvents().findLast(e=>e.type==="assistant/message").data.message.content[0].text,"Native DSH call");
+   assert.equal(requests.length,beforeRequests,"existing native conversations must not enter Codex");
+   assert.deepEqual(nativeAgent.model.current(),{provider:"native-chat",model:"non-responses",reasoningEffort:"high"});
+  }
+  assert.equal((await bridge.conversation(nativeSession.id)).harness,"dsh");
+  await assert.rejects(bridge.selectConversation(nativeSession.id,"codex"),/Responses/);
+  results.existingNonResponsesConversationPreserved=true;
+ }finally{nativeAgent.cancel({kind:"disposed"});await nativeAgent.whenIdle();detachNative();await nativeAgent.scope.dispose();leaveNative();}
  assert.equal(await chat("第一轮：按 $dsh-native-fixture 请核对项目"),finalText);
- assert.equal(nativeCalls,0);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
+ assert.equal(nativeCalls,2);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
  results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
  mode="plain";
@@ -178,7 +202,9 @@ try{
  const plain={sessionId:session.id,provider:"fixture",model:"fixture-coder",messages:[]};
  for await(const _ of ctx.llm.stream(plain)){};for await(const _ of ctx.llm.stream({...plain,purpose:"compact"})){};
  assert.equal(requests.length,startRequests);results.unmarkedAndAuxiliaryPassThrough=true;
- projectHarness="dsh";assert.equal(await chat("切回 DSH"),"Native DSH call");
+ projectHarness="dsh";
+ assert.equal((await bridge.conversation(session.id)).harness,"codex","editing the project must preserve this conversation's CLI");
+ await bridge.selectConversation(session.id,"dsh");assert.equal(await chat("切回 DSH"),"Native DSH call");
  const firstThread=JSON.parse(await readFile(join(root,"codex-threads",session.id+".json"),"utf8")).threadId;
  await bridge.selectConversation(session.id,"codex");
  assert.equal((await bridge.conversation(session.id)).source,"conversation");

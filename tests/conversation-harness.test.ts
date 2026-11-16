@@ -6,6 +6,12 @@ import { tmpdir } from "node:os";
 import { DshCodexBridge } from "../src/dsh-codex-bridge.js";
 import { projectRoute } from "../src/project-http.js";
 
+async function collect(stream: AsyncIterable<unknown>) {
+  const chunks: unknown[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "conversation-cli-"));
   const executable = join(root, "codex");
@@ -67,16 +73,21 @@ test("running turns, dispatched policies, unsupported models and invalid session
   await assert.rejects(bridge.selectConversation("../conversation", "dsh"), /无效/);
 });
 
-test("live status reports the admitted DSH turn even if the project default changes", async t => {
+test("project changes preserve every step of an admitted DSH turn and later followups", async t => {
   const f = await fixture(t), bridge = f.bridge();
+  const events = [{ type: "request/header" }];
+  Object.assign(f.agent, { session: { header: { createdAt: 1 }, snapshotEvents: () => events } });
   f.setProject("dsh"); f.agent.status = "running";
   const stream = f.handlers.get("llm/stream")!({ sessionId: "conversation", native: true }, () => (async function* () { yield "DSH"; })());
   assert.equal((await stream.next()).value, "DSH");
   f.setProject("codex");
   assert.equal((await bridge.conversation("conversation"))!.harness, "dsh");
+  const step = f.handlers.get("llm/stream")!({ sessionId: "conversation", native: true }, () => (async function* () { yield "DSH next step"; })());
+  assert.deepEqual(await collect(step), ["DSH next step"]);
   await stream.next();
   f.agent.status = "idle"; f.handlers.get("agent/status")!({ agent: f.agent, status: "idle" });
-  assert.equal((await bridge.conversation("conversation"))!.harness, "codex");
+  assert.equal((await bridge.conversation("conversation"))!.harness, "dsh");
+  assert.equal(await f.bridge().enabled("conversation"), false);
 });
 
 test("concurrent choices serialize admission and a failed selection does not strand later input", async t => {
@@ -111,4 +122,93 @@ test("CLI compatibility follows the conversation model rather than the project d
   (f.agent.model as any).current = () => ({ provider: "selected-responses", model: "selected-model" });
   assert.deepEqual((await bridge.conversation("conversation"))!.available, ["dsh", "codex"]);
   assert.equal((await bridge.selectConversation("conversation", "codex")).harness, "codex");
+});
+
+test("linking a Codex project preserves an existing native conversation and its non-Responses model", async t => {
+  const f = await fixture(t);
+  const model = { provider: "native-chat", model: "native-model", reasoningEffort: "high" };
+  const events = [
+    { type: "model/selection", data: model },
+    { type: "request/header", data: model },
+  ];
+  Object.assign(f.agent, {
+    model: { current: () => model, select: () => assert.fail("must preserve the conversation model") },
+    session: { header: { cwd: f.root, createdAt: 1 }, snapshotEvents: () => events },
+  });
+  const bridge = f.bridge();
+  f.handlers.get("agent/inbox/inserted")!({ agent: f.agent });
+  const request = { sessionId: "conversation", native: true, ...model };
+  const stream = f.handlers.get("llm/stream")!(request, () => (async function* () { yield "native response"; })());
+  assert.deepEqual(await collect(stream), ["native response"]);
+  assert.equal(await bridge.enabled("conversation"), false);
+  assert.equal((await bridge.conversation("conversation"))!.harness, "dsh");
+  assert.deepEqual(JSON.parse(await readFile(join(f.root, "harness-sessions/conversation.json"), "utf8")), {
+    harness: "dsh", source: "conversation", sessionCreatedAt: 1,
+  });
+  assert.equal(await f.bridge().enabled("conversation"), false);
+});
+
+test("new conversations capture the project CLI before their first request and can explicitly switch", async t => {
+  const f = await fixture(t);
+  const events: any[] = [];
+  Object.assign(f.agent, {
+    session: { header: { cwd: f.root, createdAt: 1 }, snapshotEvents: () => events },
+    model: { select: (choice: any) => events.push({ type: "model/selection", data: choice }) },
+  });
+  f.ctx.workspaceRegistry.list = () => [{ id: "project", path: f.root, sessionIds: [] }] as any;
+  const bridge = f.bridge();
+  f.handlers.get("agent/created")!({ agent: f.agent });
+  f.ctx.workspaceRegistry.list = () => [{ id: "project", sessionIds: ["conversation"] }];
+  events.push({ type: "request/header" });
+  f.setProject("dsh");
+  assert.equal(await bridge.enabled("conversation"), true);
+  assert.equal((await bridge.selectConversation("conversation", "dsh")).harness, "dsh");
+  assert.equal(await bridge.enabled("conversation"), false);
+});
+
+test("restored conversations recover their last actual CLI independently of the project default", async t => {
+  const f = await fixture(t);
+  const events: any[] = [
+    { type: "request/header" },
+    { type: "plugin:amr-codex/start" },
+  ];
+  Object.assign(f.agent, { session: { header: { createdAt: 1 }, snapshotEvents: () => events } });
+  f.setProject("dsh");
+  const codex = f.bridge();
+  assert.equal(await codex.enabled("conversation"), true);
+  events.push({ type: "request/header" });
+  // A later DSH request in durable history belongs to a restored session object.
+  Object.assign(f.agent, { session: { header: { createdAt: 1 }, snapshotEvents: () => events } });
+  f.setProject("codex");
+  assert.equal(await f.bridge().enabled("conversation"), false);
+  await codex.configure("task", "codex", { sandbox: "read-only", approvalPolicy: "never" });
+  assert.equal(await f.bridge().enabled("task"), true);
+});
+
+test("an admitted Codex default stays selected after a failed turn and a project change", async t => {
+  const f = await fixture(t), events: any[] = [];
+  Object.assign(f.agent, {
+    session: { header: { createdAt: 1 }, snapshotEvents: () => events },
+    model: { select: (choice: any) => events.push({ type: "model/selection", data: choice }) },
+  });
+  const bridge = f.bridge();
+  f.handlers.get("agent/created")!({ agent: f.agent });
+  events.push({ type: "request/header" });
+  const stream = f.handlers.get("llm/stream")!({ sessionId: "conversation", native: true, provider: "unsupported", model: "fixture" }, () => assert.fail("must preserve Codex selection"));
+  await assert.rejects(collect(stream), /Responses/);
+  f.setProject("dsh");
+  assert.equal(await f.bridge().enabled("conversation"), true);
+  assert.equal((await bridge.selectConversation("conversation", "dsh")).harness, "dsh");
+});
+
+test("a new session generation ignores the prior conversation's inherited CLI snapshot", async t => {
+  const f = await fixture(t);
+  Object.assign(f.agent, { session: { header: { createdAt: 1 }, snapshotEvents: () => [{ type: "request/header" }] } });
+  const bridge = f.bridge();
+  const stream = f.handlers.get("llm/stream")!({ sessionId: "conversation", native: true }, () => (async function* () { yield "native response"; })());
+  assert.deepEqual(await collect(stream), ["native response"]);
+  f.handlers.get("agent/status")!({ agent: f.agent, status: "idle" });
+  Object.assign(f.agent, { session: { header: { createdAt: 2 }, snapshotEvents: () => [] } });
+  assert.equal(await bridge.enabled("conversation"), true);
+  assert.equal(await f.bridge().enabled("conversation"), true);
 });
