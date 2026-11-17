@@ -731,7 +731,7 @@ window.__ModuleLoader__.load({
         window.addEventListener("message",receive);
         return ()=>window.removeEventListener("message",receive);
       });
-      ctx.effect(() => {
+      ctx.inject(["remote", "remote.session"], child => child.effect(() => {
         const downloads = new Set();
         const savedDownloads = new Map();
         let downloadOwner;
@@ -748,8 +748,8 @@ window.__ModuleLoader__.load({
             if(!owner)throw Error("请登录后操作文件");
             if(data.type==="amr-test-work/reveal-file"){
               const saved=savedDownloads.get(data.key);
-              if(!ctx.fileActions?.canSaveAs || !ctx.remote?.session?.openWorkspacePath || saved?.owner!==owner)throw Error("请先在当前客户端下载文件");
-              const result=await ctx.remote.session.openWorkspacePath({path:saved.path,action:"reveal"});
+              if(!window.dshDesktop?.fileActions || saved?.owner!==owner)throw Error("请先在当前客户端下载文件");
+              const result=await child.remote.session.openWorkspacePath({path:saved.path,action:"reveal"});
               if(!result.ok)throw Error("无法打开所在文件夹，请重新下载后重试");
               event.source.postMessage({type:responseType,id:data.id,status:"revealed"},event.origin);
               return;
@@ -757,7 +757,7 @@ window.__ModuleLoader__.load({
             const result=await saveOriginal("files/content?key="+encodeURIComponent(data.key),typeof data.name==="string" ? data.name.slice(0,200) : "附件");
             if(state.account?.username!==owner)throw Error("账号已变化，请重新下载");
             const canReveal=result.status==="saved" && typeof result.path==="string" && result.path.length>0 &&
-              ctx.fileActions?.canSaveAs===true && typeof ctx.remote?.session?.openWorkspacePath==="function";
+              !!window.dshDesktop?.fileActions;
             if(canReveal)savedDownloads.set(data.key,{owner,path:result.path});
             event.source.postMessage({type:responseType,id:data.id,status:result.status,canReveal},event.origin);
           } catch(error) {event.source.postMessage({type:responseType,id:data.id,error:error.message},event.origin);}
@@ -765,7 +765,7 @@ window.__ModuleLoader__.load({
         };
         window.addEventListener("message",receive);
         return ()=>window.removeEventListener("message",receive);
-      });
+      }));
       ctx.effect(() => {
         const open = event => {
           if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos", "amr-test-work/open-owner-todos"].includes(event.data?.type)) return;

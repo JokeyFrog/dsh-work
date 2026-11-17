@@ -8,7 +8,8 @@ const h = React.createElement;
 const fixturePlatform = new URLSearchParams(location.search).get("platform");
 if (fixturePlatform) document.documentElement.dataset.platform = fixturePlatform;
 if (new URLSearchParams(location.search).get('fileActions') === 'desktop')
-  (window as any).__fixtureFileActions = {saves:[],reveals:[],cancelNext:false,failNext:false};
+  { (window as any).__fixtureFileActions = {saves:[],reveals:[],cancelNext:false,failNext:false};
+    (window as any).dshDesktop = {fileActions:{}}; }
 // Public DSH primitive contract substitutes; production resolves these from the host.
 function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -100,6 +101,7 @@ function ConversationFixture() {
   </div>}/>;
 }
 const ctx = {
+  inject:(_names: unknown,fn: (child:unknown)=>unknown)=>fn(ctx),
   uiConversation: { events: { register: () => () => {} } },
   fileActions: {
     canSaveAs: new URLSearchParams(location.search).get('fileActions') === 'desktop',

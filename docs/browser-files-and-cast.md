@@ -22,7 +22,7 @@ Work 项目目录从原生 useWorkspaces 快照读取已打开本地目标的当
 
 嵌入 Work 页面通过 `amr-test-work/download-file` 请求父客户端保存，只传 request id、附件 key 和建议名称。父客户端验证同源、当前 Work iframe 身份和请求长度，按 key 读取固定接口，使用原生 `ctx.fileActions.save`；普通浏览器走其浏览器下载分支，桌面走当前窗口的原生保存。父端返回 `amr-test-work/download-result`，包含同一 id、requested/saved/cancelled 和 canReveal 或错误。独立预览采用浏览器 Blob 下载。浏览器 requested 不等于已写入某个路径；界面不再调用宿主 files/open。
 
-只有桌面客户端真实保存成功并返回本机路径，父端才按当前账号及附件 key 保存内存回执并返回 canReveal=true；实际路径不传给 iframe。`amr-test-work/reveal-file` 仅接受 id 和附件 key，沿用同源、当前 iframe 和单请求去重校验，使用已保存回执调用原生 `remote.session.openWorkspacePath({path,action:"reveal"})`，返回同 id 的 `amr-test-work/reveal-result`（status=revealed 或 error）。iframe 提供的任意路径不参与调用，账号切换清除旧回执，普通浏览器不显示打开文件夹入口。
+文件动作通过 `ctx.inject(["remote","remote.session"], child => …)` 在原生依赖就绪后注册。只有原生桌面窗口真实保存成功并返回本机路径，父端才按当前账号及附件 key 保存内存回执并返回 canReveal=true；实际路径不传给 iframe。`amr-test-work/reveal-file` 仅接受 id 和附件 key，沿用同源、当前 iframe 和单请求去重校验，使用已保存回执调用注入 child 中的 `remote.session.openWorkspacePath({path,action:"reveal"})`，返回同 id 的 `amr-test-work/reveal-result`（status=revealed 或 error）。iframe 提供的任意路径不参与调用，账号切换清除旧回执，普通浏览器不显示打开文件夹入口。
 
 文件卡片的下载和打开所在文件夹复用 28px 图标按钮，16px 图标，保留可访问名称、悬停提示、忙碌禁用及失败恢复。下载状态通过读屏状态区宣布，不另占一排文字。PDF 后缀丢失的复现、安装 SDK 和浏览器证据见[下载修复验收](verification/2026-11-17-message-file-download.md)。
 
