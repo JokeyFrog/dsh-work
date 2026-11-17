@@ -14,6 +14,9 @@ updated: 2026-11-17
 
 ## 发布来源
 
+2026-11-17 按用户要求发布并重载 **0.3.6**，源码 `3f832fb1e3ef735ebd44fdc188f1f5d92e232fc1`，安装链接指向 `~/.dsh/hikwork/updates/release-0.3.6-1794919925960`。1153 项、构建、三项安装 SDK 契约、远端发布回读、隔离更新及 9512 个安装文件校验通过；实际工作台显示 0.3.6，插件唯一启用。账号、配置、3200 个会话文件前缀及原业务记录保留，3 条自然到期消息完整归档；停机备份、0.3.4 和回滚链接保留。真实 Codex 对话由用户自行验证，详见[发布与本机验收](../verification/2026-11-17-workbench-036-release.md)。
+
+
 2026-11-17 下载后点击文件名打开功能经 [MR !136](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/136) 合入，0.3.3 固定源码 **2bcf6a5dea85402dabfea97782891cd09b80b2da** 的干净、锁定发布目录 `.runtime/releases/2bcf6a5dea85/` 已通过原子更新流程安装到下一次启动入口。最终 1139 项、构建、四项安装 SDK 和 47 项制品核对通过，仅客户端/页面三项制品变化。用户最后明确自行重启，当前进程及原运行源 3a3311dd8ace 保留，安装记录 pendingRestart=true；真实默认应用打开和重载后保留检查未执行。profile 仅插件依赖变化，旧安装配置/发布/回滚链接保留，不写业务数据、模型或凭据，未发消息、零删除，见[待重启安装记录](../verification/2026-11-17-message-open-downloaded-file.md#本机更新已安装等待用户重启)。
 
 2026-11-17 消息 PDF 下载与图标操作经 [MR !133](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/133)、[MR !134](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/134) 合入，本机已正常重载 develop 固定提交 **3a3311dd8ace3d4a2b52b127be14b209b5032233** 的干净、锁定发布目录 `.runtime/releases/3a3311dd8ace/`，版本仍为 0.3.3。真实消息下载原 PDF 的文件名、262,793 字节及摘要正确，两个操作为紧凑图标，目录图标已实际在访达定位到此次下载文件。最终 1138 项、构建、安装 SDK 文件契约、配置浏览器及 47 项制品检查通过；宿主与首轮已通过主控/通道/插件 SDK 契约的 9f6952b0c3a2 一致。原业务 ID、账号/模型/凭据/偏好与 6074 个会话前缀保留，自动答复仍关闭。完整停机备份和全部旧发布保留，未发消息、清理零删除，见[最终本机验收](../verification/2026-11-17-message-file-download.md#最终本机加载与真实文件验收)。
