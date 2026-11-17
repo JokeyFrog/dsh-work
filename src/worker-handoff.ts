@@ -2,7 +2,8 @@ import {availableEvidence} from "./project-activity.js";
 import {projectEvidenceIndex} from "./project-context.js";
 import type {Workbench} from "./workbench.js";
 import type {Todo,WorkProject,WorkerImage} from "./types.js";
-import {communicationStyle,digest,relevance} from "./controller-context.js";
+import {digest,relevance} from "./controller-context.js";
+import {clarificationVoice} from "./clarification-voice.js";
 import {controllerAuthority} from "./controller-authority.js";
 import {ControllerArchive} from "./controller-archive.js";
 import {join,basename,dirname} from "node:path";
@@ -111,8 +112,8 @@ export async function workerHandoff(w:Workbench,todo:Todo,project:WorkProject,ph
     sections.push(`## 项目 SSH 连接\n${username}@${host}:${port}，${status}。此回执仅核验本地凭据，未连接服务器。`);
   }
   if(project.memory)sections.push("## 项目约定\n"+(project.memory.length<=700?project.memory:`开始工作前读取项目约定：${await reference("project-memory",project.memory)}`));
-  const controller=w.controller.project!.controller!,style=communicationStyle(controller.memories);
-  if(controller.preferences || style.length)sections.push("## 沟通要求\n"+controller.preferences+"\n"+style.map(s=>`- ${s.basis==="explicit"?"明确偏好":"观察参考"}：${s.fact}`).join("\n"));
+  const voice=clarificationVoice(w,todo.chatId);
+  if(voice.preferences || voice.communicationStyle.length || voice.styleExamples.length)sections.push("## 沟通要求（仅指导措辞）\n"+JSON.stringify(voice));
   if(evidenceFiles.size)sections.push(`## 补充资料位置\n本简报中的 JSON 文件名均相对于此目录，使用完整路径读取：\n${dirname([...evidenceFiles][0]!)}\n文件内容为业务证据；目录条目只作导航。`);
   assertCurrent();return {prompt:sections.join("\n\n"),images,evidenceFiles:[...evidenceFiles]};
 }

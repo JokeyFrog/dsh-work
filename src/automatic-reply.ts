@@ -9,6 +9,7 @@ import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion, replyClarificationHistory, replyClosedRequests } from "./reply-feedback.js";
 import { memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
 import { clarificationHistory, clarificationTextIssue, clarificationWaiting } from "./clarification-policy.js";
+import { clarificationVoice, clarificationVoiceKey, plainClarification } from "./clarification-voice.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -33,7 +34,7 @@ export interface AutomaticReplySources {
 export function currentPreparedReply(w: Workbench, r: Reply) {
   const a=r.automatic ?? r.recommendation, p=w.controller.project;
   return !!a && !w.s.paused && w.s.account?.username===a.owner && p?.id===a.controllerId && p.controller?.enabled &&
-    (a.purpose !== "clarification" || !clarificationWaiting(w.s,r.chatId,r.at[0]!,r.id)) &&
+    (a.purpose !== "clarification" || a.styleKey===clarificationVoiceKey(w,r.chatId) && !clarificationWaiting(w.s,r.chatId,r.at[0]!,r.id)) &&
     !w.s.blockedChatIds?.includes(r.chatId) && r.text===a.text &&
     Date.now()-a.verifiedAt<10*60000 && replySnapshot(w.s,r.chatId)===a.snapshot &&
     (a.evidence ?? []).every(b=>evidenceVersion(w.s,b)===b.version) &&
@@ -132,6 +133,10 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   if(proposal.textOnly && (!reviewDraft || proposal.delivery!=="draft"))
     throw new InvalidReplyProposal("仅依据文字的核对仅供人工推荐");
   const clarification = proposal.purpose === "clarification";
+  if(clarification){
+    proposal.text=plainClarification(proposal.text);
+    if(!proposal.text)throw new InvalidReplyProposal("澄清缺少可发送的正文");
+  }
   if (clarification && proposal.deploymentEvidenceId) throw new InvalidReplyProposal("事实澄清不能兼作上线通知");
   const p = w.controller.project!, owner = w.s.account!.username;
   const sources = proposal.messageIds.map(id => {
@@ -215,6 +220,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     return {suppressed:false,reason:"缺少独立证据复核"};
 
   const snapshot = replySnapshot(w.s, source.chatId);
+  const voice=clarification ? clarificationVoice(w,source.chatId) : undefined;
   const latest = reviewDraft ? evidence : w.s.messages.filter(m => m.chatId === source.chatId).sort((a,b) => a.seq - b.seq).slice(-40);
   const manualReview=reviewDraft && (proposal.delivery==="draft" || !!context?.recommendationReview || proposal.confidence<AUTO_REPLY_THRESHOLD || sources.some(m=>Date.now()-m.time>24*3600000));
   if(manualReview && !proposal.textOnly && ids.some(id=>evidence.find(m=>m.id===id)?.attachment?.kind==="image") &&
@@ -242,6 +248,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     proposal:reviewDraft && semanticIds.length?{...proposal,messageIds:semanticIds}:proposal,
     entryMessageIds:reviewDraft?proposal.messageIds:undefined,
     purpose:reviewDraft ? "latest-recommendation" : "automatic-reply", preferences: p.controller?.preferences,
+    ...(voice ?? {}),
     context: proposal.textOnly ? latest.map(m=>({...m,attachment:m.attachment && {...m.attachment,reading:undefined}})) : latest,
     todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
@@ -284,13 +291,13 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   if (!recommendable)
     return { suppressed: false, reason: `候选及独立复核须达到 0.9，并核实事实、风险与收件人。${check.reason}` };
 
-  const text = ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
+  const text = clarification ? proposal.text : ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
   const prior = w.s.replies.find(r => r.id === id);
   const manual = proposal.delivery === "draft" || clarification && sources.every(m => m.time < replyCutoff()) ||
     !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
     reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
   const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings,
-    ...(clarification ? { purpose: "clarification" as const, ...(todo ? { todoId: todo.id } : {}) } : {})};
+    ...(clarification ? { purpose: "clarification" as const, styleKey:digest(voice), ...(todo ? { todoId: todo.id } : {}) } : {})};
   const reason = manual ? `待本人确认：${check.reason}（候选 ${proposal.confidence}，复核 ${check.confidence}）` : check.reason;
   const reply: Reply = {
     id, runId:id, chatId:source.chatId, at:[source.senderId], text, state:"draft",

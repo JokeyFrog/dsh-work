@@ -298,12 +298,12 @@ export interface Run {
   projectId?: string;
 }
 export interface Reply {
-  recommendation?: {purpose?:"clarification"; todoId?:string; confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
+  recommendation?: {purpose?:"clarification"; styleKey?:string; todoId?:string; confidence?:number; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; verifiedAt:number; reason:string};
 
   unanswered?: { kind?: "followup"; focusTodoId?:string; verifiedAt?: number; contextVersion?: string; sourceIds: string[]; sourceVersion: string; snapshot: string; latestMessageId?: string; outgoingCount: number; replyCount: number };
   generatedText?: string;
   userEdited?: boolean;
-  automatic?: {purpose?:"clarification"; todoId?:string; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
+  automatic?: {purpose?:"clarification"; styleKey?:string; todoId?:string; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
   clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[];
     review?: {key:string; approved:boolean; reason:string; retryAfter?:number} };
   id: string;

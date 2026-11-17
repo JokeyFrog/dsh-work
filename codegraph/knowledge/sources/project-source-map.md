@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 主动澄清的纯正文和本人风格规则以[本人口吻契约](../../../docs/controller-progression.md#本人口吻与画像补充2026-11-17)、[实际偏好与代码验收](../../../docs/verification/2026-11-17-controller-clarification-voice.md)及[开发记录](../history/20261117-controller-clarification-voice.md)核对：运行中的明确偏好已补充并持久化读回，前缀和表达上下文代码通过 1126 项、构建及两项 SDK；真实 DSH 尚未重载。
+
 2026-11-17 主控澄清优化以[最小必要澄清契约](../../../docs/controller-progression.md#最小必要澄清2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-clarification-quality.md)、[当前摘要](../current/controller-progression.md)和[开发记录](../history/20261117-controller-clarification-quality.md)核对：截图作为补充、按当前阻塞点提问、来源和目的说明、跨群/私聊联系人等待以及报告独立质量核验已落实到源码。1120 项、构建及两项隔离 SDK 契约通过；未重载真实 DSH 或发信。
 
 2026-11-16 后续发布必须固定限速 8000 kbit/s（1,000,000 字节/秒）。脚本、项目入口、专属发布技能和契约已统一；原生流覆盖 ZIP/清单及中断恢复，不积攒背压追赶额度。当前规则与证据见[发布契约](../../../docs/plugin-updates.md#开发环境发布)、[验证](../../../docs/verification/2026-11-16-release-upload-rate-limit.md)和[开发记录](../history/20261116-release-upload-rate-limit.md)，此前 0.3.2 真实限速成功证据仍按下方发布回执追溯。

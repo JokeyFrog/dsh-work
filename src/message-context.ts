@@ -98,5 +98,8 @@ function isBotIdentity(s: State, id: string): boolean {
     s.projects.some(p => p.bot?.appId === id || p.bot?.channelId === id);
 }
 export function isBotMessage(s: State, m: Message): boolean {
-  return m.text.startsWith("【工作台助理】") || isBotChat(s, m.chatId) || isBotIdentity(s, m.senderId);
+  return m.text.startsWith("【工作台助理】") || isBotChat(s, m.chatId) || isBotIdentity(s, m.senderId) ||
+    !!s.account && m.senderId===s.account.username && s.replies.some(r=>r.state!=="draft" && !r.userEdited &&
+      r.chatId===m.chatId && r.text.trim()===m.text.trim() && (r.clarification?.owner===s.account!.username ||
+        (r.automatic ?? r.recommendation)?.purpose==="clarification" && (r.automatic ?? r.recommendation)?.owner===s.account!.username));
 }
