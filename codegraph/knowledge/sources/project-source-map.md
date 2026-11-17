@@ -4,15 +4,17 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
-2026-11-17 主控主动答复开关以[发送策略](../../../docs/controller.md#主动答复开关2026-11-17)、[发布默认](../../../docs/plugin-updates.md#主动答复默认设置2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-auto-reply-switch.md)及[开发记录](../history/20261117-controller-auto-reply-switch.md)核对：默认关闭，所有面向来源会话的自动答复转为推荐，发送前与在途配置立即检查，重新开启保留原人工建议。1136 项、构建、两项安装 SDK、三组页面及实际解包入口通过；尚未发布或重载真实 DSH。
+2026-11-17 工作台 **0.3.3** 已从 GitLab Release 更新并重载本机 DSH，源码 `323c09850065e0f4303e43b9f88b75918015049f`；真实设置及持久状态均确认主动答复关闭。发布 SHA、唯一插件实例、数据保留及一条复核撤回建议的边界见[本机验收](../../../docs/verification/2026-11-17-controller-release-033.md)和[环境契约](../../../docs/environments/local-dsh.md#发布来源)。
 
-2026-11-17 主动澄清的纯正文和本人风格规则以[本人口吻契约](../../../docs/controller-progression.md#本人口吻与画像补充2026-11-17)、[实际偏好与代码验收](../../../docs/verification/2026-11-17-controller-clarification-voice.md)及[开发记录](../history/20261117-controller-clarification-voice.md)核对：运行中的明确偏好已补充并持久化读回，前缀和表达上下文代码通过 1126 项、构建及两项 SDK；真实 DSH 尚未重载。
+2026-11-17 主控主动答复开关以[发送策略](../../../docs/controller.md#主动答复开关2026-11-17)、[发布默认](../../../docs/plugin-updates.md#主动答复默认设置2026-11-17)、[源码验收](../../../docs/verification/2026-11-17-controller-auto-reply-switch.md)及[开发记录](../history/20261117-controller-auto-reply-switch.md)核对：默认关闭，所有面向来源会话的自动答复转为推荐，发送前与在途配置立即检查，重新开启保留原人工建议。1136 项、构建、两项安装 SDK、三组页面及实际解包入口通过；实际发布和加载见上条。
 
-2026-11-17 主控澄清优化以[最小必要澄清契约](../../../docs/controller-progression.md#最小必要澄清2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-clarification-quality.md)、[当前摘要](../current/controller-progression.md)和[开发记录](../history/20261117-controller-clarification-quality.md)核对：截图作为补充、按当前阻塞点提问、来源和目的说明、跨群/私聊联系人等待以及报告独立质量核验已落实到源码。1120 项、构建及两项隔离 SDK 契约通过；未重载真实 DSH 或发信。
+2026-11-17 主动澄清的纯正文和本人风格规则以[本人口吻契约](../../../docs/controller-progression.md#本人口吻与画像补充2026-11-17)、[实际偏好与代码验收](../../../docs/verification/2026-11-17-controller-clarification-voice.md)及[开发记录](../history/20261117-controller-clarification-voice.md)核对：运行中的明确偏好已补充并持久化读回，前缀和表达上下文代码通过 1126 项、构建及两项 SDK；本机已随 0.3.3 重载，真实对外沟通语义未专门复验。
+
+2026-11-17 主控澄清优化以[最小必要澄清契约](../../../docs/controller-progression.md#最小必要澄清2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-clarification-quality.md)、[当前摘要](../current/controller-progression.md)和[开发记录](../history/20261117-controller-clarification-quality.md)核对：截图作为补充、按当前阻塞点提问、来源和目的说明、跨群/私聊联系人等待以及报告独立质量核验已落实到源码。1120 项、构建及两项隔离 SDK 契约通过；当时未重载或发信，现已随 0.3.3 加载。
 
 2026-11-16 后续发布必须固定限速 8000 kbit/s（1,000,000 字节/秒）。脚本、项目入口、专属发布技能和契约已统一；原生流覆盖 ZIP/清单及中断恢复，不积攒背压追赶额度。当前规则与证据见[发布契约](../../../docs/plugin-updates.md#开发环境发布)、[验证](../../../docs/verification/2026-11-16-release-upload-rate-limit.md)和[开发记录](../history/20261116-release-upload-rate-limit.md)，此前 0.3.2 真实限速成功证据仍按下方发布回执追溯。
 
-2026-11-16 项目创建与升级窗口优化以[界面契约](../../../docs/ui-style.md#新增项目弹窗2026-11-16)、[事件设计](../../../docs/design.md#新增项目弹窗2026-11-16)、[当前能力](../current/work-surface.md#项目创建与更新窗口2026-11-16)和[本轮验收](../../../docs/verification/2026-11-16-project-upgrade-ui.md)为准：创建弹窗保留当前主面板，无更新显示紧凑版本号，升级进度及确认按钮统一主题与边框。尚未发布新包或重载真实 DSH，全站样式检查的基线失败按验收保留。
+2026-11-16 项目创建与升级窗口优化以[界面契约](../../../docs/ui-style.md#新增项目弹窗2026-11-16)、[事件设计](../../../docs/design.md#新增项目弹窗2026-11-16)、[当前能力](../current/work-surface.md#项目创建与更新窗口2026-11-16)和[本轮验收](../../../docs/verification/2026-11-16-project-upgrade-ui.md)为准：创建弹窗保留当前主面板，无更新显示紧凑版本号，升级进度及确认按钮统一主题与边框。该次验收未重载，现已随 0.3.3 加载；全站样式检查的基线失败按验收保留。
 
 2026-11-16 19:22 工作台稳定版 0.3.2 已发布，包源码 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。1092 项、构建、文案、完整包与隔离安装通过；首次网络中断后按 8000 kbit/s 限速恢复原包上传，ZIP/清单完整回读、Release/标签/清单源码及真实更新发现一致。当前状态以[最终发布回执](../../../docs/verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)和[开发记录](../history/20261116-workbench-032-release.md)为准；不据发布包目标声明推导 Windows 实机通过。
 
