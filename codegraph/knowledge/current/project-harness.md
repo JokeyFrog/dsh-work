@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目执行底座
 
+2026-11-17，[0.3.4 Release](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已包含下方 Windows Codex 环境与统计源码，固定提交 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`；隔离环境中真实更新发现、远端下载及包安装已验证。本机和 Windows 桌面未安装本版，见[发布回执](../../../docs/verification/2026-11-17-workbench-034-release.md)。
+
 2026-11-17 新增[Windows 环境与运行统计](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装最新 PowerShell 7+ 或手动选路径，下一轮变更恢复原线程；子进程 UTF-8 和每轮环境指导保留原生工具及用户 developer instructions。整轮累计 token 与 SSE 解码计时通过持久投影供原生统计栏读取，重复/恢复/分支不重计，旧日志缺失速率不补造。CLI 0.169.0、DSH SDK 0.2.2-rc.2 与原生组件浏览器通过本机合成验证；Windows 桌面与实际发布状态另验，见[完整证据](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)。
 
 2026-11-16 合入后[综合复审](../../../docs/verification/2026-11-16-codex-permission-audit.md)确认 !114 已合入，但真实 SDK 又复现直接访问 sandboxPolicy 的 Cordis 作用域错误。本轮使用精确 Agent context 公共 get 读取 sandbox/approval/userQuestions，缺失服务整体收紧；MCP 回答校验问题和可选范围，取消后迟到回答拒绝。释放改为 EOF 优先及自有进程有界终止，Windows 使用本次 PID 子树。两版 CLI 0.147.0/0.169.0 的 macOS 分层矩阵、实际 DSH driver 已通过；Windows 1385、最新桌面/人工审批与整进程树另验。DSH 专属安装不等于 Codex 原生资源发现。本记录接续下方历史，不以旧全量通过认定完整权限验收。

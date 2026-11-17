@@ -4,7 +4,7 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
-2026-11-17 工作台 0.3.4 的版本范围与发布准备以[发布契约](../../../docs/plugin-updates.md#034-版本内容2026-11-17)和[发布记录](../../../docs/verification/2026-11-17-workbench-034-release.md)为准；是否已发布、具体源码及摘要以实际回执核对，Windows 桌面仍需实机验收。
+2026-11-17 工作台 [0.3.4 已发布](../../../docs/plugin-updates.md#当前稳定分发2026-11-17)，固定源码 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`。远端文件回读及隔离 profile 实际发现/下载/安装见[发布记录](../../../docs/verification/2026-11-17-workbench-034-release.md)，Windows 桌面仍需实机验收。
 
 2026-11-17 Windows Codex 环境设置与原生统计以[执行底座](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)、[当前摘要](../current/project-harness.md)及[分层验收](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)为准：已安装 PowerShell 自动发现/手动选择、下一轮恢复线程、整轮累计 token 与原生统计组件。当前本机 CLI/SDK 和浏览器合成验证不替代 Windows 桌面或发布验收。
 
