@@ -7,6 +7,7 @@ import { digest } from "./digest.js";
 import { controllerAssistant } from "./controller-models.js";
 import { replyVerificationSchema } from "./controller-schema.js";
 import { clarificationHistory, clarificationTextIssue, clarificationWaiting, clarificationPolicy, MAX_CLARIFICATION_QUESTIONS } from "./clarification-policy.js";
+import { clarificationVoice, plainClarification } from "./clarification-voice.js";
 
 function currentQuestions(w: Workbench, t: Todo) {
   const normalize=(text:string)=>text.replace(/\s+/g, "").replace(/[？?。.!！]+$/u, "");
@@ -30,7 +31,8 @@ export function queueSourceClarification(w: Workbench, t: Todo, run: Run) {
   const old = w.s.replies.find(r => r.id === id);
   if (old && old.state !== "draft") return;
   const reply: Reply = {id, runId:run.id, chatId:t.chatId, at:[t.senderId], state:"draft",
-    text:`【工作台助理】\n${t.sourceClarification ? t.sourceClarification.context+"\n"+t.sourceClarification.purpose : `关于您反馈的“${t.title}”：`}\n${questions.map((q,i)=>{const text=t.questionItems?.find(item=>item.text===q)?.sourceText??q;return questions.length===1?text:`${i+1}. ${text}`;}).join("\n")}`,
+    text:[...(t.sourceClarification ? [t.sourceClarification.context,t.sourceClarification.purpose] : []),
+      ...questions.map(q=>t.questionItems?.find(item=>item.text===q)?.sourceText??q)].map(plainClarification).filter(Boolean).join(" "),
     clarification:{todoId:t.id,owner:w.s.account.username,contentKey:todoInputKey(t),questions,questionIds:t.questionItems?.filter(q=>questions.includes(q.text)).map(q=>q.id)}};
   if (old) {
     if (old.text === reply.text && old.clarification?.contentKey === reply.clarification!.contentKey)
@@ -46,7 +48,7 @@ function reviewKey(w: Workbench, r: Reply) {
   return digest([clarificationPolicy, r.text, r.clarification?.contentKey, business,
     w.s.runs.find(run => run.id === r.runId)?.result,
     w.s.messages.filter(m => m.chatId === r.chatId || t?.messageIds.includes(m.id)),
-    clarificationHistory(w.s, r.at[0]!, r.id).map(({review,...record})=>record), w.controller.project?.controller?.preferences]);
+    clarificationHistory(w.s, r.at[0]!, r.id).map(({review,...record})=>record), clarificationVoice(w,r.chatId)]);
 }
 
 export function sourceClarificationReviewed(w: Workbench, r: Reply) {
@@ -83,6 +85,7 @@ export function reviewSourceClarification(w: Workbench, r: Reply): Promise<boole
       const result = replyVerificationSchema.parse(await w.host.verifyReply(controllerAssistant(w.controller.project!, "replies"), JSON.stringify({
         purpose:"source-clarification", proposal:{purpose:"clarification", text:r.text, messageIds:t.requestMessageIds ?? t.messageIds,
           claims:[{text:t.sourceClarification?.context ?? t.title,sourceIds:t.messageIds}]},
+        ...clarificationVoice(w,r.chatId),
         todo:t, context, evidence:w.s.runs.find(run => run.id === r.runId)?.result,
         previousReplies:clarificationHistory(w.s, r.at[0]!, r.id),
       }), images, signal));

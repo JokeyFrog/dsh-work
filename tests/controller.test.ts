@@ -2461,6 +2461,83 @@ async function clarificationFixture(t: any) {
   return {...f,m,todo,sends};
 }
 
+test("clarification voice: source questions are plain conversation text with internal tracking preserved",async t=>{
+  const {w,todo}=await clarificationFixture(t);
+  const {queueSourceClarification}=await import("../src/source-clarification.js");
+  w.s.replies=[];
+  queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
+  assert.equal(w.s.replies[0]!.text,"请确认设备型号？");
+  assert.equal(w.s.replies[0]!.clarification?.todoId,todo.id);
+});
+
+for(const delivery of ["automatic","draft"] as const)test(`clarification voice: ${delivery} questions strip legacy prefixes and expire when the owner's style changes`,async t=>{
+  const {w,p,host}=await fixture(t);
+  const source=message("plain-clarification");w.s.messages.push(source);
+  p.controller!.memories.push({id:"voice",scope:"user",fact:"直接简短",messageIds:[],style:{dimension:"tone",basis:"explicit"}});
+  host.verifyReply=async(_a,json)=>{
+    const input=JSON.parse(json);assert.equal(input.proposal.text,"设备重连失败，先确认下型号？");
+    assert.equal(input.communicationStyle[0].fact,"直接简短");
+    return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,
+      clarificationOnly:true,clarificationAppropriate:true,reason:"纯正文符合本人风格"};
+  };
+  const {prepareAutomaticReply,currentPreparedReply}=await import("../src/automatic-reply.js");
+  const result=await prepareAutomaticReply(w,{purpose:"clarification",delivery,messageIds:[source.id],
+    text:"【工作台助理】\n[amr-test-work · 澄清 12345678]\n设备重连失败，先确认下型号？",confidence:1,
+    claims:[{text:"设备重连失败",sourceIds:[source.id]}]},[source],[source],w.controllerSignal);
+  assert.ok(result.reply);assert.equal(result.reply.text,"设备重连失败，先确认下型号？");
+  assert.equal(currentPreparedReply(w,result.reply),true);
+  p.controller!.memories[0]!.fact="沿用当前对话的称呼";
+  assert.equal(currentPreparedReply(w,result.reply),false);
+});
+
+test("clarification voice: source review receives effective style and genuine chat examples and invalidates stale approval",async t=>{
+  const {w,p,todo,host}=await clarificationFixture(t);
+  p.controller!.preferences="用我的口吻，少客套";
+  p.controller!.memories.push({id:"voice",scope:"user",fact:"直接简短",messageIds:[],style:{dimension:"tone",basis:"explicit"}},
+    {id:"old-voice",scope:"user",status:"forgotten",fact:"旧客套习惯",messageIds:[],style:{dimension:"tone",basis:"observed"}});
+  w.s.messages.push({...message("manual-example"),own:true,senderId:"owner",seq:0,text:"先看下现在用的哪个版本",time:Date.now()-60000});
+  w.s.messages.push({...message("credential-not-style"),own:true,senderId:"owner",seq:0,text:"password: fixture-do-not-use",time:Date.now()-50000});
+  let calls=0;
+  host.verifyReply=async(_a,json)=>{
+    calls++;const input=JSON.parse(json);
+    assert.equal(input.preferences,p.controller!.preferences);
+    assert.equal(input.communicationStyle[0].fact,p.controller!.memories[0]!.fact);
+    assert.equal(input.communicationStyle.length,1);
+    assert.deepEqual(input.styleExamples,["先看下现在用的哪个版本"]);
+    return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,
+      clarificationOnly:true,clarificationAppropriate:true,reason:"已核对当前风格"};
+  };
+  const {reviewSourceClarification,sourceClarificationReviewed}=await import("../src/source-clarification.js");
+  const reply=w.s.replies[0]!;
+  assert.equal(await reviewSourceClarification(w,reply),true);
+  p.controller!.memories[0]!.fact="先说结论，再用一句话提问";
+  assert.equal(sourceClarificationReviewed(w,reply),false);
+  assert.equal(await reviewSourceClarification(w,reply),true);assert.equal(calls,2);
+  assert.equal(reply.clarification?.todoId,todo.id);
+});
+
+test("clarification voice: an unlabelled sent clarification remains automated and is not a human reply or style sample",async t=>{
+  const {w,p,todo}=await clarificationFixture(t);
+  const {isBotMessage,isClarificationReply}=await import("../src/message-context.js");
+  const {styleSamples}=await import("../src/communication-style.js");
+  const reply=w.s.replies[0]!;reply.text="重连失败先看下型号？";reply.state="sent";reply.sentAt=Date.now()-1000;
+  const echo={...message("outgoing-echo"),own:true,senderId:"owner",seq:2,text:reply.text,time:Date.now()};
+  w.s.messages.push(echo);
+  assert.equal(isBotMessage(w.s,echo),true);
+  assert.equal(isClarificationReply(w.s,echo),false);
+  assert.equal(styleSamples(w.s,p,[]).some(m=>m.id===echo.id),false);
+  assert.equal(isBotMessage(w.s,{...echo,own:false,senderId:todo.senderId}),false,"对方引用同一句话仍是业务输入");
+});
+
+test("clarification voice: worker questions receive the owner's current conversation examples",async t=>{
+  const {w,p,todo,local}=await clarificationFixture(t);
+  const {workerHandoff}=await import("../src/worker-handoff.js");
+  p.controller!.preferences="直接发正文";
+  w.s.messages.push({...message("manual-voice-example"),own:true,senderId:"owner",seq:0,text:"先确认下版本",time:Date.now()-60000});
+  const brief=await workerHandoff(w,todo,local);
+  assert.match(brief.prompt,/styleExamples/);assert.match(brief.prompt,/先确认下版本/);
+});
+
 test("clarification quality: a report with five gaps sends at most two and retains the remaining gaps", async t => {
   const { w, todo } = await clarificationFixture(t);
   const { queueSourceClarification } = await import("../src/source-clarification.js");
@@ -2901,7 +2978,8 @@ test("learned style reaches worker questions, preserving source recipient and de
   host.observe = async () => ({ state: "done", result: "AMR_RESULT\n" + JSON.stringify({ status: "needs_info", summary: "缺少设备信息", sourceClarification:{context:"您反馈："+m.text,purpose:"为定位对应的重连实现，需要确认当前设备信息。"}, questions: [question], sourceQuestions: [question], nextStep: "等待回复", evidence: ["src/test.ts:1"], checks: [] }) });
   await w.monitor();
   assert.equal(sends.length, 1);
-  assert.equal(w.s.replies[0]!.text.split("\n").slice(3).join("\n"), question);
+  assert.ok(w.s.replies[0]!.text.endsWith(question));
+  assert.doesNotMatch(w.s.replies[0]!.text,/【工作台助理】|关于您反馈/);
   assert.ok(w.s.replies[0]!.text.includes(m.text));
   assert.doesNotMatch(w.s.replies[0]!.text, /已完成初步调查|直接回复本会话/);
   await w.setTodoAutoProgress([w.s.todos[0]!.id], true); await w.monitor();
