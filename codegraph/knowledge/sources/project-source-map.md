@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 原生 DSH 保持性及延迟以[审查报告](../../../docs/analysis/2026-11-17-dsh-harness-latency-audit.md)和[历史记录](../history/20261117-dsh-harness-latency-audit.md)为本轮证据：基于 `66911cd` / 0.3.6，正常隔离差分请求一致；记忆配置错误仍可阻断原生 DSH。历史慢会话确认模型流 300 秒超时与传输重试，不能外推为 0.3.6 线上时延或模型本体回归；本轮仅审查记录。
+
 2026-11-17，[0.3.6 发布与本机验收](../../../docs/verification/2026-11-17-workbench-036-release.md)：源码 `3f832fb1e3ef735ebd44fdc188f1f5d92e232fc1` 已发布并加载，本机版本显示 0.3.6，安装文件和原会话保留；真实 Codex 对话按用户要求自行验证，Windows 实机另验。
 
 2026-11-17，[纯 Codex 驱动边界修复](../../../docs/verification/2026-11-17-codex-native-boundaries.md)接续五项审查：输入入口接管，DSH 准备/压缩对 Codex 为零；Work 明确验收输入、原生错误转交、子代理与媒体展示补齐。当前契约见[执行底座](../../../docs/project-harness.md)。1153 项、真实 CLI/完整 DSH Host、原生运行时及组件浏览器验证通过；保留一处已校验的 SDK 回合游标兼容点，未发布或安装。下方“尚未修正”属于先前审查时点。
