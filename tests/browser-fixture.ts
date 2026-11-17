@@ -3,6 +3,7 @@ import { ProjectMergeQueue } from "../src/project-merge-queue.js";
 import { applyLinkedRequest } from "../src/pull-request-tracking.js";
 import { navigationProjects } from "../src/navigation.js";
 import { workSnapshot, createSnapshotResponder } from "../src/work-snapshot.js";
+import { CodexRuntime } from "../src/codex-runtime.js";
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
 import { readFile, mkdtemp, mkdir } from "node:fs/promises";
@@ -41,6 +42,8 @@ const catalog: {projects:{id:string;name:string;path:string}[];models:Model[]} =
 };
 await mkdir(resolve(".runtime"), { recursive: true });
 const controllerRoot = await mkdtemp(resolve(".runtime/browser-controller-"));
+const shellCandidates = [{path:"C:\\Program Files\\PowerShell\\7\\pwsh.exe",version:"7.6.2"},{path:"C:\\Tools\\PowerShell\\pwsh.exe",version:"7.4.6"}];
+const codexRuntime = new CodexRuntime(controllerRoot, {platform:"win32",candidates:async()=>shellCandidates.map(c=>c.path),probe:async path=>{const c=shellCandidates.find(c=>c.path===path);if(!c)throw Error("PowerShell 路径不可用");return c;}});
 let releaseController: (() => void) | undefined, controllerTask: Promise<unknown> | undefined;
 const controllerCalls: {model: string; preferences: string}[] = [];
 let failNextText = false;
@@ -449,7 +452,10 @@ const server = createServer(async (req, res) => {
     const input = raw ? JSON.parse(raw) : {};
     const route = path.split("/api/")[1];
     let output: any = { ok: true };
-    if (route === "state")
+    if (route === "codex-runtime/status") output = await codexRuntime.status();
+    else if (route === "codex-runtime/detect") output = await codexRuntime.status(true);
+    else if (route === "codex-runtime/configure") output = await codexRuntime.configure(input);
+    else if (route === "state")
       output = {
         ...workSnapshot(state,String(req.headers["x-hikwork-view"] ?? "todos")),
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
@@ -658,8 +664,9 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if(route==="state")sendSnapshot(req,res,output);
     else res.end(JSON.stringify(output));
-  } catch {
-    res.writeHead(500).end('{"error":"Fixture failure"}');
+  } catch (error) {
+    if (req.url?.includes("/api/codex-runtime/")) res.writeHead(409,{"Content-Type":"application/json"}).end(JSON.stringify({error:error instanceof Error ? error.message : "PowerShell 设置失败"}));
+    else res.writeHead(500).end('{"error":"Fixture failure"}');
   }
 });
 server.listen(Number(process.env.FIXTURE_PORT ?? 4318), "127.0.0.1", () =>

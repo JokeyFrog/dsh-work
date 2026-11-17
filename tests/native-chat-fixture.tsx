@@ -16,6 +16,9 @@ import {ConversationGroupRegistry} from "@native/conversation/conversation/group
 import {ConversationNodeAssembler} from "@native/conversation/conversation/assembler.ts";
 import {registerConversationNodes} from "@native/chat/conversation-nodes/register.ts";
 import {ChatFlow} from "@native/chat/chat/ChatFlow.tsx";
+import {ActivityPill,UsagePill} from "@native/chat/chat/StatsPills.tsx";
+import {ContextMeter} from "@native/conversation/skeleton/ContextMeter.tsx";
+import {codexMetricsProjection} from "../src/codex-metrics.js";
 import {AssistantNodeView} from "@native/chat/chat/AssistantNodeView.tsx";
 import {ToolCallTree} from "@native/tool/tool/ToolCallTree.tsx";
 import {UserContent} from "@native/chat/chat/UserContent.tsx";
@@ -40,15 +43,24 @@ const ctx=new Context();
 installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
-let Flow=ChatFlow,Questions=QuestionComposer;installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer")Questions=wrap(Questions);});
+let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
+installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}});
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
-const data=audit&&!["questions","form","cli"].includes(audit)?dataset.auditCases[audit]:dataset;
+const data=audit&&!["questions","form","cli","metrics"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
-const dictionary={...chatLocale,...toolLocale,...questionLocale};
+const dictionary={"number.thousand":"{value}K","number.million":"{value}M",...chatLocale,...toolLocale,...questionLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
 function useDisclosure(){const [expanded,setExpanded]=useState(true);return {expanded,setExpanded,toggle:()=>setExpanded(v=>!v)};}
 function useGroupAction(){return useRef(null);}
+function MetricsCase(){
+ const actual=codexMetricsProjection.wire.view(dataset.history.reduce(codexMetricsProjection.apply,codexMetricsProjection.init()));
+ const [mode,setMode]=useState('detailed'),[sample,setSample]=useState(false),[enabled,setEnabled]=useState(true);
+ globalThis.__metricsFixture={mode:setMode,sample:setSample,enabled:setEnabled,actual};
+ const metrics=sample?{enabled,stats:{turns:6,steps:88,llmMs:30000,toolMs:120000,ttftMs:1000,ttftSteps:2,decodeMs:1000,decodeTokens:32},usage:{inputTokens:770000,cacheReadTokens:6230000,outputTokens:700000,totalTokens:7700000,reasoningTokens:0},context:{pressureTokens:26000,contextWindow:100000}}:{...actual,enabled};
+ const props={t,useChat:select=>select({legacy:{nodes:[]}}),usePerformanceUsage:select=>select(mode),useProjection:key=>key==='amrCodexMetrics'?metrics:undefined};
+ return <section data-native-case="metrics"><h2>Codex CLI 运行统计</h2><div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:24,padding:24,marginBottom:16}}><p>发消息或创建任务，/ 调用指令，@ 文件或对话</p><div style={{display:'flex',justifyContent:'space-between',marginTop:50}}><span>完全权限</span><span>Codex CLI</span></div></div><div data-composer-dock style={{display:'flex',alignItems:'center',justifyContent:'center',gap:28}}><Activity {...props}/><Usage {...props}/><Meter {...props}/></div></section>;
+}
 const noop=()=>{};
 let HeroWithCli,HeaderCli;
 installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{HeaderCli=component;}}},React,primitives,
@@ -148,4 +160,4 @@ function FormCase(){
  return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
   useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);

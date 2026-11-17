@@ -13,6 +13,8 @@ import { MemoryTools } from './memory-tools.js';
 import { OaAuth } from "./oa-auth.js";
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
+import { CodexRuntime } from "./codex-runtime.js";
+import { codexMetricsProjection } from "./codex-metrics.js";
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
@@ -23,6 +25,7 @@ export const inject = [
   "sessionQuery",
   "sessionPersistence",
   "sessions",
+  "sessionProjections",
   "agentPresets",
   "tokenMeter",
   "agents",
@@ -51,7 +54,9 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
     if(typeof llm.isAgentLoopRequest==="function")isNativeRequest=llm.isAgentLoopRequest;
     if (["fileHandleText", "offloadedImageText", "requestImageHandleText"].every(key => typeof llm[key] === "function") && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
-  const host = new DshHost(ctx, root, packageRoot,isNativeRequest,codexSdk);
+  await ctx.sessionProjections.register(codexMetricsProjection);
+  const codexRuntime = new CodexRuntime(root);
+  const host = new DshHost(ctx, root, packageRoot,isNativeRequest,codexSdk,codexRuntime);
   ctx.effect(() => () => host.dispose());
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(
@@ -71,7 +76,7 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
   const handler = createHandler(workbench, packageRoot, req => {
     const admission = ctx.connection.admit(req);
     return "rejection" in admission ? admission.rejection : admission.peer.principal.kind === "owner" ? undefined : 403;
-  }, updates);
+  }, updates, codexRuntime);
   ctx.effect(() =>
     ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
   );

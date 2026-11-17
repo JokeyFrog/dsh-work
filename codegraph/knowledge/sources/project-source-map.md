@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 Windows Codex 环境设置与原生统计以[执行底座](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)、[当前摘要](../current/project-harness.md)及[分层验收](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)为准：已安装 PowerShell 自动发现/手动选择、下一轮恢复线程、整轮累计 token 与原生统计组件。当前本机 CLI/SDK 和浏览器合成验证不替代 Windows 桌面或发布验收。
+
 2026-11-17 下载后点击附件名打开文件以[文件契约](../../../docs/browser-files-and-cast.md#文件接口与保存)、[当前摘要](../current/work-surface.md#下载后点击文件名打开2026-11-17)、[验收](../../../docs/verification/2026-11-17-message-open-downloaded-file.md)和[开发记录](../history/20261117-message-open-downloaded-file.md)核对：使用本客户端真实保存回执，经原生默认应用打开文件；2bcf6a5dea85 已准备为本机下一次启动入口，用户自行重启，真实加载及打开未验收，具体边界见[本机环境](../../../docs/environments/local-dsh.md#发布来源)。
 
 2026-11-17 消息 PDF 后缀和紧凑文件操作以[文件接口契约](../../../docs/browser-files-and-cast.md#文件接口与保存)、[当前摘要](../current/work-surface.md#消息附件下载及图标2026-11-17)、[验收](../../../docs/verification/2026-11-17-message-file-download.md)与[开发记录](../history/20261117-message-file-download.md)核对：通用 MIME 曾使已安装 DSH 将完整 PDF 保存为 bin，修正类型并按真实客户端保存回执提供图标文件夹操作。最终 3a3311dd8ace 已实际重载，真实 PDF 后缀/字节/摘要与访达定位均通过，原业务记录和 6074 个会话前缀保留，详见[本机环境](../../../docs/environments/local-dsh.md#发布来源)。

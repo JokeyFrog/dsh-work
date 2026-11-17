@@ -1,8 +1,20 @@
 ---
 status: current
-updated: 2026-11-16
+updated: 2026-11-17
 ---
 # 项目执行底座
+
+## Windows Shell 与运行统计（2026-11-17）
+
+“设置 → Codex CLI 运行环境”支持自动选择本机已安装的最新 PowerShell 7+（稳定版优先）、重新检测、从检测结果选择或填写 `pwsh.exe` 绝对路径。检测 PATH、Program Files 下的 PowerShell 版本目录和用户安装/WindowsApps 入口，使用无 profile、非交互、限时探测取得真实 PSHOME 路径；按实际数字版本排序、去重。不会下载安装 PowerShell。偏好在插件数据目录 `codex-runtime.json` 原子保存，手动路径验证失败保留旧设置；自动发现缓存 60 秒，启动前再次验证，自动候选消失时重新检测。
+
+只为自有 Codex 子进程把所选目录置于 PATH 首位并启用 Python UTF-8，保留全局环境与 Codex 配置。未找到 PowerShell 7 或手动路径失效时明确报错。设置变化从下一回合生效：Shell 路径或版本变化时关闭空闲旧 executor，恢复同一原生线程；原进程内的临时终端结束。运行中的回合继续使用原配置。每回合在原始用户输入之前附加 Windows 环境提示，建议使用所选脚本解释器、原生 apply_patch、逐项校验退出码、UTF-8 文本及长期服务就绪回执；不替换用户已有 Codex developer instructions，不改写模型生成的命令或原生工具执行。`plugin:amr-codex/runtime` 记录 CLI 入口/userAgent、插件版本、模型/思考等级、权限、所选 Shell 与 UTF-8 状态；实际命令以原生 commandExecution 回执为准，不记录提供方凭据。
+
+原生 composer 的 activity、usage 与 context meter 继续由 DSH 组件呈现；插件通过 `sessionProjections` 注册 `amrCodexMetrics` 并替换 Codex 对话的投影读数。统计范围是该对话升级后采集的 Codex 请求，详情标题标识 Codex CLI；切回 DSH 使用原生统计。轮数按 DSH 回合去重，步骤按原生模型请求计数；同轮累计每次请求的未缓存输入、缓存读取和输出，reasoning 已包含于输出，不重复计费。恢复时忽略提交前的历史 tokenUsage；重复通知、重放和 fork 前缀不重复累计，迟到子线程回执归属原 run。宿主 assistant usage 同步使用整轮累计值。
+
+Responses 请求和返回字节保持原样。旁路有限缓冲观察 SSE 完成用量与首个 delta，统计请求时间、首 token 延迟及解码速率；工具时间单独计量，缺少时间样本时不伪造 tok/s。上下文使用父线程最新 `last.totalTokens` 与 CLI 报告的 `modelContextWindow`，不套用 DSH 自身提示词的组成估算。用量/上下文持久化为 `plugin:amr-codex/metrics`，客户端不扫描分页聊天记录。旧日志缺少这些数据时无法追补真实速率。
+
+接口为 `GET codex-runtime/status`、`POST codex-runtime/detect {}`、`POST codex-runtime/configure {mode:"auto"}` 或 `{mode:"manual",path}`，沿用 owner Peer、客户端标识和严格输入校验；macOS/Linux 返回平台状态，不能保存 Windows 路径设置。调用方为[设置页](../web/codex-runtime.tsx)，执行侧为[环境服务](../src/codex-runtime.ts)和[原生适配器](../src/codex-harness.ts)。[验证记录](verification/2026-11-17-codex-runtime-metrics.md)区分合成测试、真实 CLI/SDK 与 Windows 桌面验收。
 
 ## 合入后分层验收（2026-11-16）
 

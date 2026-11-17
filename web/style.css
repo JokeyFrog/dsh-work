@@ -3000,6 +3000,12 @@ dialog::backdrop {
 .settings-section-heading h2 { font-size:16px;font-weight:600;margin:0;line-height:24px }
 .settings-section-heading>button { margin-left:auto;min-height:32px;font-size:13px;padding:5px 10px }
 .account-settings-section { padding-bottom:28px;border-bottom:1px solid var(--line) }
+.codex-runtime-settings form { display:grid;gap:18px;max-width:800px }
+.codex-runtime-settings label { display:grid;gap:8px;min-width:0 }
+.codex-runtime-settings :is(input,select) { width:100%;min-width:0 }
+.codex-runtime-settings p { color:var(--muted);line-height:1.6 }
+.codex-runtime-settings .account-sync-details { grid-template-columns:minmax(120px,1fr) minmax(0,3fr);margin:0 }
+.codex-runtime-settings [role=alert] { color:var(--danger) }
 .account-profile-row { display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0 }
 .account-profile { display:flex;align-items:center;gap:12px;min-width:0 }
 .account-initial { display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;background:var(--surface-soft,#f3f4f6);color:var(--text-secondary);font-size:18px;font-weight:500 }

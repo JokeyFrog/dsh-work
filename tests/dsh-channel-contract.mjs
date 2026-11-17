@@ -29,10 +29,12 @@ try {
   // Services must be owned by a sibling plugin. Root-owned services and plain
   // objects bypass Cordis's dependency gate and hide missing production injects.
   const runtime=new Context();
+  const {SessionProjectionRegistry}=await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-session-projection/lib/index.js')));
+  await runtime.plugin(SessionProjectionRegistry);
   const {default:LocalCredentialProvider}=await import(pathToFileURL(join(sdk,'@deepseek-ai/dsh-credentials-local/lib/index.js')));
   const nativeCredentials=await runtime.plugin(LocalCredentialProvider,{path:join(root,'native-credentials.yaml'),watch:false});
   const services=await runtime.plugin({name:'contract-services',apply(provider){
-    for(const name of new Set([...inject,'sessions'])) if(name!=='credentials')provider.provide(name,ctx[name]??{});
+    for(const name of new Set([...inject,'sessions'])) if(!['credentials','sessionProjections'].includes(name))provider.provide(name,ctx[name]??{});
   }});
   // Exercise the actual bundled entrypoint: a disposed Cordis scope must stop
   // Workbench timers, not merely make its injected service proxies inactive.
@@ -51,6 +53,12 @@ try {
       assert.equal((await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
       const response=await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner',Host:'dsh.internal',Origin:'https://dsh.internal'}});
       assert.equal(response.status,200);assert.equal((await response.json()).fileName,'AmrMeetingCast.exe');
+      const runtimeUrl=url.replace('cast/portable-status','codex-runtime/status');
+      assert.equal((await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
+      const settings=await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner'}});
+      assert.equal(settings.status,200);assert.equal((await settings.json()).platform,process.platform);
+      const invalid=await fetch(runtimeUrl.replace('/status','/configure'),{method:'POST',headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner','Content-Type':'application/json'},body:'{"mode":"invalid"}'});
+      assert.equal(invalid.status,400);
     } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
     await actual.dispose();
     assert.equal(cleared.size,timers.size,'actual plugin disposal must clear all three timers');

@@ -341,13 +341,10 @@ export class DshCodexBridge {
           }
         },
         notification: event => {
-          mirror.accept(event);
+          const metrics = mirror.accept(event);
           if (event.method === "turn/completed" && event.params?.threadId === mirror.threadId) {run.ended=true;run.nativeTurnId = event.params?.turn?.id;}
           if (event.method === "turn/completed" && event.params?.threadId === mirror.threadId && event.params?.turn?.status === "interrupted" && !signal.aborted) agent.cancel({kind:"user"});
-          if (!run.done && event.params?.threadId === mirror.threadId && event.method === "thread/tokenUsage/updated") {
-            const last = event.params?.tokenUsage?.last;
-            if (last) push({ type: "usage", usage: { inputTokens: Math.max(0, last.inputTokens - (last.cachedInputTokens ?? 0)), outputTokens: last.outputTokens, cacheReadTokens: last.cachedInputTokens ?? 0, reasoningTokens: last.reasoningOutputTokens ?? 0, totalTokens: last.totalTokens } });
-          }
+          if (!run.done && metrics?.usage) push({ type: "usage", usage: metrics.usage });
         },
         message() {},
         finished: async outcome => {

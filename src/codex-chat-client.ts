@@ -1,9 +1,11 @@
 import { CodexToolArgs, codexImages, reduceCodexItem, type CodexItemState } from "./codex-chat-state.js";
 import { codexQuestionComposer } from "./codex-question.js";
+import { codexMetricsComponent } from "./codex-metrics-client.js";
 
 /** Native Chat nodes over Codex events. This layer never starts, edits or schedules CLI work. */
 export function installCodexChat(ctx: any, React: any, primitives: any, decorate: (slot: string, wrap: any, all?: boolean) => void) {
   decorate("conversation.composer", (Native: any) => codexQuestionComposer(React, primitives, Native), true);
+  for (const slot of ["conversation.composer", "conversation.composer.dock"]) decorate(slot, (Native: any) => codexMetricsComponent(React, Native), true);
   const registry = ctx.uiConversation.events;
   registry.register({
     kind: "amr-codex-step", target: "chat",
@@ -16,7 +18,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
   });
   registry.register({
     kind: "amr-codex-metadata", target: "chat",
-    match: Object.fromEntries(["plugin:amr-codex/thread", "plugin:amr-codex/checkpoint", "plugin:amr-codex/subagent"].map(type => [type, (e: any) => ({ id: String(e.seq), role: "start", exclusive: true })])),
+    match: Object.fromEntries(["plugin:amr-codex/thread", "plugin:amr-codex/checkpoint", "plugin:amr-codex/subagent", "plugin:amr-codex/metrics", "plugin:amr-codex/runtime"].map(type => [type, (e: any) => ({ id: String(e.seq), role: "start", exclusive: true })])),
     start: () => ({}), update: () => ({}),
     buildViewNode: () => null,
   });

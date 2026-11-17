@@ -5,6 +5,8 @@ import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
+import { CodexRuntime, powershellEnvironment, windowsInstructions } from "./codex-runtime.js";
+import packageInfo from "../package.json" with { type: "json" };
 
 export type CodexNotification = { method: string; params?: any };
 export type CodexRun = (() => void) & {
@@ -46,9 +48,9 @@ export interface CodexHarnessInput {
 
 /** A persistent, unmodified app-server per DSH conversation; Codex owns its live harness. */
 export class CodexHarness {
-  private clients = new Map<string, { begin(input: CodexHarnessInput): Promise<CodexRun>; dispose(): void }>();
+  private clients = new Map<string, { begin(input: CodexHarnessInput): Promise<CodexRun>; dispose(): void; fingerprint: string; idle(): boolean; thread(): NonNullable<CodexHarnessInput["thread"]> }>();
   private disposers = new Set<() => void>();
-  constructor(private options: { home?: string } = {}) {}
+  constructor(private options: { home?: string; runtime?: CodexRuntime } = {}) {}
   dispose() { for (const dispose of this.disposers) dispose(); }
   release(sessionId: string) {
     const client=this.clients.get(sessionId);
@@ -60,11 +62,21 @@ export class CodexHarness {
     initial.signal?.throwIfAborted();
     if (!/^[\w-]+$/.test(initial.id)) throw Error("Codex CLI 任务标识无效");
     const key = initial.sessionId;
+    const runtime = await this.options.runtime?.launch();
+    const fingerprint = runtime?.fingerprint ?? "default";
     const cached = key && this.clients.get(key);
-    if (cached) return cached.begin(initial);
+    if (cached && cached.fingerprint === fingerprint) return cached.begin(initial);
+    if (cached) {
+      if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束，PowerShell 设置将在下一轮生效");
+      initial = { ...initial, thread: initial.thread ?? cached.thread() };
+      cached.dispose();
+    }
     const launch = await codexLaunch();
     const lifetime = new AbortController();
-    const relay = await codexRelay(initial.model, lifetime.signal);
+    const relay = await codexRelay(initial.model, lifetime.signal, (thread, turn, metric) => {
+      const observer = turn ? observers.get(turn) ?? input.notification : input.notification;
+      try { observer?.({ method: "amr/responseMetric", params: { threadId: thread ?? threadId, turnId: turn, metric } }); } catch {}
+    });
     const config: Record<string, unknown> = {
       model_provider: "amr_dsh", model: initial.model.model,
       "model_providers.amr_dsh": {
@@ -74,7 +86,7 @@ export class CodexHarness {
       },
       ...(initial.model.contextWindow ? { model_context_window: initial.model.contextWindow } : {}),
     };
-    const env: NodeJS.ProcessEnv = { ...launch.env, AMR_CODEX_RELAY_TOKEN: relay.token };
+    const env: NodeJS.ProcessEnv = { ...(runtime?.shell ? powershellEnvironment(launch.env, runtime.shell.path) : launch.env), AMR_CODEX_RELAY_TOKEN: relay.token };
     if (this.options.home) env.CODEX_HOME = this.options.home;
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -87,6 +99,7 @@ export class CodexHarness {
     let nextId = 1, buffer = "", threadId = "", turnId = "";
     let cancelling = false, interruptSent = false, result: string | undefined;
     let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
+    let userAgent: string | undefined;
     let finishing: Promise<void> | undefined;
     let resolveSettled = () => {};
     let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
@@ -201,8 +214,14 @@ export class CodexHarness {
         if (input.notification) observers.set(turnId,input.notification);
         interrupt();
       }
+      if (message.method === "turn/started" && !parentThread && !terminal && input.notification && typeof message.params?.turn?.id === "string") observers.set(message.params.turn.id, input.notification);
       const observer = observers.get(message.params?.turnId ?? message.params?.turn?.id) ?? input.notification;
-      try { observer?.(message); } catch {} // Presentation subscribers cannot stop the native harness.
+      // Resume/start may publish the previous thread sample before a new turn exists.
+      if (message.method !== "thread/tokenUsage/updated" || (parentThread
+        ? submitted && !terminal && !!turnId && (!message.params?.turnId || message.params.turnId === turnId)
+        : observers.has(message.params?.turnId))) {
+        try { observer?.(message); } catch {} // Presentation subscribers cannot stop the native harness.
+      }
       if (message.method === "serverRequest/resolved") interactions.get(message.params?.requestId)?.abort();
       if (terminal || !parentThread || message.params?.turnId && turnId && message.params.turnId !== turnId) return;
       if (message.method === "item/completed" && message.params?.item?.type === "agentMessage") {
@@ -262,12 +281,13 @@ export class CodexHarness {
         abort.signal.throwIfAborted();
         input.signal?.throwIfAborted();
         currentEffort=input.model.effort ?? defaultEffort;
+        try { input.notification?.({ method: "amr/runtime", params: { threadId, cli: launch.executable, userAgent, pluginVersion: packageInfo.version, model: input.model.model, effort: currentEffort, contextWindow: input.model.contextWindow, policy: codexTurnPolicy(input.policy, input.cwd), shell: runtime?.shell ?? null, pythonUtf8: runtime?.shell ? true : undefined } }); } catch {}
         submitted=true;
         const started = await request("turn/start", {
           threadId, cwd:input.cwd, model:input.model.model,
           ...codexTurnPolicy(input.policy, input.cwd),
           ...(input.model.effort ? {effort:input.model.effort} : {}),
-          input:[{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
+          input:[...(runtime?.shell ? [{type:"text",text:windowsInstructions(runtime.shell),text_elements:[]}] : []),{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
         });
         turnId=started.turn?.id ?? turnId;
         if (input.notification && turnId) observers.set(turnId,input.notification);
@@ -285,7 +305,8 @@ export class CodexHarness {
     };
     try {
       initial.signal?.throwIfAborted();
-      await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:"0.2.0"},capabilities:{experimentalApi:true}});
+      const initialized = await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:packageInfo.version},capabilities:{experimentalApi:true}});
+      if (typeof initialized?.userAgent === "string") userAgent = initialized.userAgent.slice(0, 256);
       initial.signal?.throwIfAborted();
       send({method:"initialized",params:{}});
       const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
@@ -300,7 +321,7 @@ export class CodexHarness {
       defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;
       currentEffort=created.reasoningEffort ?? null;
       terminal=true;
-      if(key)this.clients.set(key,{begin,dispose});
+      if(key)this.clients.set(key,{begin,dispose,fingerprint,idle:()=>terminal && !disposing,thread:()=>({id:threadId,defaultEffort,lastTurnId:turnId || undefined})});
       return await begin(initial);
     } catch(error) {
       if(!finishing)await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});

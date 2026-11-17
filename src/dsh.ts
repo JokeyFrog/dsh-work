@@ -17,6 +17,8 @@ import { draftSchema } from "./validation.js";
 import { z } from "zod";
 import { controllerMemoryToolName } from './memory-tools.js';
 import { DshCodexBridge } from "./dsh-codex-bridge.js";
+import { CodexHarness } from "./codex-harness.js";
+import type { CodexRuntime } from "./codex-runtime.js";
 import { DshConversations } from "./dsh-conversations.js";
 import type { CodexInputSdk } from "./codex-input.js";
 import { codexProfile, codexProviders } from "./dsh-codex-model.js";
@@ -108,8 +110,9 @@ export class DshHost implements Host {
     private packageRoot: string,
     isNativeRequest?: (request:unknown)=>boolean,
     codexSdk?: CodexInputSdk,
+    codexRuntime?: CodexRuntime,
   ) {
-    this.codex = new DshCodexBridge(ctx,root,isNativeRequest,codexSdk);
+    this.codex = new DshCodexBridge(ctx,root,isNativeRequest,codexSdk,new CodexHarness({runtime:codexRuntime}));
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
       await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));

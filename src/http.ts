@@ -16,6 +16,7 @@ import { emptyState } from "./store.js";
 import { CastError } from "./cast-package.js";
 import { portableCastStatus } from "./cast-portable.js";
 import type { PluginUpdates } from "./plugin-updates.js";
+import type { CodexRuntime } from "./codex-runtime.js";
 
 const network = z.enum([
   "blue",
@@ -66,7 +67,7 @@ function sameOrigin(req: IncomingMessage) {
   }
 }
 export type RequestAccess = (req: IncomingMessage) => 401 | 403 | undefined;
-export function createHandler(workbench: Workbench, packageRoot: string, access?: RequestAccess, updates?: PluginUpdates) {
+export function createHandler(workbench: Workbench, packageRoot: string, access?: RequestAccess, updates?: PluginUpdates, codexRuntime?: CodexRuntime) {
   const sendSnapshot=createSnapshotResponder();
   const previews = new Map<string, { args: string[]; expires: number }>();
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -145,7 +146,14 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       )
         return;
       const input = read ? {} : await body(req);
-      if (route.startsWith("updates/")) {
+      if (route.startsWith("codex-runtime/")) {
+        if (!codexRuntime) throw Error("请从 DSH 打开 Codex 运行设置");
+        if (read && route === "codex-runtime/status") result = await codexRuntime.status();
+        else if (!read && route === "codex-runtime/detect") { z.object({}).strict().parse(input); result = await codexRuntime.status(true); }
+        else if (!read && route === "codex-runtime/configure") result = await codexRuntime.configure(input);
+        else throw Error("不支持的 Codex 设置操作");
+      }
+      else if (route.startsWith("updates/")) {
         if (!updates) throw new Error("请从 DSH 打开插件更新");
         if (read && route === "updates/status") result = updates.snapshot();
         else if (!read && route === "updates/check") { z.object({}).strict().parse(input); await updates.check(true); result = updates.snapshot(); }
