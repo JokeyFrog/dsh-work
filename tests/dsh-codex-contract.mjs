@@ -2,13 +2,15 @@
 // The provider is synthetic; Codex executes only files inside the temporary fixture.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp,mkdir,writeFile,readFile,rm } from "node:fs/promises";
+import { mkdtemp,mkdir,writeFile,readFile,rm,realpath } from "node:fs/promises";
 import { resolve,join } from "node:path";
 import { tmpdir } from "node:os";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
-import { DshCodexBridge } from "../src/dsh-codex-bridge.ts";
+import { DshHost } from "../src/dsh.ts";
+import { readProgressionReport } from "../src/controller-progression.ts";
+import { MemoryTools } from "../src/memory-tools.ts";
 import { CodexHarness } from "../src/codex-harness.ts";
 import { codexMetricsProjection } from "../src/codex-metrics.ts";
 import { nativeLoop } from "./dsh-native-loop.mjs";
@@ -77,6 +79,9 @@ const server=createServer(async(req,res)=>{
   }else if(mode==="nine"&&wire===1){
    const current=JSON.stringify(body.input.findLast(m=>m.role==="user"&&JSON.stringify(m).includes("九张图片")));
    const count=(current.match(/data:image\/png;base64,/g)??[]).length;assert.equal(count,9);output=[message(finalText)];
+  }else if(mode==="work-report"){
+   assert.ok(inputs.includes("AMR_RESULT"),"explicit Work acceptance contract must reach native Codex");
+   output=[message("核对完成\nAMR_RESULT\n"+JSON.stringify({status:"ready",summary:"已核对项目",questions:[],nextStep:"修复",evidence:["README.md"],checks:[]}))];
   }else output=[message(finalText)];
   res.writeHead(200,{"Content-Type":"text/event-stream"});
   const event=(type,data)=>res.write("data: "+JSON.stringify({type,...data})+"\n\n");
@@ -153,7 +158,7 @@ const harness=new CodexHarness({home});
 const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
 harness.start=async input=>{
  assert.equal(input.policy.sandbox,mode==="full-access"?"danger-full-access":"read-only");
- assert.equal(input.policy.approvalPolicy,mode==="full-access"?"never":"on-request");
+ assert.equal(input.policy.approvalPolicy,["full-access","work-report"].includes(mode)?"never":"on-request");
  const control=await nativeStart(input),nativeSteer=control.steer;
  control.steer=async(...args)=>{
   const restored=session.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init());
@@ -163,13 +168,32 @@ harness.start=async input=>{
  };
  return control;
 };
-const bridge=new DshCodexBridge(ctx,root,isAgentLoopRequest,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent},harness);
+const host=new DshHost(ctx,root,root,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent});
+const bridge=host.codex; bridge.runner=harness;
+await mkdir(join(cwd,".dsh"));await writeFile(join(cwd,".dsh/memory-center.json"),"invalid JSON");
+const memory=new MemoryTools({s:{account:{username:"fixture"},paused:false,projects:[{name:"fixture",target:{kind:"local",path:await realpath(cwd)}}]},controller:{},memory:{installationSession:async()=>undefined,finishConversation:async()=>{}}},ctx);
+// The exact memory plugin failure remains reachable under DSH, while Codex never binds it.
+await assert.rejects(memory.bind(agent,new AbortController().signal),/JSON/);
+host.memoryTools={bind:async(subject,signal,allowed)=>{if(await bridge.enabled(subject.id))await memory.bind(subject,signal,allowed);},finished:async()=>{}};
+const {BasicCompactionEngine}=await load("dsh-compaction-basic");
+const compression=new BasicCompactionEngine(ctx,{auto:true});
+let codexPreparation=0,pressureCalls=0;
+compression.compactIfNeeded=async(subject)=>{pressureCalls++;assert.equal(await bridge.enabled(subject.id),false,"Codex must never run DSH pressure compaction");return null;};
+compression.compactPressure=async(subject)=>{assert.equal(await bridge.enabled(subject.id),false,"Codex must never run DSH model-switch compaction");return null;};
+for (const [service,method] of [[ctx.tools,"resolve"],[ctx.systemPrompt,"assemble"]]) {
+ const original=service[method];service[method]=async function(input){
+  const subject=input.agent??input.scope;
+  if(subject?.id&&await bridge.enabled(subject.id)){codexPreparation++;throw Error("DSH preparation reached Codex");}
+  return original.call(this,input);
+ };
+}
+await bridge.ready;
 bridge.bind(()=>({harness:projectHarness,assistant:{provider:"fixture",model:"fixture-coder",name:"项目",path:cwd}}));
 ctx.on("agent/pre-step", async (_event, next) => {
  const decision = await next();
  if (decision.kind === "reject") return decision;
  return { ...decision, messages: [...decision.messages, ...["agent-instructions", "runtime-context", "skill-catalog", "skill-invocation", "time-context"].map(kind =>
-  ({ role: "user", source: { kind }, content: [{ type: "text", text: "DSH_INJECTED_" + kind }] }))] };
+  ({ id: randomUUID(), role: "user", source: { kind }, content: [{ type: "text", text: "DSH_INJECTED_" + kind }] }))] };
 });
 async function chat(text,content=[]){
  wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text},...content]}));
@@ -178,6 +202,18 @@ async function chat(text,content=[]){
  assert.equal(end.data.reason.kind,"completed",JSON.stringify(end));
  return session.snapshotEvents().findLast(e=>e.type==="assistant/message").data.message.content.filter(b=>b.type==="text").map(b=>b.text).join("\n");
 }
+const workers=[];
+ctx.sessionController={
+ create:async({sessionId})=>{
+  const workerSession=Session.create(sessionId),leave=sessions.enter(workerSession);await sessions.announce(workerSession);
+  const worker=new ReactLoopAgent(ctx,sessionId,{provider:"fixture",model:"fixture-coder"},workerSession,{
+   modelSelection:()=>workerSession.snapshotEvents().reduce((state,event)=>modelProjection.apply(state,event),modelProjection.init()),
+   inbox:()=>workerSession.snapshotEvents().reduce((state,event)=>inboxProjection.apply(state,event),inboxProjection.init()),
+  },0,new AbortController().signal);
+  const detach=agents.enter(worker);await agents.announce(worker,"startup");workers.push({worker,leave,detach});return {sessionId};
+ },
+ prompt:async({sessionId,requestId,content})=>{agents.get(sessionId).followup(createUserMessage({source:{kind:"user",rpcId:requestId},content}));},
+};
 const results={};
 try{
  projectHarness="dsh";
@@ -257,13 +293,48 @@ try{
  await bridge.selectConversation(session.id,"dsh");assert.equal(await chat("由对话下拉切回 DSH"),"Native DSH call");
  results.conversationCliSwitch=true;results.nativeThreadPreserved=true;
  await bridge.configure(session.id,"codex");mode="plain";assert.equal(await chat("已派发底座仍冻结为 Codex"),finalText);results.frozenDispatch=true;
+ mode="plain";wire=0;
+ const requestsBeforeFlush=requests.length,normalFlush=ctx.sessions.flush;
+ let enterFlush,releaseFlush,heldFlush=false;
+ const flushEntered=new Promise(r=>enterFlush=r),flushGate=new Promise(r=>releaseFlush=r);
+ ctx.sessions.flush=async subject=>{
+  if(subject===session&&!heldFlush&&subject.snapshotEvents().at(-1)?.type==="turn/end"){
+   heldFlush=true;enterFlush();await flushGate;
+  }
+ };
+ agent.inbox.splice("next-step",Infinity,0,[createUserMessage({source:{kind:"working-directory"},content:[{type:"text",text:"DSH_INJECTED_RESTORED_NOTICE"}]})]);
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"FLUSH_BOUNDARY_A"}]}));
+ await flushEntered;releaseFlush();
+ void Promise.resolve().then(()=>agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"FLUSH_BOUNDARY_B"}]})));
+ await agent.whenIdle();ctx.sessions.flush=normalFlush;
+ assert.equal(requests.length,requestsBeforeFlush+2);assert.equal(agent.inbox.nextTurn.length,0);results.completionWakeRetained=true;results.generatedNoticesDoNotWakeCodex=true;
+ const beforeMaintenance=requests.length;let endMaintenance;
+ const maintenance=agent.runMaintenance(()=>new Promise(r=>endMaintenance=r));
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"MAINTENANCE_STOP"}]}));
+ agent.cancel({kind:"user"},{keepInbox:true});endMaintenance();await maintenance;await agent.whenIdle();
+ assert.equal(requests.length,beforeMaintenance);assert.equal(agent.inbox.nextTurn.length,1);agent.cancel({kind:"user"});results.maintenanceStopRetainsQueue=true;
  mode="cancel";const reached=new Promise(r=>cancelReached=r);wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"暂停这一轮"}]}));
- await reached;agent.cancel({kind:"user"});await agent.whenIdle();
+ await reached;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"QUEUED_BEFORE_STOP"}]}));
+ agent.cancel({kind:"user"},{keepInbox:true});await agent.whenIdle();
+ assert.equal(agent.inbox.nextTurn.length,1,"Stop must preserve queued input without executing it");assert.equal(wire,1);
+ agent.cancel({kind:"user"});
+ const immediateBefore=requests.length;
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"IMMEDIATE_STOP"}]}));agent.cancel({kind:"user"},{keepInbox:true});await agent.whenIdle();
+ assert.equal(requests.length,immediateBefore,"synchronous Stop must cancel before native admission");assert.equal(agent.inbox.nextTurn.length,1);agent.cancel({kind:"user"});results.stopPreservesQueueWithoutExecuting=true;
  assert.equal(session.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"aborted");results.cancel=true;
+ const turns=session.snapshotEvents().filter(e=>e.type==="turn/start").map(e=>e.data.turn);
+ assert.equal(new Set(turns).size,turns.length,"CLI switching must preserve distinct DSH turn identities");
+ assert.equal(codexPreparation,0);assert.ok(pressureCalls>0);results.noDshPreparationOrCompaction=true;results.malformedMemoryIsolated=true;
+ mode="work-report";wire=0;
+ const workId=await host.start({kind:"local",workspaceId:"project",name:"fixture",path:cwd},
+  {provider:"fixture",model:"fixture-coder",name:"fixture",path:cwd},"核对 README.md 后交回调查结果","work-report",async()=>{},false,true,"standard",[],undefined,"amr-result","codex");
+ await agents.get(workId).whenIdle();
+ const receipt=await host.observe(workId);assert.equal(receipt.state,"done");assert.equal(readProgressionReport(receipt.result).status,"ready");results.workReportThroughNativeCli=true;
  const homeText=await readFile(join(root,"codex-threads",session.id+".json"),"utf8");assert.ok(!homeText.includes(key));
  await writeFile(".runtime/native-chat-compat/native-sdk-results.json",JSON.stringify({result:"PASS",...results,requests:requests.length},null,2));
  console.log(JSON.stringify({result:"PASS",...results,requests:requests.length}));
 }finally{
- bridge.dispose();agent.cancel({kind:"disposed"});await agent.whenIdle();detach();await agent.scope.dispose();leave();await ctx.fiber.dispose();
+ await host.dispose();for(const {worker,leave,detach} of workers){worker.cancel({kind:"disposed"});await worker.whenIdle();detach();await worker.scope.dispose();leave();}
+ agent.cancel({kind:"disposed"});await agent.whenIdle();detach();await agent.scope.dispose();leave();await ctx.fiber.dispose();
  server.closeAllConnections();server.close();await new Promise(r=>setTimeout(r,100));await rm(root,{recursive:true,force:true});await rm(cwd,{recursive:true,force:true});
 }

@@ -89,15 +89,17 @@ function buildCase(name){
  a.replaceWindow(name==="replay"?data.history.map(event=>({type:"event",event})):[],false);a.activateTarget("chat");
  if(name==="replay")return a;
  const stream=new ClientAssistantStream();stream.replace([]);
+ let codexStarted=false;
  for(const row of data.trace){
+  if(row.kind==="durable"&&row.event.type==="plugin:amr-codex/start")codexStarted=true;
   const result=row.kind==="frame"?stream.acceptFrame(row.frame):stream.acceptDurable({type:"event",event:row.event});
   if(result?.type==="publish"||result?.type==="transient"){a.append(result.entry);if(result.retireAttemptId)a.settleAssistant(result.retireAttemptId);}
   else if(result?.type==="settlement")a.settleAssistant(result.attemptId,result.entry);
   else if(result?.type==="abandonment")a.settleAssistant(result.attemptId);
   a.flush();
   if(name==="live"&&row.kind==="durable"&&row.event.type==="plugin:amr-codex/item"&&row.event.data.events.some(e=>e.method==="item/started"&&e.params?.item?.type==="commandExecution"))break;
-  if(name==="answer-live"&&row.kind==="frame"&&row.frame.type==="chunk"&&row.frame.chunk?.type==="block-end")break;
-  if(name==="settled"&&row.kind==="frame"&&row.frame.type==="end")break;
+  if(name==="answer-live"&&codexStarted&&row.kind==="durable"&&row.event.type==="plugin:amr-codex/item"&&row.event.data.events.some(e=>e.method==="item/completed"&&e.params?.item?.type==="agentMessage"&&e.params.item.phase!=="commentary"))break;
+  if(name==="settled"&&codexStarted&&row.kind==="durable"&&row.event.type==="plugin:amr-codex/item"&&row.event.data.events.some(e=>e.method==="amr/settled"))break;
  }
  return a;
 }

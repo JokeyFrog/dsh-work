@@ -6,6 +6,11 @@ export interface CodexInputSdk {
   emitAgentEvent?(ctx: any, agent: any, name: string, data: unknown): void;
 }
 
+/** DSH-generated rules and runtime notices are not native user input. */
+export function codexUserMessage(message: any): boolean {
+  return message.role === "user" && (!message.source || message.source.kind === "user");
+}
+
 /** Convert only newly admitted DSH inputs; Codex retains and compacts its own history. */
 export async function codexInput(
   ctx: any, messages: any[],
@@ -17,7 +22,7 @@ export async function codexInput(
     signal.throwIfAborted();
     // DSH labels generated rules, skills and reminders as user messages too.
     // Native Codex discovers these itself; forward only actual submitted input.
-    if (message.role !== "user" || (message.source && message.source.kind !== "user")) continue;
+    if (!codexUserMessage(message)) continue;
     const content: any[] = [];
     for (const block of message.content ?? []) {
       if (block.type === "file") {

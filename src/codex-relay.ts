@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import type { CodexModel } from "./dsh-codex-model.js";
+import { codexDiagnostic } from "./codex-diagnostics.js";
 import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
@@ -72,9 +73,20 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       const meter = metric && url.pathname === "/v1/responses" ? responseMeter(receipt => metric(thread, turn, receipt)) : undefined;
       const upstream = await fetch(selected.baseURL + url.pathname.slice(3) + url.search, options);
       if (!upstream.ok || !upstream.body) {
-        await upstream.body?.cancel();
+        // Preserve native error codes/types and backoff/request identities. Bound an untrusted body.
+        const chunks: Uint8Array[] = []; let length = 0;
+        if (upstream.body) for await (const chunk of upstream.body) {
+          chunks.push(chunk.subarray(0, Math.max(0, 65536 - length))); length += chunk.length;
+          if (length >= 65536) break;
+        }
+        const text = codexDiagnostic(Buffer.concat(chunks).toString("utf8"), [token, ...Object.values(selected.headers)]);
+        let body;
+        try { body = JSON.parse(text); } catch { body = { error: { message: text || "Responses API 返回 HTTP " + upstream.status, type: "server_error" } }; }
+        upstream.headers.forEach((value, key) => {
+          if (/^(?:retry-after|x-request-id|request-id|x-ratelimit-[\w-]+)$/i.test(key)) res.setHeader(key, codexDiagnostic(value, [token, ...Object.values(selected.headers)]));
+        });
         res.writeHead(upstream.status >= 400 ? upstream.status : 502, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "DSH Responses API 返回 HTTP " + upstream.status, type: "server_error" } }));
+        res.end(JSON.stringify(body));
         return;
       }
       // fetch decodes bodies; preserve protocol/rate headers, not the old wire framing.
@@ -89,7 +101,8 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       }
       res.end();
     } catch {
-      if (!res.headersSent) res.writeHead(502, { "Content-Type": "application/json" });
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(502, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "DSH Responses API 请求失败，请检查模型配置或连接", type: "server_error" } }));
     } finally {
       abort.abort();

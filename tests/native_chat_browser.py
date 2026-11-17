@@ -18,7 +18,7 @@ def verify_native_chat(page, base, out):
             if name != 'live':
                 expect(section.get_by_role('heading', name='核对结果', exact=True)).to_have_count(1)
                 expect(section.locator('code')).to_have_text('README.md')
-            states[name] = section.locator('[data-chat-flow-kind]').evaluate_all('(nodes) => nodes.filter(n => n.textContent.trim() && ["assistant-step","tool-call"].includes(n.dataset.chatFlowKind)).map(n => n.dataset.chatFlowKind)')
+            states[name] = section.locator('[data-chat-flow-kind]').evaluate_all('(nodes) => nodes.filter(n => n.textContent.trim() && !n.textContent.includes("Native DSH call") && ["assistant-step","tool-call"].includes(n.dataset.chatFlowKind)).map(n => n.dataset.chatFlowKind)')
         assert states['live'] == ['assistant-step', 'tool-call'], states
         for name in ['answer-live', 'settled', 'closed', 'replay']:
             assert states[name] == ['assistant-step', 'tool-call', 'assistant-step'], states
@@ -31,12 +31,15 @@ def verify_native_chat(page, base, out):
 
 def audit_native_chat(page, base, out):
     observations = {}
-    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress']
+    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered']
     for name in cases:
         page.goto(base + '/native-codex?mode=verbose&audit=' + name)
         page.wait_for_load_state('networkidle')
         section = page.locator('[data-native-case="replay"]')
         expect(section).to_be_visible()
+        if name == 'collaboration':
+            while section.locator('details:not([open]) > summary').count():
+                section.locator('details:not([open]) > summary').first.click()
         observations[name] = {
             'text': section.inner_text(),
             'imageCount': section.locator('img').count(),
@@ -50,6 +53,15 @@ def audit_native_chat(page, base, out):
     assert observations['mcp-image']['imageCount'] == 1, observations
     assert observations['mcp-image']['imagesDecoded'], observations
     assert 'iVBOR' not in observations['mcp-image']['text'], observations
+    for name in ['image-view', 'image-generation']:
+        assert observations[name]['imageCount'] == 1 and observations[name]['imagesDecoded'], observations[name]
+        assert 'iVBOR' not in observations[name]['text'], observations[name]
+    assert 'AUDIT_CHILD_RESULT' in observations['collaboration']['text'], observations['collaboration']
+    assert 'AUDIT_COLLAB_RESULT' in observations['collaboration']['text'], observations['collaboration']
+    assert 'AUDIT_NATIVE_ERROR' in observations['native-error']['text'], observations['native-error']
+    assert 'Codex 正在重试' in observations['native-retry']['text'], observations['native-retry']
+    assert 'Codex 已恢复' in observations['native-recovered']['text'], observations['native-recovered']
+    assert 'Codex 正在重试' not in observations['native-recovered']['text'], observations['native-recovered']
     assert all(not case['horizontalOverflow'] for case in observations.values()), observations
     result = {'status':'AUDIT_COMPLETE','nativeComponents':True,'observations':observations,
         'gaps':{

@@ -4,6 +4,14 @@ updated: 2026-11-17
 ---
 # 项目执行底座
 
+## 原生会话接管与审查修复（2026-11-17）
+
+[五项审查发现](analysis/2026-11-17-codex-simplicity-audit.md)已按[修复验证](verification/2026-11-17-codex-native-boundaries.md)收敛。`codex-conversation` 从 DSH 对话的 send/inbox 接收输入，直接调用 Codex app-server；只维护 DSH 的排队、状态、回合边界和持久显示记录。停止保留待发队列但不自动续跑，取消后的新输入才能重新唤醒；收尾期间追加输入不会丢失唤醒。DSH 生成的工作目录、权限等通知在输入入口丢弃，恢复队列和 steer 也只接受真实用户输入。Codex 回合不进入 DSH 的 pre-step、工具条件解析、提示装配、记忆绑定、请求重试、turn-stopping 或自动压缩。DSH 会话仍由原 driver 执行；模型目录与凭据解析、附件、工作目录及权限转交保留。
+
+适配器复用 DSH 0.2.2 的会话对象与生命周期。为保证切回 DSH 后回合编号不重复，仅同步闲置 driver 的 `phase.lastTurn` 游标；输入前检查其结构，不兼容时拒绝 Codex 发送。该游标属于已安装 SDK 的内部契约，升级 DSH 必须运行真实 SDK/CLI 契约测试。SDK 缺少事件接口时也明确失败，不能退回 DSH 执行。插件卸载恢复原方法并释放自有 Codex 进程。
+
+普通对话仅发送本次用户输入；即使在 DSH 与 Codex 间来回切换，也不补入中途的 DSH 历史。Work 的 `amr-result` 派发在明确的任务输入中附一次验收格式，普通对话没有此协议。DSH 派发仍使用原来的独立报告消息；业务报告读取和验收条件不变。任务简报不再指定 DSH 专属工具名，原生 CLI 按自己的工具和权限完成任务。
+
 ## 原生输入边界（2026-11-17）
 
 用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，首次进入 Codex 仅发送当前回合输入；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://iris.hikvision.com.cn/chenzhijie5/czj-home/-/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
@@ -36,7 +44,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 ## 对话 CLI 与模型选择（2026-11-16）
 
-输入区从宿主读取选择与运行状态，运行中显示本回合实际使用的 CLI 并禁止切换；保存期间的新输入等待原子写入完成，保存失败保留原选择。Codex 选项根据当前对话模型的 Responses 路由、SDK 接口及主机可执行文件可用性确定。自动派发对话只展示派发时的 CLI，不允许从该入口改动底座或权限。主控及未登记的本地业务项目对话不展示该控件。
+输入区从宿主读取选择与运行状态，运行中显示本回合实际使用的 CLI 并禁止切换；保存期间的新输入明确返回“CLI 正在保存，请稍后重试”，保存失败保留原选择。Codex 选项根据当前对话模型的 Responses 路由、SDK 接口及主机可执行文件可用性确定。自动派发对话只展示派发时的 CLI，不允许从该入口改动底座或权限。主控及未登记的本地业务项目对话不展示该控件。
 
 项目模型和思考等级仅作为未配置新对话的初始值。宿主在 agent 创建时按工作目录定位项目，并在首次输入时补齐尚未初始化的选择；已有原生 model/selection 或 request/header 时保留该对话自己的模型与思考等级。用户在原生模型菜单选择其他 Responses 模型后，发送和续聊均使用该选择，不再逐次覆盖为项目默认模型。切换 CLI 保留该对话的模型；权限未变时切回 Codex 继续原生线程及后台终端，权限变更后的恢复边界见下方会话约定。原生上下文容量切换限制仍按下方模型路由约定处理。
 
@@ -62,11 +70,11 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 当前 CLI 0.147.0 不能热更新已加载线程的上下文容量。相同容量的模型、端点和思考等级可在续聊时更新；切换不同容量时，在提交回合前明确提示新建对话，保留原线程及后台终端。适配器不通过重启或重建线程绕过该限制。
 
-子进程连接带随机令牌的回环入口，宿主将请求转给 DSH 配置的第三方 API。DSH 解析出的密钥和自定义认证头不注入子进程、不写入 Codex 配置，也不交给网页。转接支持 `/responses`、`/responses/compact` 和 `/models`，透传原生请求、成功响应和协议头，拒绝重定向并隐藏上游失败正文。无需另配 OpenAI 账号。转接先鉴权再解析 URL，非法请求只结束该请求。认证后的 `thread-id`、`x-codex-turn-metadata` 选择不可变的回合路由，子线程沿 parent_thread_id/parent_turn_id 继承原回合；父对话切换后，旧子线程和延迟到达的旧回合请求仍使用原提供方。配置过原生线程后，身份不明的写请求拒绝转发。第三方网关须接受该 CLI 实际使用的 Responses 工具类型、命名空间、SSE、图像和压缩协议。
+子进程连接带随机令牌的回环入口，宿主将请求转给 DSH 配置的第三方 API。DSH 解析出的密钥和自定义认证头不注入子进程、不写入 Codex 配置，也不交给网页。转接支持 `/responses`、`/responses/compact` 和 `/models`，透传原生请求、成功响应和协议头，拒绝重定向；错误响应保留状态码、原生 code/type/message 与 Retry-After、请求标识、限流头，已知认证值脱敏，错误正文最多读取 64 KiB。成功 SSE 中途断开时结束连接，由 Codex 处理连接失败，不向 SSE 追加 JSON。无需另配 OpenAI 账号。转接先鉴权再解析 URL，非法请求只结束该请求。认证后的 `thread-id`、`x-codex-turn-metadata` 选择不可变的回合路由，子线程沿 parent_thread_id/parent_turn_id 继承原回合；父对话切换后，旧子线程和延迟到达的旧回合请求仍使用原提供方。配置过原生线程后，身份不明的写请求拒绝转发。第三方网关须接受该 CLI 实际使用的 Responses 工具类型、命名空间、SSE、图像和压缩协议。
 
 ## 会话与交互
 
-[DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)，只接管带 SDK `isAgentLoopRequest` 标记且选择 Codex 的项目回合。未标记推理和带 `purpose` 的辅助调用直接走原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
+[DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)及[对话 I/O 适配](../src/codex-conversation.ts)，在输入入口选择执行归属；不再拦截 `llm/stream`。标题等辅助推理与 DSH 会话保留原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
 每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。首次切换到 Codex 从当前回合已提交的用户输入开始；旧 DSH 历史继续留在界面，不打包导入原生上下文。已有 Codex 线程保留自身历史；升级前已进入旧线程的内容不能追溯清除，核验新边界应新建对话。
 
@@ -89,6 +97,8 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 [事件镜像](../src/codex-mirror.ts)只保存展示事件，使用 SDK `appendPluginRecord` 的 ignorable 扩展记录，不伪造 DSH 工具执行。`plugin:amr-codex/start` 标识步骤；`item` 按 runId/itemId 保存原生事件与增量；`thread/checkpoint` 保存线程边界；`subagent` 保留子线程事件。展示写入失败不停止 Codex，原生最终消息仍作为后备。
 
 [客户端投影](../src/codex-chat-client.ts)经公开的 `uiConversation.events` 注册，将过程说明、推理、工具卡与最终答复交给 DSH 原生 ChatFlow、AssistantNodeView、Markdown 和工具组件渲染。不同原生 item 保持独立、固定锚点，收尾只合并同一最终答复，历史重放保持同序；原生用户 item 由 DSH 自有输入行呈现。未专门识别的原生类型显示可检查的结构化记录。计划增量和无 itemId 的计划更新保存为独立展示项，MCP 进度显示在原生工具卡旁。MCP 内嵌 PNG/JPEG/GIF/WebP 显示图片，编码正文不展开；SVG、远程 URL 和超过 16 MiB 编码的图片不生成预览，原始结果继续保留在事件中。客户端只消费记录，不参与执行。
+
+原生 `error` 与 `turn/completed.error` 按错误字段结构化脱敏并保留可诊断原因；整个完成事件及其 turn ID/items 不因诊断长度限制而截断。同一回合的重试状态合并显示，完成后显示已恢复或最终失败。stderr 仅保留末尾 8 KiB，异常退出时脱敏显示。`collabAgentToolCall` 显示操作、任务与子代理状态/结果，子线程记录按线程归组，旧持久子线程记录可回放。`imageView` 从 CLI 已报告的主机路径异步读取栅格预览（12 MiB、1 亿像素以内），`imageGeneration.result` 和 MCP 图片直接预览；不增加客户端任意文件读取接口，不展示编码正文，媒体读取失败不改变 Codex 结果。
 
 ## 配置与验证
 
