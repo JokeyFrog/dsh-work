@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import mime from "mime";
 import { MAX_CONTROLLER_CONCURRENCY } from "./controller-concurrency.js";
 import type { Workbench } from "./workbench.js";
 import { targetSchema, text, cloudBase, policySchema } from "./validation.js";
@@ -342,7 +343,7 @@ export async function binaryRoute(
     const owner = w.s.account!.username;
     const result = await w.files.content(owner, text.parse(url.searchParams.get("key")));
     if (w.s.account?.username !== owner) throw new Error("账号已变化，请重新下载");
-    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Type", mime.getType(result.name) ?? "application/octet-stream");
     res.setHeader("Content-Length", result.bytes.length);
     res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(result.name).replaceAll("'", "%27"));
     res.end(result.bytes);

@@ -42,6 +42,17 @@ for(const source of ["im","doc"] as const) {
   });
 }
 
+test("PDF downloads declare the original file type so DSH keeps the .pdf extension",async t=>{
+  const f=await fixture(t);
+  const name='关于开展“智汇党建·AI赋能”主题征集活动的通知.pdf';
+  f.files.register('owner',{key:'pdf',source:'im',fileId:'remote-pdf',kind:'file',name,size:4});
+  const response=await fetch(f.base+'files/content?key=pdf',{headers:{'X-Hikwork-Client':'1'}});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('content-type'),'application/pdf');
+  assert.equal(decodeURIComponent(response.headers.get('content-disposition')!.split("''")[1]!),name);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from([0,255,20,42]));
+});
+
 test("account switch during download cannot deliver the previous account's bytes",async t=>{
   const f=await fixture(t);
   f.files.register("owner",{key:"fixture",source:"im",fileId:"remote-id",kind:"file",name:"a",size:4});

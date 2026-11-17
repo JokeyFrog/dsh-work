@@ -51,6 +51,27 @@ test('only the current same-origin Work iframe can save original files through n
   assert.equal(responses[0].data.status,'requested');assert.equal(responses[0].origin,'dsh-app://app');
 });
 
+test('folder reveal uses only this client\'s saved receipt and rejects forged paths or another account',async()=>{
+  let account={username:'owner'};
+  const f=fixture(async()=>({...snapshot,account}));f.queue[0]();await tick();
+  const responses=[],reveals=[],frame={postMessage:data=>responses.push(data)},path='/client/Downloads/通知.pdf';
+  f.frames.push({contentWindow:frame});
+  f.ctx.fileActions={canSaveAs:true,save:async()=>({status:'saved',path})};
+  f.ctx.remote={session:{openWorkspacePath:async request=>{reveals.push(request);return {ok:true};}}};
+  const message=data=>f.messages.message({origin:'dsh-app://app',source:frame,data});
+  await message({type:'amr-test-work/reveal-file',id:'before',key:'im:file',path:'/forged/path'});
+  assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);
+  await message({type:'amr-test-work/download-file',id:'save',key:'im:file',name:'通知.pdf'});
+  assert.equal(responses.at(-1).canReveal,true);assert.equal(responses.at(-1).path,undefined);
+  await f.messages.message({origin:'https://evil.invalid',source:frame,data:{type:'amr-test-work/reveal-file',id:'evil',key:'im:file'}});
+  assert.equal(reveals.length,0);
+  await message({type:'amr-test-work/reveal-file',id:'reveal',key:'im:file',path:'/forged/path'});
+  assert.equal(reveals.length,1);assert.equal(reveals[0].path,path);assert.equal(reveals[0].action,'reveal');
+  account={username:'other'};await f.timers[0]();await tick();
+  await message({type:'amr-test-work/reveal-file',id:'other',key:'im:file'});
+  assert.equal(reveals.length,1);assert.match(responses.at(-1).error,/先.*下载/);
+});
+
 test('worker answer and native copy omit the receipt without editing original or subsequent turns',async()=>{
   const f=fixture(async()=>({...snapshot, projects:[{...snapshot.projects[0],reportSessionIds:['worker']}]}));
   f.queue[0](); await tick();

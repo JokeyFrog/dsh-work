@@ -7,6 +7,8 @@ import { MessageCircle, ListTodo, Orbit, Clock, AlarmClock, FileText, Plug, Sett
 const h = React.createElement;
 const fixturePlatform = new URLSearchParams(location.search).get("platform");
 if (fixturePlatform) document.documentElement.dataset.platform = fixturePlatform;
+if (new URLSearchParams(location.search).get('fileActions') === 'desktop')
+  (window as any).__fixtureFileActions = {saves:[],reveals:[],cancelNext:false,failNext:false};
 // Public DSH primitive contract substitutes; production resolves these from the host.
 function HoverCard({anchor, content, disabled, openDelayMs}: any) {
   const [open, setOpen] = useState(false), timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -100,13 +102,25 @@ function ConversationFixture() {
 const ctx = {
   uiConversation: { events: { register: () => () => {} } },
   fileActions: {
+    canSaveAs: new URLSearchParams(location.search).get('fileActions') === 'desktop',
     save: async (source: {name: string; read: () => Promise<Blob>}) => {
-      const url=URL.createObjectURL(await source.read());
+      const blob=await source.read();
+      const fixture=(window as any).__fixtureFileActions;
+      if (fixture) {
+        if(fixture.failNext){fixture.failNext=false;throw Error('模拟文件保存失败');}
+        if(fixture.cancelNext){fixture.cancelNext=false;return {status:'cancelled'};}
+        fixture.saves.push({name:source.name,type:blob.type,bytes:blob.size});
+        return {status:'saved',path:'/client/Downloads/'+source.name};
+      }
+      const url=URL.createObjectURL(blob);
       const anchor=document.createElement("a");anchor.href=url;anchor.download=source.name;
       document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
       return {status:"requested"};
     },
   },
+  remote: {session:{openWorkspacePath:async (request:unknown)=>{
+    (window as any).__fixtureFileActions.reveals.push(request);return {ok:true};
+  }}},
   slots: {
     entries: (name: string) => entries[name] ?? [],
     subscribe: () => () => {},
