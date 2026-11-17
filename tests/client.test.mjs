@@ -53,7 +53,7 @@ test('only the current same-origin Work iframe can save original files through n
   assert.equal(responses[0].data.status,'requested');assert.equal(responses[0].origin,'dsh-app://app');
 });
 
-test('folder reveal uses only this client\'s saved receipt and rejects forged paths or another account',async()=>{
+test('file open and folder reveal use only this client\'s saved receipt and reject forged paths or another account',async()=>{
   let account={username:'owner'};
   const f=fixture(async()=>({...snapshot,account}));f.queue[0]();await tick();
   const responses=[],reveals=[],frame={postMessage:data=>responses.push(data)},path='/client/Downloads/通知.pdf';
@@ -64,15 +64,37 @@ test('folder reveal uses only this client\'s saved receipt and rejects forged pa
   const message=data=>f.messages.message({origin:'dsh-app://app',source:frame,data});
   await message({type:'amr-test-work/reveal-file',id:'before',key:'im:file',path:'/forged/path'});
   assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);
+  await message({type:'amr-test-work/open-file',id:'before-open',key:'im:file',path:'/forged/path'});
+  assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);
   await message({type:'amr-test-work/download-file',id:'save',key:'im:file',name:'通知.pdf'});
   assert.equal(responses.at(-1).canReveal,true);assert.equal(responses.at(-1).path,undefined);
   await f.messages.message({origin:'https://evil.invalid',source:frame,data:{type:'amr-test-work/reveal-file',id:'evil',key:'im:file'}});
+  await f.messages.message({origin:'https://evil.invalid',source:frame,data:{type:'amr-test-work/open-file',id:'evil-open',key:'im:file'}});
+  await f.messages.message({origin:'dsh-app://app',source:{},data:{type:'amr-test-work/open-file',id:'other-frame',key:'im:file'}});
   assert.equal(reveals.length,0);
   await message({type:'amr-test-work/reveal-file',id:'reveal',key:'im:file',path:'/forged/path'});
   assert.equal(reveals.length,1);assert.equal(reveals[0].path,path);assert.equal(reveals[0].action,'reveal');
+  await message({type:'amr-test-work/open-file',id:'open',key:'im:file',path:'/forged/path'});
+  assert.equal(reveals.length,2);assert.equal(reveals[1].path,path);assert.equal(reveals[1].action,'open');
+  assert.equal(responses.at(-1).type,'amr-test-work/open-result');assert.equal(responses.at(-1).status,'opened');
   account={username:'other'};await f.timers[0]();await tick();
   await message({type:'amr-test-work/reveal-file',id:'other',key:'im:file'});
-  assert.equal(reveals.length,1);assert.match(responses.at(-1).error,/先.*下载/);
+  assert.equal(reveals.length,2);assert.match(responses.at(-1).error,/先.*下载/);
+  await message({type:'amr-test-work/open-file',id:'other-open',key:'im:file'});
+  assert.equal(reveals.length,2);assert.match(responses.at(-1).error,/先.*下载/);
+});
+
+test('native file-open failure preserves the save receipt for retry',async()=>{
+  const f=fixture();f.queue[0]();await tick();
+  const responses=[],frame={postMessage:data=>responses.push(data)};
+  f.frames.push({contentWindow:frame});
+  f.ctx.fileActions={save:async()=>({status:'saved',path:'/client/Downloads/通知.pdf'})};
+  const message=(type,id)=>f.messages.message({origin:'dsh-app://app',source:frame,data:{type:'amr-test-work/'+type+'-file',id,key:'im:file'}});
+  await message('download','save');
+  f.remote.session.openWorkspacePath=async()=>({ok:false});
+  await message('open','first');assert.match(responses.at(-1).error,/无法打开文件/);
+  f.remote.session.openWorkspacePath=async request=>{assert.equal(request.path,'/client/Downloads/通知.pdf');return {ok:true};};
+  await message('open','retry');assert.equal(responses.at(-1).status,'opened');
 });
 
 test('worker answer and native copy omit the receipt without editing original or subsequent turns',async()=>{

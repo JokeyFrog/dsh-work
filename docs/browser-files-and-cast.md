@@ -24,6 +24,8 @@ Work 项目目录从原生 useWorkspaces 快照读取已打开本地目标的当
 
 文件动作通过 `ctx.inject(["remote","remote.session"], child => …)` 在原生依赖就绪后注册。只有原生桌面窗口真实保存成功并返回本机路径，父端才按当前账号及附件 key 保存内存回执并返回 canReveal=true；实际路径不传给 iframe。`amr-test-work/reveal-file` 仅接受 id 和附件 key，沿用同源、当前 iframe 和单请求去重校验，使用已保存回执调用注入 child 中的 `remote.session.openWorkspacePath({path,action:"reveal"})`，返回同 id 的 `amr-test-work/reveal-result`（status=revealed 或 error）。iframe 提供的任意路径不参与调用，账号切换清除旧回执，普通浏览器不显示打开文件夹入口。
 
+桌面真实保存完成后，文件名成为可用鼠标、Enter/Space 操作的紧凑文字按钮，使用系统默认应用打开已保存文件；`amr-test-work/open-file` 同样只接受 id 和附件 key，复用当前账号、本次客户端保存回执及 iframe 校验，调用 `remote.session.openWorkspacePath({path,action:"open"})`。返回同 id 的 `amr-test-work/open-result`（status=opened 或 error），不会重新下载，也不打开后台缓存。普通浏览器、下载前和取消首次保存时，文件名保持文字。打开/定位期间禁用同卡片文件操作；失败后保留回执并恢复重试。回执限当前客户端生命周期，重载后需重新保存。实现及验证见[文件名打开验收](verification/2026-11-17-message-open-downloaded-file.md)。
+
 文件卡片的下载和打开所在文件夹复用 28px 图标按钮，16px 图标，保留可访问名称、悬停提示、忙碌禁用及失败恢复。下载状态通过读屏状态区宣布，不另占一排文字。PDF 后缀丢失的复现、安装 SDK 和浏览器证据见[下载修复验收](verification/2026-11-17-message-file-download.md)。
 
 普通局域网 HTTP 页面没有 crypto.randomUUID 时，使用 getRandomValues 生成符合 UUID v4 格式的请求标识，文件选择、发送及项目表单与下载桥接使用同一实现；不使用弱随机数或改动已有幂等语义。其 HTTP 可用性依据 [MDN getRandomValues](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/getRandomValues)，真实浏览器验收使用非 localhost 的 HTTP 主机别名。

@@ -737,21 +737,22 @@ window.__ModuleLoader__.load({
         let downloadOwner;
         const receive = async event => {
           const data=event.data;
-          if (event.origin!==location.origin || !["amr-test-work/download-file","amr-test-work/reveal-file"].includes(data?.type) ||
+          if (event.origin!==location.origin || !["amr-test-work/download-file","amr-test-work/reveal-file","amr-test-work/open-file"].includes(data?.type) ||
             typeof data.id!=="string" || data.id.length>100 || typeof data.key!=="string" || data.key.length>1000 ||
             ![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source) || downloads.has(data.id)) return;
           downloads.add(data.id);
           const owner=state.account?.username;
           if(downloadOwner!==owner){savedDownloads.clear();downloadOwner=owner;}
-          const responseType=data.type==="amr-test-work/reveal-file" ? "amr-test-work/reveal-result" : "amr-test-work/download-result";
+          const action=data.type==="amr-test-work/open-file" ? "open" : data.type==="amr-test-work/reveal-file" ? "reveal" : "download";
+          const responseType="amr-test-work/"+action+"-result";
           try {
             if(!owner)throw Error("请登录后操作文件");
-            if(data.type==="amr-test-work/reveal-file"){
+            if(action!=="download"){
               const saved=savedDownloads.get(data.key);
               if(!window.dshDesktop?.fileActions || saved?.owner!==owner)throw Error("请先在当前客户端下载文件");
-              const result=await child.remote.session.openWorkspacePath({path:saved.path,action:"reveal"});
-              if(!result.ok)throw Error("无法打开所在文件夹，请重新下载后重试");
-              event.source.postMessage({type:responseType,id:data.id,status:"revealed"},event.origin);
+              const result=await child.remote.session.openWorkspacePath({path:saved.path,action});
+              if(!result.ok)throw Error(action==="open" ? "无法打开文件，请检查文件是否存在后重试" : "无法打开所在文件夹，请重新下载后重试");
+              event.source.postMessage({type:responseType,id:data.id,status:action==="open" ? "opened" : "revealed"},event.origin);
               return;
             }
             const result=await saveOriginal("files/content?key="+encodeURIComponent(data.key),typeof data.name==="string" ? data.name.slice(0,200) : "附件");

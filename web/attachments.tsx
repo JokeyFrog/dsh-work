@@ -9,7 +9,7 @@ import {
 import type { Attachment } from "../src/types.js";
 import { binary, type Snapshot, type RunAction } from "./ui.js";
 import { Modal } from "./modal.js";
-import { downloadFile, revealDownloadedFile } from "./download.js";
+import { downloadFile, openDownloadedFile, revealDownloadedFile } from "./download.js";
 
 export function BlobImage({
   route,
@@ -72,7 +72,7 @@ export function AttachmentCard({
   const [zoomed, setZoomed] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
   const [canReveal, setCanReveal] = useState(false);
-  const [revealing, setRevealing] = useState(false);
+  const [fileAction, setFileAction] = useState<"open" | "reveal">();
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
   const reading = s.messages.find(m => m.attachment?.key === a.key)?.attachment?.reading ?? a.reading;
@@ -115,7 +115,18 @@ export function AttachmentCard({
       <div className="attachment-info">
         {a.kind === "image" ? <ImageIcon size={22} /> : <File size={22} />}
         <div>
-          <b title={d?.name ?? a.name}>{d?.name ?? a.name}</b>
+          <b title={d?.name ?? a.name}>{canReveal ? <button
+            className="attachment-name"
+            aria-label={"打开文件：" + (d?.name ?? a.name)}
+            title={"打开文件：" + (d?.name ?? a.name)}
+            aria-busy={fileAction === "open"}
+            disabled={pending || !!fileAction}
+            onClick={() => run(async () => {
+              setFileAction("open");
+              try { await openDownloadedFile(a.key); }
+              finally { setFileAction(undefined); }
+            })}
+          >{d?.name ?? a.name}</button> : (d?.name ?? a.name)}</b>
           <small>
             {sizeText(d?.size || a.size)}
             {d?.state === "missing"
@@ -132,7 +143,7 @@ export function AttachmentCard({
             aria-label={pending || d?.state === "downloading" ? "下载中" : d?.state === "missing" || d?.state === "failed" ? "重新下载" : "下载"}
             title={pending || d?.state === "downloading" ? "下载中" : d?.state === "missing" || d?.state === "failed" ? "重新下载" : "下载"}
             aria-busy={pending || d?.state === "downloading"}
-            disabled={pending || d?.state === "downloading"}
+            disabled={pending || !!fileAction || d?.state === "downloading"}
             onClick={() =>
               run(async () => {
                 setPending(true);
@@ -153,12 +164,12 @@ export function AttachmentCard({
             className="icon attachment-icon-button"
             aria-label="打开所在文件夹"
             title="打开所在文件夹"
-            aria-busy={revealing}
-            disabled={pending || revealing}
+            aria-busy={fileAction === "reveal"}
+            disabled={pending || !!fileAction}
             onClick={() => run(async () => {
-              setRevealing(true);
+              setFileAction("reveal");
               try { await revealDownloadedFile(a.key); }
-              finally { setRevealing(false); }
+              finally { setFileAction(undefined); }
             })}
           ><FolderOpen size={16} aria-hidden="true" /></button>}
       </div>
