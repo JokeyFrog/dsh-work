@@ -8,6 +8,7 @@ import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion, replyClarificationHistory, replyClosedRequests } from "./reply-feedback.js";
 import { memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
+import { clarificationHistory, clarificationTextIssue, clarificationWaiting } from "./clarification-policy.js";
 
 export const ASSISTANT_LABEL = "【工作台助理】";
 export const AUTO_REPLY_THRESHOLD = .99;
@@ -32,6 +33,7 @@ export interface AutomaticReplySources {
 export function currentPreparedReply(w: Workbench, r: Reply) {
   const a=r.automatic ?? r.recommendation, p=w.controller.project;
   return !!a && !w.s.paused && w.s.account?.username===a.owner && p?.id===a.controllerId && p.controller?.enabled &&
+    (a.purpose !== "clarification" || !clarificationWaiting(w.s,r.chatId,r.at[0]!,r.id)) &&
     !w.s.blockedChatIds?.includes(r.chatId) && r.text===a.text &&
     Date.now()-a.verifiedAt<10*60000 && replySnapshot(w.s,r.chatId)===a.snapshot &&
     (a.evidence ?? []).every(b=>evidenceVersion(w.s,b)===b.version) &&
@@ -138,6 +140,12 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     return message;
   });
   const source = sources[0]!;
+  if (clarification) {
+    const issue = clarificationTextIssue(proposal.text);
+    if (issue) return {suppressed:false, reason:issue};
+    const waiting = clarificationWaiting(w.s,source.chatId,source.senderId);
+    if (waiting) return {suppressed:true, reason:waiting};
+  }
   const followup=reviewDraft && context?.recommendationReview?.kind==="followup";
   if (sources.some(m => m.chatId !== source.chatId || m.senderId !== source.senderId)) throw new InvalidReplyProposal("自动答复来源无效");
   const chat = w.s.chats.find(c => c.id === source.chatId);
@@ -147,7 +155,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
       !evidence.some(m => m.senderId === source.senderId && todo.messageIds.includes(m.id))))
     throw new InvalidReplyProposal("进展答复必须关联原事项和有效对话对方");
   if (clarification && todo && w.s.replies.some(reply => reply.clarification?.todoId === todo.id &&
-      (["sending", "unknown"].includes(reply.state) || reply.clarification.questions.some(question => todo.questions?.includes(question)))))
+      (["sending", "unknown"].includes(reply.state) || reply.clarification.review?.approved !== false && reply.clarification.questions.some(question => todo.questions?.includes(question)))))
     return { suppressed: true, reason: "相同事实问题已有专用澄清记录，沿用原发送状态" };
   if (clarification && w.s.replies.some(reply => {
     const previous = reply.automatic ?? reply.recommendation;
@@ -237,6 +245,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     context: proposal.textOnly ? latest.map(m=>({...m,attachment:m.attachment && {...m.attachment,reading:undefined}})) : latest,
     todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
+    contactClarifications: clarificationHistory(w.s,source.senderId),
     existingTodos: reviewDraft ? context?.existingTodos : undefined,
     workHistory: reviewDraft ? context?.workHistory : undefined,
     sourceClarifications: reviewDraft ? context?.sourceClarifications : undefined,
@@ -262,6 +271,8 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   signal.throwIfAborted();
   if (clarification && check.clarificationOnly !== true)
     return { suppressed: false, reason: "独立复核未确认这是仅原发起人可回答、无业务取舍或授权请求的事实澄清" };
+  if (clarification && check.clarificationAppropriate !== true)
+    return { suppressed:false, reason:"澄清需收敛当前必要缺口，并说明来源和询问目的："+check.reason };
   if (check.alreadyAnswered || check.waitRequested)
     return { suppressed: !reviewDraft || check.confidence >= RECOMMENDATION_THRESHOLD, reason: check.reason };
   if(reviewDraft && (replySnapshot(w.s,source.chatId)!==snapshot || bindings.some(b=>evidenceVersion(w.s,b)!==b.version)))

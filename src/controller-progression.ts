@@ -108,6 +108,7 @@ export function highMatch(t: Todo) {
 }
 
 export const reportSchema = z.object({
+  sourceClarification: z.object({context:z.string().trim().min(1).max(200),purpose:z.string().trim().min(1).max(200)}).strict().optional(),
   questionItems:z.array(z.object({id:z.string().min(1).max(100),text:z.string().min(1).max(500),sourceText:z.string().min(1).max(700).optional()}).strict()).max(8).optional(),
   status: z.enum(["ready", "needs_info", "completed"]),
   summary: z.string().trim().min(1).max(6000),
@@ -282,6 +283,7 @@ export function finishProgression(w: Workbench, run: Run) {
     const questions=report.questionItems ?? report.questions.map(text=>({id:hash([t.id,text]).slice(0,16),text,sourceText:report.sourceQuestions?.includes(text)?text:undefined}));
     t.questionItems=questions;
     t.sourceQuestions = questions.filter(q=>q.sourceText).map(q=>q.text);
+    t.sourceClarification = report.sourceClarification;
     t.questions = report.questions; t.needsClarification = report.status === "needs_info";
     t.progression = { ...t.progression, phase: report.status === "completed" ? "verified" : report.status === "ready" ? "ready" : "waiting",
       summary: report.summary, evidence: report.evidence, nextStep: report.nextStep };

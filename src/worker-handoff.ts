@@ -6,6 +6,7 @@ import {communicationStyle,digest,relevance} from "./controller-context.js";
 import {controllerAuthority} from "./controller-authority.js";
 import {ControllerArchive} from "./controller-archive.js";
 import {join,basename,dirname} from "node:path";
+import { clarificationHistory, clarificationPolicy } from "./clarification-policy.js";
 
 // The brief contains current work. Historical bodies remain separate, addressable evidence.
 export async function workerHandoff(w:Workbench,todo:Todo,project:WorkProject,phase:"investigate"|"execute"="investigate"){
@@ -32,6 +33,9 @@ export async function workerHandoff(w:Workbench,todo:Todo,project:WorkProject,ph
     assertCurrent();return basename(saved.path);
   };
   const sections=[`# ${todo.title}`];
+  sections.push("## 澄清与补充材料\n"+clarificationPolicy);
+  const contacts=clarificationHistory(w.s,todo.senderId);
+  if(contacts.length)sections.push("## 对此联系人的已有澄清（含其他会话，先吸收回答）\n"+JSON.stringify(contacts));
   if(todo.answers?.length)sections.push("## 用户在本事项补充的回答（最新在前，优先于旧建议）\n"+
     [...todo.answers].sort((a,b)=>b.at-a.at).map(a=>`回答 ${a.id}：\n用户回答：${a.text}`+
       (a.questions.length && JSON.stringify(a.questions)!==JSON.stringify(todo.questions??[])?"\n对应历史问题："+a.questions.join(" / "):"")).join("\n\n")+

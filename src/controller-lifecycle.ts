@@ -40,6 +40,10 @@ export function lifecycleVersion(s: State, t: Todo) {
   const supplements=s.messages.filter(m=>m.chatId===t.chatId && [t.senderId,s.account?.username].includes(m.senderId) && m.time>=t.createdAt).slice(-20);
   const activity = activityForTodo(s,t);
   const inputs: unknown[] = [business, runs, supplements];
+  const clarificationRejections=s.replies.filter(r=>r.clarification?.todoId===t.id && r.state==="draft" &&
+    r.clarification.review?.approved===false && !r.clarification.review.retryAfter)
+    .map(r=>[r.id,r.clarification!.review!.key,r.clarification!.review!.reason]);
+  if(clarificationRejections.length)inputs.push(clarificationRejections);
   if (t.deploymentNotice?.replyId) inputs.push(s.replies.find(r => r.id === t.deploymentNotice!.replyId)?.state);
   if (activity) inputs.push(activity.version ?? digest([activity.sources, activity.unavailable]));
   return { version: digest(inputs), runVersion: digest(runs.map(r => [r.id, r.state, r.result, r.error])) };

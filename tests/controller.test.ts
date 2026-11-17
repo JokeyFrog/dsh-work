@@ -123,7 +123,7 @@ async function fixture(t: any) {
   t.after(async () => {
     w.stop();
     while (w.s.triageActive) await new Promise(r => setImmediate(r));
-    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).messageBatch, (w.controller as any).supervising, (w.controller as any).draining, (w.controller as any).messageDrain, (w.controller as any).reviewDrain, (w.controller as any).reviewBatch, (w.controller as any).publication, (w.controller as any).advancing, ...(w as any).observations.values()].filter(Boolean));
+    await Promise.allSettled([(w.controller as any).maintenance, (w.controller as any).messageBatch, (w.controller as any).supervising, (w.controller as any).draining, (w.controller as any).messageDrain, (w.controller as any).reviewDrain, (w.controller as any).reviewBatch, (w.controller as any).publication, (w.controller as any).advancing, ...(w as any).observations.values(), ...(w as any).sourceClarificationChecks.values()].filter(Boolean));
     await w.store.save();
     await rm(root, { recursive: true, force: true });
   });
@@ -2446,6 +2446,8 @@ test("dispatch rules bind authorization to original request while same-chat clar
 async function clarificationFixture(t: any) {
   const f = await fixture(t);
   const {w,host,p,local,cli}=f;
+  host.verifyReply = async () => ({ confidence:1, supported:true, lowRisk:true, alreadyAnswered:false,
+    waitRequested:false, recipientClear:true, clarificationOnly:true, clarificationAppropriate:true, reason:"合成场景中的必要澄清" });
   p.controller!.historyImportedAt=0;
   const m=message("source-question");w.s.messages.push(m);
   host.control=async()=>({...empty(),items:[{...draft(m),acceptance:["重连测试通过"],projectMatches:[{projectId:local.id,score:.97,reason:"设备重连职责",messageIds:[m.id]}]}]});
@@ -2458,6 +2460,194 @@ async function clarificationFixture(t: any) {
   await w.observeRuns();
   return {...f,m,todo,sends};
 }
+
+test("clarification quality: a report with five gaps sends at most two and retains the remaining gaps", async t => {
+  const { w, todo } = await clarificationFixture(t);
+  const { queueSourceClarification } = await import("../src/source-clarification.js");
+  w.s.replies = [];
+  todo.questions = ["设备型号？", "当前版本？", "在哪个环境？", "能补充日志吗？", "能补充回执吗？"];
+  todo.sourceQuestions = [...todo.questions];
+  queueSourceClarification(w, todo, w.s.runs.find(r => r.id === todo.runId)!);
+  assert.ok(w.s.replies[0]!.clarification!.questions.length <= 2);
+  assert.equal(todo.questions.length, 5, "未外发的问题仍应留在事项内");
+});
+
+test("clarification quality: an image source uses a readable subject without an internal tracking marker", async t => {
+  const { w, todo, m } = await clarificationFixture(t);
+  const { queueSourceClarification } = await import("../src/source-clarification.js");
+  m.text = "";
+  m.attachment = imageMessage("image").attachment;
+  todo.title = "设备断线后无法重连";
+  todo.sourceClarification = {context:"您刚才反馈设备断线后无法重连。",purpose:"为确认应检查哪一款设备的重连实现，想核对当前设备型号。"};
+  w.s.replies = [];
+  queueSourceClarification(w, todo, w.s.runs.find(r => r.id === todo.runId)!);
+  assert.match(w.s.replies[0]!.text, /设备断线后无法重连/);
+  assert.ok(w.s.replies[0]!.text.indexOf("您刚才反馈") < w.s.replies[0]!.text.indexOf("为确认"));
+  assert.ok(w.s.replies[0]!.text.indexOf("为确认") < w.s.replies[0]!.text.indexOf("请确认设备型号"));
+  assert.doesNotMatch(w.s.replies[0]!.text, /您提供的事项|amr-test-work|澄清 [a-f0-9]{8}/);
+});
+
+test("clarification quality: the independent review blocks environment questions about supplemental screenshots", async t => {
+  const { w, todo, host, sends } = await clarificationFixture(t);
+  let reviewed = 0;
+  host.verifyReply = async (_a, prompt) => {
+    reviewed++;
+    const input = JSON.parse(prompt);
+    assert.equal(input.proposal.purpose, "clarification");
+    assert.equal(input.todo.id, todo.id);
+    return { confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false, waitRequested: false,
+      recipientClear: true, clarificationOnly: true, clarificationAppropriate: false,
+      reason: "截图只是箱型列表补充，确认其环境不影响当前绑定问题的处理" };
+  };
+  await w.flushSourceClarifications();
+  assert.equal(reviewed, 1);
+  assert.equal(sends.length, 0);
+});
+
+test("clarification quality: another question waits for the counterpart to answer the previous message", async t => {
+  const { w, todo, host, sends } = await clarificationFixture(t);
+  const { queueSourceClarification } = await import("../src/source-clarification.js");
+  host.verifyReply = async () => ({ confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false,
+    waitRequested: false, recipientClear: true, clarificationOnly: true, clarificationAppropriate: true, reason: "当前必要问题" });
+  await w.flushSourceClarifications();
+  assert.equal(sends.length, 1);
+  todo.questions = ["请问当前版本？"];
+  todo.sourceQuestions = [...todo.questions];
+  todo.questionItems = [{ id: "new-version", text: todo.questions[0]!, sourceText: "为定位设备重连失败，请问当前版本？" }];
+  queueSourceClarification(w, todo, w.s.runs.find(r => r.id === todo.runId)!);
+  await w.flushSourceClarifications();
+  assert.equal(sends.length, 1, "对方未回复前不连续追加问题");
+});
+
+for (const state of ["sent", "sending", "unknown"] as const) test(`clarification quality: one contact is not questioned in both group and private chats: ${state}`, async t => {
+  const { w, todo, sends } = await clarificationFixture(t);
+  const { queueSourceClarification } = await import("../src/source-clarification.js");
+  await w.flushSourceClarifications();
+  assert.equal(sends.length,1);
+  w.s.replies[0]!.state=state;
+  const other={...message("private-source","private"),time:Date.now()+1};
+  w.s.messages.push(other);w.s.chats.push({...w.s.chats[0]!,id:"private",name:"私聊",kind:"direct"});
+  const second={...structuredClone(todo),id:"same-contact-other-topic",chatId:other.chatId,
+    messageIds:[other.id],requestMessageIds:[other.id],questions:["能确认另一个版本吗？"],sourceQuestions:["能确认另一个版本吗？"]};
+  w.s.todos.push(second);
+  queueSourceClarification(w,second,w.s.runs.find(r=>r.id===todo.runId)!);
+  assert.equal(w.s.replies.length,1,"同一联系人不在另一会话追加主动澄清");
+  await w.flushSourceClarifications();assert.equal(sends.length,1);
+});
+
+test("clarification quality: a real answer permits the next necessary question in the same conversation",async t=>{
+  const {w,todo,sends}=await clarificationFixture(t);
+  const {queueSourceClarification}=await import("../src/source-clarification.js");
+  await w.flushSourceClarifications();
+  const answer={...message("model-answer"),seq:2,time:w.s.replies[0]!.sentAt!+1,text:"设备型号 A"};
+  w.s.messages.push(answer);todo.messageIds.push(answer.id);
+  todo.questions=["为核对设备 A 的版本兼容性，请问当前固件版本？"];
+  todo.sourceQuestions=[...todo.questions];todo.questionItems=undefined;
+  queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
+  await w.flushSourceClarifications();
+  assert.equal(sends.length,2);
+  assert.match(w.s.replies.at(-1)!.text,/固件版本/);
+});
+
+for(const changes of ["question-count","review-reject","missing-review","cross-chat"] as const)
+test(`clarification quality: the direct automatic path enforces the same policy: ${changes}`,async t=>{
+  const {w,p,host}=await fixture(t);
+  const source=message("direct-clarification");w.s.messages.push(source);
+  host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,
+    recipientClear:true,clarificationOnly:true,...(changes!=="missing-review"?{clarificationAppropriate:changes!=="review-reject"}:{}),reason:"澄清必要性复核"});
+  if(changes==="cross-chat")w.s.replies.push({id:"prior-private",runId:"prior",chatId:"private",at:[source.senderId],
+    text:"之前的必要问题",state:"sent",sentAt:Date.now()-1000,
+    automatic:{purpose:"clarification",owner:"owner",controllerId:p.id,sourceIds:["prior-source"],snapshot:"prior",text:"之前的必要问题",confidence:1,verifiedAt:Date.now()-1000}});
+  const {prepareAutomaticReply}=await import("../src/automatic-reply.js");
+  const prepared=await prepareAutomaticReply(w,{purpose:"clarification",messageIds:[source.id],
+    text:changes==="question-count"?"哪个产品？哪个版本？哪个环境？":"您反馈设备重连失败。为定位对应实现，请问当前型号？",confidence:1,
+    claims:[{text:"原消息反馈设备重连失败",sourceIds:[source.id]}]},[source],[source],w.controllerSignal);
+  assert.equal(prepared.reply,undefined);
+});
+
+test("clarification quality: source review is cached and stale or edited content cannot be sent",async t=>{
+  const {w,host,todo,m,sends}=await clarificationFixture(t);
+  const {reviewSourceClarification}=await import("../src/source-clarification.js");
+  const r=w.s.replies[0]!;let calls=0;
+  host.verifyReply=async()=>{calls++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,
+    recipientClear:true,clarificationOnly:true,clarificationAppropriate:true,reason:"核对通过"};};
+  assert.equal(await reviewSourceClarification(w,r),true);
+  assert.equal(await reviewSourceClarification(w,r),true);assert.equal(calls,1);
+  await assert.rejects(w.send(r.id,r.text+"另外还有一个问题？"),/独立复核/);
+  m.text="新补充已经回答了型号";
+  await assert.rejects(w.send(r.id,r.text),/独立复核/);
+  todo.autoAdvance=false;await w.flushSourceClarifications();assert.equal(sends.length,0);
+});
+
+test("clarification quality: slow review releases the monitor and shares one check per contact",async t=>{
+  const {w,host,sends}=await clarificationFixture(t);
+  const gate=deferred(),entered=deferred();let calls=0;
+  host.verifyReply=async()=>{calls++;entered.resolve();await gate.promise;return {confidence:1,supported:true,lowRisk:true,
+    alreadyAnswered:false,waitRequested:false,recipientClear:true,clarificationOnly:true,clarificationAppropriate:true,reason:"必要问题"};};
+  const first=w.flushSourceClarifications();
+  await entered.promise;
+  const second=w.flushSourceClarifications();
+  await Promise.all([first,second]);
+  assert.equal(calls,1);assert.equal(sends.length,0);
+  gate.resolve();await w.flushSourceClarifications();assert.equal(sends.length,1);
+});
+
+test("clarification quality: a rejected draft wakes one lifecycle correction without polling the same model input",async t=>{
+  const {w,p,todo,host}=await clarificationFixture(t);
+  const {finishLifecycle}=await import("../src/controller-lifecycle.js");
+  const {reviewSourceClarification}=await import("../src/source-clarification.js");
+  const finish=()=>{const event=nextLifecycleEvent(p)!;assert.ok(event);finishLifecycle(w.s,p,todo,event,Date.now()+86400000);};
+  reconcileLifecycle(w.s,p,()=>false);finish();
+  let calls=0;host.verifyReply=async()=>{calls++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,
+    waitRequested:false,recipientClear:true,clarificationOnly:true,clarificationAppropriate:false,reason:"环境信息不影响当前处理，收敛为已反馈的实际阻塞点"};};
+  await reviewSourceClarification(w,w.s.replies[0]!);
+  reconcileLifecycle(w.s,p,()=>false);finish();
+  todo.review={summary:"复核输出",nextStep:"调整原问题",checkedAt:Date.now(),nextCheckAt:Date.now()+86400000,needsAttention:false,eventId:"review-output"};
+  await reviewSourceClarification(w,w.s.replies[0]!);
+  reconcileLifecycle(w.s,p,()=>false);
+  assert.equal(calls,1);assert.equal(nextLifecycleEvent(p),undefined);
+});
+
+test("clarification quality: fact review loads its own protocol without recommendation-only output rules",async t=>{
+  const {root,local}=await fixture(t);
+  const host=new DshHost({on(){}},root,resolve('.'));
+  const seen:string[]=[];
+  (host as any).modelJson=async(_a:unknown,content:{text?:string}[])=>{
+    seen.push(content.map(c=>c.text??"").join("\n"));
+    return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,
+      clarificationOnly:true,clarificationAppropriate:true,reason:"合成核验"};
+  };
+  for(const purpose of ["source-clarification","latest-recommendation"])
+    await host.verifyReply(local.assistant,JSON.stringify({purpose,proposal:{purpose:"clarification",text:"必要问题"}}),[],new AbortController().signal);
+  assert.match(seen[0]!,/clarificationAppropriate|recipientId/);
+  assert.doesNotMatch(seen[0]!,/近期建议使用以下覆盖规则|sourceClarifications 单独记录/);
+  assert.match(seen[1]!,/近期建议使用以下覆盖规则/);
+  host.dispose();
+});
+
+test("clarification quality: a stale draft cannot starve the corrected question for the same contact",async t=>{
+  const {w,todo,sends}=await clarificationFixture(t);
+  const {queueSourceClarification}=await import("../src/source-clarification.js");
+  todo.questions=["您反馈设备升级后才无法重连。为比较升级差异，请问当前固件版本？"];
+  todo.sourceQuestions=[...todo.questions];todo.questionItems=undefined;
+  queueSourceClarification(w,todo,w.s.runs.find(r=>r.id===todo.runId)!);
+  assert.equal(w.s.replies.length,2);
+  await w.flushSourceClarifications();
+  assert.equal(sends.length,1);
+  assert.equal(w.s.replies.at(-1)!.state,"sent");
+});
+
+test("clarification quality: rejected drafts for one contact do not invalidate each other's review cache",async t=>{
+  const {w,todo,host}=await clarificationFixture(t);
+  const {queueSourceClarification}=await import("../src/source-clarification.js");
+  const second={...structuredClone(todo),id:"other-open-work",questions:["截图属于哪个环境？"],sourceQuestions:["截图属于哪个环境？"],questionItems:undefined};
+  w.s.todos.push(second);
+  queueSourceClarification(w,second,w.s.runs.find(r=>r.id===todo.runId)!);
+  let calls=0;host.verifyReply=async()=>{calls++;return {confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,
+    waitRequested:false,recipientClear:true,clarificationOnly:true,clarificationAppropriate:false,reason:"补充截图不需要确认环境"};};
+  await w.flushSourceClarifications();await w.flushSourceClarifications();
+  assert.equal(calls,2,"同一证据下每份草稿只复核一次");
+});
 
 test("lifecycle clarification retains already investigated source questions for delivery", async t => {
   const { w, todo, m, sends } = await clarificationFixture(t);
@@ -2694,6 +2884,8 @@ test("style extraction rechecks blocking and only marks samples actually fitted 
 
 test("learned style reaches worker questions, preserving source recipient and delegation gates", async t => {
   const { w, p, host, local, starts, cli } = await fixture(t);
+  host.verifyReply=async()=>({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,
+    recipientClear:true,clarificationOnly:true,clarificationAppropriate:true,reason:"合成场景中的必要问题"});
   const own = { ...message("style-preference"), senderId: "owner", own: true };
   p.controller!.memories = updateCommunicationStyle([], [{ dimension: "tone", basis: "explicit", fact: "直接、平和，少用客套开场", messageIds: [own.id] }], [own], []);
   p.controller!.preferences = "每次集中问清楚";
@@ -2706,7 +2898,7 @@ test("learned style reaches worker questions, preserving source recipient and de
   assert.match(starts[0]!.prompt, /直接、平和，少用客套开场/);
   assert.match(starts[0]!.prompt, /每次集中问清楚/);
   const question = "重连这个问题，麻烦确认下设备型号和复现步骤？";
-  host.observe = async () => ({ state: "done", result: "AMR_RESULT\n" + JSON.stringify({ status: "needs_info", summary: "缺少环境信息", questions: [question], sourceQuestions: [question], nextStep: "等待回复", evidence: ["src/test.ts:1"], checks: [] }) });
+  host.observe = async () => ({ state: "done", result: "AMR_RESULT\n" + JSON.stringify({ status: "needs_info", summary: "缺少设备信息", sourceClarification:{context:"您反馈："+m.text,purpose:"为定位对应的重连实现，需要确认当前设备信息。"}, questions: [question], sourceQuestions: [question], nextStep: "等待回复", evidence: ["src/test.ts:1"], checks: [] }) });
   await w.monitor();
   assert.equal(sends.length, 1);
   assert.equal(w.s.replies[0]!.text.split("\n").slice(3).join("\n"), question);
@@ -2958,7 +3150,7 @@ for (const questionsOnly of [true, false]) test(`controller clarifies source fac
   let sends = 0;
   cli.call = async args => { if (args[0] === "im" && args[1] === "send") sends++; return { errcode: 0 }; };
   host.verifyReply = async () => ({ confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false,
-    waitRequested: false, recipientClear: true, clarificationOnly: questionsOnly, reason: "仅向原发起人核对其截图来源，不涉及授权或业务取舍" });
+    waitRequested: false, recipientClear: true, clarificationOnly: questionsOnly, clarificationAppropriate:true, reason: "仅向原发起人核对当前请求所需事实，不涉及授权或业务取舍" });
   host.control = async () => ({ ...empty(), lifecycleReview: { todoId: todo.id, summary: "需由原发起人确认截图来源", nextStep: "向原发起人核对产品及版本", needsAttention: false,
     followup: { kind: "clarify", messageIds: todo.messageIds, questions: [question] } },
     automaticReply: { purpose: "clarification", messageIds: todo.messageIds, text: question, confidence: 1,
@@ -2981,7 +3173,7 @@ for (const scenario of ["cross-stage", "unknown", "old", "unrelated-unknown"] as
   let sends = 0;
   cli.call = async () => { sends++; if (scenario === "unknown") throw Error("uncertain delivery"); return { errcode: 0 }; };
   host.verifyReply = async () => ({ confidence: 1, supported: true, lowRisk: true, alreadyAnswered: false,
-    waitRequested: false, recipientClear: true, clarificationOnly: true, reason: "仅核对原请求的版本" });
+    waitRequested: false, recipientClear: true, clarificationOnly: true, clarificationAppropriate:true, reason: "仅核对原请求的版本" });
   const proposal = { purpose: "clarification", messageIds: [source.id], text: "请问使用哪个产品版本？", confidence: 1,
     claims: [{ text: "版本待确认", sourceIds: [source.id] }] };
   const { prepareAutomaticReply, recordPreparedReply } = await import("../src/automatic-reply.js");

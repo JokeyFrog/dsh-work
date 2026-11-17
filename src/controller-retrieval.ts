@@ -1,4 +1,5 @@
 import { controllerAssistant } from "./controller-models.js";
+import { clarificationPolicy, clarificationHistory } from "./clarification-policy.js";
 import { AbortableCalls } from "./abortable-calls.js";
 import { checkOwnerAttention } from "./controller-attention.js";
 import { applyFollowup, currentQuestionTarget } from "./controller-followup.js";
@@ -101,12 +102,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const instructions = (await Promise.all([
     readFile(join(w.packageRoot, event ? "agent/controller-lifecycle.md" : "agent/controller.md"), "utf8"),
     readFile(join(w.packageRoot, "agent/controller-evidence.md"), "utf8"),
-  ])).join("\n\n");
+  ])).join("\n\n") + "\n\n" + clarificationPolicy;
   const ceiling = await sessions.budget(assistant, signal) - sessions.count(instructions) - 512;
   const limit = Math.min(24000, ceiling);
   const input = {
     memoryServices: Object.entries(controllerMemoryServices).map(([service, value]) => ({ service, tools: ["tools/list", ...value.tools] })),
     memoryEvidence: [] as MemoryEvidence[],
+    contactClarifications: todo ? clarificationHistory(w.s,todo.senderId) : messages[0] ? clarificationHistory(w.s,messages[0].senderId) : [],
     authority: controllerAuthority,
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     resolutionEvidence: undefined as {id:string;summary:string}|undefined,

@@ -65,6 +65,7 @@ export const automaticReplySchema = z.object({
 }).strict();
 export const replyVerificationSchema = z.object({
   clarificationOnly: z.boolean().optional(),
+  clarificationAppropriate: z.boolean().optional(),
   confidence:z.number().min(0).max(1), supported:z.boolean(), lowRisk:z.boolean(),
   alreadyAnswered:z.boolean(), waitRequested:z.boolean(), recipientClear:z.boolean(), reason:z.string().min(1).max(1000),
 }).strict();

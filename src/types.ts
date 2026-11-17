@@ -247,6 +247,7 @@ export interface Todo {
   followupAction?: Action;
   confirmedProject?: { id: string; action: Action; confirmedAt?: number };
   sourceQuestions?: string[];
+  sourceClarification?: {context: string; purpose: string};
   requestMessageIds?: string[];
   requestAction?: Action;
   projectMatches?: import("zod").infer<typeof import("./controller-schema.js").projectMatchSchema>[];
@@ -303,7 +304,8 @@ export interface Reply {
   generatedText?: string;
   userEdited?: boolean;
   automatic?: {purpose?:"clarification"; todoId?:string; evidence?: import("./reply-feedback.js").ReplyEvidenceBinding[]; owner:string; controllerId:string; sourceIds:string[]; snapshot:string; text:string; confidence:number; verifiedAt:number};
-  clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[] };
+  clarification?: { todoId: string; owner: string; contentKey: string; questions: string[]; questionIds?:string[];
+    review?: {key:string; approved:boolean; reason:string; retryAfter?:number} };
   id: string;
   runId: string;
   chatId: string;
