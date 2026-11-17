@@ -10,4 +10,4 @@ updated: 2026-11-17
 
 来源报告发送增加独立质量复核；直接事实澄清同样要求 clarificationAppropriate。联系人跨群/私聊检查等待及不确定投递，沿用已有渠道；发送前重验当前证据和正文。缓存减少同版本重复核验，瞬时失败退避；有界后台任务避免新增核验拖住 monitor。
 
-初始四项红例均复现，新增 18 项回归；1120 项完整测试、构建及安装版 controller/plugin 两项隔离契约通过。本轮未重载或对外发信。源码提交与合入回执以 Git 历史和本轮交付记录为准。
+初始四项红例均复现，新增 18 项回归；1120 项完整测试、构建及安装版 controller/plugin 两项隔离契约通过。本轮未重载或对外发信。实现提交 `cc59171ecb7c245564a7e53cfd74c120b43b0447` 已推送，关联 [MR !123](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/123)，目标 develop；实际合入回执以该请求和 Git 祖先关系核对。

@@ -43,3 +43,7 @@ updated: 2026-11-17
 ## 运行边界
 
 本轮未重载已安装 DSH，真实主控仍使用原安装版本；没有以测试触发真实业务 worker 或向联系人投递消息。模型隔离核验与实际业务投递分别记录，不将合成模型回归表述为线上措辞已经改善。
+
+## 代码交付
+
+仓库 amr-test-work，任务分支 `codex/controller-clarification-quality-20261117`，实现提交 `cc59171ecb7c245564a7e53cfd74c120b43b0447` 已推送。关联 [MR !123](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/123)，目标为 develop；实际合入回执可通过该请求与 Git 祖先关系核对。安装生效范围仍以上面的运行边界为准。
