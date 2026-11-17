@@ -11,3 +11,5 @@ updated: 2026-11-17
 通过 SSE 旁路计时、原生累计 tokenUsage、持久投影与原生组件装饰恢复完整运行读数。同轮多请求原先只保存最后一次使用量，真实 CLI/SDK 两次合成请求从 360 修为 720 token。重复、resume、fork、迟到子线程与工具耗时分别处理。恢复旧用量进入新轮的反例先红后绿。
 
 事实与验证边界见[验收](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)和[契约](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)。本轮本机 CLI 0.169.0 / DSH SDK 0.2.2-rc.2；Windows 桌面未重验，未发布或重载。
+
+实现提交 `bae7daa07c6c0b4b82c5d80b3ca6df4ae6513360` 已推送到任务分支，[MR !138](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/138) 承载 develop 合入；随后只补充交付记录和文档图。全量 1147 项、构建、实际 CLI/SDK、配置浏览器及严格知识图检查均通过。

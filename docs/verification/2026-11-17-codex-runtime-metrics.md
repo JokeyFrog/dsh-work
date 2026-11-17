@@ -28,3 +28,5 @@ updated: 2026-11-17
 Windows 版本枚举、路径与环境由可执行回归覆盖，当前机器是 macOS，尚未重新在 Windows 10 / DSH 0.2.2-rc.3 桌面加载本次代码。已更新 `node scripts/verify-windows.mjs --full-access`：临时项目实际核对原生 Shell 的版本/路径/UTF-8、手动设置、同线程续聊及文件回执；此入口没有在本轮冒充实机通过。PowerShell 自动模式只发现已安装版本，不下载软件。旧日志缺少解码时间无法补算速率；Windows 提示是模型行为指导，不能保证旧项目脚本自身兼容或所有模型命令都正确。
 
 本轮源码交付，不发布 Release、不安装/重启用户桌面、不改系统 Shell/全局 Codex 配置，也不发送业务消息。
+
+实现提交为 `bae7daa07c6c0b4b82c5d80b3ca6df4ae6513360`，任务分支已推送；交付入口为 [MR !138](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/138)，目标 develop。MR 关联后的变更仅补充文档与导出快照。
