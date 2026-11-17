@@ -4,6 +4,10 @@ updated: 2026-11-17
 ---
 # 插件安装识别与更新发布
 
+## 0.3.6 版本内容（2026-11-17）
+
+0.3.6 包含 [Codex 纯驱动边界与接入展示修复](verification/2026-11-17-codex-native-boundaries.md)：DSH 只转交必要输入输出、维护会话及展示；Codex 自己执行工具、管理上下文和压缩。Work 结果验收、错误诊断、子代理和图片展示一并补齐。发布与本机验收状态见[本版发布记录](verification/2026-11-17-workbench-036-release.md)。
+
 ## 0.3.5 版本内容（2026-11-17）
 
 0.3.5 包含 [Codex 原生输入边界修正](project-harness.md#原生输入边界2026-11-17)：DSH 转交用户输入与附件，Codex 自行加载项目规则、技能和 MCP，管理原生线程历史。Home 多项目 MCP 配置由 Home 单独提供。版本发布及 Windows 验收状态见[发布记录](verification/2026-11-17-workbench-035-release.md)。
