@@ -28,3 +28,7 @@ updated: 2026-11-17
 ## 生效边界
 
 明确偏好已在运行中的主控实际保存，按产品规则供下一任务使用。本轮未重载 DSH，去前缀及新增表达上下文代码仍待加载；现有运行程序的固定前缀不会因只保存偏好而消失。
+
+## 代码交付
+
+仓库 amr-test-work，任务分支 `codex/controller-clarification-style-20261117`，实现提交 `128bca2501b233da709bfbe7895fe2b1180bcef9` 已推送，关联 [MR !124](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/124)，目标 develop。实际合入回执按该请求及 Git 祖先关系核对；程序加载与偏好配置生效分别以上面的边界为准。
