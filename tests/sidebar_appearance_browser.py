@@ -4,6 +4,9 @@ from playwright.sync_api import expect
 
 
 def verify_sidebar_appearance(page, base, out):
+    account_name = 'chenzhijie5'
+    latest_version = None
+
     def rgb(value):
         return 'rgb(' + ', '.join(str(int(value[i:i + 2], 16)) for i in (1, 3, 5)) + ')'
 
@@ -11,8 +14,10 @@ def verify_sidebar_appearance(page, base, out):
         response = route.fetch()
         body = response.json()
         if body.get('account'):
-            body['account']['username'] = 'chenzhijie5'
+            body['account']['username'] = account_name
         body['update'] = {'currentVersion': '0.3.3', 'phase': 'idle'}
+        if latest_version:
+            body['update'].update(latestVersion=latest_version, phase='available')
         route.fulfill(json=body)
 
     page.route('**/amr-test-work/api/navigation', navigation)
@@ -28,6 +33,8 @@ def verify_sidebar_appearance(page, base, out):
     expect(summary).to_contain_text('次对话')
     expect(summary).to_contain_text('待确认')
     logout = page.get_by_role('button', name='退出登录', exact=True)
+    expect(logout).to_have_text('')
+    expect(logout.locator('svg[aria-hidden="true"]')).to_have_count(1)
     expect(page.get_by_label('工作台当前版本 0.3.3', exact=True)).to_be_visible()
     themes = [
         ('light', '#ffffff', '#0f1115', '#61666b', '#d5d9df', '#e9edf3'),
@@ -54,9 +61,8 @@ def verify_sidebar_appearance(page, base, out):
         assert logout.evaluate('''e => {
             const s = getComputedStyle(e);
             return s.borderTopStyle === 'solid' && parseFloat(s.borderTopWidth) >= 1
-                && s.borderTopColor !== 'rgba(0, 0, 0, 0)' && e.offsetHeight >= 36;
+                && s.borderTopColor !== 'rgba(0, 0, 0, 0)' && e.offsetHeight >= 24;
         }'''), theme + ': logout must have a visible button boundary'
-        expect(logout).to_have_css('white-space', 'nowrap')
         assert logout.evaluate('e => e.getBoundingClientRect().right <= e.parentElement.getBoundingClientRect().right')
         idle = logout.evaluate('e => getComputedStyle(e).backgroundColor')
         logout.hover()
@@ -71,11 +77,41 @@ def verify_sidebar_appearance(page, base, out):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         checks.append(theme + ': project surface/text/border, logout boundary/hover/focus, no overflow')
 
+    def verify_account_row():
+        row = page.locator('.amr-account-actions')
+        name = row.get_by_role('button', name=account_name, exact=True)
+        version = row.locator('.amr-update-button')
+        boxes = [item.bounding_box() for item in [name, version, logout]]
+        centers = [box['y'] + box['height'] / 2 for box in boxes]
+        assert max(centers) - min(centers) <= 1, 'account information must share one center line'
+        assert max(box['height'] for box in boxes) - min(box['height'] for box in boxes) <= 1
+        assert boxes[-1]['width'] == boxes[-1]['height'], 'logout must be a compact square icon button'
+        assert boxes[-1]['x'] + boxes[-1]['width'] <= row.bounding_box()['x'] + row.bounding_box()['width']
+        assert name.evaluate('e => parseFloat(getComputedStyle(e).fontSize)') >= version.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        expect(logout).to_have_text('')
+        return name
+
+    verify_account_row()
+    checks.append('username, version and icon button align with equal control heights')
+    for latest_version in [None, '0.3.4']:
+        account_name = 'chenzhijie5-long-account-name-for-layout'
+        page.goto(base + '/shell')
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('tab', name='Work', exact=True).click()
+        name = verify_account_row()
+        expect(name).to_have_attribute('title', account_name)
+        assert name.evaluate('e => e.scrollWidth > e.clientWidth'), 'long username must truncate before squeezing actions'
+        if latest_version:
+            expect(page.get_by_role('button', name='更新工作台至 0.3.4', exact=True)).to_be_visible()
+        page.screenshot(path=str(out / ('sidebar-account-' + ('update' if latest_version else 'version') + '.png')), full_page=True)
+    checks.append('long username truncates with current-version and available-update controls intact')
+
     # Exercise the same action without signing the real user out.
     requests = []
     def fail_logout(route):
         requests.append(route)
     page.route('**/amr-test-work/api/logout', fail_logout)
+    logout.focus()
     page.keyboard.press('Enter')
     expect(logout).to_be_disabled()
     expect(logout).to_have_attribute('aria-busy', 'true')

@@ -6,7 +6,7 @@ updated: 2026-11-17
 
 ## 侧栏项目概览与退出按钮（2026-11-17）
 
-DSH 0.2.2-rc.2 的 HoverCard 读取 `--dsw-alias-hovercard-bg`；项目卡片通过该局部变量使用宿主层级背景，标题、正文与边框继续沿用主题。退出登录复用原生 outline Button，具有边框、悬停、键盘聚焦及忙碌禁用状态。两处变化、替身修正和验收边界见[样式契约](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)及[验收记录](../../../docs/verification/2026-11-17-sidebar-appearance.md)。源码与隔离浏览器通过，本轮未发布或重载真实 DSH。
+DSH 0.2.2-rc.2 的 HoverCard 读取 `--dsw-alias-hovercard-bg`；项目卡片通过该局部变量使用宿主层级背景，标题、正文与边框继续沿用主题。账号行统一 28px 控件和 6px 间距，用户名 13px、版本 12px；退出登录为 16px 线性图标的原生 outline 方形按钮，保留名称、悬停、键盘聚焦及忙碌禁用状态。当前[样式契约](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)与[账号行验收](../../../docs/verification/2026-11-17-sidebar-account-row.md)记录尺寸调整及实际部署边界；原主题替身修正见[前轮验证](../../../docs/verification/2026-11-17-sidebar-appearance.md)。
 
 ## 项目创建与更新窗口（2026-11-16）
 

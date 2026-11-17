@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 侧栏账号行的图标退出、字号和等高布局以[界面规范](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)、[当前摘要](../current/work-surface.md#侧栏项目概览与退出按钮2026-11-17)、[账号行验收](../../../docs/verification/2026-11-17-sidebar-account-row.md)和[开发记录](../history/20261117-sidebar-account-row.md)为准；本机首次最新 develop 加载和后续图标版加载分开取证。
+
 2026-11-17 项目悬浮卡主题及退出按钮以[样式契约](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)、[当前摘要](../current/work-surface.md#侧栏项目概览与退出按钮2026-11-17)、[验收记录](../../../docs/verification/2026-11-17-sidebar-appearance.md)和[开发记录](../history/20261117-sidebar-appearance.md)核对：修正 HoverCard 实际背景变量并统一替身，退出改用有边框的原生按钮。1136 项、构建、明暗主题及退出交互回归通过；全站样式入口仍遇到已登记的设置页字号差异，本轮未发布或重载。
 
 2026-11-17 工作台 **0.3.3** 已从 GitLab Release 更新并重载本机 DSH，源码 `323c09850065e0f4303e43b9f88b75918015049f`；真实设置及持久状态均确认主动答复关闭。发布 SHA、唯一插件实例、数据保留及一条复核撤回建议的边界见[本机验收](../../../docs/verification/2026-11-17-controller-release-033.md)和[环境契约](../../../docs/environments/local-dsh.md#发布来源)。
