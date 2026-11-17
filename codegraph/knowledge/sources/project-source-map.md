@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 消息 PDF 后缀和紧凑文件操作以[文件接口契约](../../../docs/browser-files-and-cast.md#文件接口与保存)、[当前摘要](../current/work-surface.md#消息附件下载及图标2026-11-17)、[验收](../../../docs/verification/2026-11-17-message-file-download.md)与[开发记录](../history/20261117-message-file-download.md)核对：通用 MIME 曾使已安装 DSH 将完整 PDF 保存为 bin，修正类型并按真实客户端保存回执提供图标文件夹操作。
+
 2026-11-17 侧栏账号行的图标退出、字号和等高布局以[界面规范](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)、[当前摘要](../current/work-surface.md#侧栏项目概览与退出按钮2026-11-17)、[账号行验收](../../../docs/verification/2026-11-17-sidebar-account-row.md)和[开发记录](../history/20261117-sidebar-account-row.md)为准；用户随后明确要求代为重启，图标版 f4dc6e5feb5d 已正常启动并观察到真实账号行优化生效，原数据与会话保留核对通过。
 
 2026-11-17 项目悬浮卡主题及退出按钮以[样式契约](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)、[当前摘要](../current/work-surface.md#侧栏项目概览与退出按钮2026-11-17)、[验收记录](../../../docs/verification/2026-11-17-sidebar-appearance.md)和[开发记录](../history/20261117-sidebar-appearance.md)核对：修正 HoverCard 实际背景变量并统一替身，退出改用有边框的原生按钮。1136 项、构建、明暗主题及退出交互回归通过；全站样式入口仍遇到已登记的设置页字号差异，本轮未发布或重载。

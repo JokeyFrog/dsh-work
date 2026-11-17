@@ -13,6 +13,7 @@ BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/ru
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--sidebar-appearance-only', action='store_true')
+parser.add_argument('--file-download-only', action='store_true')
 parser.add_argument('--channel-commands-only', action='store_true')
 parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--project-dialog-only', action='store_true')
@@ -76,6 +77,14 @@ with sync_playwright() as p:
     if args.sidebar_appearance_only:
         from sidebar_appearance_browser import verify_sidebar_appearance
         result = verify_sidebar_appearance(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
+
+    if args.file_download_only:
+        from attachment_download_browser import verify_attachment_download
+        result = verify_attachment_download(page, base, out)
         assert not errors, errors
         browser.close()
         print(json.dumps(result, ensure_ascii=False))

@@ -2466,17 +2466,10 @@ dialog::backdrop {
 }
 .attachment-card.compact .attachment-actions {
   margin: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .attachment-card > .inline-error {
   flex-basis: 100%;
-  overflow-wrap: anywhere;
-}
-.attachment-save-status {
-  display: block;
-  flex-basis: 100%;
-  color: var(--muted);
-  font-size: var(--work-font-caption);
   overflow-wrap: anywhere;
 }
 .document-items > .attachment-card.image {

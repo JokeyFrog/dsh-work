@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import "./controller-images.css";
 import {
   Download,
+  FolderOpen,
   File,
   Image as ImageIcon,
 } from "lucide-react";
 import type { Attachment } from "../src/types.js";
 import { binary, type Snapshot, type RunAction } from "./ui.js";
 import { Modal } from "./modal.js";
-import { downloadFile } from "./download.js";
+import { downloadFile, revealDownloadedFile } from "./download.js";
 
 export function BlobImage({
   route,
@@ -70,6 +71,8 @@ export function AttachmentCard({
   const [pending, setPending] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
+  const [canReveal, setCanReveal] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   const d = s.downloads?.find((x) => x.key === a.key);
   const downloaded = d?.state === "downloaded";
   const reading = s.messages.find(m => m.attachment?.key === a.key)?.attachment?.reading ?? a.reading;
@@ -125,6 +128,10 @@ export function AttachmentCard({
       </div>
       <div className="attachment-actions">
           <button
+            className="icon attachment-icon-button"
+            aria-label={pending || d?.state === "downloading" ? "下载中" : d?.state === "missing" || d?.state === "failed" ? "重新下载" : "下载"}
+            title={pending || d?.state === "downloading" ? "下载中" : d?.state === "missing" || d?.state === "failed" ? "重新下载" : "下载"}
+            aria-busy={pending || d?.state === "downloading"}
             disabled={pending || d?.state === "downloading"}
             onClick={() =>
               run(async () => {
@@ -132,6 +139,7 @@ export function AttachmentCard({
                 setSaveStatus("");
                 try {
                   const result = await downloadFile(a.key, d?.name ?? a.name);
+                  if (result.status !== "cancelled") setCanReveal(result.canReveal === true);
                   setSaveStatus(result.status === "requested" ? "已交给浏览器下载" : result.status === "saved" ? "已保存" : "已取消");
                 } finally {
                   setPending(false);
@@ -139,15 +147,22 @@ export function AttachmentCard({
               })
             }
           >
-            <Download size={13} />
-            {pending || d?.state === "downloading"
-              ? "下载中…"
-              : d?.state === "missing" || d?.state === "failed"
-                ? "重新下载"
-                : "下载"}
+            <Download size={16} aria-hidden="true" />
           </button>
+          {canReveal && <button
+            className="icon attachment-icon-button"
+            aria-label="打开所在文件夹"
+            title="打开所在文件夹"
+            aria-busy={revealing}
+            disabled={pending || revealing}
+            onClick={() => run(async () => {
+              setRevealing(true);
+              try { await revealDownloadedFile(a.key); }
+              finally { setRevealing(false); }
+            })}
+          ><FolderOpen size={16} aria-hidden="true" /></button>}
       </div>
-      {saveStatus && <small className="attachment-save-status" role="status">{saveStatus}</small>}
+      {saveStatus && <small className="sr-only" role="status">{saveStatus}</small>}
       {d?.state === "failed" && (
         <small className="inline-error">{d.error}</small>
       )}
