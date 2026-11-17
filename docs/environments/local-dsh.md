@@ -14,6 +14,8 @@ updated: 2026-11-17
 
 ## 发布来源
 
+2026-11-17 下载后点击文件名打开功能经 [MR !136](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/136) 合入，0.3.3 固定源码 **2bcf6a5dea85402dabfea97782891cd09b80b2da** 的干净、锁定发布目录 `.runtime/releases/2bcf6a5dea85/` 已通过原子更新流程安装到下一次启动入口。最终 1139 项、构建、四项安装 SDK 和 47 项制品核对通过，仅客户端/页面三项制品变化。用户最后明确自行重启，当前进程及原运行源 3a3311dd8ace 保留，安装记录 pendingRestart=true；真实默认应用打开和重载后保留检查未执行。profile 仅插件依赖变化，旧安装配置/发布/回滚链接保留，不写业务数据、模型或凭据，未发消息、零删除，见[待重启安装记录](../verification/2026-11-17-message-open-downloaded-file.md#本机更新已安装等待用户重启)。
+
 2026-11-17 消息 PDF 下载与图标操作经 [MR !133](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/133)、[MR !134](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/134) 合入，本机已正常重载 develop 固定提交 **3a3311dd8ace3d4a2b52b127be14b209b5032233** 的干净、锁定发布目录 `.runtime/releases/3a3311dd8ace/`，版本仍为 0.3.3。真实消息下载原 PDF 的文件名、262,793 字节及摘要正确，两个操作为紧凑图标，目录图标已实际在访达定位到此次下载文件。最终 1138 项、构建、安装 SDK 文件契约、配置浏览器及 47 项制品检查通过；宿主与首轮已通过主控/通道/插件 SDK 契约的 9f6952b0c3a2 一致。原业务 ID、账号/模型/凭据/偏好与 6074 个会话前缀保留，自动答复仍关闭。完整停机备份和全部旧发布保留，未发消息、清理零删除，见[最终本机验收](../verification/2026-11-17-message-file-download.md#最终本机加载与真实文件验收)。
 
 2026-11-17 账号行尺寸与退出图标经 [MR !130](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/130) 合入，用户随后明确要求代为重启。本机已正常重启并加载 develop 固定提交 **f4dc6e5feb5d3e657d4e48c24a904e82c1e56ed5** 的干净、锁定发布目录 `.runtime/releases/f4dc6e5feb5d/`，版本仍为 0.3.3；真实 Work 账号行已显示纯图标退出及协调后的尺寸。1136 项、构建、三 SDK、47 制品及唯一安装/启用检查通过；原业务记录、配置、模型及 6068 个会话前缀保留，6 条到期消息完整归档，记忆连接仅刷新 cookie/到期时间。完整停机备份、旧发布和回滚链接保留，清理零删除，见[实际生效验收](../verification/2026-11-17-sidebar-account-row.md#用户授权重启后的实际生效)。
