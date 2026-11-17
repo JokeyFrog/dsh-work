@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 工作台 0.3.4 的版本范围与发布准备以[发布契约](../../../docs/plugin-updates.md#034-版本内容2026-11-17)和[发布记录](../../../docs/verification/2026-11-17-workbench-034-release.md)为准；是否已发布、具体源码及摘要以实际回执核对，Windows 桌面仍需实机验收。
+
 2026-11-17 Windows Codex 环境设置与原生统计以[执行底座](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)、[当前摘要](../current/project-harness.md)及[分层验收](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)为准：已安装 PowerShell 自动发现/手动选择、下一轮恢复线程、整轮累计 token 与原生统计组件。当前本机 CLI/SDK 和浏览器合成验证不替代 Windows 桌面或发布验收。
 
 2026-11-17 下载后点击附件名打开文件以[文件契约](../../../docs/browser-files-and-cast.md#文件接口与保存)、[当前摘要](../current/work-surface.md#下载后点击文件名打开2026-11-17)、[验收](../../../docs/verification/2026-11-17-message-open-downloaded-file.md)和[开发记录](../history/20261117-message-open-downloaded-file.md)核对：使用本客户端真实保存回执，经原生默认应用打开文件；2bcf6a5dea85 已准备为本机下一次启动入口，用户自行重启，真实加载及打开未验收，具体边界见[本机环境](../../../docs/environments/local-dsh.md#发布来源)。
