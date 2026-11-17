@@ -85,5 +85,5 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(diagnostic.shell.version, "7.4.6"); assert.equal(diagnostic.effort, "xhigh");
   assert.equal(diagnostic.userAgent, "codex/0.169.0"); assert.ok(!JSON.stringify(events).includes("DO_NOT_LOG"));
   assert.equal(entries.find(e => e.method === "thread/resume").params.developerInstructions, undefined, "runtime hints must preserve ambient Codex developer instructions");
-  assert.match(entries.filter(e => e.method === "turn/start").at(-1).params.input[0].text, /PS74/);
+  assert.deepEqual(entries.filter(e => e.method === "turn/start").at(-1).params.input, [{ type: "text", text: "测试", text_elements: [] }]);
 });

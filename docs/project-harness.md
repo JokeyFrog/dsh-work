@@ -4,11 +4,15 @@ updated: 2026-11-17
 ---
 # 项目执行底座
 
+## 原生输入边界（2026-11-17）
+
+用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，首次进入 Codex 仅发送当前回合输入；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://iris.hikvision.com.cn/chenzhijie5/czj-home/-/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
+
 ## Windows Shell 与运行统计（2026-11-17）
 
 “设置 → Codex CLI 运行环境”支持自动选择本机已安装的最新 PowerShell 7+（稳定版优先）、重新检测、从检测结果选择或填写 `pwsh.exe` 绝对路径。检测 PATH、Program Files 下的 PowerShell 版本目录和用户安装/WindowsApps 入口，使用无 profile、非交互、限时探测取得真实 PSHOME 路径；按实际数字版本排序、去重。不会下载安装 PowerShell。偏好在插件数据目录 `codex-runtime.json` 原子保存，手动路径验证失败保留旧设置；自动发现缓存 60 秒，启动前再次验证，自动候选消失时重新检测。
 
-只为自有 Codex 子进程把所选目录置于 PATH 首位并启用 Python UTF-8，保留全局环境与 Codex 配置。未找到 PowerShell 7 或手动路径失效时明确报错。设置变化从下一回合生效：Shell 路径或版本变化时关闭空闲旧 executor，恢复同一原生线程；原进程内的临时终端结束。运行中的回合继续使用原配置。每回合在原始用户输入之前附加 Windows 环境提示，建议使用所选脚本解释器、原生 apply_patch、逐项校验退出码、UTF-8 文本及长期服务就绪回执；不替换用户已有 Codex developer instructions，不改写模型生成的命令或原生工具执行。`plugin:amr-codex/runtime` 记录 CLI 入口/userAgent、插件版本、模型/思考等级、权限、所选 Shell 与 UTF-8 状态；实际命令以原生 commandExecution 回执为准，不记录提供方凭据。
+只为自有 Codex 子进程把所选目录置于 PATH 首位并启用 Python UTF-8，保留全局环境与 Codex 配置。未找到 PowerShell 7 或手动路径失效时明确报错。设置变化从下一回合生效：Shell 路径或版本变化时关闭空闲旧 executor，恢复同一原生线程；原进程内的临时终端结束。运行中的回合继续使用原配置。Windows 环境通过子进程 PATH 与 UTF-8 变量提供；2026-11-17 按用户要求移除每轮环境提示，提示词及工具使用指导由 Codex 原生加载。`plugin:amr-codex/runtime` 记录 CLI 入口/userAgent、插件版本、模型/思考等级、权限、所选 Shell 与 UTF-8 状态；实际命令以原生 commandExecution 回执为准，不记录提供方凭据。
 
 原生 composer 的 activity、usage 与 context meter 继续由 DSH 组件呈现；插件通过 `sessionProjections` 注册 `amrCodexMetrics` 并替换 Codex 对话的投影读数。统计范围是该对话升级后采集的 Codex 请求，详情标题标识 Codex CLI；切回 DSH 使用原生统计。轮数按 DSH 回合去重，步骤按原生模型请求计数；同轮累计每次请求的未缓存输入、缓存读取和输出，reasoning 已包含于输出，不重复计费。恢复时忽略提交前的历史 tokenUsage；重复通知、重放和 fork 前缀不重复累计，迟到子线程回执归属原 run。宿主 assistant usage 同步使用整轮累计值。
 
@@ -64,7 +68,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 [DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)，只接管带 SDK `isAgentLoopRequest` 标记且选择 Codex 的项目回合。未标记推理和带 `purpose` 的辅助调用直接走原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
-每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。DSH 切换至 Codex 的旧历史仅作为迁移输入，不逐轮重放整段 DSH 对话；DSH 的 system/developer 提示不覆盖原生 Codex 提示。
+每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。首次切换到 Codex 从当前回合已提交的用户输入开始；旧 DSH 历史继续留在界面，不打包导入原生上下文。已有 Codex 线程保留自身历史；升级前已进入旧线程的内容不能追溯清除，核验新边界应新建对话。
 
 运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才通过 SDK 原子批次将对应输入写入可见记录并移出队列，后来插入的输入不受影响；DSH 最终完成等待本轮准入落盘。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止在提交前会阻止 `turn/start`；已提交但确认尚未返回时记住取消意图，在通知或 ACK 提供 turnId 后只发送一次 `turn/interrupt`。正常的 serverRequest/resolved 或父回合完成只撤销问题的等待，不转换成用户停止。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
@@ -74,13 +78,13 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 原生用户问题通过编码 ID 保留 isSecret/isOther，客户端在原生 composer 槽位按该标识呈现；其他问题继续使用原组件。isOther 省略按原生默认 false 处理；有选项时仅显式 true 才允许自由回答，无选项问题保留文本入口。秘密回答使用 password 输入，仅存于组件内存，重挂载、关闭或提交后清空，不调用 DSH 持久草稿 store。禁止其他选项的题目不展示自由输入，宿主根据原问题再次验证选项。正常返回的秘密值仍交给原生 Codex 请求，其后处理由 Codex 管理。
 
-线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标、已完成的原生回合 ID 和原生默认 effort，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程并导入可见历史。
+线程映射保存于 `codex-threads/<会话 ID>.json`，包含会话创建时间、线程 ID、输入游标、已完成的原生回合 ID 和原生默认 effort，原子写入且权限 `0600`。DSH fork 仅继承可见前缀内已完成的 checkpoint，并以 `lastTurnId` 原生 fork，避免包含源线程后续内容；没有安全 checkpoint 时新建原生线程，从当前用户输入开始。
 
 只有父线程 `turn/completed` 的 `completed` 状态构成正常结束。已提交回合后丢失进程或启动确认时保留 unknown/待核对，不盲目重新派发。业务验收仍由原有回执规则判断。
 
 ## 输入与聊天渲染
 
-[输入适配](../src/codex-input.ts)只投影新增消息。文件用 SDK 文件句柄附上 CLI 可读的宿主副本路径；图片使用当前模型路由的尺寸/大小投影，按附件 ID 去重，offloaded 图片保留句柄。没有针对整段历史的固定八图限制，纯文字续聊不重新加载旧图片。
+[输入适配](../src/codex-input.ts)只转发当前回合新增的真实用户输入及附件；文字保持原文，多条排队输入按顺序衔接。根据消息来源排除 DSH 注入的项目规则、技能目录/展开正文、时间/运行提醒及其他生成内容，旧 assistant/tool 消息也不作为用户输入传入。项目 AGENTS、技能发现/加载、MCP 及 developer instructions 均由原生 Codex 决定，不再额外生成历史 JSON 包装或 Windows 操作提示。文件仅附名称与 CLI 可读的宿主副本路径，不携带 DSH 的读写或委派说明；图片使用当前模型路由的尺寸/大小投影，按附件 ID 去重，offloaded 图片保留句柄。没有针对整段历史的固定八图限制，纯文字续聊不重新加载旧图片。
 
 [事件镜像](../src/codex-mirror.ts)只保存展示事件，使用 SDK `appendPluginRecord` 的 ignorable 扩展记录，不伪造 DSH 工具执行。`plugin:amr-codex/start` 标识步骤；`item` 按 runId/itemId 保存原生事件与增量；`thread/checkpoint` 保存线程边界；`subagent` 保留子线程事件。展示写入失败不停止 Codex，原生最终消息仍作为后备。
 

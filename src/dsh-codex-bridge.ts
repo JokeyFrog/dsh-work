@@ -228,7 +228,7 @@ export class DshCodexBridge {
   private sessionKey(agent: any) { return `${agent.id}:${agent.session.header.createdAt}`; }
   private input(route: any, messages: any[], signal: AbortSignal) {
     if (!this.sdk && messages.some(m => m.content?.some((b: any) => b.type === "file" || b.type === "image"))) throw Error("当前 DSH SDK 缺少 Codex 附件投影接口");
-    return codexInput(this.ctx, this.sdk!, messages, route, signal);
+    return codexInput(this.ctx, messages, route, signal);
   }
   private steer(run: Active) {
     const control=run.control;
@@ -302,9 +302,11 @@ export class DshCodexBridge {
     // may be forked; never import future native turns outside that visible prefix.
     const inherited = log.findLast((e: any) => e.type === "plugin:amr-codex/checkpoint" && e.data.sessionId !== agent.id && typeof e.data.lastTurnId === "string")?.data;
     const thread = ownThread ?? inherited;
-    const cursor = thread?.nativeCursor ?? -1;
+    // A newly selected Codex starts from this turn's input. Its own thread owns
+    // subsequent history; a DSH transcript is not a native Codex conversation.
+    const cursor = thread?.nativeCursor ?? log.findLast((e: any) => e.type === "turn/start")?.seq ?? -1;
     const newIds = new Set(log.filter((e: any) => e.seq > cursor).flatMap((e: any) => e.type === "user/message" ? [e.data.id] : e.type === "assistant/message" ? [e.data.message.id] : []));
-    const messages = request.messages.filter((m: any) => (!thread || !m.id || newIds.has(m.id)) && m.source?.kind !== "runtime-context");
+    const messages = request.messages.filter((m: any) => !m.id || newIds.has(m.id));
     const route={provider:request.provider,model:request.model};
     const input = await this.input(route, messages, signal);
     if (input.images.length && !model.inputModalities?.includes("image")) throw Error("DSH 项目模型未声明读图能力");

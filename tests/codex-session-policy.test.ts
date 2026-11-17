@@ -83,7 +83,7 @@ async function bridgeFixture(t: TestContext, hold = false) {
     admitted();
     return Object.assign(stop, { threadId: "native-thread", settled, steer: async () => {} });
   } };
-  const bridge = new DshCodexBridge(ctx, root, () => true, { appendRecord() {}, fileHandleText: () => "", offloadedImageText: () => "", requestImageHandleText: () => "" }, runner);
+  const bridge = new DshCodexBridge(ctx, root, () => true, { appendRecord() {} }, runner);
   bridge.bind(() => ({ harness: "codex", assistant }));
   t.after(async () => { bridge.dispose(); await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
   return { bridge, starts, releases, ready, agent,

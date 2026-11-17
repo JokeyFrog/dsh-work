@@ -4,9 +4,11 @@ updated: 2026-11-17
 ---
 # 项目执行底座
 
+2026-11-17，[原生输入边界](../../../docs/project-harness.md#原生输入边界2026-11-17)改为仅转发真实用户输入与附件；DSH 技能目录、规则/时间快照和 Windows 操作建议退出原生输入，首次切换不导入旧 DSH 历史。Codex 自行加载 AGENTS、技能及 MCP。源码与真实 CLI 合成验证见[验收](../../../docs/verification/2026-11-17-codex-native-input.md)；旧线程历史保留，发布及 Windows 桌面生效另验。
+
 2026-11-17，[0.3.4 Release](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已包含下方 Windows Codex 环境与统计源码，固定提交 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`；隔离环境中真实更新发现、远端下载及包安装已验证。本机和 Windows 桌面未安装本版，见[发布回执](../../../docs/verification/2026-11-17-workbench-034-release.md)。
 
-2026-11-17 新增[Windows 环境与运行统计](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装最新 PowerShell 7+ 或手动选路径，下一轮变更恢复原线程；子进程 UTF-8 和每轮环境指导保留原生工具及用户 developer instructions。整轮累计 token 与 SSE 解码计时通过持久投影供原生统计栏读取，重复/恢复/分支不重计，旧日志缺失速率不补造。CLI 0.169.0、DSH SDK 0.2.2-rc.2 与原生组件浏览器通过本机合成验证；Windows 桌面与实际发布状态另验，见[完整证据](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)。
+2026-11-17 新增[Windows 环境与运行统计](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装最新 PowerShell 7+ 或手动选路径，下一轮变更恢复原线程；子进程 UTF-8 保留；每轮环境指导已由上方原生输入边界更新移除。整轮累计 token 与 SSE 解码计时通过持久投影供原生统计栏读取，重复/恢复/分支不重计，旧日志缺失速率不补造。CLI 0.169.0、DSH SDK 0.2.2-rc.2 与原生组件浏览器通过本机合成验证；Windows 桌面与实际发布状态另验，见[完整证据](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)。
 
 2026-11-16 合入后[综合复审](../../../docs/verification/2026-11-16-codex-permission-audit.md)确认 !114 已合入，但真实 SDK 又复现直接访问 sandboxPolicy 的 Cordis 作用域错误。本轮使用精确 Agent context 公共 get 读取 sandbox/approval/userQuestions，缺失服务整体收紧；MCP 回答校验问题和可选范围，取消后迟到回答拒绝。释放改为 EOF 优先及自有进程有界终止，Windows 使用本次 PID 子树。两版 CLI 0.147.0/0.169.0 的 macOS 分层矩阵、实际 DSH driver 已通过；Windows 1385、最新桌面/人工审批与整进程树另验。DSH 专属安装不等于 Codex 原生资源发现。本记录接续下方历史，不以旧全量通过认定完整权限验收。
 
@@ -36,7 +38,7 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 
 每个 DSH 会话在权限未变时保持原生进程、线程及后台终端，正常结束不关闭；权限切换释放旧 executor，进程恢复用 thread/resume 保留持久历史而非旧权限终端。线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。思考等级默认值使用原生完整 collaborationMode 无损还原；CLI 0.147.0 不支持 live 线程容量热改，不同容量模型在提交前提示新建对话，保持既有终端。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
 
-只投影新增文件/图片，沿用 SDK 文件句柄和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
+只投影新增文件/图片，附件仅保留名称/路径信息和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
 
 [历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。桌面真实模型覆盖以上方部署证据为准。
 

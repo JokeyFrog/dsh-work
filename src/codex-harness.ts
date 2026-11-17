@@ -5,7 +5,7 @@ import type { CodexModel } from "./dsh-codex-model.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
-import { CodexRuntime, powershellEnvironment, windowsInstructions } from "./codex-runtime.js";
+import { CodexRuntime, powershellEnvironment } from "./codex-runtime.js";
 import packageInfo from "../package.json" with { type: "json" };
 
 export type CodexNotification = { method: string; params?: any };
@@ -36,7 +36,6 @@ export interface CodexHarnessInput {
   nativeInputs?: Record<string, unknown>[];
   message(text: string): void;
   finished(outcome: Outcome): Promise<void>;
-  instructions?: string;
   delta?: (text: string) => void;
   signal?: AbortSignal;
   notification?: (event: CodexNotification) => void;
@@ -287,7 +286,7 @@ export class CodexHarness {
           threadId, cwd:input.cwd, model:input.model.model,
           ...codexTurnPolicy(input.policy, input.cwd),
           ...(input.model.effort ? {effort:input.model.effort} : {}),
-          input:[...(runtime?.shell ? [{type:"text",text:windowsInstructions(runtime.shell),text_elements:[]}] : []),{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
+          input:[{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
         });
         turnId=started.turn?.id ?? turnId;
         if (input.notification && turnId) observers.set(turnId,input.notification);
@@ -315,7 +314,6 @@ export class CodexHarness {
         ...codexThreadPolicy(initial.policy),
         modelProvider:"amr_dsh",
         ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
-        ...(initial.instructions?{developerInstructions:initial.instructions}:{}),
       });
       threadId=created.thread.id;
       defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;

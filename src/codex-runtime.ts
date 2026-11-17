@@ -132,13 +132,3 @@ export function powershellEnvironment(env: NodeJS.ProcessEnv, path: string): Nod
   for (const name of Object.keys(result)) if (name.toLowerCase() === "path") delete result[name];
   return { ...result, PATH: win32.dirname(path) + (current ? ";" + current : ""), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 }
-
-export function windowsInstructions(shell: PowerShell) {
-  return [
-    `Windows 运行环境：本次选用 PowerShell ${shell.version}，绝对路径 ${JSON.stringify(shell.path)}。执行 PowerShell 脚本时使用此路径；除非用户明确要求兼容性检查，不要尝试旧版 powershell.exe。`,
-    "默认使用中文说明进展与结果，用户另有语言要求时遵循用户要求。",
-    "文件修改优先使用原生 apply_patch 工具；不要通过 PowerShell 管道或 .bat 包装器传递补丁。",
-    "多个校验命令分别执行并检查退出码；必须合并时，每个外部命令后检查 $LASTEXITCODE，失败立即 exit，不让后续成功覆盖失败。",
-    "Python 文本文件与子进程输出显式使用 UTF-8。持久服务使用原生终端会话，并回报进程/端口/就绪检查和未完成回执；不要用 Out-String 缓冲长期运行进程的全部输出。",
-  ].join("\n");
-}

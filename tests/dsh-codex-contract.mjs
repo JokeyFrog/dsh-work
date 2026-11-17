@@ -33,6 +33,7 @@ const root=await mkdtemp(resolve(".runtime/native-chat-compat/sdk-"));
 const cwd=await mkdtemp(join(tmpdir(),"amr-native-dsh-"));
 const home=join(root,"codex-home");await mkdir(home);
 await writeFile(join(cwd,"README.md"),"# Synthetic project\n");
+await writeFile(join(cwd,"AGENTS.md"),"Native project instructions marker: NATIVE_PROJECT_RULES_MARKER\n");
 const skillFolder=join(cwd,".agents/skills/dsh-native-fixture");await mkdir(skillFolder,{recursive:true});
 await writeFile(join(skillFolder,"SKILL.md"),"---\nname: dsh-native-fixture\ndescription: Synthetic native DSH bridge skill fixture.\n---\nDSH_NATIVE_SKILL_MARKER\n");
 await writeFile(join(cwd,"A"),"SYNTHETIC_A\n");await writeFile(join(cwd,"B"),"SYNTHETIC_B\n");
@@ -49,11 +50,18 @@ const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,"Bearer "+key);
   if(mode==="cancel"){cancelReached();return;}
   const inputs=JSON.stringify(body.input);
+  assert.ok(!inputs.includes("DSH_INJECTED_"), "DSH generated prompts must not enter native Codex");
+  assert.ok(!inputs.includes("DSH_HISTORICAL_USER"), "a new native thread must start with the current input");
+  assert.ok(!inputs.includes("以下为从 DSH 导入的对话内容"), "DSH history must not wrap the user input");
+  assert.ok(!inputs.includes("Read that path with your file tools"), "attachments must not add DSH tool instructions");
   const call=(path)=>({type:"function_call",id:"fc-"+requests.length,call_id:"call-"+requests.length,name:"exec_command",arguments:JSON.stringify({cmd:"cat "+JSON.stringify(path)+(mode==="steer"&&path==="A"?"; sleep 0.3":""),max_output_tokens:100}),status:"completed"});
   const message=(text,phase="final_answer")=>({type:"message",id:"msg-"+requests.length+"-"+phase,role:"assistant",phase,status:"completed",content:[{type:"output_text",text,annotations:[]}]});
   let output;
   if(["read","steer"].includes(mode)&&wire===1){
-   if(mode==="read")assert.ok(inputs.includes("DSH_NATIVE_SKILL_MARKER"),"native CLI must load a plain-text skill through the production bridge");
+   if(mode==="read"){
+    assert.ok(inputs.includes("DSH_NATIVE_SKILL_MARKER"),"native CLI must load a plain-text skill through the production bridge");
+    assert.ok(inputs.includes("NATIVE_PROJECT_RULES_MARKER"),"native CLI must discover project instructions itself");
+   }
    output=[message("先读取 README，再汇总结果。","commentary"),call(mode==="steer"?"A":"README.md")];
   }else if(mode==="steer"&&wire===2){
    assert.ok(inputs.includes("改读 B"),"native turn/steer must reach Codex before it plans another tool");output=[call("B")];
@@ -157,6 +165,12 @@ harness.start=async input=>{
 };
 const bridge=new DshCodexBridge(ctx,root,isAgentLoopRequest,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent},harness);
 bridge.bind(()=>({harness:projectHarness,assistant:{provider:"fixture",model:"fixture-coder",name:"项目",path:cwd}}));
+ctx.on("agent/pre-step", async (_event, next) => {
+ const decision = await next();
+ if (decision.kind === "reject") return decision;
+ return { ...decision, messages: [...decision.messages, ...["agent-instructions", "runtime-context", "skill-catalog", "skill-invocation", "time-context"].map(kind =>
+  ({ role: "user", source: { kind }, content: [{ type: "text", text: "DSH_INJECTED_" + kind }] }))] };
+});
 async function chat(text,content=[]){
  wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text},...content]}));
  await agent.whenIdle();await Promise.resolve();
@@ -190,8 +204,11 @@ try{
   await assert.rejects(bridge.selectConversation(nativeSession.id,"codex"),/Responses/);
   results.existingNonResponsesConversationPreserved=true;
  }finally{nativeAgent.cancel({kind:"disposed"});await nativeAgent.whenIdle();detachNative();await nativeAgent.scope.dispose();leaveNative();}
+ await bridge.selectConversation(session.id,"dsh");
+ assert.equal(await chat("DSH_HISTORICAL_USER"),"Native DSH call");
+ await bridge.selectConversation(session.id,"codex");
  assert.equal(await chat("第一轮：按 $dsh-native-fixture 请核对项目"),finalText);
- assert.equal(nativeCalls,2);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
+ assert.equal(nativeCalls,3);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
  const metrics = metricsProjection.stateOf(session).view;
  assert.equal(metrics.stats.steps, 2);
  assert.equal(metrics.stats.turns, 1);
@@ -202,6 +219,7 @@ try{
  results.nativeMetrics = metrics;
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
  results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
+ results.nativePromptOwnership=true;results.nativeProjectInstructions=true;results.dshHistoryExcluded=true;
  mode="full-access";setSandboxMode(session,"danger-full-access");setApprovalPolicy(session,"never");
  await Promise.resolve();
  assert.equal(await chat("按当前完全权限写入临时验证文件"),finalText);
