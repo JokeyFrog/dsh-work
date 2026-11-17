@@ -17,6 +17,7 @@ async function fixture(handle, browser = false) {
     useSyncExternalStore:(_subscribe,get)=>get(),useRef:current=>({current}),useEffect:()=>{},useState:value=>[value,()=>{}],
   };
   const ctx = {
+    inject() {},
     fileActions:{save:async source=>{saves.push({name:source.name,bytes:await (await source.read()).text()});return {status:"requested"};}},
     slots:{entries:name=>entries[name] ?? [],subscribe:()=>()=>{},provideRoot:()=>()=>{},inject:(_name,fn)=>fn(),register:(options,component)=>{registered.set(options.name,component);return ()=>{};}},
     layout:{panelInfo:{subscribe:()=>()=>{},getSnapshot:()=>({activePanelId:panel})},selectPanel:id=>{panel=id;}},

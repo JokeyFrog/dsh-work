@@ -16,8 +16,10 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
   const publishRoot = () => { renderedSidebar = entries.sidebar[0]?.component; };
   const registered = new Map(), panelIcons = new Map(), cleanup=[], messages={}, queue=[], timers=[], frames=[];
   const eventHandlers=new Map();
+  const remote={session:{}};
   let selection={sessionId:'previous-session'}, panel='plugins';
   const ctx={
+    inject:(_names,fn)=>fn(Object.assign(Object.create(ctx),{remote})),
     slots:{entries:name=>entries[name]??[], subscribe:(name,fn)=>{slotListeners.set(name,fn);return ()=>slotListeners.delete(name);},
     provideRoot:()=>{publishRoot();return publishRoot;},inject:(_name,fn)=>{cleanup.push(fn());},register:(options,component)=>{
       assert.ok(options.name);assert.notEqual(options.name,'sidebar','native child-slot ownership must not be duplicated');
@@ -28,9 +30,9 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
     effect:fn=>cleanup.push(fn()),
   };
   const React={createElement:(type,props,...children)=>({type,props,children}),useSyncExternalStore:(_sub,get)=>get(),useMemo:fn=>fn(),useEffect:()=>{},useState:value=>[typeof value === "object" && value !== null ? expandedProjects : value,()=>{}],useRef:value=>({current:value})};
-  vm.runInNewContext(source,{window:{__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>{if(!eventHandlers.has(name))eventHandlers.set(name,new Set());eventHandlers.get(name).add(fn);messages[name]=event=>Promise.all([...eventHandlers.get(name)].map(fn=>fn(event)));},removeEventListener:(name,fn)=>eventHandlers.get(name)?.delete(fn)},fetch:async()=>({ok:true,json:fetchState,headers:{get:()=>"attachment; filename*=UTF-8''report.txt"},blob:async()=>new Blob(['original fixture bytes'])}),location:{origin:'dsh-app://app',href:'dsh-app://app/'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},setTimeout,clearTimeout,AbortController,AbortSignal,URL});
+  vm.runInNewContext(source,{window:{dshDesktop:{fileActions:{}},__ModuleLoader__:{load:module=>module.factory(name=>name === "react" ? React : {HoverCard:"host-hover",HoverCardGroup:"host-hover-group",Menu:"host-menu",Tooltip:"host-tooltip",...iconFixture}).apply(ctx)},addEventListener:(name,fn)=>{if(!eventHandlers.has(name))eventHandlers.set(name,new Set());eventHandlers.get(name).add(fn);messages[name]=event=>Promise.all([...eventHandlers.get(name)].map(fn=>fn(event)));},removeEventListener:(name,fn)=>eventHandlers.get(name)?.delete(fn)},fetch:async()=>({ok:true,json:fetchState,headers:{get:()=>"attachment; filename*=UTF-8''report.txt"},blob:async()=>new Blob(['original fixture bytes'])}),location:{origin:'dsh-app://app',href:'dsh-app://app/'},document:{querySelectorAll:()=>frames},queueMicrotask:fn=>queue.push(fn),setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval:()=>{},setTimeout,clearTimeout,AbortController,AbortSignal,URL});
   const tabs=()=>{const overlay=registered.get('shell.overlay')();return (overlay?overlay.children[0]:registered.get('main')().children[0].children[0]).type().children;};
-  return {ctx,entries,registered,panelIcons,messages,queue,tabs,cleanup,native,workspace,timers,frames,
+  return {ctx,remote,entries,registered,panelIcons,messages,queue,tabs,cleanup,native,workspace,timers,frames,
     replaceSidebar:component=>{entries.sidebar=component?[{component}]:[];slotListeners.get('sidebar')?.();},
     get renderedSidebar(){return renderedSidebar;},get selection(){return selection;},get panel(){return panel;}};
 }
@@ -56,8 +58,9 @@ test('folder reveal uses only this client\'s saved receipt and rejects forged pa
   const f=fixture(async()=>({...snapshot,account}));f.queue[0]();await tick();
   const responses=[],reveals=[],frame={postMessage:data=>responses.push(data)},path='/client/Downloads/通知.pdf';
   f.frames.push({contentWindow:frame});
-  f.ctx.fileActions={canSaveAs:true,save:async()=>({status:'saved',path})};
-  f.ctx.remote={session:{openWorkspacePath:async request=>{reveals.push(request);return {ok:true};}}};
+  f.ctx.fileActions={save:async()=>({status:'saved',path})};
+  f.remote.session.openWorkspacePath=async request=>{reveals.push(request);return {ok:true};};
+  assert.equal(f.ctx.remote,undefined);
   const message=data=>f.messages.message({origin:'dsh-app://app',source:frame,data});
   await message({type:'amr-test-work/reveal-file',id:'before',key:'im:file',path:'/forged/path'});
   assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);

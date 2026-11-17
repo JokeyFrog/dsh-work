@@ -30,3 +30,9 @@ updated: 2026-11-17
 | `work_surface_browser.py --browser-files-only` | 配置入口复核普通浏览器附件/云文档下载、上传及不打开宿主目录的边界 |
 
 浏览器使用 `FIXTURE_CONTROLLER=1 FIXTURE_PORT=4341 npm run test:browser`，文件夹为受控原生服务替身，不操作真实文件夹。SDK 契约使用隔离的合成 PDF 和真实接口，不访问业务账号。原始复现、SDK 只读副本、构建及回归日志位于 `.runtime/file-download/`，浏览器截图位于 `.runtime/verification/work-surface/` 及 `.runtime/verification/browser-files/`。真实下载及本机生效在合入、重载后另行追加。
+
+## 首次实机复核及原生依赖补齐
+
+修复经 MR !133 合入 `9f6952b0c3a23f0b5c8b282d8c4741d488a7d6e1`，独立发布目录通过合并版 1138 项、构建及四项安装 SDK 契约后正常重载。原 PDF 已通过真实消息下载为原名 `.pdf`，262,793 字节及 SHA-256 与缓存原件一致，初始失败检查转为通过；下载图标已实际显示。
+
+同次实机发现文件夹入口没有显示。继续按安装 SDK 的原生用法，通过 `ctx.inject(["remote","remote.session"], child => …)` 注册文件动作，在依赖就绪的 child 中调用目录服务；桌面能力从原生窗口适配器读取。回归替身改为只有注入 child 能访问 remote、保存服务仅暴露方法，覆盖先前过于宽松的根上下文替身。补齐后的实际目录定位在再次重载后复核。
