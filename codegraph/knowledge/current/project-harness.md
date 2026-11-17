@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目执行底座
 
+2026-11-17，基于 develop `3135f9c8cd3a` / 0.3.5 的[简洁性与完整性审查](../../../docs/analysis/2026-11-17-codex-simplicity-audit.md)发现尚未修正的宿主前置隔离、Work 结果协议、错误诊断和子代理/媒体展示缺口。1149 项及真实 CLI/SDK 合成契约通过不代表已成为纯展示外壳；实际 SDK 中 Codex 回合仍经过宿主自动压缩检查。本机安装链接只读核对为 0.3.4，运行进程和 Windows 桌面生效未核对。本轮只交付审查记录。
+
 2026-11-17，[原生输入边界](../../../docs/project-harness.md#原生输入边界2026-11-17)改为仅转发真实用户输入与附件；DSH 技能目录、规则/时间快照和 Windows 操作建议退出原生输入，首次切换不导入旧 DSH 历史。Codex 自行加载 AGENTS、技能及 MCP。源码与真实 CLI 合成验证见[验收](../../../docs/verification/2026-11-17-codex-native-input.md)；旧线程历史保留，发布及 Windows 桌面生效另验。
 
 2026-11-17，[0.3.4 Release](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已包含下方 Windows Codex 环境与统计源码，固定提交 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`；隔离环境中真实更新发现、远端下载及包安装已验证。本机和 Windows 桌面未安装本版，见[发布回执](../../../docs/verification/2026-11-17-workbench-034-release.md)。
