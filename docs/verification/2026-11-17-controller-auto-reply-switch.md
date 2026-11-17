@@ -33,3 +33,5 @@ updated: 2026-11-17
 ## 证据位置
 
 原始测试、构建、安装 SDK、包清单和项目绑定检查在忽略目录 `.runtime/auto-reply-switch/`；浏览器结果和截图在 `.runtime/verification/work-surface/`。系统默认 Python 缺少 Playwright，改用 Home 已有 `verify-venv`；早期包装器留下的本任务 fixture 端口已核对工作目录并停止，最终以独立端口和直接 Node 服务运行通过。
+
+实现提交 `19311fbd5bb045264785f116643067bb995f743f` 已推送至任务分支，审查入口为 [MR !125](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/125)。
