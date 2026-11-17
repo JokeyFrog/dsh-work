@@ -6,6 +6,10 @@ updated: 2026-11-17
 
 工作台 0.3.0 引入 GitLab 更新。首版仍需按 [README](../README.md#安装)安装一次；后续在 Work 用户名右侧默认显示当前运行版本号，发现更新时显示带下载图标的“新版本”。入口为 26px 紧凑尺寸。点击即下载、校验并准备新版本，窗口展示版本对照、下载百分比及安装进度，完成后显示带边框的“知道了”和“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。界面与[本轮验证](verification/2026-11-16-project-upgrade-ui.md)同步，已发布包的界面仍以对应 Release 为准。
 
+## 当前稳定分发（2026-11-17）
+
+[0.3.3](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.3) 已发布，源提交 `323c09850065e0f4303e43b9f88b75918015049f`，ZIP SHA-256 为 `af430c78ee643201c1e99b51764e60544cf6bea031865da2ab652967f6dc927f`。包括主控澄清收敛、用户表达习惯及默认关闭的主动答复开关。本机 DSH 已从发布包更新并正常重载，真实设置页和持久状态均确认关闭；测试、数据留存和后续复核边界见[发布与本机验收](verification/2026-11-17-controller-release-033.md)。
+
 ## 已确认的历史稳定分发（2026-11-16）
 
 2026-11-16 已发布稳定更新包 [0.3.2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.2)，源提交 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。包含 Codex 权限服务/审批/退出修复、Windows 路径与原子文件处理、已有对话模型隔离及推荐覆盖/草稿保留。1092 项、构建、文案与完整包隔离安装通过；原 ZIP 按 8000 kbit/s 限速恢复上传，清单/ZIP 完整回读、标签源提交与真实版本发现均通过，见[最终发布回执](verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)。0.3.1 的真实更新检查可发现 0.3.2；用户安装后正常重启 DSH 生效。Windows 实机权限及进程树继续按[完整性评审](verification/2026-11-16-codex-permission-audit.md)验收。
