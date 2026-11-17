@@ -8,6 +8,7 @@ import { controllerAssistant } from "./controller-models.js";
 import { replyVerificationSchema } from "./controller-schema.js";
 import { clarificationHistory, clarificationTextIssue, clarificationWaiting, clarificationPolicy, MAX_CLARIFICATION_QUESTIONS } from "./clarification-policy.js";
 import { clarificationVoice, plainClarification } from "./clarification-voice.js";
+import { currentUnansweredReply, evidenceVersion, replySnapshot } from "./reply-feedback.js";
 
 function currentQuestions(w: Workbench, t: Todo) {
   const normalize=(text:string)=>text.replace(/\s+/g, "").replace(/[？?。.!！]+$/u, "");
@@ -53,6 +54,20 @@ function reviewKey(w: Workbench, r: Reply) {
 
 export function sourceClarificationReviewed(w: Workbench, r: Reply) {
   return !!r.clarification?.review?.approved && r.clarification.review.key === reviewKey(w, r);
+}
+
+export function recommendSourceClarification(w: Workbench, r: Reply) {
+  if (r.state !== "draft" || !sourceClarificationReviewed(w,r)) return false;
+  if (r.recommendation && currentUnansweredReply(w.s,r)) return false;
+  const t = w.s.todos.find(t => t.id === r.clarification!.todoId)!;
+  const c = w.controller.project!;
+  const version = evidenceVersion(w.s,{kind:"todo",id:t.id});
+  r.recommendation = {purpose:"clarification",styleKey:digest(clarificationVoice(w,r.chatId)),todoId:t.id,
+    owner:r.clarification!.owner,controllerId:c.id,
+    sourceIds:(t.requestMessageIds ?? t.messageIds).filter(id => w.s.messages.some(m => m.id === id && m.chatId === r.chatId && m.senderId === r.at[0] && !m.own)),
+    snapshot:replySnapshot(w.s,r.chatId),text:r.text,verifiedAt:Date.now(),confidence:.99,
+    evidence:version ? [{kind:"todo",id:t.id,version}] : [],reason:"请确认澄清内容后发送"};
+  return true;
 }
 
 const reviewing = new WeakMap<Reply, Promise<boolean>>();

@@ -149,6 +149,7 @@ export class Controller {
     p.assistant = { ...p.assistant, provider: input.provider, model: input.model, reasoningEffort: input.reasoningEffort };
     Object.assign(p.controller!, {
       enabled: input.enabled,
+      autoReplyEnabled: input.autoReplyEnabled === true,
       workModels: structuredClone(input.workModels ?? p.controller!.workModels),
       autoProgress: input.autoProgress ?? p.controller!.autoProgress ?? "investigate",
       intervalSeconds: input.intervalSeconds, maxWorkers: input.maxWorkers,
@@ -158,6 +159,7 @@ export class Controller {
       preferences: input.preferences, rules: input.rules, phase: "idle", error: undefined,
     });
     delete p.controller!.pendingConfiguration;
+    if (!p.controller!.autoReplyEnabled) this.w.holdAutomaticReplies();
   }
   private async applyPendingConfiguration() {
     const project = this.project, owner = this.w.s.account?.username, signal = this.w.controllerSignal;
@@ -193,6 +195,13 @@ export class Controller {
             rule.actions.some((a) => !["answer", "summarize"].includes(a)))
         )
           throw new Error("云端或非文本任务需要明确允许目标执行能力");
+      }
+      // Sending policy takes effect on save, even while other configuration is queued.
+      // Omitted fields from older clients keep the explicit current choice; a new controller defaults off.
+      input = {...input, autoReplyEnabled: input.autoReplyEnabled ?? p?.controller?.autoReplyEnabled ?? false};
+      if (p?.controller) {
+        p.controller.autoReplyEnabled = input.autoReplyEnabled === true;
+        if (!p.controller.autoReplyEnabled) w.holdAutomaticReplies();
       }
       if (p && (p.controller?.phase === "running" || this.queued || this.conversationQueued || this.messageBatch || this.reviewBatch || this.maintenance || this.advancing || this.catalogWork || this.unanswered.completion)) {
         p.controller!.pendingConfiguration = structuredClone({ ...input,
@@ -231,6 +240,7 @@ export class Controller {
           memory: "",
           controller: {
             enabled: false,
+            autoReplyEnabled: false,
             since: Date.now(),
             intervalSeconds: 60,
             maxWorkers: 3,

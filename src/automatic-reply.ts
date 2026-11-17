@@ -1,4 +1,5 @@
 import { controllerAssistant } from "./controller-models.js";
+import { controllerAutoReplyEnabled, recommendControllerReply } from "./controller-reply-policy.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply, Run, Todo, WorkerImage } from "./types.js";
 import { availableEvidence, currentMergeDiff, fullRevision, type MergeDiff, type ProjectActivity } from "./project-activity.js";
@@ -43,11 +44,12 @@ export function currentPreparedReply(w: Workbench, r: Reply) {
       m.time >= (w.s.chatResumedAt?.[r.chatId]??0)));
 }
 export function currentAutomaticReply(w: Workbench, r: Reply) {
-  return !!r.automatic && r.automatic.confidence>=AUTO_REPLY_THRESHOLD && w.controller.project?.controller?.autoProgress!=="off" && currentPreparedReply(w,r);
+  return controllerAutoReplyEnabled(w.s) && !!r.automatic && r.automatic.confidence>=AUTO_REPLY_THRESHOLD && w.controller.project?.controller?.autoProgress!=="off" && currentPreparedReply(w,r);
 }
 
 // Called only inside the state transaction after checking the read versions.
 export function recordPreparedReply(w:Workbench, reply:Reply, followup=false, focusTodoId?:string) {
+  if (!controllerAutoReplyEnabled(w.s)) recommendControllerReply(w.s,reply);
   const prepared=(reply.automatic ?? reply.recommendation)!;
   prepared.snapshot=replySnapshot(w.s,reply.chatId);
   for (const binding of prepared.evidence ?? []) if (binding.kind==="todo") {
@@ -293,7 +295,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
 
   const text = clarification ? proposal.text : ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
   const prior = w.s.replies.find(r => r.id === id);
-  const manual = proposal.delivery === "draft" || clarification && sources.every(m => m.time < replyCutoff()) ||
+  const manual = !controllerAutoReplyEnabled(w.s) || proposal.delivery === "draft" || clarification && sources.every(m => m.time < replyCutoff()) ||
     !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
     reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
   const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings,

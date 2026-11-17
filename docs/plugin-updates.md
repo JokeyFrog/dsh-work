@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-16
+updated: 2026-11-17
 ---
 # 插件安装识别与更新发布
 
@@ -9,6 +9,10 @@ updated: 2026-11-16
 ## 当前稳定分发（2026-11-16）
 
 当前稳定更新包为 [0.3.2](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.2)，源提交 `4867c5b5e5b6f7987ea3c8153285fae2da8e8f92`。包含 Codex 权限服务/审批/退出修复、Windows 路径与原子文件处理、已有对话模型隔离及推荐覆盖/草稿保留。1092 项、构建、文案与完整包隔离安装通过；原 ZIP 按 8000 kbit/s 限速恢复上传，清单/ZIP 完整回读、标签源提交与真实版本发现均通过，见[最终发布回执](verification/2026-11-16-workbench-032-release.md#限速恢复与最终发布)。0.3.1 的真实更新检查可发现 0.3.2；用户安装后正常重启 DSH 生效。Windows 实机权限及进程树继续按[完整性评审](verification/2026-11-16-codex-permission-audit.md)验收。
+
+## 主动答复默认设置（2026-11-17）
+
+后续发布包的主控主动答复默认关闭，沿用[主控发送策略](controller.md#主动答复开关2026-11-17)。配置没有 `autoReplyEnabled` 时迁移为 `false`，不从自动推进、派发规则或开发者个人配置推导开启。包仅包含运行文件，业务状态留在安装机器的数据目录；已有用户明确开启的布尔配置按原值保留。打包后用 `node tests/controller-reply-package-contract.mjs <解包目录>` 对实际 `lib/index.js` 验证默认、旧配置、待生效配置及排队草稿。此约定用于新构建，不修改已发布 0.3.2 的制品。
 
 ## 统一系统能力
 

@@ -132,6 +132,7 @@ export interface ControllerConfiguration {
   reasoningEffort?: string;
   workModels?: ControllerModels;
   enabled: boolean;
+  autoReplyEnabled?: boolean;
   autoProgress?: "off" | "investigate" | "execute";
   intervalSeconds: number;
   maxWorkers: number;
@@ -142,6 +143,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  autoReplyEnabled?: boolean;
   workModels?: ControllerModels;
   replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
     outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number;reviewedFocusIds?:string[] }> };

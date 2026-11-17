@@ -21,12 +21,13 @@ import type {
   ControllerResult,
   DispatchRule,
 } from "../src/controller-schema.js";
-import type { Host, Message, Reply, Todo, WorkProject } from "../src/types.js";
+import type { ControllerConfiguration, Host, Message, Reply, Todo, WorkProject } from "../src/types.js";
 
 const config = {
   provider: "test",
   model: "test-model",
   enabled: true,
+  autoReplyEnabled: true,
   intervalSeconds: 30,
   maxWorkers: 3,
   preferences: "",
@@ -84,7 +85,7 @@ function askFor(host: Host, requests: (input: any) => NonNullable<ControllerResu
   };
 }
 const around = (input: any): NonNullable<ControllerResult["contextRequests"]> => [{kind:"around",messageId:input.newMessages[0].id,before:30,after:15}];
-async function fixture(t: any) {
+async function fixture(t: any, configuration: ControllerConfiguration = config) {
   const root = await mkdtemp(join(tmpdir(), "controller-"));
   const starts: { textOnly?: boolean; prompt: string }[] = [];
   const host: Host = {
@@ -156,7 +157,7 @@ async function fixture(t: any) {
     memory: "",
   };
   w.s.projects.push(local);
-  const p = await w.controller.configure(config);
+  const p = await w.controller.configure(configuration);
   p.controller!.since = 0;
   w.s.chats = [
     {
@@ -5483,6 +5484,130 @@ const reviewResult = (input: any, confidence = .95): ControllerResult => ({...em
   claims:[{text:"需核对版本",sourceIds:[m.id]}],
 }))});
 const supportedReply = () => ({confidence:1,supported:true,lowRisk:true,alreadyAnswered:false,waitRequested:false,recipientClear:true,reason:"逐条依据充分"});
+
+test("automatic reply switch: new and older controller configurations default to recommendations",async t=>{
+  const {autoReplyEnabled,...legacyConfig}=config;
+  const {w,p,host,cli}=await fixture(t,legacyConfig);
+  assert.equal(p.controller!.autoReplyEnabled,false);
+  const m=reviewMessage("default-manual");w.s.messages.push(m);
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  host.control=async(_a,json)=>{const input=JSON.parse(json);assert.equal(input.replyDelivery,"recommendation");return reviewResult(input,1);};
+  host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();
+  assert.equal(sends,0);assert.equal(w.s.replies.length,1);
+  const r=w.s.replies[0]!;assert.ok(r.recommendation);assert.equal(r.automatic,undefined);
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.deepEqual(pendingReplies(w.s).map(r=>r.id),[r.id]);
+  await w.sendMessage("owner",m.chatId,randomUUID(),{text:r.text,reply:{id:r.id,text:r.text}});
+  assert.equal(sends,1);assert.equal(r.state,"sent");
+});
+
+test("automatic reply switch: immediate answers remain recommendations even at full confidence",async t=>{
+  const {w,p,host,cli}=await fixture(t,{...config,autoReplyEnabled:false});
+  const m=message("manual-immediate");w.s.messages.push(m);
+  host.control=async()=>({...empty(),messageDecisions:[{messageId:m.id,status:"handled",reason:"已准备有依据的答复"}],automaticReply:{messageIds:[m.id],text:"先核对设备型号。",confidence:1,claims:[{text:"需要核对设备型号",sourceIds:[m.id]}]}});
+  askFor(host,around);host.verifyReply=async()=>supportedReply();
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  await w.controller.run();
+  assert.equal(sends,0);assert.ok(w.s.replies[0]?.recommendation);assert.equal(w.s.replies[0]?.state,"draft");
+  assert.equal(p.controller!.autoProgress,"investigate");assert.equal(w.s.paused,false);
+});
+
+test("automatic reply switch: disabling while verification is running applies before queued model settings",async t=>{
+  const {w,p,host,cli}=await fixture(t);const m=reviewMessage("off-in-flight");w.s.messages.push(m);
+  const entered=deferred(),release=deferred();
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);
+  host.verifyReply=async()=>{entered.resolve();await release.promise;return supportedReply();};
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  const work=w.controller.unanswered.run();await entered.promise;
+  await w.controller.configure({...config,autoReplyEnabled:false,preferences:"本次调整"});
+  assert.equal(p.controller!.autoReplyEnabled,false);assert.equal(p.controller!.pendingConfiguration?.autoReplyEnabled,false);
+  assert.equal(p.controller!.preferences,"");
+  release.resolve();await work;assert.equal(sends,0);assert.ok(w.s.replies[0]?.recommendation);
+  const saved=new Store(w.store.root);await saved.load();
+  assert.equal(saved.state.projects.find(row=>row.id===p.id)!.controller!.autoReplyEnabled,false);
+});
+
+test("automatic reply switch: queued automatic drafts stay manual after enabling again",async t=>{
+  const {w,p,host,cli}=await fixture(t);const m=reviewMessage("queued-auto");w.s.messages.push(m);
+  const {prepareAutomaticReply,recordPreparedReply}=await import("../src/automatic-reply.js");
+  host.verifyReply=async()=>supportedReply();
+  const prepared=await prepareAutomaticReply(w,{messageIds:[m.id],text:"先核对版本。",confidence:1,claims:[{text:"版本待核对",sourceIds:[m.id]}]},[m],[m],w.controllerSignal);
+  assert.ok(prepared.reply?.automatic);recordPreparedReply(w,prepared.reply!);
+  const verifiedAt=prepared.reply!.automatic!.verifiedAt;
+  await w.controller.configure({...config,autoReplyEnabled:false});
+  const r=w.s.replies[0]!;assert.ok(r.recommendation);assert.equal(r.automatic,undefined);assert.equal(r.recommendation.verifiedAt,verifiedAt);
+  await w.controller.configure({...config,autoReplyEnabled:true});
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  await w.flushAutomaticReplies();assert.equal(sends,0);assert.equal(r.state,"draft");
+  assert.equal(p.controller!.autoReplyEnabled,true);
+});
+
+test("automatic reply switch: source clarifications are visible recommendations and manually send once",async t=>{
+  const {w,p,todo,sends}=await clarificationFixture(t);
+  await w.controller.configure({...config,autoReplyEnabled:false});
+  await w.flushSourceClarifications();
+  const r=w.s.replies.find(r=>r.clarification?.todoId===todo.id)!;
+  assert.ok(r.recommendation);assert.equal(sends.length,0);
+  const {pendingReplies}=await import("../src/reply-feedback.js");
+  assert.ok(pendingReplies(w.s).includes(r));
+  const verifiedAt=r.recommendation.verifiedAt;
+  await w.controller.configure({...config,autoReplyEnabled:true});
+  await w.flushSourceClarifications();assert.equal(sends.length,0);assert.equal(r.recommendation.verifiedAt,verifiedAt);
+  await w.sendMessage("owner",r.chatId,"manual-source-clarification",{text:r.text,reply:{id:r.id,text:r.text}});
+  assert.equal(sends.length,1);assert.equal(r.state,"sent");
+  await w.flushSourceClarifications();assert.equal(sends.length,1);assert.equal(p.controller!.autoReplyEnabled,true);
+});
+
+test("automatic reply switch: per-project autoReply cannot bypass a held controller result",async t=>{
+  const {w,p,local,cli}=await fixture(t,{...config,autoReplyEnabled:false});
+  const todo=addLifecycleTodo(w,p,"manual-result");todo.projectId=local.id;todo.target=local.target;todo.autoAdvance=true;todo.state="tracking";
+  const run={id:"manual-result-run",requestId:"manual-result-run",projectId:local.id,target:local.target,todoIds:[todo.id],state:"done" as const,result:"本轮重连用例已通过",createdAt:Date.now()};
+  w.s.runs.push(run);todo.runId=run.id;
+  local.policies=[{id:"auto-result",name:"自动反馈",enabled:true,chatIds:[todo.chatId],senderIds:[todo.senderId],actions:[todo.action],keyword:"",autoExecute:true,autoReply:true,expiresAt:Date.now()+60000}];
+  w.s.bindings.push({chatId:todo.chatId,projectId:local.id,target:local.target,since:0});
+  assert.equal((w as any).policyFor(todo)?.autoReply,true);
+  const r:Reply={id:"manual-result-reply",runId:run.id,chatId:todo.chatId,at:[todo.senderId],text:run.result,state:"draft"};w.s.replies.push(r);
+  let sends=0;cli.call=async()=>{sends++;return {errcode:0};};
+  await (w as any).flushRunFeedback(run);
+  assert.equal(sends,0);assert.ok(r.recommendation);
+  const {pendingReplies}=await import("../src/reply-feedback.js");assert.ok(pendingReplies(w.s).includes(r));
+  await w.controller.configure({...config,autoReplyEnabled:true});await (w as any).flushRunFeedback(run);assert.equal(sends,0);
+  w.s.replies.push({id:"new-auto-result",runId:run.id,chatId:todo.chatId,at:[todo.senderId],text:run.result,state:"draft"});
+  await (w as any).flushRunFeedback(run);assert.equal(sends,1);
+});
+
+test("automatic reply switch: disabling after sending intent is persisted holds the draft before network I/O",async t=>{
+  const {w,p,host,cli}=await fixture(t);const m=reviewMessage("off-before-io");w.s.messages.push(m);
+  const {prepareAutomaticReply,recordPreparedReply}=await import("../src/automatic-reply.js");
+  host.verifyReply=async()=>supportedReply();
+  const prepared=await prepareAutomaticReply(w,{messageIds:[m.id],text:"先核对版本。",confidence:1,claims:[{text:"版本待核对",sourceIds:[m.id]}]},[m],[m],w.controllerSignal);
+  recordPreparedReply(w,prepared.reply!);const r=w.s.replies[0]!;
+  const save=w.store.save.bind(w.store);let sends=0;
+  w.store.save=async()=>{await save();if(r.state==="sending")p.controller!.autoReplyEnabled=false;};
+  cli.call=async()=>{sends++;return {errcode:0};};
+  await w.flushAutomaticReplies();assert.equal(sends,0);assert.equal(r.state,"draft");assert.ok(r.recommendation);
+});
+
+test("automatic reply switch: toggling off then on cannot revive an already reserved send",async t=>{
+  const {w,p,host,cli}=await fixture(t);const m=reviewMessage("off-on-before-io");w.s.messages.push(m);
+  const {prepareAutomaticReply,recordPreparedReply}=await import("../src/automatic-reply.js");
+  host.verifyReply=async()=>supportedReply();
+  const prepared=await prepareAutomaticReply(w,{messageIds:[m.id],text:"先核对版本。",confidence:1,claims:[{text:"版本待核对",sourceIds:[m.id]}]},[m],[m],w.controllerSignal);
+  recordPreparedReply(w,prepared.reply!);const r=w.s.replies[0]!;
+  const save=w.store.save.bind(w.store);let sends=0,changed=false;
+  w.store.save=async()=>{await save();if(r.state==="sending" && !changed){changed=true;p.controller!.autoReplyEnabled=false;w.holdAutomaticReplies();p.controller!.autoReplyEnabled=true;}};
+  cli.call=async()=>{sends++;return {errcode:0};};
+  await w.flushAutomaticReplies();assert.equal(sends,0);assert.equal(r.state,"draft");assert.ok(r.recommendation);
+});
+
+test("automatic reply switch: configure API accepts booleans and rejects coercion",async t=>{
+  const {w,p}=await fixture(t);
+  await assert.rejects(projectRoute(w,"controller/configure",false,{...config,autoReplyEnabled:"false"}),/boolean/);
+  assert.equal(p.controller!.autoReplyEnabled,true);
+  await projectRoute(w,"controller/configure",false,{...config,autoReplyEnabled:false});
+  assert.equal(p.controller!.autoReplyEnabled,false);
+});
 
 for(const corrected of [true,false])test(`reply coverage: independent wording correction ${corrected?"recovers a manual draft":"remains bounded"}`,async t=>{
   const {w,host,cli}=await fixture(t);const m=reviewMessage("source-list");m.text="清单中有五项资产，请核对入口。";w.s.messages.push(m);

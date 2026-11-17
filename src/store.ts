@@ -1,5 +1,6 @@
 import { verifiedMerge } from "./merge-state.js";
 import { controllerConcurrency } from "./controller-concurrency.js";
+import { holdControllerReplies } from "./controller-reply-policy.js";
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
 import { recoverTodoAnswers } from "./todo-answers.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -172,6 +173,7 @@ export function migrateState(value: any): State {
     if (project.controller) {
       for (const settings of [project.controller, project.controller.pendingConfiguration]) {
         if (!settings) continue;
+        settings.autoReplyEnabled = settings.autoReplyEnabled === true;
         for (const field of ["messageConcurrency", "reviewConcurrency", "replyConcurrency"])
           settings[field] = controllerConcurrency(settings[field] ?? project.controller[field]);
       }
@@ -189,5 +191,6 @@ export function migrateState(value: any): State {
       if (typeof raw === "string" && raw.startsWith("[")) reply.unanswered[key] = createHash("sha256").update(raw).digest("hex");
     }
   }
+  holdControllerReplies(value);
   return value;
 }

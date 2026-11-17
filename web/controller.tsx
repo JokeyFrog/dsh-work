@@ -62,6 +62,7 @@ export function ControllerPanel({
   const [reviewConcurrency, setReviewConcurrency] = useState(controllerConcurrency(settings?.reviewConcurrency));
   const [maxWorkers, setMaxWorkers] = useState(settings?.maxWorkers ?? 3);
   const [replyConcurrency, setReplyConcurrency] = useState(controllerConcurrency(settings?.replyConcurrency));
+  const [autoReplyEnabled, setAutoReplyEnabled] = useState(settings?.autoReplyEnabled === true);
   const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
@@ -78,6 +79,7 @@ export function ControllerPanel({
           ...messageModel.selection,
           workModels: { messages: messageModel.selection, review: reviewModel.selection, replies: replyModel.selection },
           enabled,
+          autoReplyEnabled,
           autoProgress: enabled ? "investigate" : "off",
           intervalSeconds: interval,
           maxWorkers,
@@ -101,7 +103,7 @@ export function ControllerPanel({
         </div>
       </div>
       {(saved || c?.pendingConfiguration) && <p className="section-description" role="status">
-        {c?.pendingConfiguration ? "已保存，下次任务生效" : "配置已保存"}
+        {c?.pendingConfiguration ? "已保存，主动答复开关立即生效，其他配置下次任务生效" : "配置已保存"}
       </p>}
       {c?.error && (
         <p className="inline-error">
@@ -137,6 +139,8 @@ export function ControllerPanel({
         </section>}
         {section === "通用设置" && <section className="project-preference-group" aria-label="通用设置">
             <h2>通用设置</h2>
+            <label className="check-label controller-toggle">主动答复<input type="checkbox" checked={autoReplyEnabled} onChange={e=>setAutoReplyEnabled(e.target.checked)} aria-describedby="controller-auto-reply-description"/></label>
+            <p id="controller-auto-reply-description" className="section-description">默认关闭。关闭后，澄清、即时答复、进展和结果反馈均生成推荐答复，由你确认发送。保存后立即生效。</p>
             <label>任务执行并行上限<input type="number" min={1} max={10} value={maxWorkers} onChange={e=>setMaxWorkers(Number(e.target.value))}/></label>
             <label>
               我的工作习惯

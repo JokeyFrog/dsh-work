@@ -5,6 +5,7 @@ import { checkOwnerAttention } from "./controller-attention.js";
 import { applyFollowup, currentQuestionTarget } from "./controller-followup.js";
 import { awaitsAssessmentDecision } from "./todo-tracking.js";
 import { controllerAuthority } from "./controller-authority.js";
+import { controllerAutoReplyEnabled } from "./controller-reply-policy.js";
 import { replyHistory } from "./reply-feedback.js";
 import { ZodError } from "zod";
 import { readMergeDiff, readRemoteCommitEvidence, readDevelopMergeHistory } from "./project-evidence.js";
@@ -110,6 +111,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     memoryEvidence: [] as MemoryEvidence[],
     contactClarifications: todo ? clarificationHistory(w.s,todo.senderId) : messages[0] ? clarificationHistory(w.s,messages[0].senderId) : [],
     authority: controllerAuthority,
+    replyDelivery: controllerAutoReplyEnabled(w.s) ? "automatic" : "recommendation",
     assessmentDecisionRequired: !!todo && awaitsAssessmentDecision(todo,w.s.runs),
     resolutionEvidence: undefined as {id:string;summary:string}|undefined,
     projectActivities: {} as Record<string, ProjectActivity>,

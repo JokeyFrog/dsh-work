@@ -325,6 +325,11 @@ with sync_playwright() as p:
         expect(page.get_by_label('推荐回复思考等级', exact=True)).to_have_count(0)
         page.get_by_label('推荐回复并发数', exact=True).fill('2')
         category('通用设置')
+        auto_reply = page.get_by_role('checkbox', name='主动答复', exact=True)
+        expect(auto_reply).not_to_be_checked()
+        expect(page.locator('#controller-auto-reply-description')).to_contain_text('默认关闭')
+        auto_reply.focus(); page.keyboard.press('Space')
+        expect(auto_reply).to_be_checked()
         page.get_by_label('任务执行并行上限', exact=True).fill('6')
         category('派发规则')
         expect(region('派发规则')).to_contain_text('暂无规则')
@@ -340,7 +345,18 @@ with sync_playwright() as p:
             'replies': {'provider':'fixture', 'model':'fixed'},
         }, config
         assert [config[key] for key in ['intervalSeconds','messageConcurrency','reviewConcurrency','replyConcurrency','maxWorkers']] == [120,2,2,2,6]
+        assert config['autoReplyEnabled'] is True
         page.reload(); page.wait_for_load_state('networkidle')
+        category('通用设置')
+        expect(auto_reply).to_be_checked()
+        auto_reply.uncheck()
+        page.get_by_role('button', name='保存配置', exact=True).click()
+        expect(page.get_by_role('status')).to_have_text('配置已保存')
+        page.reload(); page.wait_for_load_state('networkidle')
+        category('通用设置')
+        expect(auto_reply).not_to_be_checked()
+        saved = page.request.get(base + '/amr-test-work/api/state').json()
+        assert next(row['controller'] for row in saved['projects'] if row.get('controller'))['autoReplyEnabled'] is False
         for name, model, label in [('消息整理','fixture-model','消息处理并行上限'), ('事项回顾','review-model','待办复核并行上限'), ('推荐回复','fixed','推荐回复并发数')]:
             category(name)
             expect(page.get_by_label(name+'模型', exact=True)).to_have_value('["fixture","'+model+'"]')
@@ -375,7 +391,7 @@ with sync_playwright() as p:
         page.get_by_role('menuitem', name='主控配置', exact=True).click()
         expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
         assert not errors, errors
-        checks.append('three independent models and reasoning levels persist across category switches, save and reload; native settings rail and divided rows replace cards; five categories, both themes, keyboard and renamed menu pass at 1920x1080')
+        checks.append('automatic replies default off; keyboard toggles on, saves and reloads; off persists after another save and reload; three models, five categories, both themes and renamed menu pass at 1920x1080')
         result = {'checks':checks,'errors':errors,'viewport':page.viewport_size}
         (out / 'controller-settings-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False)); browser.close(); sys.exit(0)
@@ -806,11 +822,13 @@ with sync_playwright() as p:
         page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
         page.get_by_label('我的工作习惯').fill('先核对回归，再汇总')
         page.get_by_role('button', name='保存配置', exact=True).click()
-        expect(page.get_by_role('status')).to_contain_text('已保存，下次任务生效')
+        expect(page.get_by_role('status')).to_have_text('已保存，主动答复开关立即生效，其他配置下次任务生效')
         running = next(row for row in snapshot()['projects'] if row.get('controller'))
         assert running['assistant']['model'] == 'fixture-model'
         assert running['controller']['phase'] == 'running'
         assert running['controller']['pendingConfiguration']['model'] == 'fixed'
+        assert running['controller']['autoReplyEnabled'] is False
+        assert running['controller']['pendingConfiguration']['autoReplyEnabled'] is False
         page.reload(); page.wait_for_load_state('networkidle')
         expect(page.locator('.controller-settings select').first).to_have_value('["fixture","fixed"]')
         page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
