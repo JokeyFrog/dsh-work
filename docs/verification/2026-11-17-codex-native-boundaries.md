@@ -20,15 +20,27 @@ updated: 2026-11-17
 
 环境：macOS arm64、Node 24.15.0、官方 Codex CLI 0.147.0、已提取 DSH SDK 0.2.2-rc.2。所有模型服务均为隔离合成服务，未发送业务消息或调用真实业务模型。
 
-- `npm test`：1152 项通过。新增 Work 结果契约、错误语义、原生事件重放与本地图片回归；原有模型选择测试改为验证输入入口，DSH 模型流不再被拦截。
+- `npm test`：1153 项通过。新增 Work 结果契约、错误语义、原生事件重放与本地图片回归；原有模型选择测试改为验证输入入口，DSH 模型流不再被拦截。
 - `npm run build`：类型检查、宿主、客户端和界面构建通过。
-- `tests/dsh-codex-contract.mjs <SDK>`：完整 DSH Host/真实 Agent 和 CLI 联调通过，覆盖 19 次请求。原生技能、项目规则、文件与九图、权限、Steer、取消、模型保持、切换、线程保持，以及 F1/F2/F3。
+- `tests/dsh-codex-contract.mjs <SDK>`：完整 DSH Host/真实 Agent 和 CLI 联调通过，覆盖 21 次请求。原生技能、项目规则、文件与九图、权限、Steer、取消、模型保持、切换、线程保持，以及 F1/F2/F3。
 - `tests/codex-native-runtime-contract.mjs`：原生工具目录、文件修改、技能、MCP 图片/类型表单、审批、fork/resume、终端跨回合、effort 与上下文容量切换保护通过。
 - 真实 CLI 直连/转接错误对照：`error-differential.json` 中两路 error / turn/completed 等价。CLI 将该合成错误归为 `other`，未宣称改变 CLI 的错误分类或强制压缩行为。
 - 浏览器使用项目统一入口 `tests/work_surface_browser.py`，1920×1080，实际提取的 DSH 组件；`--native-chat-only`、`--native-chat-audit-only`、`--codex-runtime-only` 覆盖实时/终态/刷新回放、去重、媒体/子代理/错误和既有统计/设置。截图已目视复核。
 - CodeGraph bootstrap、严格文档审计与文档图导出用于记录本次源码与契约。任务开始时无当前 worktree 索引，诊断阶段定向读取源码。
 
 原始证据位于忽略目录 `.runtime/native-chat-compat/`、`.runtime/codex-compat-audit/`、`.runtime/simplicity-audit/`、`.runtime/verification/work-surface/`，不提交含运行数据的原始日志。
+
+## 合入前独立复核
+
+### Standards
+
+复核发现 1 项：JSON 转义的认证值不能按原始字符串替换。已改为对错误对象逐字符串脱敏，兼容嵌套 JSON 中的已转义认证值；含引号、反斜杠的 relay/原生错误回归通过。
+
+### Spec
+
+复核发现 4 项：保留队列的停止操作仍续跑、收尾微任务间隙丢唤醒、DSH 生成通知触发空回合/空 steer、超过 1 MiB 的完成事件被诊断截断丢弃。已同步保留取消控制器、区分取消前后唤醒、过滤通知进入原生 I/O，并只脱敏 error 字段而保留整个原生事件边界。真实 SDK/CLI 额外验证立即停止、保留队列停止、维护期间停止、确定性收尾唤醒及生成通知过滤；2 MiB 完成通知保留原生 turn ID 和 items。所有新增回归通过。
+
+复核共 Standards 1 项、Spec 4 项，修复与回归后无遗留阻断。
 
 ## 兼容边界
 

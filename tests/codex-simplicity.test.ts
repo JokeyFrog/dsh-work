@@ -35,7 +35,7 @@ test("only explicit Codex Work handoffs carry the result contract through native
 });
 
 test("Responses errors preserve native meaning, retry hints and request identity without credentials", async t => {
-  const secret = "synthetic-api-key", server = createServer(async (req, res) => {
+  const secret = 'synthetic"api\\key', server = createServer(async (req, res) => {
     for await (const _ of req) {}
     res.writeHead(429, { "content-type": "application/json", "retry-after": "17", "x-request-id": "request-fixture", "set-cookie": "secret=value" });
     res.end(JSON.stringify({ error: { message: "rate limit " + secret, type: "rate_limit_error", code: "rate_limit_exceeded", param: null } }));
@@ -47,7 +47,7 @@ test("Responses errors preserve native meaning, retry hints and request identity
   const response = await fetch(relay.url + "/responses", { method: "POST", headers: { Authorization: "Bearer " + relay.token }, body: "{}" });
   assert.equal(response.status, 429); assert.equal(response.headers.get("retry-after"), "17"); assert.equal(response.headers.get("x-request-id"), "request-fixture"); assert.equal(response.headers.get("set-cookie"), null);
   const body = await response.json() as any;
-  assert.equal(body.error.type, "rate_limit_error"); assert.equal(body.error.code, "rate_limit_exceeded"); assert.match(body.error.message, /rate limit/); assert.ok(!JSON.stringify(body).includes(secret));
+  assert.equal(body.error.type, "rate_limit_error"); assert.equal(body.error.code, "rate_limit_exceeded"); assert.match(body.error.message, /rate limit/); assert.ok(!body.error.message.includes(secret)); assert.ok(!JSON.stringify(body).includes("synthetic"));
   assert.ok(!codexDiagnostic("Authorization: Bearer " + secret, [secret]).includes(secret));
 });
 
@@ -73,4 +73,31 @@ test("native child results, diagnostics and media survive replay into visible ch
   assert.equal(codexImages(item!.item)[0]!.src, "data:image/png;base64," + png);
   assert.equal(codexImages({ type: "imageGeneration", result: png }).length, 1);
   assert.equal(codexImages({ type: "imageGeneration", result: "https://untrusted.invalid/image.png" }).length, 0);
+});
+
+test("large native terminal items keep completion identity while error values are structurally redacted", async t => {
+  const { CodexHarness } = await import("../src/codex-harness.js");
+  const root = await mkdtemp(join(tmpdir(), "codex-large-terminal-")), executable = join(root, "cli.mjs");
+  const secret = 'before"AFTER_SECRET\\key', events: any[] = [];
+  await writeFile(executable, `import {createInterface} from 'node:readline';
+const send = value => process.stdout.write(JSON.stringify(value)+'\\n');
+createInterface({input:process.stdin}).on('line',line=>{
+ const m=JSON.parse(line);if(m.id===undefined||!m.method)return;
+ send({id:m.id,result:m.method==='thread/start'?{thread:{id:'parent'}}:m.method==='turn/start'?{turn:{id:'large-turn'}}:{}});
+ if(m.method==='turn/start'){
+  send({method:'error',params:{threadId:'parent',turnId:'large-turn',error:{message:JSON.stringify({error:{message:'bad credential '+${JSON.stringify(secret)}}})},willRetry:true}});
+  send({method:'turn/completed',params:{threadId:'parent',turn:{id:'large-turn',status:'completed',items:[{id:'image',type:'imageGeneration',result:'x'.repeat(2*1024*1024)}]}}});
+ }
+});`, { mode: 0o700 });
+  const prior = process.env.AMR_CODEX_BIN; process.env.AMR_CODEX_BIN = executable;
+  const harness = new CodexHarness(); let outcome: any;
+  t.after(async () => { harness.dispose(); if (prior === undefined) delete process.env.AMR_CODEX_BIN; else process.env.AMR_CODEX_BIN = prior; await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
+  const run = await harness.start({ id: "large-terminal", root, cwd: root, prompt: "fixture", images: [],
+    model: { model: "fixture", baseURL: "https://unused.invalid/v1", headers: { Authorization: "Bearer " + secret } },
+    message() {}, notification: event => events.push(event), finished: async result => { outcome = result; } });
+  await run.settled;
+  const terminal = events.find(e => e.method === "turn/completed");
+  assert.equal(terminal?.params.turn.id, "large-turn"); assert.equal(terminal.params.turn.items[0].result.length, 2 * 1024 * 1024);
+  assert.equal(outcome.state, "done");
+  assert.ok(!JSON.stringify(events.find(e => e.method === "error")).includes("AFTER_SECRET"));
 });

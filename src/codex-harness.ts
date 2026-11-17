@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
-import { codexDiagnostic } from "./codex-diagnostics.js";
+import { codexDiagnostic, codexDiagnosticValue } from "./codex-diagnostics.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
@@ -220,7 +220,11 @@ export class CodexHarness {
       if (message.method !== "thread/tokenUsage/updated" || (parentThread
         ? submitted && !terminal && !!turnId && (!message.params?.turnId || message.params.turnId === turnId)
         : observers.has(message.params?.turnId))) {
-        try { observer?.(message.method === "error" || message.method === "turn/completed" ? JSON.parse(codexDiagnostic(message, Object.values(input.model.headers), 1024 * 1024)) : message); } catch {} // Presentation subscribers cannot stop the native harness.
+        try {
+          const params = message.params;
+          observer?.(message.method === "error" ? { ...message, params: { ...params, error: codexDiagnosticValue(params.error, Object.values(input.model.headers)) } }
+            : message.method === "turn/completed" && params.turn?.error ? { ...message, params: { ...params, turn: { ...params.turn, error: codexDiagnosticValue(params.turn.error, Object.values(input.model.headers)) } } } : message);
+        } catch {} // Presentation subscribers cannot stop the native harness.
       }
       if (message.method === "serverRequest/resolved") interactions.get(message.params?.requestId)?.abort();
       if (terminal || !parentThread || message.params?.turnId && turnId && message.params.turnId !== turnId) return;

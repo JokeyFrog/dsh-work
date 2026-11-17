@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { CodexInputSdk } from "./codex-input.js";
+import { codexUserMessage, type CodexInputSdk } from "./codex-input.js";
 
 /** Adapt DSH's public conversation I/O. No DSH model step, prompt, tools or compaction runs here. */
 export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
@@ -10,16 +10,20 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
   while (prototype && !Object.getOwnPropertyDescriptor(prototype, "status")) prototype = Object.getPrototypeOf(prototype);
   const status = Object.getOwnPropertyDescriptor(prototype, "status")!;
   const nativeStatus = () => status.get ? status.get.call(agent) : status.value;
-  let activity: Promise<void> | undefined, abort: AbortController | undefined, disposed = false, maintenance = false;
+  let activity: Promise<void> | undefined, abort: AbortController | undefined, disposed = false, maintenance = false, wakeRequested = false;
   const emit = (name: string, data: unknown) => { try { sdk.emitAgentEvent?.(ctx, agent, name, data); } catch {} };
   function replace(name: string, descriptor: PropertyDescriptor) {
     own.set(name, Object.getOwnPropertyDescriptor(agent, name));
     Object.defineProperty(agent, name, { configurable: true, ...descriptor });
   }
   async function run() {
-    while (!disposed && agent.inbox.hasPending) {
-      abort = new AbortController();
-      const signal = abort.signal;
+    while (!disposed && agent.inbox.hasPending && !abort?.signal.aborted) {
+      for (const target of ["next-step", "next-turn"] as const) {
+        const pending = target === "next-step" ? agent.inbox.nextStep : agent.inbox.nextTurn;
+        for (let index = pending.length - 1; index >= 0; index--) if (!codexUserMessage(pending[index])) agent.inbox.splice(target, index, 1, []);
+      }
+      if (!agent.inbox.hasPending) break;
+      const signal = abort!.signal;
       const turn = (agent.session.snapshotEvents().findLast((e: any) => e.type === "turn/start")?.data.turn ?? 0) + 1;
       const position = { turn, step: 1 };
       let reason: any = { kind: "completed" }, opened = false;
@@ -47,7 +51,8 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
           id: randomUUID(), role: "assistant", source: selection, content: [{ type: "text", text }],
         }, ...(usage ? { usage } : {}) }, { surfaceOp: "append" });
       } catch (error) {
-        reason = signal.aborted ? { kind: "aborted", reason: signal.reason } : {
+        if (!signal.aborted) wakeRequested = false;
+        reason = signal.aborted ? { kind: "aborted", reason: { kind: signal.reason.kind, ...(signal.reason.kind === "hook" ? { reason: signal.reason.reason } : {}) } } : {
           kind: "error", error: { code: "CODEX", message: error instanceof Error ? error.message : String(error) },
         };
         if (!signal.aborted) emit("agent/error", { ...position, error });
@@ -59,24 +64,35 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
         agent.phase.lastTurn = turn;
         await ctx.sessions.flush(agent.session);
       }
-      // An error leaves queued input for an explicit retry; cancellation can queue a new turn.
-      if (reason.kind === "error") break;
+      // Stop preserves queued input. Only a new wake after cancellation may resume it.
+      if (signal.aborted || reason.kind === "error") break;
+      abort = new AbortController();
     }
   }
   function wake() {
-    if (activity || disposed || maintenance) return;
+    if (disposed) return;
+    if (activity || maintenance) { wakeRequested = true; return; }
+    abort = new AbortController(); wakeRequested = false;
     let resolve!: () => void;
     activity = new Promise<void>(r => { resolve = r; });
     emit("agent/status", { status: "running" });
     const job = () => Promise.resolve().then(run);
     void (ctx.agents.withInitiator ? ctx.agents.withInitiator(agent, job) : job()).catch((error: unknown) => {
       emit("agent/error", { error });
-    }).finally(() => { abort = undefined; activity = undefined; emit("agent/status", { status: "idle" }); resolve(); });
+    }).finally(() => {
+      const replay = wakeRequested && agent.inbox.hasPending && !disposed;
+      abort = undefined; activity = undefined; wakeRequested = false;
+      emit("agent/status", { status: "idle" });
+      if (replay) wake();
+      resolve();
+    });
   }
   replace("status", { get: () => activity ? "running" : nativeStatus() });
   replace("send", { value(message: any, target: string, wakeup: boolean) {
     if (!activity && (!selected() || nativeStatus() === "running")) return original.send.call(agent, message, target, wakeup);
+    if (!codexUserMessage(message)) return;
     if (disposed) throw Error("Codex 对话已关闭");
+    if (!sdk.appendRecord || !sdk.emitAgentEvent) throw Error("当前 DSH SDK 不支持 Codex CLI，请更新 DSH");
     if (!["idle", "maintenance"].includes(agent.phase?.kind) || !Number.isSafeInteger(agent.phase.lastTurn))
       throw Error("当前 DSH 对话生命周期不兼容 Codex，请更新插件或 DSH");
     agent.inbox.splice(wakeup && abort?.signal.aborted ? "next-turn" : target, Infinity, 0, [message]);
@@ -84,7 +100,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
   } });
   replace("cancel", { value(cause: any, options: any = {}) {
     try { original.cancel.call(agent, cause, options); }
-    finally { if (cause.kind === "disposed") disposed = true; abort?.abort(cause); }
+    finally { wakeRequested = false; if (cause.kind === "disposed") disposed = true; abort?.abort(cause); }
   } });
   replace("whenIdle", { async value() {
     do { await activity; await original.whenIdle.call(agent); } while (activity);
@@ -95,7 +111,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
     try {
       return original.runMaintenance.call(agent, job).finally(() => {
         maintenance = false;
-        if (agent.inbox.hasPending && selected()) wake();
+        if (wakeRequested && agent.inbox.hasPending && selected()) wake();
       });
     } catch (error) { maintenance = false; throw error; }
   } });

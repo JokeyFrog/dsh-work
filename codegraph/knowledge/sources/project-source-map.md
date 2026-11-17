@@ -4,7 +4,7 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
-2026-11-17，[纯 Codex 驱动边界修复](../../../docs/verification/2026-11-17-codex-native-boundaries.md)接续五项审查：输入入口接管，DSH 准备/压缩对 Codex 为零；Work 明确验收输入、原生错误转交、子代理与媒体展示补齐。当前契约见[执行底座](../../../docs/project-harness.md)。1152 项、真实 CLI/完整 DSH Host、原生运行时及组件浏览器验证通过；保留一处已校验的 SDK 回合游标兼容点，未发布或安装。下方“尚未修正”属于先前审查时点。
+2026-11-17，[纯 Codex 驱动边界修复](../../../docs/verification/2026-11-17-codex-native-boundaries.md)接续五项审查：输入入口接管，DSH 准备/压缩对 Codex 为零；Work 明确验收输入、原生错误转交、子代理与媒体展示补齐。当前契约见[执行底座](../../../docs/project-harness.md)。1153 项、真实 CLI/完整 DSH Host、原生运行时及组件浏览器验证通过；保留一处已校验的 SDK 回合游标兼容点，未发布或安装。下方“尚未修正”属于先前审查时点。
 
 2026-11-17 Codex 简洁性与接入完整性以[审查报告](../../../docs/analysis/2026-11-17-codex-simplicity-audit.md)及[当前摘要](../current/project-harness.md)为最新检查证据：基于 develop `3135f9c8cd3a` / 0.3.5，主体原生链路通过，宿主前置隔离、Work 报告协议和事件展示仍有未修正问题。实际 SDK 钩子检查不等于长会话压缩实测；本机安装链接为 0.3.4，运行进程/Windows 未验。本轮只有审查文档，没有实现或部署。
 

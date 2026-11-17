@@ -293,8 +293,34 @@ try{
  await bridge.selectConversation(session.id,"dsh");assert.equal(await chat("由对话下拉切回 DSH"),"Native DSH call");
  results.conversationCliSwitch=true;results.nativeThreadPreserved=true;
  await bridge.configure(session.id,"codex");mode="plain";assert.equal(await chat("已派发底座仍冻结为 Codex"),finalText);results.frozenDispatch=true;
+ mode="plain";wire=0;
+ const requestsBeforeFlush=requests.length,normalFlush=ctx.sessions.flush;
+ let enterFlush,releaseFlush,heldFlush=false;
+ const flushEntered=new Promise(r=>enterFlush=r),flushGate=new Promise(r=>releaseFlush=r);
+ ctx.sessions.flush=async subject=>{
+  if(subject===session&&!heldFlush&&subject.snapshotEvents().at(-1)?.type==="turn/end"){
+   heldFlush=true;enterFlush();await flushGate;
+  }
+ };
+ agent.inbox.splice("next-step",Infinity,0,[createUserMessage({source:{kind:"working-directory"},content:[{type:"text",text:"DSH_INJECTED_RESTORED_NOTICE"}]})]);
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"FLUSH_BOUNDARY_A"}]}));
+ await flushEntered;releaseFlush();
+ void Promise.resolve().then(()=>agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"FLUSH_BOUNDARY_B"}]})));
+ await agent.whenIdle();ctx.sessions.flush=normalFlush;
+ assert.equal(requests.length,requestsBeforeFlush+2);assert.equal(agent.inbox.nextTurn.length,0);results.completionWakeRetained=true;results.generatedNoticesDoNotWakeCodex=true;
+ const beforeMaintenance=requests.length;let endMaintenance;
+ const maintenance=agent.runMaintenance(()=>new Promise(r=>endMaintenance=r));
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"MAINTENANCE_STOP"}]}));
+ agent.cancel({kind:"user"},{keepInbox:true});endMaintenance();await maintenance;await agent.whenIdle();
+ assert.equal(requests.length,beforeMaintenance);assert.equal(agent.inbox.nextTurn.length,1);agent.cancel({kind:"user"});results.maintenanceStopRetainsQueue=true;
  mode="cancel";const reached=new Promise(r=>cancelReached=r);wire=0;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"暂停这一轮"}]}));
- await reached;agent.cancel({kind:"user"});await agent.whenIdle();
+ await reached;agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"QUEUED_BEFORE_STOP"}]}));
+ agent.cancel({kind:"user"},{keepInbox:true});await agent.whenIdle();
+ assert.equal(agent.inbox.nextTurn.length,1,"Stop must preserve queued input without executing it");assert.equal(wire,1);
+ agent.cancel({kind:"user"});
+ const immediateBefore=requests.length;
+ agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"IMMEDIATE_STOP"}]}));agent.cancel({kind:"user"},{keepInbox:true});await agent.whenIdle();
+ assert.equal(requests.length,immediateBefore,"synchronous Stop must cancel before native admission");assert.equal(agent.inbox.nextTurn.length,1);agent.cancel({kind:"user"});results.stopPreservesQueueWithoutExecuting=true;
  assert.equal(session.snapshotEvents().findLast(e=>e.type==="turn/end").data.reason.kind,"aborted");results.cancel=true;
  const turns=session.snapshotEvents().filter(e=>e.type==="turn/start").map(e=>e.data.turn);
  assert.equal(new Set(turns).size,turns.length,"CLI switching must preserve distinct DSH turn identities");

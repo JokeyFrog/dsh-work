@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Host, Harness, ConversationHarness } from "./types.js";
 import { CodexHarness, codexExecutable, type CodexRun } from "./codex-harness.js";
 import { codexProfile, resolveCodexModel } from "./dsh-codex-model.js";
-import { codexInput, type CodexInputSdk } from "./codex-input.js";
+import { codexInput, codexUserMessage, type CodexInputSdk } from "./codex-input.js";
 import { codexInteraction } from "./codex-interactions.js";
 import { codexConversation } from "./codex-conversation.js";
 import { CodexMirror } from "./codex-mirror.js";
@@ -102,7 +102,6 @@ export class DshCodexBridge {
       if (this.selections.has(agent.id)) throw Error("CLI 正在保存，请稍后重试");
       this.defaultModel(agent);
       const selected = (this.hints.get(agent.id)?.harness ?? this.inheritHarness(agent.session, this.project(agent.id))) === "codex";
-      if (selected && (!this.sdk?.appendRecord || !this.sdk?.emitAgentEvent)) throw Error("当前 DSH SDK 不支持 Codex CLI，请更新 DSH");
       return selected;
     }, request => this.execute(request)));
   }
@@ -259,7 +258,7 @@ export class DshCodexBridge {
     if(!control)return;
     run.steering = run.steering.then(async () => {
       if (run.done || run.ended || run.signal.aborted || !run.agent.inbox?.nextStep.length) return;
-      const messages = [...run.agent.inbox.nextStep];
+      const messages = [...run.agent.inbox.nextStep].filter(codexUserMessage);
       if (!messages.length) return;
       try {
         const input = await this.input(run.route, messages, run.signal);

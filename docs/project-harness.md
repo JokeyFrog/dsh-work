@@ -6,7 +6,7 @@ updated: 2026-11-17
 
 ## 原生会话接管与审查修复（2026-11-17）
 
-[五项审查发现](analysis/2026-11-17-codex-simplicity-audit.md)已按[修复验证](verification/2026-11-17-codex-native-boundaries.md)收敛。`codex-conversation` 从 DSH 对话的 send/inbox 接收输入，直接调用 Codex app-server；只维护 DSH 的排队、状态、回合边界和持久显示记录。Codex 回合不进入 DSH 的 pre-step、工具条件解析、提示装配、记忆绑定、请求重试、turn-stopping 或自动压缩。DSH 会话仍由原 driver 执行；模型目录与凭据解析、附件、工作目录及权限转交保留。
+[五项审查发现](analysis/2026-11-17-codex-simplicity-audit.md)已按[修复验证](verification/2026-11-17-codex-native-boundaries.md)收敛。`codex-conversation` 从 DSH 对话的 send/inbox 接收输入，直接调用 Codex app-server；只维护 DSH 的排队、状态、回合边界和持久显示记录。停止保留待发队列但不自动续跑，取消后的新输入才能重新唤醒；收尾期间追加输入不会丢失唤醒。DSH 生成的工作目录、权限等通知在输入入口丢弃，恢复队列和 steer 也只接受真实用户输入。Codex 回合不进入 DSH 的 pre-step、工具条件解析、提示装配、记忆绑定、请求重试、turn-stopping 或自动压缩。DSH 会话仍由原 driver 执行；模型目录与凭据解析、附件、工作目录及权限转交保留。
 
 适配器复用 DSH 0.2.2 的会话对象与生命周期。为保证切回 DSH 后回合编号不重复，仅同步闲置 driver 的 `phase.lastTurn` 游标；输入前检查其结构，不兼容时拒绝 Codex 发送。该游标属于已安装 SDK 的内部契约，升级 DSH 必须运行真实 SDK/CLI 契约测试。SDK 缺少事件接口时也明确失败，不能退回 DSH 执行。插件卸载恢复原方法并释放自有 Codex 进程。
 
@@ -98,7 +98,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 [客户端投影](../src/codex-chat-client.ts)经公开的 `uiConversation.events` 注册，将过程说明、推理、工具卡与最终答复交给 DSH 原生 ChatFlow、AssistantNodeView、Markdown 和工具组件渲染。不同原生 item 保持独立、固定锚点，收尾只合并同一最终答复，历史重放保持同序；原生用户 item 由 DSH 自有输入行呈现。未专门识别的原生类型显示可检查的结构化记录。计划增量和无 itemId 的计划更新保存为独立展示项，MCP 进度显示在原生工具卡旁。MCP 内嵌 PNG/JPEG/GIF/WebP 显示图片，编码正文不展开；SVG、远程 URL 和超过 16 MiB 编码的图片不生成预览，原始结果继续保留在事件中。客户端只消费记录，不参与执行。
 
-原生 `error` 与 `turn/completed.error` 保留可诊断原因；同一回合的重试状态合并显示，完成后显示已恢复或最终失败。stderr 仅保留末尾 8 KiB，异常退出时脱敏显示。`collabAgentToolCall` 显示操作、任务与子代理状态/结果，子线程记录按线程归组，旧持久子线程记录可回放。`imageView` 从 CLI 已报告的主机路径异步读取栅格预览（12 MiB、1 亿像素以内），`imageGeneration.result` 和 MCP 图片直接预览；不增加客户端任意文件读取接口，不展示编码正文，媒体读取失败不改变 Codex 结果。
+原生 `error` 与 `turn/completed.error` 按错误字段结构化脱敏并保留可诊断原因；整个完成事件及其 turn ID/items 不因诊断长度限制而截断。同一回合的重试状态合并显示，完成后显示已恢复或最终失败。stderr 仅保留末尾 8 KiB，异常退出时脱敏显示。`collabAgentToolCall` 显示操作、任务与子代理状态/结果，子线程记录按线程归组，旧持久子线程记录可回放。`imageView` 从 CLI 已报告的主机路径异步读取栅格预览（12 MiB、1 亿像素以内），`imageGeneration.result` 和 MCP 图片直接预览；不增加客户端任意文件读取接口，不展示编码正文，媒体读取失败不改变 Codex 结果。
 
 ## 配置与验证
 
