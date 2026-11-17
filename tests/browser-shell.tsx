@@ -121,7 +121,9 @@ const ctx = {
     },
   },
   remote: {session:{openWorkspacePath:async (request:unknown)=>{
-    (window as any).__fixtureFileActions.reveals.push(request);return {ok:true};
+    const fixture=(window as any).__fixtureFileActions;
+    if(fixture.failNextOpen){fixture.failNextOpen=false;return {ok:false};}
+    fixture.reveals.push(request);return {ok:true};
   }}},
   slots: {
     entries: (name: string) => entries[name] ?? [],

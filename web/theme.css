@@ -113,6 +113,14 @@ button:disabled, .upload-button.disabled, .upload-button:has(input:disabled) {
 .secondary { background: transparent; border-color: var(--control-line); }
 .quiet-button, .text-button, .icon { border-color: transparent; background: transparent; }
 .text-button { color: var(--link); }
+.attachment-name {
+  display: block; max-width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 2px;
+  font: inherit; color: inherit; line-height: inherit; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: inherit;
+}
+.attachment-name:not(:disabled):hover, .attachment-name:focus-visible {
+  text-decoration: underline; text-underline-offset: 3px;
+}
 .danger-text { color: var(--danger); }
 .icon { min-height: 28px; width: 28px; height: 28px; padding: 0; border-radius: var(--dsw-radius-sm, 8px); flex-shrink: 0; }
 .wide { width: 100%; }

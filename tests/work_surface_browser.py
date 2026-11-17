@@ -270,7 +270,8 @@ with sync_playwright() as p:
         assert download.suggested_filename == '对话附件样本.txt'
         assert Path(download.path()).read_bytes() == b'original browser file bytes'
         expect(card).to_contain_text('已交给浏览器下载')
-        expect(frame.get_by_role('button', name='所在目录', exact=True)).to_have_count(0)
+        expect(card.get_by_role('button', name='打开所在文件夹', exact=True)).to_have_count(0)
+        expect(card.get_by_role('button', name='打开文件：对话附件样本.txt', exact=True)).to_have_count(0)
         page.screenshot(path=str(out / 'message-browser-download.png'), full_page=True)
         checks.append('message original bytes saved by browser through the parent file service')
 

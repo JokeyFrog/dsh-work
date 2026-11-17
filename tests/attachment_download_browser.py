@@ -1,4 +1,4 @@
-"""File actions through the configured host fixture; never opens a real folder."""
+"""File actions through the configured host fixture; never opens a real file or folder."""
 import json
 import re
 from urllib.parse import quote
@@ -20,11 +20,14 @@ def verify_attachment_download(page, base, out):
     card = frame.locator('[data-attachment-key="im:fixture-0"]')
     download = card.get_by_role('button', name='下载', exact=True)
     folder = card.get_by_role('button', name='打开所在文件夹', exact=True)
+    filename = card.get_by_role('button', name=re.compile('^打开文件：'))
     expect(folder).to_have_count(0)
+    expect(filename).to_have_count(0)
     expect(download).to_have_text('')
     expect(download.locator('svg[aria-hidden="true"]')).to_have_count(1)
     download.click()
     expect(folder).to_be_visible()
+    expect(filename).to_be_visible()
     expect(frame.locator('.app')).to_have_attribute('aria-busy', 'false')
     assert page.evaluate('window.__fixtureFileActions.saves') == [{'name': name, 'type': 'application/pdf', 'bytes': len(data)}]
     expect(folder).to_have_text('')
@@ -39,11 +42,24 @@ def verify_attachment_download(page, base, out):
     expect(folder).to_be_enabled()
     expect(frame.locator('.app')).to_have_attribute('aria-busy', 'false')
     assert page.evaluate('window.__fixtureFileActions.reveals') == [{'path': '/client/Downloads/' + name, 'action': 'reveal'}]
+    filename.focus()
+    page.keyboard.press('Enter')
+    expect(frame.locator('.app')).to_have_attribute('aria-busy', 'false')
+    assert page.evaluate('window.__fixtureFileActions.reveals')[-1] == {'path': '/client/Downloads/' + name, 'action': 'open'}
+    page.evaluate('window.__fixtureFileActions.failNextOpen=true')
+    filename.click()
+    expect(frame.get_by_text('无法打开文件，请检查文件是否存在后重试', exact=True)).to_be_visible()
+    expect(filename).to_be_enabled()
+    filename.click()
+    expect(frame.locator('.app')).to_have_attribute('aria-busy', 'false')
+    assert len(page.evaluate('window.__fixtureFileActions.reveals')) == 3
+    assert len(page.evaluate('window.__fixtureFileActions.saves')) == 1
     assert card.locator('.attachment-actions').inner_text() == ''
     page.screenshot(path=str(out / 'attachment-file-actions-light.png'), full_page=True)
     page.evaluate('window.__fixtureFileActions.cancelNext=true')
     download.click()
     expect(folder).to_be_visible()
+    expect(filename).to_be_visible()
     expect(frame.locator('.app')).to_have_attribute('aria-busy', 'false')
     assert len(page.evaluate('window.__fixtureFileActions.saves')) == 1
     page.evaluate('window.__fixtureFileActions.failNext=true')
@@ -59,6 +75,7 @@ def verify_attachment_download(page, base, out):
         'Chinese PDF filename/type/bytes pass through the client save service',
         'two 28px icon-only actions with labels/tooltips and keyboard folder reveal',
         'folder action uses the saved client receipt, cancellation retains it and failures recover',
+        'saved filename opens the same client file by keyboard/click, failures recover without downloading again',
         'light/dark compact attachment controls']}
     (out / 'attachment-file-actions-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
     return result
