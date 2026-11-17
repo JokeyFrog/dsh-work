@@ -9,6 +9,7 @@ import { communicationStyle, digest } from "./controller-context.js";
 import { isBotMessage, isGroupMention, originalMessage } from "./message-context.js";
 import { readControllerImages } from "./controller-images.js";
 import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, currentUnansweredReply, latestReplyMessage, latestRecommendationRequest, latestReplySource, replyCutoff, replyContextVersion, replyContextTodos, overlapsReply, replyHistory, unansweredSourceVersion } from "./reply-feedback.js";
+import { controllerAutoReplyEnabled } from "./controller-reply-policy.js";
 import { chatDisplayName } from "./chat-display.js";
 import { replyReviewPolicy, replyReviewExamples, replyDraftSupport } from "./reply-review-policy.js";
 import { replyClarificationHistory, replyContextCutoff, replyClosedRequests, replyRequestClosed } from "./reply-feedback.js";
@@ -18,6 +19,7 @@ const DRAFT_REVIEW_INTERVAL=15*60000;
 const QUIET_REVIEW_INTERVAL=30*60000;
 
 const instructions = `你只负责准备一条供当前对方使用的近期回复建议，不创建事项或记忆，不执行工具。
+replyDelivery=recommendation 时，主动答复已关闭，通过核验的内容只生成推荐，由本人确认发送；所有实际发送状态以回执为准。
 replyTask.focus 是系统要求优先核对的原请求：先读 focus.messages，再读对应 existingTodos 和 workHistory；确认哪些问题仍未答、哪些新结论尚未回告。newMessages 是本轮实际核对的原请求；entryMessages 只确定当前收件人和会话版本，不把已结束的近期话题当作取消 focus 的依据。若 focus 已真正解决，再核对当前请求及其他相关事项；没有未决问题或实质新增内容时不生成正文。
 focus.kind=clarification 时，本轮任务是围绕 focus.questions 准备必要澄清或给本人确认的条件建议，不是要求你立即给出未知的技术答案。优先核对 sourceQuestions 中对方掌握的事实；其他业务选择可提出明确附条件、未执行的低风险处理方向，不能假装已作决定。只有这些具体问题已实际回答、重复待发/结果未知、要求等待或根本无必要下一步时才不拟正文；没有实施回执本身不是拒绝准备问题或建议的理由。
 replyTask.kind=answer 为首次核对，refine 为补强已有草稿，followup 为已有答复后的增量建议；已有草稿不是证据。既有回复、已执行结果和待发问题分别比较，原始请求、事实、建议及未知边界逐项核对。
@@ -236,7 +238,7 @@ export class UnansweredReplies {
             if(focus && reviewFocus.messages.some(m=>sources.some(source=>source.id===m.id)))
               reviewFocus.messages=conversation.filter(m=>reviewFocus.messages.some(original=>original.id===m.id) || sources.some(source=>source.id===m.id));
             const evidenceContext={existingTodos,workHistory,sourceClarifications,closedRequests,reviewFocus,projectActivities:{},recommendationReview};
-            const input={...evidenceContext,mode:"unanswered-replies",replyTask:{kind,focus:reviewFocus,textOnly:nativeTextMode,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
+            const input={...evidenceContext,mode:"unanswered-replies",replyDelivery:controllerAutoReplyEnabled(w.s)?"automatic":"recommendation",replyTask:{kind,focus:reviewFocus,textOnly:nativeTextMode,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
               communicationStyle:communicationStyle(c.memories),newMessages:nativeTextMode?sources.map(textEvidence):sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
             const modelInput={...input,newMessages:reviewFocus.messages,entryMessages:input.newMessages};
             assertCurrent();

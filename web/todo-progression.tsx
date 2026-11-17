@@ -49,7 +49,7 @@ export function TodoProgression({ todo: t, projects, replies = [] }: { todo: Tod
     {t.projectFindings?.projectId === t.projectId && !!t.projectFindings?.evidence.length && <details><summary>关联的提交与部署记录</summary>
       <ul>{t.projectFindings.evidence.map(row => <li key={row.id}>{row.id} · {row.summary}</li>)}</ul></details>}
     {t.review && <details><summary>{previousReview ? "归并前的主控复核" : t.review.needsAttention ? "主控复核 · 需要关注" : "主控复核"}</summary><p>{t.review.summary}</p><p><b>建议下一步：</b>{t.review.nextStep}</p><small className="muted">复核于 {new Date(t.review.checkedAt).toLocaleString()} · 下次计划复核 {new Date(t.review.nextCheckAt).toLocaleString()} · 复核建议不代表已执行</small></details>}
-    {replies.filter(r=>r.clarification?.todoId===t.id).map(r=><details key={r.id}><summary>HikLink 澄清 · {r.state === "sent" ? "已发送，等待回复" : r.state === "unknown" || r.state === "sending" ? "发送结果待核对，不自动重发" : t.autoAdvance !== false ? "等待发送或事项已更新" : "跟进已暂停"}</summary><p style={{whiteSpace:"pre-wrap"}}>{r.text}</p></details>)}
+    {replies.filter(r=>r.clarification?.todoId===t.id).map(r=><details key={r.id}><summary>HikLink 澄清 · {r.state === "sent" ? "已发送，等待回复" : r.state === "unknown" || r.state === "sending" ? "发送结果待核对，不自动重发" : r.recommendation ? "推荐答复，待确认发送" : t.autoAdvance !== false ? "等待发送或事项已更新" : "跟进已暂停"}</summary><p style={{whiteSpace:"pre-wrap"}}>{r.text}</p></details>)}
     {!!t.questions?.length && <><b>待回答的问题</b><ul>{t.questions.map((q,i)=><li key={i}>{q}</li>)}</ul></>}
     {!!t.acceptance?.length && <details><summary>完成条件</summary><ul>{t.acceptance.map((a,i)=><li key={i}>{a}</li>)}</ul></details>}
     {!!t.progression?.evidence?.length && <details><summary>调查与验证证据</summary><ul>{t.progression.evidence.map((a,i)=><li key={i}>{a}</li>)}</ul></details>}

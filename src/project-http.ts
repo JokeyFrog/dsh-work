@@ -149,6 +149,7 @@ export async function projectRoute(
             replies: z.object({provider:text,model:text,reasoningEffort:text.optional()}).strict().optional(),
           }).strict().optional(),
           enabled: z.boolean(),
+          autoReplyEnabled: z.boolean().optional(),
           autoProgress: z.enum(["off", "investigate", "execute"]).optional(),
           intervalSeconds: z.number().int().min(30).max(3600),
           maxWorkers: z.number().int().min(1).max(10).default(3),

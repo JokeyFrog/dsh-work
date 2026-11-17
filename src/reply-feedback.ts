@@ -107,14 +107,15 @@ export function currentUnansweredReply(s: State, r: Reply) {
       (source.kind!=="followup" || other.state!=="sent") && overlapsReply(other,source.sourceIds));
 }
 
-// Source clarifications and Bot deliveries keep their dedicated sending paths.
+// All manually held controller answers are available in the source conversation.
 export function pendingReplies(s: State): Reply[] {
   const selected = new Map<string, Reply>();
   for (const r of s.replies) {
-    if (r.state !== "draft" || r.clarification || !r.unanswered ||
+    if (r.state !== "draft" || !r.unanswered && !r.recommendation ||
       !currentUnansweredReply(s,r) ||
       s.blockedChatIds?.includes(r.chatId) || !s.chats.some(c=>c.id===r.chatId && ["direct","group"].includes(c.kind))) continue;
-    if ((r.unanswered.verifiedAt ?? 0) >= (selected.get(r.chatId)?.unanswered?.verifiedAt ?? 0)) selected.set(r.chatId,r);
+    const verified = (reply: Reply | undefined) => reply?.recommendation?.verifiedAt ?? reply?.unanswered?.verifiedAt ?? 0;
+    if (verified(r) >= verified(selected.get(r.chatId))) selected.set(r.chatId,r);
   }
   return [...selected.values()];
 }

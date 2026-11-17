@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 主控主动答复开关以[发送策略](../../../docs/controller.md#主动答复开关2026-11-17)、[发布默认](../../../docs/plugin-updates.md#主动答复默认设置2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-auto-reply-switch.md)及[开发记录](../history/20261117-controller-auto-reply-switch.md)核对：默认关闭，所有面向来源会话的自动答复转为推荐，发送前与在途配置立即检查，重新开启保留原人工建议。1136 项、构建、两项安装 SDK、三组页面及实际解包入口通过；尚未发布或重载真实 DSH。
+
 2026-11-17 主动澄清的纯正文和本人风格规则以[本人口吻契约](../../../docs/controller-progression.md#本人口吻与画像补充2026-11-17)、[实际偏好与代码验收](../../../docs/verification/2026-11-17-controller-clarification-voice.md)及[开发记录](../history/20261117-controller-clarification-voice.md)核对：运行中的明确偏好已补充并持久化读回，前缀和表达上下文代码通过 1126 项、构建及两项 SDK；真实 DSH 尚未重载。
 
 2026-11-17 主控澄清优化以[最小必要澄清契约](../../../docs/controller-progression.md#最小必要澄清2026-11-17)、[本轮验收](../../../docs/verification/2026-11-17-controller-clarification-quality.md)、[当前摘要](../current/controller-progression.md)和[开发记录](../history/20261117-controller-clarification-quality.md)核对：截图作为补充、按当前阻塞点提问、来源和目的说明、跨群/私聊联系人等待以及报告独立质量核验已落实到源码。1120 项、构建及两项隔离 SDK 契约通过；未重载真实 DSH 或发信。

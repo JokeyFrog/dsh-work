@@ -44,6 +44,20 @@ test("controller loading defaults each lane to one and caps saved and pending li
   assert.deepEqual(reloaded.state.projects, store.state.projects);
 });
 
+test("automatic reply switch: saved and pending legacy settings default off without inheriting other switches",async t=>{
+  const root=await fixture(t),store=new Store(root);
+  const values=[undefined,false,true,"true",1,null];
+  const projects=values.map((autoReplyEnabled,index)=>({id:String(index),controller:{enabled:true,autoProgress:"execute",autoReplyEnabled,
+    pendingConfiguration:{enabled:true,autoReplyEnabled},rules:[{autoReply:true}]}}));
+  await fs.writeFile(join(root,"state.json"),JSON.stringify({...store.state,projects}));
+  await store.load();
+  for (const [index,p] of store.state.projects.entries()) {
+    assert.equal(p.controller!.autoReplyEnabled,values[index]===true);
+    assert.equal(p.controller!.pendingConfiguration!.autoReplyEnabled,values[index]===true);
+  }
+  const reloaded=new Store(root);await reloaded.load();assert.deepEqual(reloaded.state.projects,store.state.projects);
+});
+
 test("overlapping Store loads do not steal each other's pending state file", async t => {
   const root = await fixture(t);
   const rename = fs.rename;

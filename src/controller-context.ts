@@ -1,5 +1,6 @@
 import { redactLogin, sshEndpoint } from "./controller-credentials.js";
 import { controllerAuthority } from "./controller-authority.js";
+import { controllerAutoReplyEnabled } from "./controller-reply-policy.js";
 import { replyHistory } from "./reply-feedback.js";
 import { digest } from "./digest.js";
 import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
@@ -154,6 +155,7 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
         m.hikbotGeneration === hikbot.generation && m.time === hikbot.receivedAt) : undefined;
   const input = {
     authority: controllerAuthority,
+    replyDelivery: controllerAutoReplyEnabled(s) ? "automatic" : "recommendation",
     owner: s.account!.username, now: Date.now(), preferences: c.preferences,
     communicationStyle: communicationStyle(c.memories), styleSamples: [] as (Message & { styleFresh: boolean })[],
     hikbotQuote: channelSource?.quote && {...channelSource.quote, attachment: channelSource.attachment},

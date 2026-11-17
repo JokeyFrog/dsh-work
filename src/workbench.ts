@@ -10,11 +10,12 @@ import { ProjectMergeQueue } from "./project-merge-queue.js";
 import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
+import { controllerAutoReplyEnabled, controllerOwnsReply, holdControllerReplies, recommendControllerReply } from "./controller-reply-policy.js";
 import { currentUnansweredReply, replySnapshot, evidenceVersion } from "./reply-feedback.js";
 import { prepareDelivery, resumeDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, progressNotice } from "./controller-output.js";
-import { currentSourceClarification, sourceClarificationCurrent, sourceClarificationReviewed, reviewSourceClarification } from "./source-clarification.js";
+import { currentSourceClarification, sourceClarificationCurrent, sourceClarificationReviewed, reviewSourceClarification, recommendSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
@@ -1743,10 +1744,11 @@ export class Workbench {
     }
   }
   private async flushRunFeedback(run: Run) {
-    for (const reply of this.s.replies.filter(r => r.runId === run.id && r.state === "draft" && !r.automatic && !r.clarification)) {
+    if (holdControllerReplies(this.s)) await this.store.save();
+    for (const reply of this.s.replies.filter(r => r.runId === run.id && r.state === "draft" && !r.automatic && !r.clarification && !r.recommendation)) {
       const todos = this.s.todos.filter(t => run.todoIds.includes(t.id) && t.chatId === reply.chatId);
       if (!this.s.paused && (reply.chatId === `bot:${run.projectId}` || todos.length && todos.every(t => t.autoAdvance === true && this.policyFor(t)?.autoReply)))
-        await this.sendInternal(reply.id, reply.text);
+        await this.sendInternal(reply.id, reply.text, true);
     }
   }
   async monitor() {
@@ -1783,6 +1785,11 @@ export class Workbench {
     await this.flushAutomaticReplies();
   }
   private sourceClarificationChecks = new Map<string,Promise<void>>();
+  private automaticReplyGeneration = 0;
+  holdAutomaticReplies() {
+    this.automaticReplyGeneration++;
+    return holdControllerReplies(this.s);
+  }
   async flushSourceClarifications() {
     const drafts=this.s.replies.filter(r=>r.clarification && r.state==="draft").toReversed();
     for (const recipient of new Set(drafts.map(r=>r.at[0]))) {
@@ -1791,7 +1798,11 @@ export class Workbench {
       const task=Promise.resolve().then(async()=>{
         for(const reply of drafts.filter(r=>r.at[0]===recipient)) {
           if (!await currentSourceClarification(this, reply) || !await reviewSourceClarification(this, reply)) continue;
-          try { await this.sendInternal(reply.id, reply.text); }
+          if (!controllerAutoReplyEnabled(this.s) || reply.recommendation) {
+            if (recommendSourceClarification(this,reply)) await this.store.save();
+            return;
+          }
+          try { await this.sendInternal(reply.id, reply.text, true); }
           catch { this.event("reply", "澄清消息发送结果待核对", "请查看来源会话；系统不会自动重复发送", reply.clarification!.todoId); }
           return;
         }
@@ -1804,9 +1815,10 @@ export class Workbench {
     })]);
   }
   async flushAutomaticReplies() {
+    if (holdControllerReplies(this.s)) await this.store.save();
     for(const reply of this.s.replies.filter(r=>r.automatic && r.state==="draft")) {
       if(!currentAutomaticReply(this,reply))continue;
-      try{await this.sendInternal(reply.id,reply.text);}
+      try{await this.sendInternal(reply.id,reply.text,true);}
       catch{this.event("reply","助理答复发送结果待核对","不会自动重发");}
     }
   }
@@ -1879,10 +1891,12 @@ export class Workbench {
       }
       const binding = "text" in content ? content.reply : undefined;
       const reply = binding ? this.s.replies.find(r => r.id === binding.id) : undefined;
-      if (binding && (!reply || reply.chatId !== chatId || reply.state !== "draft" || reply.clarification ||
+      if (binding && (!reply || reply.chatId !== chatId || reply.state !== "draft" || reply.clarification && !reply.recommendation ||
           reply.text !== binding.text || this.s.blockedChatIds?.includes(chatId) ||
           !currentUnansweredReply(this.s,reply)))
         throw new Error("回复草稿或会话状态已变化，请刷新后重新采用草稿");
+      if (reply?.clarification && (!await currentSourceClarification(this,reply) || reply.state !== "draft" || !sourceClarificationReviewed(this,reply) || !currentUnansweredReply(this.s,reply)))
+        throw new Error("澄清事项或来源已变化，请刷新后重新采用草稿");
       const receipt: MessageReceipt = {
         id:requestId,chatId,fingerprint,state:"sending",createdAt:Date.now(),
       };
@@ -1914,12 +1928,23 @@ export class Workbench {
   async send(id: string, text: string) {
     return this.sendInternal(id, text);
   }
-  private async sendInternal(id: string, text: string) {
+  private async sendInternal(id: string, text: string, automatic = false) {
     this.requireLogin();
     const state = this.s, account = state.account, signal = this.controllerSignal;
+    const generation = this.automaticReplyGeneration;
     const r = state.replies.find((r) => r.id === id);
     if (!r || r.state !== "draft")
       throw new Error("草稿已发送或状态不确定，请核对原会话");
+    const mustHold = () => automatic && controllerOwnsReply(state,r) &&
+      (!controllerAutoReplyEnabled(state) || !!r.recommendation || generation !== this.automaticReplyGeneration);
+    const held = async () => {
+      if (!mustHold()) return false;
+      if (r.clarification) recommendSourceClarification(this,r);
+      else recommendControllerReply(state,r);
+      await this.store.save();
+      return true;
+    };
+    if (await held()) return;
     if (!currentUnansweredReply(this.s,r))
       throw new Error("来源会话已变化，请刷新后核对新的回复建议");
     const opened = r.clarification ? await this.localProjects() : undefined;
@@ -1937,6 +1962,7 @@ export class Workbench {
       }
       if (text!==r.text || !currentAutomaticReply(this,r)) throw new Error("自动答复已过期或内容被改写");
     }
+    if (await held()) return;
     signal.throwIfAborted();
     if (this.s !== state || state.account !== account || state.paused || !state.replies.includes(r) || r.state !== "draft" ||
         !currentUnansweredReply(state,r) || opened && (!sourceClarificationCurrent(this,r,opened) || !sourceClarificationReviewed(this,r)) || r.automatic && (text !== r.text || !currentAutomaticReply(this,r)))
@@ -1946,6 +1972,7 @@ export class Workbench {
     r.state = "sending";
     const version = () => digest([replySnapshot(state,r.chatId),r,
       state.blockedChatIds?.includes(r.chatId),state.chatResumedAt?.[r.chatId],
+      automatic && controllerOwnsReply(state,r) && controllerAutoReplyEnabled(state),
       opened && sourceClarificationCurrent(this,r,opened),
       r.automatic && [this.controller.project?.controller?.enabled,this.controller.project?.controller?.autoProgress,
         (r.automatic.evidence ?? []).map(binding=>evidenceVersion(state,binding))]]);
@@ -1953,6 +1980,12 @@ export class Workbench {
     await this.store.save();
     try {
       signal.throwIfAborted();
+      if (mustHold()) {
+        r.state = "draft";
+        if (r.clarification) recommendSourceClarification(this,r);
+        else recommendControllerReply(state,r);
+        return;
+      }
       if (this.s !== state || state.account !== account || state.paused || r.state !== "sending" || version() !== reservedVersion)
         throw Error("发送意图保存后来源或账号已变化，未调用发送接口");
       if (r.chatId.startsWith("bot:")) {
