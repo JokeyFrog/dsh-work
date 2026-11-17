@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 项目悬浮卡主题及退出按钮以[样式契约](../../../docs/ui-style.md#项目悬浮卡与退出按钮2026-11-17)、[当前摘要](../current/work-surface.md#侧栏项目概览与退出按钮2026-11-17)、[验收记录](../../../docs/verification/2026-11-17-sidebar-appearance.md)和[开发记录](../history/20261117-sidebar-appearance.md)核对：修正 HoverCard 实际背景变量并统一替身，退出改用有边框的原生按钮。1136 项、构建、明暗主题及退出交互回归通过；全站样式入口仍遇到已登记的设置页字号差异，本轮未发布或重载。
+
 2026-11-17 工作台 **0.3.3** 已从 GitLab Release 更新并重载本机 DSH，源码 `323c09850065e0f4303e43b9f88b75918015049f`；真实设置及持久状态均确认主动答复关闭。发布 SHA、唯一插件实例、数据保留及一条复核撤回建议的边界见[本机验收](../../../docs/verification/2026-11-17-controller-release-033.md)和[环境契约](../../../docs/environments/local-dsh.md#发布来源)。
 
 2026-11-17 主控主动答复开关以[发送策略](../../../docs/controller.md#主动答复开关2026-11-17)、[发布默认](../../../docs/plugin-updates.md#主动答复默认设置2026-11-17)、[源码验收](../../../docs/verification/2026-11-17-controller-auto-reply-switch.md)及[开发记录](../history/20261117-controller-auto-reply-switch.md)核对：默认关闭，所有面向来源会话的自动答复转为推荐，发送前与在途配置立即检查，重新开启保留原人工建议。1136 项、构建、两项安装 SDK、三组页面及实际解包入口通过；实际发布和加载见上条。
