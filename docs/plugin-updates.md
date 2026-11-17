@@ -4,6 +4,10 @@ updated: 2026-11-17
 ---
 # 插件安装识别与更新发布
 
+## 0.3.5 版本内容（2026-11-17）
+
+0.3.5 包含 [Codex 原生输入边界修正](project-harness.md#原生输入边界2026-11-17)：DSH 转交用户输入与附件，Codex 自行加载项目规则、技能和 MCP，管理原生线程历史。Home 多项目 MCP 配置由 Home 单独提供。版本发布及 Windows 验收状态见[发布记录](verification/2026-11-17-workbench-035-release.md)。
+
 ## 0.3.4 版本内容（2026-11-17）
 
 0.3.4 包含 [Windows Codex 环境与运行统计](project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装的 PowerShell 7+ 或手动选择路径，Codex 对话显示原生轮数、步骤、速度、累计 token、缓存与上下文。其余包含 0.3.3 发布后已合入的消息附件下载及打开改进。版本来源、发布及 Windows 桌面验收以[发布验证](verification/2026-11-17-workbench-034-release.md)实际回执为准。
