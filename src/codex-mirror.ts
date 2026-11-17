@@ -1,3 +1,4 @@
+import { codexMedia } from "./codex-media.js";
 import type { CodexNotification } from "./codex-harness.js";
 import { CodexRunMetrics } from "./codex-metrics.js";
 
@@ -8,6 +9,9 @@ export class CodexMirror {
   private ids = new Set<string>();
   private lastAnswer?: string;
   private failed = false;
+  private diagnostics = new Set<string>();
+  private media = new Set<Promise<void>>();
+  async whenIdle() { await Promise.allSettled([...this.media]); this.flush(); }
   threadId?: string;
   private metrics = new CodexRunMetrics(() => this.threadId);
   constructor(private session: any, private position: { turn: number; step: number }, readonly runId: string,
@@ -27,9 +31,21 @@ export class CodexMirror {
     if (event.method.startsWith("amr/") || event.method === "thread/tokenUsage/updated") {
       if (["amr/runtime", "amr/responseMetric", "thread/tokenUsage/updated"].includes(event.method)) return metrics;
     }
-    if (this.threadId && p.threadId && p.threadId !== this.threadId) {
+    const eventThread = p.threadId ?? p.thread?.id;
+    if (event.method === "item/completed" && ["imageView", "imageGeneration"].includes(p.item?.type)) {
+      const task = codexMedia(p.item).then(image => {
+        if (image) this.accept({ method: "amr/media", params: { itemId: p.item.id, threadId: eventThread, image } });
+      }).catch(() => {}).finally(() => this.media.delete(task));
+      this.media.add(task);
+    }
+    if (this.threadId && eventThread && eventThread !== this.threadId) {
       this.publish("plugin:amr-codex/subagent",{...this.position,runId:this.runId,event});
       return metrics;
+    }
+    const turnId = p.turnId ?? p.turn?.id ?? "current";
+    if (event.method === "error" || event.method === "turn/completed" && (p.turn?.error || this.diagnostics.has(turnId))) {
+      this.diagnostics.add(turnId);
+      this.publish("plugin:amr-codex/diagnostic", { ...this.position, runId: this.runId, turnId, event });
     }
     const id = event.method === "turn/plan/updated" ? "turn-plan:" + p.turnId : p.item?.id ?? p.itemId;
     if (typeof id !== "string") return metrics;

@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
+import { codexDiagnostic } from "./codex-diagnostics.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
@@ -175,7 +176,7 @@ export class CodexHarness {
         const p = pending.get(message.id);
         if (!p) return;
         pending.delete(message.id); clearTimeout(p.timer);
-        if (message.error) p.reject(Object.assign(Error("Codex CLI 拒绝接口请求，请检查 CLI 版本与模型配置"), {code:message.error.code}));
+        if (message.error) p.reject(Object.assign(Error(codexDiagnostic(message.error, Object.values(input.model.headers))), {code:message.error.code}));
         else p.resolve(message.result);
         return;
       }
@@ -219,7 +220,7 @@ export class CodexHarness {
       if (message.method !== "thread/tokenUsage/updated" || (parentThread
         ? submitted && !terminal && !!turnId && (!message.params?.turnId || message.params.turnId === turnId)
         : observers.has(message.params?.turnId))) {
-        try { observer?.(message); } catch {} // Presentation subscribers cannot stop the native harness.
+        try { observer?.(message.method === "error" || message.method === "turn/completed" ? JSON.parse(codexDiagnostic(message, Object.values(input.model.headers), 1024 * 1024)) : message); } catch {} // Presentation subscribers cannot stop the native harness.
       }
       if (message.method === "serverRequest/resolved") interactions.get(message.params?.requestId)?.abort();
       if (terminal || !parentThread || message.params?.turnId && turnId && message.params.turnId !== turnId) return;
@@ -232,7 +233,7 @@ export class CodexHarness {
         const status = message.params?.turn?.status;
         if (turnId && message.params?.turn?.id && message.params.turn.id !== turnId) return;
         await finish({state: status === "completed" && !cancelling ? "done" : "failed",result,
-          ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : "Codex CLI 本轮执行失败，请核对模型连接与工具回执"})});
+          ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : codexDiagnostic(message.params?.turn?.error ?? "Codex CLI 本轮执行失败，请核对模型连接与工具回执", Object.values(input.model.headers))})});
       }
     };
     child.stdout.setEncoding("utf8");
@@ -247,11 +248,13 @@ export class CodexHarness {
         catch { void finish({state:submitted?"unknown":"failed",error:"Codex CLI 返回无效事件"}).catch(() => {}); }
       }
     });
-    child.stderr.resume();
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-8192); });
     child.stdin.on("error", () => { if (!terminal) void finish({state:submitted?"unknown":"failed",error:"Codex CLI 输入连接已断开，执行结果待核对"}).catch(() => {}); });
     child.on("error", () => { void finish({state:"failed",error:"Codex CLI 进程启动失败"}).catch(() => {}); });
     child.on("exit", () => {
-      if (!terminal) void finish({state:submitted?"unknown":"failed",result,error:"Codex CLI 已退出，尚未取得本轮完成回执，请核对执行记录"}).catch(() => {});
+      if (!terminal) void finish({state:submitted?"unknown":"failed",result,error:codexDiagnostic("Codex CLI 已退出，尚未取得本轮完成回执，请核对执行记录" + (stderr ? "\n" + stderr : ""), Object.values(input.model.headers))}).catch(() => {});
       stop();
     });
     const begin = async (next: CodexHarnessInput): Promise<CodexRun> => {

@@ -52,7 +52,7 @@ const session=Session.create('resolved-interaction');let modelState=modelProject
 ctx.on('session/event',(s:any,e:any)=>{if(s!==session)return;modelState=modelProjection.apply(modelState,e);inboxState=inboxProjection.apply(inboxState,e);});
 const sessions=new SessionStore(ctx);sessions.flush=async()=>{};const leave=sessions.enter(session);await sessions.announce(session);const agents=new AgentRegistry(ctx);
 const agent=new ReactLoopAgent(ctx,session.id,{provider:'fixture',model:'fixture'},session,{modelSelection:()=>modelState,inbox:()=>inboxState},0,new AbortController().signal);const detach=agents.enter(agent);await agents.announce(agent,'startup');ctx.provide('workspaceRegistry',{list:()=>[{id:'project',sessionIds:[session.id]}]});
-const harness=new CodexHarness({home});const bridge=new DshCodexBridge(ctx,folder,llm.isAgentLoopRequest,{...llm,appendRecord:appendPluginRecord,emitAgentEvent},harness);bridge.bind(()=>({harness:'codex',assistant:{provider:'fixture',model:'fixture',name:'Project',path:cwd}}));
+const harness=new CodexHarness({home});const bridge=new DshCodexBridge(ctx,folder,{...llm,appendRecord:appendPluginRecord,emitAgentEvent},harness);await bridge.ready;bridge.bind(()=>({harness:'codex',assistant:{provider:'fixture',model:'fixture',name:'Project',path:cwd}}));
 let failure:any;
 try{
  agent.followup(llm.createUserMessage({source:{kind:'user'},content:[{type:'text',text:'Synthetic parent must continue after native request resolves.'}]}));

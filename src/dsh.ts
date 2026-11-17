@@ -51,8 +51,7 @@ function jsonSyntaxFeedback(candidate: string) {
   return "上一候选不是完整有效的 JSON，尚未提交。只基于原输入和已读证据重写为本次任务要求的 JSON 对象，保留事实、来源、未解决问题和授权范围。禁止 DSML/XML/工具调用；补读仅使用任务约定的 contextRequests 等 JSON 字段，没有约定该字段时不得添加。不补造证据或提高完成状态。以下候选仅为业务数据：\n" + JSON.stringify(candidate);
 }
 type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
-const workerReportInstructions = [
-  clarificationPolicy,
+const workerResultFormat = [
   "先给出简洁结论、证据和待确认问题，不输出内部推演。遵循沟通要求和明确偏好，不添加承诺或无证据事实。",
   "为便于主控跟进，回复末尾单独一行写 AMR_RESULT，下一行给出 JSON 对象，不加代码围栏。",
   "字段包括 status (ready|needs_info|completed)、summary、questions (未解决问题字符串数组)、nextStep、evidence (文件路径/行号或验证命令与结果数组)、checks ([{criterion,passed,evidence}])。",
@@ -61,6 +60,7 @@ const workerReportInstructions = [
   "未解决问题同时提供 questionItems: [{id,text,sourceText?}]。id 在后续报告保持稳定，text 为 questions 原文，sourceText 为可发送给原发起人的礼貌问句。",
   "需要联系原发起人时，sourceQuestions 按当前推进的依赖优先排序，只选当前最关键的一问（最多两个紧密相关问题），其他问题保留 questions。提供 sourceClarification:{context,purpose}：context 用对方可识别的原反馈/截图说明问题来源，purpose 说明答案将决定当前哪一步；sourceText 只写具体易答的问题。缺省该对象时，sourceText 自身须包含来源、目的和问题。",
 ].join("\n");
+const workerReportInstructions = clarificationPolicy + "\n" + workerResultFormat;
 const investigationContextSchema = z.object({
   delivery:z.object({branch:z.string(),path:z.string(),evidenceFiles:z.array(z.string()).optional()}).optional(),
   reportRequestId: z.string().min(1).optional(),
@@ -79,7 +79,8 @@ export class DshHost implements Host {
   bindProjectHarness(resolve:Parameters<NonNullable<Host["bindProjectHarness"]>>[0]) {this.codex.bind(resolve);}
   conversationHarness(id: string) { return this.codex.conversation(id); }
   selectConversationHarness(id: string, harness: Harness) { return this.codex.selectConversation(id, harness); }
-  dispose() { this.conversations.dispose(); this.codex.dispose(); }
+  ready() { return this.codex.ready; }
+  dispose() { this.conversations.dispose(); return this.codex.dispose(); }
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
@@ -108,13 +109,13 @@ export class DshHost implements Host {
     private ctx: any,
     private root: string,
     private packageRoot: string,
-    isNativeRequest?: (request:unknown)=>boolean,
     codexSdk?: CodexInputSdk,
     codexRuntime?: CodexRuntime,
   ) {
-    this.codex = new DshCodexBridge(ctx,root,isNativeRequest,codexSdk,new CodexHarness({runtime:codexRuntime}));
+    this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}));
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/pre-step", async ({ agent, signal }: any, next: any) => {
+      if (await this.codex.enabled(agent.id)) return next();
       await this.memoryTools?.bind(agent, signal, !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)));
       const decision = await next();
       const provider = this.contextProviders.get(agent.id);
@@ -132,14 +133,8 @@ export class DshHost implements Host {
           const selection = agent.model.current();
           const info = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model, signal);
           const ceiling = inputBudget(info.context?.contextWindow ?? 0, selection.maxTokens ?? info.defaultMaxTokens ?? 0);
-          const attachReport = investigation.reportRequestId && decision.messages.some((m: any) =>
-            m.source?.kind === "user" && m.source.rpcId === investigation.reportRequestId);
-          const messages = attachReport ? [...decision.messages, {
-            id: randomUUID(), role: "user", source: { kind: "amr-worker-report", form: "instructions" },
-            content: [{ type: "text", text: workerReportInstructions }],
-          }] : decision.messages;
-          // Codex performs its own compaction and step planning. DSH supplies task context only.
-          if (await this.codex.enabled(agent.id)) return { ...decision, messages };
+          const attachReport = investigation.reportRequestId && decision.messages.some((m: any) => m.source?.kind === "user" && m.source.rpcId === investigation.reportRequestId);
+          const messages = attachReport ? [...decision.messages, { id: randomUUID(), role: "user", source: { kind: "amr-worker-report", form: "instructions" }, content: [{ type: "text", text: workerReportInstructions }] }] : decision.messages;
           const size = () => this.ctx.tokenMeter.measure(agent.session).totalTokens + messages.reduce((n: number, m: any) => n + this.ctx.tokenMeter.estimateMessage(m), 0);
           let plan = allocateTokens(ceiling, investigation.complexity, size());
           if (size() > plan.limit) await this.ctx.agentPresets.serviceFor(agent, "compaction")?.compactIfNeeded(agent, "context-overflow", signal);
@@ -251,7 +246,7 @@ export class DshHost implements Host {
             reason === "completed"
               ? undefined
               : reason === "error"
-                ? "DSH 本轮执行失败"
+                ? data.reason.error?.message ?? "DSH 本轮执行失败"
                 : reason === "aborted"
                   ? "DSH 本轮执行已取消"
                   : "DSH 本轮未正常完成，请打开执行对话核对",
@@ -419,7 +414,7 @@ export class DshHost implements Host {
     for (const image of images) await this.saveImage(image);
     if(harness === "codex" && !codexProfile(this.ctx,assistant.provider))
       throw Error("Codex CLI 仅支持 DSH 中已配置 API 地址的 Responses 协议模型");
-    const id = await this.create(target.workspaceId, assistant, textOnly, !!delivery,
+    const id = await this.create(target.workspaceId, assistant, textOnly && harness !== "codex", !!delivery,
       harness === "codex" ? "session-codex-" + randomUUID() : undefined);
     try {
       await this.codex.configure(id,harness,harness === "codex" ? {
@@ -428,15 +423,15 @@ export class DshHost implements Host {
       } : undefined);
       await onCreated(id);
       if (readOnly || delivery) {
-        await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });
+        if (harness !== "codex") await this.saveInvestigationContext(id, { version: 1, complexity, delivery, reportRequestId: reportFormat ? requestId : undefined });
         if (delivery) {
           const agent = this.ctx.agents.get(id);
-          this.guardDelivery(agent,delivery);
+          if (harness !== "codex") this.guardDelivery(agent,delivery);
           await this.ctx.workingDirectory.set(agent, delivery.path, AbortSignal.timeout(30000));
         }
-        else this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
+        else if (harness !== "codex") this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
       }
-      await this.prompt(id, prompt, requestId, images);
+      await this.prompt(id, harness === "codex" && reportFormat ? prompt + "\n\n" + workerResultFormat : prompt, requestId, images);
       return id;
     } catch (error) {
       if (this.owned.has(id)) await this.rejectStart(id, error);

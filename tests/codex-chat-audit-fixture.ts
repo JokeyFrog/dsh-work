@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {CodexMirror} from '../src/codex-mirror.js';
 import {reduceCodexItem} from '../src/codex-chat-state.js';
-const sdk=resolve('.runtime/dsh-sdk/dsh/node_modules');
+const sdk=resolve(process.env.DSH_SDK ?? '.runtime/dsh-sdk/dsh/node_modules');
 const {Session,appendPluginRecord}=await import(pathToFileURL(sdk+'/@deepseek-ai/dsh-session/lib/index.js').href);
 const data=JSON.parse(await readFile('.runtime/native-chat-compat/native-evidence.json','utf8'));
 const boundary=data.history.findIndex((e:any)=>e.type==='plugin:amr-codex/start');
@@ -12,9 +12,19 @@ if(boundary<0)throw Error('Run tests/dsh-codex-contract.mjs before generating au
 await mkdir('.runtime/codex-compat-audit',{recursive:true});
 const prefix=data.history.slice(0,boundary);
 const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==';
+await writeFile('.runtime/codex-compat-audit/view.png',Buffer.from(png,'base64'));
 const started=(item:any)=>({method:'item/started',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
 const completed=(item:any)=>({method:'item/completed',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
 const cases:any={
+ 'collaboration':[completed({id:'collab',type:'collabAgentToolCall',tool:'spawnAgent',status:'completed',senderThreadId:'audit-thread',receiverThreadIds:['audit-child'],prompt:'AUDIT_COLLAB_TASK',agentsStates:{'audit-child':{status:'completed',message:'AUDIT_COLLAB_RESULT'}}}),
+   {method:'thread/started',params:{thread:{id:'audit-child',agentNickname:'分析员'}}},
+   {method:'item/completed',params:{threadId:'audit-child',item:{id:'child-answer',type:'agentMessage',text:'AUDIT_CHILD_RESULT'}}},
+   {method:'turn/completed',params:{threadId:'audit-child',turn:{status:'completed'}}}],
+ 'image-view':[completed({id:'image-view',type:'imageView',path:resolve('.runtime/codex-compat-audit/view.png')})],
+ 'image-generation':[completed({id:'image-generation',type:'imageGeneration',status:'completed',result:png,revisedPrompt:'AUDIT_GENERATED_IMAGE'})],
+ 'native-error':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_ERROR',codexErrorInfo:'contextWindowExceeded'},willRetry:false}}],
+ 'native-recovered':[{method:'error',params:{threadId:'audit-thread',turnId:'recovery-turn',error:{message:'AUDIT_NATIVE_RECOVERED'},willRetry:true}},{method:'turn/completed',params:{threadId:'audit-thread',turn:{id:'recovery-turn',status:'completed'}}}],
+ 'native-retry':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_RETRY'},willRetry:true}}],
  'plan-stream':[started({id:'plan',type:'plan',text:''}),{method:'item/plan/delta',params:{threadId:'audit-thread',turnId:'audit-turn',itemId:'plan',delta:'AUDIT_PLAN_DRAFT'}}],
  'plan-complete':[completed({id:'plan',type:'plan',text:'AUDIT_PLAN_DRAFT'})],
  'plan-progress':[{method:'turn/plan/updated',params:{threadId:'audit-thread',turnId:'audit-turn',explanation:'AUDIT_PLAN_PROGRESS',plan:[{step:'AUDIT_PLAN_PROGRESS',status:'inProgress'}]}}],
@@ -24,8 +34,8 @@ const cases:any={
 const observations:any={};data.auditCases={};
 for(const [name,events]of Object.entries(cases)){
  const s=Session.create('audit-'+name,prefix);
- const mirror=new CodexMirror(s,{turn:1,step:1},'audit-'+name,appendPluginRecord);mirror.threadId='audit-thread';
- for(const event of events as any[])mirror.accept(event);mirror.flush();
+ const mirror=new CodexMirror(s,{turn:data.history[boundary].data.turn,step:data.history[boundary].data.step},'audit-'+name,appendPluginRecord);mirror.threadId='audit-thread';
+ for(const event of events as any[])mirror.accept(event);await mirror.whenIdle();
  const history=s.snapshotEvents();
  data.auditCases[name]={history,trace:history.map((event:any)=>({kind:'durable',event}))};
  const itemRecords=history.filter((e:any)=>e.type==='plugin:amr-codex/item');

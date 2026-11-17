@@ -34,6 +34,8 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
   } else if (event.method === "item/commandExecution/outputDelta") {
     item.type = "commandExecution";
     item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta;
+  } else if (event.method === "amr/media") {
+    item.preview = p.image;
   } else if (event.method === "amr/settled") {
     return { item, status: "settled", nativeMessage: p };
   } else if (event.method === "amr/interrupted" && status === "running") status = "interrupted";
@@ -42,11 +44,13 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
 
 /** Only embedded raster images are previewed; no SVG, remote fetch or executable URL. */
 export function codexImages(item: any): { src: string; alt: string }[] {
-  if (item.type !== "mcpToolCall") return [];
-  return (item.result?.content ?? []).flatMap((block: any, index: number) =>
+  const blocks = item.type === "mcpToolCall" ? item.result?.content ?? []
+    : item.type === "imageGeneration" && item.result ? [{ type: "image", mimeType: "image/png", data: item.result.replace(/^data:image\/png;base64,/, "") }]
+    : item.preview ? [{ type: "image", ...item.preview }] : [];
+  return blocks.flatMap((block: any, index: number) =>
     block.type === "image" && /^image\/(png|jpeg|gif|webp)$/.test(block.mimeType) &&
       typeof block.data === "string" && block.data.length > 0 && block.data.length <= 16 * 1024 * 1024 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(block.data)
-      ? [{ src: `data:${block.mimeType};base64,${block.data}`, alt: `${item.server}/${item.tool} · 图片 ${index + 1}` }] : []);
+      ? [{ src: `data:${block.mimeType};base64,${block.data}`, alt: item.type === "mcpToolCall" ? `${item.server}/${item.tool} · 图片 ${index + 1}` : item.type === "imageView" ? `查看图片 · ${item.path}` : "Codex 生成图片" }] : []);
 }
 
 /** The native UI's tool argument reader is presentation-only, never an executor. */

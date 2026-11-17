@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { DshHost } from "../src/dsh.js";
+import { codexInput } from "../src/codex-input.js";
+import { readProgressionReport } from "../src/controller-progression.js";
+import { codexRelay } from "../src/codex-relay.js";
+import { CodexMirror } from "../src/codex-mirror.js";
+import { codexImages, reduceCodexItem } from "../src/codex-chat-state.js";
+import { installCodexChat } from "../src/codex-chat-client.js";
+import { codexDiagnostic } from "../src/codex-diagnostics.js";
+
+const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==";
+test("only explicit Codex Work handoffs carry the result contract through native input to Work acceptance", async t => {
+  const root = await mkdtemp(join(tmpdir(), "codex-report-")); t.after(() => rm(root, { recursive: true, force: true }));
+  const submitted: any[] = [], agent = { model: { select() {} }, ctx: { tools: { restrict() {}, guard() {} } } };
+  const ctx: any = { on() {}, agents: { get: () => agent },
+    llm: { resolveCallConfig: async (v: any) => v, listConfigurableProviders: () => [{ provider: "fixture", settingsNs: "models", settingsPath: ["fixture"] }] },
+    settings: { describe: () => [{ ns: "models", value: { fixture: { api: "openai-responses", baseURL: "https://fixture.invalid/v1" } } }] },
+    sessionController: { create: async ({ sessionId }: any) => ({ sessionId }), prompt: async (input: any) => { submitted.push(input); } },
+  };
+  const host = new DshHost(ctx, root, root, { appendRecord() {}, emitAgentEvent() {} }); t.after(() => host.dispose());
+  for (const report of [undefined, "amr-result"] as const) await host.start(
+    { kind: "local", workspaceId: "fixture", path: root, name: "fixture" }, { provider: "fixture", model: "fixture", name: "fixture", path: root },
+    "核对当前代码", "request", async () => {}, false, true, "standard", [], undefined, report, "codex");
+  const project = async (request: any) => codexInput(ctx, [{ role: "user", source: { kind: "user" }, content: request.content }], { provider: "fixture", model: "fixture" }, new AbortController().signal);
+  assert.equal((await project(submitted[0])).prompt, "核对当前代码");
+  const task = (await project(submitted[1])).prompt;
+  assert.match(task, /AMR_RESULT/); assert.match(task, /checks/); assert.equal(task.split("AMR_RESULT").length, 2);
+  const result = '核对完成\nAMR_RESULT\n' + JSON.stringify({ status: "ready", summary: "已定位", questions: [], nextStep: "修复", evidence: ["src/a.ts:1"], checks: [] });
+  assert.equal(readProgressionReport(result).status, "ready");
+});
+
+test("Responses errors preserve native meaning, retry hints and request identity without credentials", async t => {
+  const secret = "synthetic-api-key", server = createServer(async (req, res) => {
+    for await (const _ of req) {}
+    res.writeHead(429, { "content-type": "application/json", "retry-after": "17", "x-request-id": "request-fixture", "set-cookie": "secret=value" });
+    res.end(JSON.stringify({ error: { message: "rate limit " + secret, type: "rate_limit_error", code: "rate_limit_exceeded", param: null } }));
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const relay = await codexRelay({ model: "fixture", baseURL: `http://127.0.0.1:${(server.address() as any).port}/v1`, headers: { Authorization: "Bearer " + secret } }, new AbortController().signal);
+  t.after(relay.close);
+  const response = await fetch(relay.url + "/responses", { method: "POST", headers: { Authorization: "Bearer " + relay.token }, body: "{}" });
+  assert.equal(response.status, 429); assert.equal(response.headers.get("retry-after"), "17"); assert.equal(response.headers.get("x-request-id"), "request-fixture"); assert.equal(response.headers.get("set-cookie"), null);
+  const body = await response.json() as any;
+  assert.equal(body.error.type, "rate_limit_error"); assert.equal(body.error.code, "rate_limit_exceeded"); assert.match(body.error.message, /rate limit/); assert.ok(!JSON.stringify(body).includes(secret));
+  assert.ok(!codexDiagnostic("Authorization: Bearer " + secret, [secret]).includes(secret));
+});
+
+test("native child results, diagnostics and media survive replay into visible chat nodes", async t => {
+  const root = await mkdtemp(join(tmpdir(), "codex-media-")); t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "preview.png"); await writeFile(path, Buffer.from(png, "base64"));
+  const records: any[] = [], definitions: any[] = [];
+  const mirror = new CodexMirror({}, { turn: 1, step: 1 }, "run", (_s, type, data) => records.push({ type, data })); mirror.threadId = "parent";
+  mirror.accept({ method: "error", params: { threadId: "parent", error: { message: "retry fixture" }, willRetry: true } });
+  mirror.accept({ method: "item/completed", params: { threadId: "child", item: { id: "child-answer", type: "agentMessage", text: "child result" } } });
+  mirror.accept({ method: "turn/completed", params: { threadId: "child", turn: { status: "completed" } } });
+  mirror.accept({ method: "item/completed", params: { item: { id: "view", type: "imageView", path } } });
+  await mirror.whenIdle();
+  installCodexChat({ uiConversation: { events: { register: (v: any) => definitions.push(v) } } }, {}, {}, () => {});
+  const child = definitions.find(d => d.kind === "amr-codex-subagent");
+  const childRecords = records.filter(r => r.type === "plugin:amr-codex/subagent");
+  let state = child.start({}, { event: childRecords[0] });
+  state = child.update({ state }, { event: childRecords[1] });
+  assert.equal(state.status, "completed"); assert.equal(state.items["child-answer"].item.text, "child result");
+  const node = child.buildViewNode({ state, matches: [{ event: childRecords[0], location: {} }] }); assert.equal(node.visibility, "visible");
+  assert.equal(records.filter(r => r.type === "plugin:amr-codex/diagnostic").length, 1);
+  let item; for (const record of records.filter(r => r.type === "plugin:amr-codex/item")) for (const event of record.data.events) item = reduceCodexItem(item, event);
+  assert.equal(codexImages(item!.item)[0]!.src, "data:image/png;base64," + png);
+  assert.equal(codexImages({ type: "imageGeneration", result: png }).length, 1);
+  assert.equal(codexImages({ type: "imageGeneration", result: "https://untrusted.invalid/image.png" }).length, 0);
+});

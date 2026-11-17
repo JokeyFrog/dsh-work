@@ -83,11 +83,11 @@ async function bridgeFixture(t: TestContext, hold = false) {
     admitted();
     return Object.assign(stop, { threadId: "native-thread", settled, steer: async () => {} });
   } };
-  const bridge = new DshCodexBridge(ctx, root, () => true, { appendRecord() {} }, runner);
+  const bridge = new DshCodexBridge(ctx, root, { appendRecord() {}, emitAgentEvent() {} }, runner);
   bridge.bind(() => ({ harness: "codex", assistant }));
   t.after(async () => { bridge.dispose(); await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
   return { bridge, starts, releases, ready, agent,
-    chat: async () => { for await (const _ of handlers.get("llm/stream")({ sessionId: "chat", provider: "fixture", model: "fixture", messages: [] }, () => assert.fail("must use Codex"))) {} },
+    chat: async () => { for await (const _ of bridge.execute({ sessionId: "chat", provider: "fixture", model: "fixture", messages: [] })) {} },
     change: async (nextMode: string, nextApproval = approvalMode) => { mode = nextMode; approvalMode = nextApproval; handlers.get("session/event")(session, { type: "sandbox/mode", data: { mode } }); await new Promise<void>(resolve => queueMicrotask(resolve)); },
     oldSessionEvent: async () => { handlers.get("session/event")({ ...session, header: { ...session.header, createdAt: 0 } }, { type: "sandbox/mode", data: { mode: "read-only" } }); await new Promise<void>(resolve => queueMicrotask(resolve)); },
   };

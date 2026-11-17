@@ -284,18 +284,17 @@ createInterface({input:process.stdin}).on('line',line=>{
   };
   ctx.workingDirectory = { ensure: async () => root };
   ctx.sessions = { flush: async () => {} };
-  const bridge = new DshCodexBridge(ctx, root, () => true, {appendRecord(){}});
+  const bridge = new DshCodexBridge(ctx, root, {appendRecord(){},emitAgentEvent(){}});
   t.after(() => bridge.dispose());
   bridge.bind(() => ({ harness: "codex", assistant }));
   await assert.rejects(async () => {
-    for await (const chunk of handlers.get("llm/stream")(
+    for await (const chunk of bridge.execute(
       {
         sessionId: "native",
         provider: assistant.provider,
         model: assistant.model,
         messages: [],
       },
-      () => assert.fail("must use Codex"),
     ))
       assert.ok(chunk);
   });
@@ -319,9 +318,9 @@ test("a recreated DSH session cannot inherit a cached native thread or old sessi
     await input.finished({state:"done",result:"OK"});
     return Object.assign(()=>{},{threadId:"native-"+starts.length,settled:Promise.resolve(),steer:async()=>{}});
   }};
-  const bridge=new DshCodexBridge(ctx,root,()=>true,{appendRecord(session,type,data){records.push({session,type,data});}},runner);
+  const bridge=new DshCodexBridge(ctx,root,{appendRecord(session,type,data){records.push({session,type,data});}},runner);
   t.after(()=>bridge.dispose());bridge.bind(()=>({harness:"codex",assistant}));
-  const chat=async()=>{for await(const _ of handlers.get("llm/stream")({sessionId:"reused",provider:assistant.provider,model:assistant.model,messages:[]},()=>assert.fail("must use Codex"))){};};
+  const chat=async()=>{for await(const _ of bridge.execute({sessionId:"reused",provider:assistant.provider,model:assistant.model,messages:[]})){};};
   await chat();const oldAgent=agent;agent=makeAgent(2);await chat();
   assert.equal(starts[1].thread,undefined,"same ID with a new creation time owns a fresh native thread");
   assert.notEqual(starts[0].sessionId,starts[1].sessionId);
