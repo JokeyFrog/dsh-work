@@ -12,6 +12,10 @@ updated: 2026-11-17
 
 ## 当前稳定分发（2026-11-17）
 
+[0.3.4](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已发布，源提交 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`，ZIP SHA-256 为 `1873bd558ca8c8aab19125bf8f52ae6769fc935d23ede84f35f505b63bd42c42`。包含 PowerShell 版本与路径设置、Codex 原生运行统计及附件下载打开改进；实际远端 Release 发现、下载及隔离 profile 更新已通过。本机和 Windows 桌面尚未安装本版，见[发布与验证](verification/2026-11-17-workbench-034-release.md)。
+
+## 0.3.3 历史稳定分发（2026-11-17）
+
 [0.3.3](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.3) 已发布，源提交 `323c09850065e0f4303e43b9f88b75918015049f`，ZIP SHA-256 为 `af430c78ee643201c1e99b51764e60544cf6bea031865da2ab652967f6dc927f`。包括主控澄清收敛、用户表达习惯及默认关闭的主动答复开关。本机 DSH 已从发布包更新并正常重载，真实设置页和持久状态均确认关闭；测试、数据留存和后续复核边界见[发布与本机验收](verification/2026-11-17-controller-release-033.md)。
 
 ## 已确认的历史稳定分发（2026-11-16）

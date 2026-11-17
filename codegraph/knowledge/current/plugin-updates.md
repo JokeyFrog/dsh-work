@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-16
+updated: 2026-11-17
 ---
 # 安装识别与插件更新
+
+2026-11-17 **稳定版 [0.3.4](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已发布**，源码 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`，ZIP SHA-256 `1873bd558ca8c8aab19125bf8f52ae6769fc935d23ede84f35f505b63bd42c42`。1147 项、构建、文案、实际 ZIP 隔离安装、远端 Release 发现下载及数据配置保留通过；四目标声明、Mac 双架构登录组件及 Windows 随包投屏摘要已核对。安装/重载与 Windows 实机尚未执行，见[发布回执](../../../docs/verification/2026-11-17-workbench-034-release.md)。
 
 后续发布文件上传固定为 **8000 kbit/s（1,000,000 字节/秒）**，ZIP/清单及手工恢复统一遵守。release:publish 通过 Node 原生限速流串行上传，日志与成功回执记录速率；同版本一致性、完整回读和源码核对保留。项目入口和专属发布技能已同步，见[契约](../../../docs/plugin-updates.md#开发环境发布)与[验证](../../../docs/verification/2026-11-16-release-upload-rate-limit.md)。
 
