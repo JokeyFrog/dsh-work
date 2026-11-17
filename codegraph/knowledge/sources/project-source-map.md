@@ -4,6 +4,8 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
+2026-11-17 Codex 简洁性与接入完整性以[审查报告](../../../docs/analysis/2026-11-17-codex-simplicity-audit.md)及[当前摘要](../current/project-harness.md)为最新检查证据：基于 develop `3135f9c8cd3a` / 0.3.5，主体原生链路通过，宿主前置隔离、Work 报告协议和事件展示仍有未修正问题。实际 SDK 钩子检查不等于长会话压缩实测；本机安装链接为 0.3.4，运行进程/Windows 未验。本轮只有审查文档，没有实现或部署。
+
 2026-11-17 工作台 [0.3.5 已发布](../../../docs/plugin-updates.md#当前稳定分发2026-11-17)，源码 `6ff3c1d7998d40956134c93c4380edfb74f24e7b`。版本包含 Codex 原生输入边界修正，远端文件回读及隔离 profile 更新见[发布记录](../../../docs/verification/2026-11-17-workbench-035-release.md)；Home MCP 配置单独交付，Windows 桌面仍需实机验收。
 
 2026-11-17 Codex 输入透传以[执行契约](../../../docs/project-harness.md#原生输入边界2026-11-17)、[当前摘要](../current/project-harness.md)及[验证记录](../../../docs/verification/2026-11-17-codex-native-input.md)为准：DSH 只转交真实用户输入与附件，移除其生成提示及旧历史包装，Codex 原生负责项目规则/技能/MCP。当前为本地源码和真实 CLI/SDK 合成模型验收，Windows 桌面未安装。
