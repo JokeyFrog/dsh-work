@@ -1,4 +1,5 @@
 import type { CodexNotification } from "./codex-harness.js";
+import { CodexRunMetrics } from "./codex-metrics.js";
 
 /** Persist presentation events without steering or executing any Codex work. */
 export class CodexMirror {
@@ -8,6 +9,7 @@ export class CodexMirror {
   private lastAnswer?: string;
   private failed = false;
   threadId?: string;
+  private metrics = new CodexRunMetrics(() => this.threadId);
   constructor(private session: any, private position: { turn: number; step: number }, readonly runId: string,
     private appendRecord: (session: any, type: string, data: unknown) => unknown) {
     this.publish("plugin:amr-codex/start", { ...position, runId });
@@ -19,12 +21,18 @@ export class CodexMirror {
   }
   accept(event: CodexNotification) {
     const p = event.params ?? {};
+    const metrics = this.metrics.accept(event);
+    if (metrics) this.publish("plugin:amr-codex/metrics", { ...this.position, runId: this.runId, metrics });
+    if (event.method === "amr/runtime") this.publish("plugin:amr-codex/runtime", { ...this.position, runId: this.runId, ...p });
+    if (event.method.startsWith("amr/") || event.method === "thread/tokenUsage/updated") {
+      if (["amr/runtime", "amr/responseMetric", "thread/tokenUsage/updated"].includes(event.method)) return metrics;
+    }
     if (this.threadId && p.threadId && p.threadId !== this.threadId) {
       this.publish("plugin:amr-codex/subagent",{...this.position,runId:this.runId,event});
-      return;
+      return metrics;
     }
     const id = event.method === "turn/plan/updated" ? "turn-plan:" + p.turnId : p.item?.id ?? p.itemId;
-    if (typeof id !== "string") return;
+    if (typeof id !== "string") return metrics;
     if (event.method === "turn/plan/updated") event = { ...event, params: { ...p, itemId: id } };
     if (event.method === "item/completed" && p.item?.type === "agentMessage" && p.item.phase !== "commentary") this.lastAnswer = id;
     this.ids.add(id);
@@ -33,6 +41,7 @@ export class CodexMirror {
     this.pending.set(id, list);
     if (event.method === "item/started" || event.method === "item/completed") this.flush();
     else this.timer ??= setTimeout(() => this.flush(), 40);
+    return metrics;
   }
   flush() {
     clearTimeout(this.timer);

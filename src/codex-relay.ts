@@ -4,9 +4,10 @@ import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import type { CodexModel } from "./dsh-codex-model.js";
+import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
-export async function codexRelay(model: CodexModel, signal: AbortSignal) {
+export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void) {
   const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
   let route = snapshot(model);
   const threads = new Map<string, CodexModel>();
@@ -68,6 +69,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal) {
         options.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
         options.duplex = "half";
       }
+      const meter = metric && url.pathname === "/v1/responses" ? responseMeter(receipt => metric(thread, turn, receipt)) : undefined;
       const upstream = await fetch(selected.baseURL + url.pathname.slice(3) + url.search, options);
       if (!upstream.ok || !upstream.body) {
         await upstream.body?.cancel();
@@ -82,6 +84,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal) {
       res.writeHead(upstream.status);
       for await (const chunk of upstream.body) {
         if (res.destroyed) break;
+        if (upstream.headers.get("content-type")?.includes("text/event-stream")) { try { meter?.(chunk); } catch {} }
         if (!res.write(chunk)) await once(res, "drain", { signal: options.signal! });
       }
       res.end();

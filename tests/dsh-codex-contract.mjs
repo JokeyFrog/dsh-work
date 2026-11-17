@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { DshCodexBridge } from "../src/dsh-codex-bridge.ts";
 import { CodexHarness } from "../src/codex-harness.ts";
+import { codexMetricsProjection } from "../src/codex-metrics.ts";
 import { nativeLoop } from "./dsh-native-loop.mjs";
 
 const sdk=resolve(process.argv[2]??".runtime/dsh-sdk/dsh/node_modules");
@@ -88,6 +89,7 @@ const tools=new ToolsService(ctx);tools.setExecutor(new NativeToolExecutor(ctx))
 tools.guard(()=>assert.fail("Codex tools must never enter the DSH executor"));
 new UserQuestionService(ctx);
 await ctx.plugin(SessionProjectionRegistry);
+const metricsProjection = await ctx.sessionProjections.register(codexMetricsProjection);
 await ctx.plugin(SandboxPolicyService,{mode:"read-only",workspaceRoot:cwd,additionalWritableRoots:[]});
 await ctx.plugin(ApprovalService,{policy:"ask"});
 ctx.on("user-questions/request",request=>{
@@ -190,6 +192,14 @@ try{
  }finally{nativeAgent.cancel({kind:"disposed"});await nativeAgent.whenIdle();detachNative();await nativeAgent.scope.dispose();leaveNative();}
  assert.equal(await chat("第一轮：按 $dsh-native-fixture 请核对项目"),finalText);
  assert.equal(nativeCalls,2);assert.ok(JSON.stringify(requests.at(-1).input).includes("Synthetic project"));
+ const metrics = metricsProjection.stateOf(session).view;
+ assert.equal(metrics.stats.steps, 2);
+ assert.equal(metrics.stats.turns, 1);
+ assert.equal(metrics.usage.totalTokens, 720);
+ assert.equal(session.snapshotEvents().findLast(e => e.type === "assistant/message").data.usage.totalTokens, 720);
+ assert.ok(metrics.stats.decodeMs > 0);
+ assert.equal(metrics.context.contextWindow, Math.floor(131072 * .95));
+ results.nativeMetrics = metrics;
  await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify({trace,history:session.snapshotEvents()},null,2));
  results.nativeDriver=true;results.nativeExecutionOnly=true;results.nativeSkillThroughDsh=true;
  mode="full-access";setSandboxMode(session,"danger-full-access");setApprovalPolicy(session,"never");

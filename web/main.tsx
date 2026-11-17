@@ -1,4 +1,5 @@
 import { MemoryCenterPanel, PlatformConnections } from "./memory-center.js";
+import { CodexRuntimeSettings } from "./codex-runtime.js";
 import { newRequestId } from "./request-id.js";
 import { ControllerPanel } from "./controller.js";
 import React, {
@@ -1335,6 +1336,7 @@ function Preferences({
             <button className="danger-text settings-logout" onClick={() => setLogout(true)}><LogOut size={14} aria-hidden="true" />退出登录</button>
           </div>
         </section>
+        <CodexRuntimeSettings />
         <PlatformConnections workbenchControls={
           <details className="platform-connection-editor">
             <summary>管理连接</summary>

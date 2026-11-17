@@ -19,6 +19,7 @@ parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--project-dialog-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
+parser.add_argument('--codex-runtime-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
@@ -200,6 +201,14 @@ with sync_playwright() as p:
         assert not errors, errors
         browser.close()
         print(json.dumps(result,ensure_ascii=False))
+        sys.exit(0)
+
+    if args.codex_runtime_only:
+        from codex_runtime_browser import verify_codex_runtime
+        result = verify_codex_runtime(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
         sys.exit(0)
 
     if args.native_chat_only:
