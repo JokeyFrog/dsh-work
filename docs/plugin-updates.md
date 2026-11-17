@@ -16,6 +16,10 @@ updated: 2026-11-17
 
 ## 当前稳定分发（2026-11-17）
 
+[0.3.5](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.5) 已发布，源提交 `6ff3c1d7998d40956134c93c4380edfb74f24e7b`，ZIP SHA-256 为 `35ed1ebbb18cccf16bb1cafa003e1f9df2a7bd49a4a99d65f462755e0806f65b`。远端文件回读、实际更新发现与隔离安装已通过；Windows 桌面尚未安装验收，见[发布记录](verification/2026-11-17-workbench-035-release.md)。
+
+## 0.3.4 历史稳定分发（2026-11-17）
+
 [0.3.4](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.4) 已发布，源提交 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`，ZIP SHA-256 为 `1873bd558ca8c8aab19125bf8f52ae6769fc935d23ede84f35f505b63bd42c42`。包含 PowerShell 版本与路径设置、Codex 原生运行统计及附件下载打开改进；实际远端 Release 发现、下载及隔离 profile 更新已通过。本机和 Windows 桌面尚未安装本版，见[发布与验证](verification/2026-11-17-workbench-034-release.md)。
 
 ## 0.3.3 历史稳定分发（2026-11-17）

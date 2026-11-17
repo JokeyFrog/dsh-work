@@ -4,11 +4,11 @@ updated: 2026-11-17
 ---
 # 项目源映射
 
-2026-11-17 工作台 0.3.5 的内容与发布状态见[发布记录](../../../docs/verification/2026-11-17-workbench-035-release.md)；版本包含 Codex 原生输入边界修正，Home MCP 配置单独交付。
+2026-11-17 工作台 [0.3.5 已发布](../../../docs/plugin-updates.md#当前稳定分发2026-11-17)，源码 `6ff3c1d7998d40956134c93c4380edfb74f24e7b`。版本包含 Codex 原生输入边界修正，远端文件回读及隔离 profile 更新见[发布记录](../../../docs/verification/2026-11-17-workbench-035-release.md)；Home MCP 配置单独交付，Windows 桌面仍需实机验收。
 
 2026-11-17 Codex 输入透传以[执行契约](../../../docs/project-harness.md#原生输入边界2026-11-17)、[当前摘要](../current/project-harness.md)及[验证记录](../../../docs/verification/2026-11-17-codex-native-input.md)为准：DSH 只转交真实用户输入与附件，移除其生成提示及旧历史包装，Codex 原生负责项目规则/技能/MCP。当前为本地源码和真实 CLI/SDK 合成模型验收，Windows 桌面未安装。
 
-2026-11-17 工作台 [0.3.4 已发布](../../../docs/plugin-updates.md#当前稳定分发2026-11-17)，固定源码 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`。远端文件回读及隔离 profile 实际发现/下载/安装见[发布记录](../../../docs/verification/2026-11-17-workbench-034-release.md)，Windows 桌面仍需实机验收。
+2026-11-17 工作台 [0.3.4 已发布](../../../docs/plugin-updates.md#034-历史稳定分发2026-11-17)，固定源码 `eb29712e94fb02b4ab32c76fde53f887ee3c4fe7`。远端文件回读及隔离 profile 实际发现/下载/安装见[发布记录](../../../docs/verification/2026-11-17-workbench-034-release.md)，Windows 桌面仍需实机验收。
 
 2026-11-17 Windows Codex 环境设置与原生统计以[执行底座](../../../docs/project-harness.md#windows-shell-与运行统计2026-11-17)、[当前摘要](../current/project-harness.md)及[分层验收](../../../docs/verification/2026-11-17-codex-runtime-metrics.md)为准：已安装 PowerShell 自动发现/手动选择、下一轮恢复线程、整轮累计 token 与原生统计组件。当前本机 CLI/SDK 和浏览器合成验证不替代 Windows 桌面或发布验收。
 
