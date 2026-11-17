@@ -14,7 +14,7 @@ import { currentUnansweredReply, replySnapshot, evidenceVersion } from "./reply-
 import { prepareDelivery, resumeDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, progressNotice } from "./controller-output.js";
-import { currentSourceClarification, sourceClarificationCurrent } from "./source-clarification.js";
+import { currentSourceClarification, sourceClarificationCurrent, sourceClarificationReviewed, reviewSourceClarification } from "./source-clarification.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { digest } from "./controller-context.js";
 import { defaultAssistantName } from "./project-names.js";
@@ -1782,12 +1782,26 @@ export class Workbench {
     await this.flushSourceClarifications();
     await this.flushAutomaticReplies();
   }
+  private sourceClarificationChecks = new Map<string,Promise<void>>();
   async flushSourceClarifications() {
-    for (const reply of this.s.replies.filter(r => r.clarification && r.state === "draft")) {
-      if (!await currentSourceClarification(this, reply)) continue;
-      try { await this.sendInternal(reply.id, reply.text); }
-      catch { this.event("reply", "澄清消息发送结果待核对", "请查看来源会话；系统不会自动重复发送", reply.clarification!.todoId); }
+    const drafts=this.s.replies.filter(r=>r.clarification && r.state==="draft").toReversed();
+    for (const recipient of new Set(drafts.map(r=>r.at[0]))) {
+      if (!recipient || this.sourceClarificationChecks.has(recipient)) continue;
+      if (this.sourceClarificationChecks.size >= 2) break;
+      const task=Promise.resolve().then(async()=>{
+        for(const reply of drafts.filter(r=>r.at[0]===recipient)) {
+          if (!await currentSourceClarification(this, reply) || !await reviewSourceClarification(this, reply)) continue;
+          try { await this.sendInternal(reply.id, reply.text); }
+          catch { this.event("reply", "澄清消息发送结果待核对", "请查看来源会话；系统不会自动重复发送", reply.clarification!.todoId); }
+          return;
+        }
+      }).finally(()=>this.sourceClarificationChecks.delete(recipient));
+      this.sourceClarificationChecks.set(recipient,task);
     }
+    // Slow semantic checks do not hold the monitor or immediate message replies.
+    await Promise.race([Promise.allSettled([...this.sourceClarificationChecks.values()]),new Promise<void>(resolve=>{
+      const timer=setTimeout(resolve,1000);timer.unref?.();
+    })]);
   }
   async flushAutomaticReplies() {
     for(const reply of this.s.replies.filter(r=>r.automatic && r.state==="draft")) {
@@ -1909,6 +1923,7 @@ export class Workbench {
     if (!currentUnansweredReply(this.s,r))
       throw new Error("来源会话已变化，请刷新后核对新的回复建议");
     const opened = r.clarification ? await this.localProjects() : undefined;
+    if (r.clarification && (text !== r.text || !sourceClarificationReviewed(this,r))) throw new Error("澄清内容尚未通过当前证据的独立复核");
     if (opened && !sourceClarificationCurrent(this,r,opened)) throw new Error("澄清事项、自动推进开关或来源已变化");
     if (!r.at.length || r.at.some((a) => !a))
       throw new Error("缺少任务关联账号，无法发送");
@@ -1924,7 +1939,7 @@ export class Workbench {
     }
     signal.throwIfAborted();
     if (this.s !== state || state.account !== account || state.paused || !state.replies.includes(r) || r.state !== "draft" ||
-        !currentUnansweredReply(state,r) || opened && !sourceClarificationCurrent(this,r,opened) || r.automatic && (text !== r.text || !currentAutomaticReply(this,r)))
+        !currentUnansweredReply(state,r) || opened && (!sourceClarificationCurrent(this,r,opened) || !sourceClarificationReviewed(this,r)) || r.automatic && (text !== r.text || !currentAutomaticReply(this,r)))
       throw Error("发送前会话、草稿或账号已变化");
     // No await between the final check and reservation; concurrent flushes cannot send twice.
     r.text = text;

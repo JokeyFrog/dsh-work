@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-14
+updated: 2026-11-17
 ---
 # 主控高匹配度持续推进
+
+2026-11-17，主动澄清按当前阻塞点选择最小问题，默认一问、最多两个相关问题；补充截图先用于原事项，正文交代来源、询问目的和具体问题，内部编号留在证据。生成、调查、建议及核验共用策略；来源报告发送新增独立质量复核，按联系人跨群聊和私聊检查等待、未知回执和单一联系渠道。核验缓存与有界后台任务保持 monitor 可继续处理其他消息。1120 项、构建与安装 SDK 两项隔离契约通过；真实 DSH 尚未重载。依据见[当前契约](../../../docs/controller-progression.md#最小必要澄清2026-11-17)、[验收](../../../docs/verification/2026-11-17-controller-clarification-quality.md)及[历史](../history/20261117-controller-clarification-quality.md)。
 
 2026-11-14，消息和事项主控新增记忆中心按需只读补证，并可在未匹配项目、没有 worker 时直接准备原会话事实澄清；独立复核明确确认纯事实问询后才沿用双 0.99 自动发送门槛。保留专用澄清的来源问题标记，接纳新证据后刷新未发送草稿；跨回合去重、未知投递不重发及旧来源人工建议均有回归。当前安装版本的知识与技能 MCP 通过真实只读查询，候选后台实现通过本地及 SDK 回归；新代码尚未重载，真实自主业务轮次未验收。依据为[推进契约](../../../docs/controller-progression.md#hiklink-来源澄清)、[记忆中心契约](../../../docs/memory-center.md)及[本轮验证](../../../docs/verification/2026-11-14-controller-knowledge-clarification.md)。
 
