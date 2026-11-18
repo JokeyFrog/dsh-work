@@ -6,6 +6,8 @@ updated: 2026-11-18
 
 ## 0.3.9 版本内容（2026-11-18）
 
+[0.3.9 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.9)，源码为 `d7c8aac994a67eea2b415559a2c323cf06d619f6`。远端 ZIP 和清单回读、真实更新发现及隔离安装均已通过。Windows 桌面实机验收待执行。[发布验收](verification/2026-11-18-workbench-039-release.md)
+
 0.3.9 修正主控进展在旧会话冷恢复时造成的消息顺序错误、暂停启动后首轮记忆查询缺失，以及 Codex 最终回复缺少宿主必需字段造成的对话历史加载失败。真实主控查询与 Codex 原线程续聊均已在本机验证。[修复验收](verification/2026-11-18-controller-session-recovery.md)
 
 已有的受损历史需先备份再执行针对性的恢复。本机受影响历史已完成修复，其他设备上的历史恢复需单独处理。[恢复记录](verification/2026-11-18-controller-session-recovery.md#本机最终验收)
