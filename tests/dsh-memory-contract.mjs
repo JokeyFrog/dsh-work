@@ -108,6 +108,32 @@ try {
   const hostFile = join(root,'host.mjs');
   await build({ entryPoints:['src/dsh.ts'],outfile:hostFile,bundle:true,platform:'node',format:'esm',packages:'external' });
   const { DshHost } = await import(pathToFileURL(hostFile));
+  // Rotation creates the next native Agent before publishing it as the active controller.
+  const nextController = { id:'next-controller', model:{select() {}} };
+  const nextScope = createScope(ctx, nextController); nextController.ctx = nextScope.ctx;
+  const rotationHost = new DshHost({
+    on(){}, llm:{resolveCallConfig:async selection=>selection},
+    agents:{get:id=>id===nextController.id ? nextController : undefined},
+    sessionController:{agents:{resolveAgent:async()=>({agent:nextController})},rename:async()=>{}},
+  },root,resolve('.'));
+  rotationHost.memoryTools = bridge;
+  await rotationHost.ensureControllerSession({provider:'fixture',model:'fixture'},nextController.id,async()=>{});
+  assert.deepEqual(await resolved(nextController), [], 'future controller must not expose tools before handoff');
+  const pendingWiki = registry.definitions(nextController).find(tool => tool.name === 'mcp__amr-memory-wiki__query');
+  await assert.rejects(pendingWiki.execute({tool:'tools/list'}, {agent:nextController,signal}), /当前主控/);
+  assert.deepEqual((await resolved(controller)).sort(), ['mcp__amr-memory-skills__query','mcp__amr-memory-wiki__query']);
+  w.controller.project.chatSessionId = nextController.id;
+  assert.deepEqual((await resolved(nextController)).sort(), ['mcp__amr-memory-skills__query','mcp__amr-memory-wiki__query'],
+    'first model request of the new active controller must contain both query tools');
+  assert.deepEqual(await resolved(controller), [], 'old controller loses tools at handoff');
+  await assert.rejects(wikiQuery.execute({tool:'tools/list'}, {agent:controller,signal}), /当前主控/);
+  w.s.account.username = 'changed';
+  assert.deepEqual(await resolved(nextController), [], 'changing account revokes pending registrations');
+  w.s.account.username = 'tester';
+  assert.deepEqual(await resolved(other), ['bash'], 'external Agents remain unchanged');
+  await nextScope.dispose();
+  await rotationHost.dispose();
+
   const createCalls = [], prompts = [], models = [], host = new DshHost({on(){},llm:{resolveCallConfig:async selection=>selection},
     agents:{get:id=>id === installationAgent.id ? {...installationAgent,model:{select:value=>models.push(value)}} : undefined},
     workingDirectory:{ensure:async()=>root},sessionController:{create:async input=>{createCalls.push(input);return {sessionId:input.sessionId};},prompt:async input=>{prompts.push(input);}}},root,resolve('.'));

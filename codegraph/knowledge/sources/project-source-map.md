@@ -4,6 +4,8 @@ updated: 2026-11-18
 ---
 # 项目源映射
 
+2026-11-18 本机真实 Codex、主控记忆权限与首轮补丁以本次验证记录为准。[真实验证](../../../docs/verification/2026-11-18-codex-memory-live.md)
+
 2026-11-18 工作台 0.3.7 已发布并更新至本机 DSH，实际运行、备份和验证范围见[发布与本机验收](../../../docs/verification/2026-11-18-workbench-037-release.md)。
 
 2026-11-18 主控查询、项目显式安装、Codex 会话按需接入、前端切换及 Work 验收以本轮修正证据为准。[修正验证](../../../docs/verification/2026-11-18-harness-memory-isolation.md)
