@@ -4,6 +4,8 @@ updated: 2026-11-18
 ---
 # 项目源映射
 
+主控旧分段的 V4 格式错误与进展事件修正见[消息轮次契约](../../../docs/controller-message-turn.md#主控进展与原生会话恢复)、[恢复验收](../../../docs/verification/2026-11-18-controller-session-recovery.md)及[开发记录](../history/20261118-controller-session-recovery.md)。
+
 2026-11-18 本机真实 Codex、主控记忆权限与首轮补丁以本次验证记录为准。[真实验证](../../../docs/verification/2026-11-18-codex-memory-live.md)
 
 2026-11-18 工作台 0.3.7 已发布并更新至本机 DSH，实际运行、备份和验证范围见[发布与本机验收](../../../docs/verification/2026-11-18-workbench-037-release.md)。

@@ -45,17 +45,21 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
   ctx.effect(() => () => updates.stop());
   let codexSdk: CodexInputSdk | undefined;
   const resources=(process as NodeJS.Process & {resourcesPath?:string}).resourcesPath;
-  if(resources)try {
-    const hostRequire=createRequire(join(resources,"app.asar","dsh","package.json"));
+  const hostRequire=createRequire(resources ? join(resources,"app.asar","dsh","package.json") : import.meta.url);
+  let appendRecord: CodexInputSdk["appendRecord"] | undefined;
+  try {
+    const session=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session")).href);
+    appendRecord=session.appendPluginRecord;
+  } catch { /* DSH reports an unavailable record writer to the durable outbox at delivery. */ }
+  if(resources && appendRecord)try {
     const llm=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-llm")).href);
     const agent=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-agent")).href);
-    const session=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session")).href);
-    if (typeof agent.emitAgentEvent === "function" && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
+    if (typeof agent.emitAgentEvent === "function") codexSdk = { ...llm, appendRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
   await ctx.sessionProjections.register(codexMetricsProjection);
   await ctx.sessionProjections.register(conversationHarnessProjection);
   const codexRuntime = new CodexRuntime(root);
-  const host = new DshHost(ctx, root, packageRoot,codexSdk,codexRuntime);
+  const host = new DshHost(ctx, root, packageRoot,codexSdk,codexRuntime,appendRecord);
   ctx.effect(() => () => host.dispose());
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(

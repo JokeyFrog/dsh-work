@@ -27,6 +27,7 @@ import {presentationPolicyFor} from "@native/chat/presentation-policy.ts";
 import {zh as chatLocale} from "@native/chat/locale.ts";
 import {zh as toolLocale} from "@native/conversation/locales.ts";
 import {ClientAssistantStream} from "@native-api/sessions/assistant-stream.ts";
+import {installControllerRecordChat,controllerRecordType} from "../src/controller-record.js";
 import {installCodexChat} from "../src/codex-chat-client.js";
 import {installConversationHarness} from "../src/conversation-harness-client.js";
 import {codexQuestionId} from "../src/codex-question.js";
@@ -42,7 +43,7 @@ window.addEventListener("error",event=>{globalThis.__nativeFixtureError=describe
 const ctx=new Context();
 installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
-ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);
+ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);installControllerRecordChat(events);
 let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
 installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}});
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
@@ -93,6 +94,11 @@ function CliCase(){
 }
 function buildCase(name){
  const a=new ConversationNodeAssembler(events,views,groups);
+ if(name==="controller-record"){
+  const rpcId="amr-record:fixture";
+  const event={type:controllerRecordType,ignorable:true,seq:0,time:1,data:{id:rpcId,role:"user",source:{kind:"user",rpcId},content:[{type:"text",text:"主控进展已保存"}]}};
+  a.replaceWindow([{type:"event",event}],false);a.activateTarget("chat");return a;
+ }
  a.replaceWindow(name==="replay"?data.history.map(event=>({type:"event",event})):[],false);a.activateTarget("chat");
  if(name==="replay")return a;
  const stream=new ClientAssistantStream();stream.replace([]);
@@ -169,4 +175,4 @@ function FormCase(){
  return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
   useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay"]).map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay","controller-record"]).map(name=><Case key={name} name={name}/>)}</main>);

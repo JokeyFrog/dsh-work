@@ -101,3 +101,15 @@ JSON/结构化字段格式失败按 30 分钟起、最多每小时一次自动�
 同一持续工作池内，成功来源保持去重；失败来源改由持久化 nextAttemptAt、blocked 和证据版本决定接纳，不再被整轮 attempted 永久排除。有空位时按最近到期时间唤醒；整路空闲后仍保存一个到期唤醒，不依赖另一条慢任务、消息同步或巡检完成。新一轮替换旧唤醒，暂停、账号/控制器变化和停止信号仍阻止接纳；空闲等待不占配置切换的在途批次。消息既有退避、同会话互斥、优先与公平轮转保持。整体取证三十分钟到期即结束调用方等待，迟到取证不得发布结果；超时为可退避的临时失败，不视为缺少业务证据。
 
 受控回归与取消收尾边界见[修复验收](verification/2026-11-13-controller-retry-timeouts.md)。
+
+## 主控进展与原生会话恢复
+
+主控通过 DSH 的插件记录保存工作进展，事件名为 `plugin:amr-test-work/controller-record`，使用稳定的 `amr-record:` 标识去重。进展可以早于首个模型回合。聊天、连续历史、交接归档和通道投影仍可读到进展，DSH 在首轮自行建立系统消息。历史版本写入的进展继续按原标识读取。
+
+如旧分段恢复时报 `system/message requires a protected first surface head`，先备份。使用匹配的 DSH SDK 和项目依赖为指定日志生成独立副本：
+
+```sh
+node --import tsx scripts/recover-controller-session.ts "$DSH_SDK" "$SOURCE_LOG" "$NEW_COPY"
+```
+
+`DSH_SDK` 指向 DSH 的 node_modules，另外两个参数分别为原始 V4 Zstandard 日志和新文件路径。工具只转换首个原生消息节点之前、由工作台生成的进展，保留消息正文、顺序、序号和时间。候选文件须通过 DSH 完整恢复校验才会输出。空的 changed 表示该文件无需转换。替换实际日志前正常退出 DSH，核对备份和源文件摘要，保留原文件用于回滚。
