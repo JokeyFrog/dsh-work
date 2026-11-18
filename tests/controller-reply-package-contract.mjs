@@ -18,14 +18,18 @@ try {
       replies:[{id:"held",runId:"held",chatId:"source",at:["peer"],text,state:"draft",automatic:{controllerId:"controller",owner:"fixture",sourceIds:["source-message"],text,snapshot:"original-snapshot",verifiedAt:123,confidence:1}}]};
     await writeFile(join(dataDir,"state.json"),JSON.stringify(state));
     const disposers=[];
-    let registered=0;
+    const registered = new Set();
     const ctx={on(){},credentials:{readRecord:async()=>undefined,modifyRecord:async()=>undefined,deleteRecord:async()=>{}},
-      sessionProjections:{async register(definition){assert.equal(definition.key,"amrCodexMetrics");assert.equal(definition.wire.view(definition.init()).enabled,false);registered++;}},
+      sessionProjections:{async register(definition){
+        if(definition.key==="amrCodexMetrics") assert.equal(definition.wire.view(definition.init()).enabled,false);
+        if(definition.key==="amrHarnessSelection") assert.equal(definition.wire.view(definition.init()).harness,null);
+        registered.add(definition.key);
+      }},
       effect(fn){const cleanup=fn();if(typeof cleanup==="function")disposers.push(cleanup);return cleanup;},
       webServer:{register(){return ()=>{};}}};
     try {
       await apply(ctx,{dataDir});
-      assert.equal(registered,1);
+      assert.deepEqual([...registered].sort(),["amrCodexMetrics","amrHarnessSelection"]);
       const saved=JSON.parse(await readFile(join(dataDir,"state.json"),"utf8"));
       const c=saved.projects[0].controller,r=saved.replies[0];
       assert.equal(c.autoReplyEnabled,explicit===true);
