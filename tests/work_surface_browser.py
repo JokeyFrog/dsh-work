@@ -66,7 +66,8 @@ checks = []
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=['--host-resolver-rules=MAP dsh.test 127.0.0.1','--no-proxy-server'] if args.browser_files_only else [])
-    page = browser.new_page(viewport=BROWSER_VIEWPORT, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
+    context = browser.new_context(viewport=BROWSER_VIEWPORT, device_scale_factor=1, permissions=['clipboard-read', 'clipboard-write'])
+    page = context.new_page()
     width = page.viewport_size['width']
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))

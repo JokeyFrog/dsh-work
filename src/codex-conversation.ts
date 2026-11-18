@@ -116,7 +116,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
     } catch (error) { maintenance = false; throw error; }
   } });
   return async () => {
-    disposed = true; abort?.abort({ kind: "disposed" }); await activity;
+    disposed = true; abort?.abort({ kind: "disposed" }); if (activity) await activity;
     for (const [name, descriptor] of own) {
       if (descriptor) Object.defineProperty(agent, name, descriptor);
       else delete agent[name];

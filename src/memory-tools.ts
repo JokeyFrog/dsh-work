@@ -1,6 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { WorkProject } from './types.js';
 import type { Workbench } from './workbench.js';
 import { memoryPaused } from './memory-center.js';
 import { projectPath } from './memory-install.js';
@@ -13,21 +14,62 @@ function definition(name: string, description: string, parameters: object, execu
   return { name, description, parameters, output: { schema: { type: 'string' }, render: (_: unknown, value: string) => [{ type: 'text', text: value }] },
     execute: async (args: any, exec: any) => JSON.stringify(await execute(args, exec)) };
 }
+const serversSchema = z.object({ version: z.literal(1), servers: z.array(z.object({
+  id: z.string().min(1), alias: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), url: z.string().url(),
+})).max(100) });
 /** Registrations belong to each native Agent scope; the controller's empty global allow-list remains effective. */
 export class MemoryTools {
+  private installers = new WeakSet<object>();
+  private waiting = new Map<string, {workspaceId: string; activate: () => void}>();
   private agents = new Map<string, { key: string; dispose: (() => void)[] }>();
   constructor(private w: Workbench, private ctx: any) {}
   private controller(agent: any) {
     if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心查询仅能由当前主控对话执行');
   }
+  private clear(id: string) {
+    this.waiting.delete(id);
+    this.agents.get(id)?.dispose.forEach(dispose => dispose());
+    this.agents.delete(id);
+  }
+  private async projectServers(agent: any, project: WorkProject, owner: string, signal: AbortSignal, preparing = false) {
+    const target = project.target;
+    if (target.kind !== 'local' || this.w.s.account?.username !== owner || memoryPaused(this.w.s) ||
+        !this.w.s.projects.includes(project) || !preparing && !this.ctx.workspaceRegistry?.list().some((workspace: any) =>
+          String(workspace.id) === target.workspaceId && workspace.sessionIds?.includes(agent.id))) return [];
+    const installed = await this.w.memory.installedServices(project.id, target.workspaceId, target.path, owner);
+    if (!installed.size) return [];
+    const cwd = await realpath(await this.ctx.workingDirectory.ensure(agent, signal));
+    if (cwd !== await realpath(target.path)) return [];
+    const file = await projectPath(cwd, '.dsh/memory-center.json');
+    const { servers } = serversSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+    const allowed = servers.filter(server => installed.has(server.id));
+    const aliases = new Set<string>();
+    for (const server of allowed) {
+      const url = new URL(server.url);
+      if (url.origin !== this.w.memory.base || url.username || url.password || url.hash || url.search || aliases.has(server.alias))
+        throw Error('项目 MCP 地址或别名无效');
+      aliases.add(server.alias);
+    }
+    return allowed;
+  }
   async finished(id: string) { await this.w.memory.finishConversation(id); }
-  async bind(agent: any, signal: AbortSignal, projectAllowed = true) {
-    if (!this.w.s.account || memoryPaused(this.w.s) || !agent?.ctx?.tools?.register) return;
+  async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current") {
+    if (!agent?.ctx?.tools?.register) return;
+    if (!this.w.s.account || memoryPaused(this.w.s)) { this.clear(agent.id); return; }
     const owner = this.w.s.account.username;
     const isController = this.w.controller.project?.chatSessionId === agent.id;
-    if (!isController && !projectAllowed) { this.agents.get(agent.id)?.dispose.forEach(fn => fn()); this.agents.delete(agent.id); return; }
-    const installation = await this.w.memory.installationSession(agent.id);
+    if (!isController && !projectAllowed) { this.clear(agent.id); return; }
+    let pendingWorkspace: string | undefined;
+    let installation;
+    try { installation = !isController && await this.w.memory.installationSession(agent.id); }
+    catch (error) {
+      this.clear(agent.id);
+      if (phase === "installation") throw error;
+      this.ctx.logger?.warn?.('记忆安装记录无法读取', String(error));
+    }
+    if (phase === "installation" && !installation) throw Error("安装授权已失效");
     const definitions: any[] = [];
+    const conditions = new Map<string, (context: any) => Promise<boolean> | boolean>();
     let key = owner + ':' + isController;
     if (installation) {
       const { request, job, project } = installation;
@@ -43,7 +85,8 @@ export class MemoryTools {
           if (job.state === 'completed') return request;
           return this.w.memory.install(request.id, exec.signal, project.id);
         }));
-      if (this.agents.get(agent.id)?.key !== key) {
+      if (!this.installers.has(agent)) {
+        this.installers.add(agent);
         agent.ctx.tools.restrict({ allow: [] });
         agent.ctx.tools.guard((execution: any) => execution.name === 'amr_memory_install' ? undefined : '安装对话仅执行已选择的资源安装');
       }
@@ -59,31 +102,60 @@ export class MemoryTools {
             return queryControllerMemory(this.w, { ...q, service: alias }, exec.signal); }));
       }
     } else {
-      let cwd: string;
-      try { cwd = await realpath(await this.ctx.workingDirectory.ensure(agent, signal)); } catch { return; }
-      const project = this.w.s.projects.find(p => !p.controller && p.target.kind === 'local' && p.target.path === cwd);
-      if (!project || project.target.kind !== 'local') return;
-      let config: any;
-      try { const file = await projectPath(cwd, '.dsh/memory-center.json'); config = JSON.parse(await readFile(file, 'utf8')); }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
-      if (config.version !== 1 || !Array.isArray(config.servers) || config.servers.length > 100) throw Error('项目记忆中心配置无效');
-      key += ':' + createHash('sha256').update(JSON.stringify(config)).digest('hex');
-      for (const server of config.servers) {
+      const workspace = this.ctx.workspaceRegistry?.list().find((row: any) => row.sessionIds?.includes(agent.id));
+      const project = this.w.s.projects.find(p => !p.controller && p.target.kind === 'local' &&
+        (workspace ? p.target.workspaceId === String(workspace.id) : phase === "creating" && p.target.path === agent.session?.header?.cwd));
+      if (project?.target.kind === 'local' && !workspace) pendingWorkspace = project.target.workspaceId;
+      if (!project) { this.clear(agent.id); return; }
+      const read = async (signal: AbortSignal, preparing = false) => {
+        try { return await this.projectServers(agent, project, owner, signal, preparing); }
+        catch (error) {
+          signal.throwIfAborted();
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.ctx.logger?.warn?.('项目记忆工具已停用', String(error));
+          return [];
+        }
+      };
+      const servers = await read(signal, pendingWorkspace !== undefined);
+      if (!servers.length) { this.clear(agent.id); return; }
+      key += ':' + project.id + ':' + JSON.stringify(servers);
+      const reads = new WeakMap<object, ReturnType<typeof read>>();
+      const servicesForStep = (context: any) => {
+        const existing = reads.get(context);
+        if (existing) return existing;
+        const result = read(context.signal);
+        reads.set(context, result);
+        return result;
+      };
+      for (const server of servers) {
         const url = new URL(server.url);
-        if (url.origin !== this.w.memory.base || url.username || url.password || url.hash || url.search || !/^[A-Za-z0-9_-]{1,64}$/.test(server.alias)) throw Error('项目 MCP 配置不受当前记忆中心管理');
         const name = 'mcp__amr-memory-' + createHash('sha256').update(server.alias).digest('hex').slice(0,12) + '__query';
+        const matches = (current: typeof server) => current.id === server.id && current.alias === server.alias && current.url === server.url;
+        conditions.set(name, async context => context.agent === agent && (await servicesForStep(context)).some(matches));
         definitions.push(definition(name, `项目 ${project.name} 的 MCP ${server.alias}。tool=tools/list 查看工具，随后按真实参数调用。`, queryParameters, async (input, exec) => {
-          if (this.w.s.account?.username !== owner || !this.w.s.projects.includes(project) || await realpath(await this.ctx.workingDirectory.ensure(exec.agent, exec.signal)) !== cwd)
-            throw Error('项目或账号已变化');
+          if (exec.agent !== agent || !(await read(exec.signal)).some(matches)) throw Error('项目或账号已变化，或记忆服务已撤销');
           const q = querySchema.parse(input);
           return q.tool === 'tools/list' ? this.w.memory.rpc(url.pathname as '/mcp', 'tools/list', {}, exec.signal)
             : this.w.memory.call(url.pathname as '/mcp', q.tool, q.arguments, exec.signal);
         }));
       }
     }
+    if (isController) for (const d of definitions) conditions.set(d.name, ({ agent: current }) =>
+      current === agent && this.w.controller.project?.chatSessionId === agent.id && this.w.s.account?.username === owner && !memoryPaused(this.w.s));
     if (this.agents.get(agent.id)?.key === key) return;
-    this.agents.get(agent.id)?.dispose.forEach(dispose => dispose());
-    this.agents.set(agent.id, { key, dispose: definitions.map(d => agent.ctx.tools.register(d)) });
+    this.clear(agent.id);
+    const activate = () => {
+      this.waiting.delete(agent.id);
+      this.agents.set(agent.id, { key, dispose: definitions.map(d => agent.ctx.tools.register(d, { when: conditions.get(d.name) })) });
+    };
+    if (pendingWorkspace) this.waiting.set(agent.id, { workspaceId: pendingWorkspace, activate });
+    else activate();
   }
-  dispose() { for (const row of this.agents.values()) row.dispose.forEach(fn => fn()); this.agents.clear(); }
+  attached(workspaceId: string, ids: string[]) {
+    for (const id of ids) {
+      const pending = this.waiting.get(id);
+      if (pending?.workspaceId === workspaceId) pending.activate();
+    }
+  }
+  remove(id: string) { this.clear(id); }
+  dispose() { this.waiting.clear(); for (const row of this.agents.values()) row.dispose.forEach(fn => fn()); this.agents.clear(); }
 }

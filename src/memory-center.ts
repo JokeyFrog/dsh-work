@@ -327,8 +327,22 @@ export class MemoryCenter {
       }
     } finally { this.dispatching = false; if ([...this.requests.values()].some(r => r.jobs?.some(j => j.state === 'queued'))) this.scheduleDispatch(); }
   }
+  async installedServices(projectId: string, workspaceId: string, path: string, owner: string) {
+    const ids = new Set<string>();
+    if (!this.loaded) await this.history();
+    for (const request of this.requests.values()) {
+      if (request.owner !== owner || !request.projects.some(p => p.id === projectId && p.workspaceId === workspaceId && p.path === path)) continue;
+      const results = (request.results ?? []) as {projectId?:string; kind?:string; id?:string; status?:string}[];
+      const failed = new Set(results.filter(r => r?.projectId === projectId && r.kind === 'mcp' && r.status === 'failed').map(r => r.id));
+      for (const result of results) {
+        if (result?.projectId === projectId && result.kind === 'mcp' && result.id && !failed.has(result.id) && request.mcpIds.includes(result.id) &&
+          (result.status === 'installed' || result.status === 'already_installed')) ids.add(result.id);
+      }
+    }
+    return ids;
+  }
   async installationSession(sessionId: string) {
-    const owner = this.owner(); await this.history();
+    const owner = this.owner(); if (!this.loaded) await this.history();
     for (const request of this.requests.values()) { const job = request.jobs?.find(j => j.sessionId === sessionId);
       if (request.owner === owner && job) return { request, job, project: request.projects.find(p => p.id === job.projectId)! };
     }
@@ -384,6 +398,9 @@ export class MemoryCenter {
       const complete = results.every((r: any) => r.status !== 'failed' && r.connection !== 'failed');
       job.state = complete ? 'completed' : 'partial';
     } catch { job.state = 'partial'; job.error = '安装未完成，请核对逐项回执'; }
-    this.aggregate(request); await this.save(); return request;
+    this.aggregate(request); await this.save();
+    const project = request.projects.find(p => p.id === projectId);
+    if (project && request.mcpIds.length) await this.w.host.refreshMemoryTools?.(project.workspaceId);
+    return request;
   }
 }

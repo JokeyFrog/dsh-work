@@ -62,22 +62,29 @@ function MetricsCase(){
  return <section data-native-case="metrics"><h2>Codex CLI 运行统计</h2><div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:24,padding:24,marginBottom:16}}><p>发消息或创建任务，/ 调用指令，@ 文件或对话</p><div style={{display:'flex',justifyContent:'space-between',marginTop:50}}><span>完全权限</span><span>Codex CLI</span></div></div><div data-composer-dock style={{display:'flex',alignItems:'center',justifyContent:'center',gap:28}}><Activity {...props}/><Usage {...props}/><Meter {...props}/></div></section>;
 }
 const noop=()=>{};
-let HeroWithCli,HeaderCli;
+let HeroWithCli,HeaderCli,FilePreview;
 installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{HeaderCli=component;}}},React,primitives,
  async(path,input)=>{
   const response=await fetch('/amr-test-work/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','x-hikwork-client':'1'},body:JSON.stringify(input)});
-  const result=await response.json();if(!response.ok)throw Error(result.error);return result;
- },()=>true,(name,wrap)=>{if(name==='conversation.hero.agentPreset')HeroWithCli=wrap(AgentPresetSeat);});
+  const result=await response.json();if(!response.ok)throw Error(result.error);if(path.endsWith('/select'))localStorage.setItem('fixture-session-projection',crypto.randomUUID());return result;
+ },()=>true,(name,wrap)=>{if(name==='conversation.hero.agentPreset')HeroWithCli=wrap(AgentPresetSeat);
+ if(name==='conversation.composer.bar') FilePreview=wrap(props=>props.renderSlot('conversation.input.attachments',{attachments:[{kind:'file',id:'sample'}],uploads:{sample:{status:'ready',file:{attachmentId:'sha256:'+'a'.repeat(64),bytes:1,name:'示例.txt'}}}}));});
 const standardPreset={id:'standard',name:'标准模式',description:'完整工具与原生对话'};
 function CliCase(){
  const [sessionId,setSessionId]=useState('conversation'),[running,setRunning]=useState(false),[blank,setBlank]=useState(true);
- globalThis.__cliFixture={select:setSessionId,running:setRunning,blank:setBlank};
- const props={sessionId,useSession:select=>select({running,blank}),useSessionRetainInfo:select=>select({retainedBy:{mainView:1}}),load:async()=>{},select:async()=>{},dismissRefusal:noop,introduced:noop,useAgentPresetSeat:select=>select({options:[standardPreset],current:'standard',busy:false,error:null,introduce:false}),useDeveloperTools:select=>select(false),t:key=>key};
+ const [revision,setRevision]=useState(0);
+ React.useEffect(()=>{
+   const changed=event=>{if(event.key==='fixture-session-projection')setRevision(n=>n+1);};
+   window.addEventListener('storage',changed);return ()=>window.removeEventListener('storage',changed);
+ },[]);
+ globalThis.__cliFixture={select:setSessionId,running:setRunning,blank:setBlank,updated:()=>setRevision(n=>n+1)};
+ const props={sessionId,useProjection:()=>({revision}),useSession:select=>select({running,blank}),useSessionRetainInfo:select=>select({retainedBy:{mainView:1}}),load:async()=>{},select:async()=>{},dismissRefusal:noop,introduced:noop,useAgentPresetSeat:select=>select({options:[standardPreset],current:'standard',busy:false,error:null,introduce:false}),useDeveloperTools:select=>select(false),t:key=>key};
  return <section data-native-case="cli"><h2>对话设置</h2>
   <div data-native-cli-row style={{display:'flex',alignItems:'center',gap:2,padding:'0 16px 8px 20px'}}>
    <span style={{marginRight:12,fontSize:13}}>question-answer</span>
    {blank?<HeroWithCli {...props}/>:<><AgentPresetLabel {...props} useSessions={select=>select({byId:{[sessionId]:{projectionValues:{agentPreset:'standard'}}}})} useAgentPresets={select=>select({options:[standardPreset]})}/><HeaderCli {...props}/></>}
   </div>
+  <FilePreview {...props} renderSlot={()=>null}/>
   <div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:16,padding:16}}>
    <textarea aria-label="对话草稿" defaultValue="保留当前草稿" style={{width:'100%',height:90,background:'transparent',color:'inherit',border:0,resize:'none'}}/>
    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16}}><span>完全权限</span><span>MiniMax-M3.1-Flash</span></div>

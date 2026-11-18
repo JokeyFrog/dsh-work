@@ -152,7 +152,9 @@ test("new conversations capture the project CLI before their first request and c
   f.ctx.workspaceRegistry.list = () => [{ id: "project", path: f.root, sessionIds: [] }] as any;
   const bridge = f.bridge();
   await f.handlers.get("agent/created")!({ agent: f.agent });
+  assert.equal(events.length, 0, "an external chat sharing the directory keeps its native model");
   f.ctx.workspaceRegistry.list = () => [{ id: "project", sessionIds: ["conversation"] }];
+  f.handlers.get("domain/changed")!({ domain:"workspace",table:"workspaces",operation:"put",key:"project",value:{sessionIds:["conversation"]} });
   events.push({ type: "request/header" });
   f.setProject("dsh");
   assert.equal(await bridge.enabled("conversation"), true);

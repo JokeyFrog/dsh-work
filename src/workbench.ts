@@ -392,8 +392,9 @@ export class Workbench {
       this.s.authRecovery = undefined;
       this.abort = new AbortController();
       await this.store.save();
-    }).then(() => {
+    }).then(async () => {
       this.memory.associate();
+      await this.host.refreshMemoryTools?.();
       return this.credentials.importConfirmed();
     });
   }
@@ -1656,8 +1657,24 @@ export class Workbench {
         try {
           const result = run.target.kind === "local" ? await this.host.observe(run.sessionId!) : await this.cloud.observe(run.sessionId!);
           if (result.state === previous) return;
+          let extracted: Run["reportRepair"];
+          if (result.state === "done" && run.harness === "codex" && run.progression && !run.reportRepair &&
+              result.result && !result.result.includes("AMR_RESULT\n") && this.host.extractReport) {
+            const project = state.projects.find(p => p.id === run.projectId);
+            const todo = state.todos.find(t => t.runId === run.id);
+            if (project && todo) {
+              try {
+                const report = await this.host.extractReport(project.assistant, result.result, todo.acceptance ?? [],
+                  AbortSignal.any([this.abort.signal, AbortSignal.timeout(180000)]));
+                extracted = {state: "done", result: report};
+              } catch (error) {
+                extracted = {state: "failed", error: error instanceof Error ? error.message : "验收提取失败"};
+              }
+            }
+          }
           await this.serial(async () => {
             if (this.abort.signal.aborted || this.s !== state || this.s.account?.username !== owner || !this.s.runs.includes(run) || run.state !== previous) return;
+            if (extracted) run.reportRepair = extracted;
             await this.settleRun(run, result);
           });
           if (this.s === state && this.s.account?.username === owner && !this.abort.signal.aborted) await this.flushRunFeedback(run);

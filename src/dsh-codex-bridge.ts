@@ -27,6 +27,7 @@ export class DshCodexBridge {
   private closed = false;
   private ports = new Map<any, () => Promise<void>>();
   readonly ready: Promise<void>;
+  private noSavedSelection = new WeakSet<object>();
   private hints = new Map<string, Selection>();
   private uncertainSessions = new Set<string>();
   private active = new Map<string, Active>();
@@ -41,6 +42,17 @@ export class DshCodexBridge {
     private runner = new CodexHarness(),
   ) {
     ctx.on("agent/created", async ({ agent }: any) => { this.defaultModel(agent); await this.attach(agent); });
+    ctx.on("domain/changed", (change: any) => {
+      if (change.domain !== "workspace" || change.table !== "workspaces" || change.operation !== "put") return;
+      const project = this.resolveProject?.(String(change.key));
+      if (!project) return;
+      for (const id of change.value.sessionIds ?? []) {
+        const agent = this.ctx.agents.get(id);
+        if (!agent || this.inherited.has(agent.session) || this.hints.has(id)) continue;
+        this.defaultModel(agent, project);
+        if (this.inheritHarness(agent.session, project) === "codex") this.installPort(agent);
+      }
+    });
     this.ready = Promise.all((ctx.agents?.list?.() ?? []).map((agent: any) => this.attach(agent))).then(() => {});
     ctx.on("agent/inbox/inserted", ({ agent }: any) => {
       const run = this.active.get(agent.id);
@@ -95,9 +107,14 @@ export class DshCodexBridge {
     });
   }
   private async attach(agent: any) {
-    if (this.ports.has(agent) || !agent.send) return;
-    await this.enabled(agent.id);
-    if (this.closed || this.ports.has(agent) || this.ctx.agents.get(agent.id) !== agent) return;
+    if (!agent.send) return;
+    if (await this.enabled(agent.id)) this.installPort(agent);
+  }
+  async refreshAgents() {
+    await Promise.all((this.ctx.agents?.list?.() ?? []).map((agent: any) => this.attach(agent)));
+  }
+  private installPort(agent: any) {
+    if (!agent?.send || this.closed || this.ports.has(agent) || this.ctx.agents.get(agent.id) !== agent) return;
     this.ports.set(agent, codexConversation(agent, this.ctx, this.sdk ?? { appendRecord() {} }, () => {
       if (this.selections.has(agent.id)) throw Error("CLI 正在保存，请稍后重试");
       this.defaultModel(agent);
@@ -128,6 +145,17 @@ export class DshCodexBridge {
     await writeFile(temporary, JSON.stringify(selection), { mode: 0o600 });
     await rename(temporary, file);
     this.hints.set(id, selection);
+    const agent = this.ctx.agents?.get(id);
+    if (selection.harness === "codex") this.installPort(agent);
+    else if (agent) await this.removePort(agent);
+    if (agent?.session && selection.source === "conversation")
+      this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness });
+  }
+  private async removePort(agent: any) {
+    const dispose = this.ports.get(agent);
+    if (!dispose) return;
+    this.ports.delete(agent);
+    await dispose();
   }
   async conversation(id: string): Promise<ConversationHarness | undefined> {
     if (!/^[\w-]{1,256}$/.test(id)) throw Error("执行对话标识无效");
@@ -164,9 +192,15 @@ export class DshCodexBridge {
         await codexExecutable();
       }
       if (this.ctx.agents.get(id)?.status === "running" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
-      // New input waits in enabled() until this atomic selection write settles.
-      // A rejected write leaves the previous CLI and its native thread intact.
-      await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: this.ctx.agents.get(id)?.session?.header.createdAt });
+      const agent = this.ctx.agents.get(id);
+      const temporaryPort = harness === "codex" && agent && !this.ports.has(agent);
+      if (temporaryPort) this.installPort(agent);
+      try {
+        await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: agent?.session?.header.createdAt });
+      } catch (error) {
+        if (temporaryPort && this.hints.get(id)?.harness !== "codex") await this.removePort(agent);
+        throw error;
+      }
     } finally { this.selections.delete(id); release(); }
     return (await this.conversation(id))!;
   }
@@ -177,12 +211,9 @@ export class DshCodexBridge {
   private model(id: string, project: NonNullable<ReturnType<Resolver>>) {
     return this.ctx.agents.get(id)?.model.current?.() ?? project.assistant;
   }
-  private defaultModel(agent: any) {
+  private defaultModel(agent: any, project = this.project(agent.id)) {
     if ((this.hints.has(agent.id) && this.hints.get(agent.id)?.source !== "conversation") || agent.id.startsWith("session-codex-")) return;
     const events = agent.session?.snapshotEvents();
-    // SessionController attaches workspace membership after agent/created.
-    const workspace = this.ctx.workspaceRegistry?.list().find((w: any) => w.path && w.path === agent.session?.header?.cwd);
-    const project = this.project(agent.id) ?? (workspace && this.resolveProject?.(String(workspace.id)));
     this.inheritHarness(agent.session, project);
     // A native choice (even before the first send) and prior requests belong to
     // this conversation. Project settings only seed an untouched new session.
@@ -234,7 +265,7 @@ export class DshCodexBridge {
     const current = this.hints.get(id);
     const matches = (hint: Selection) => hint.sessionCreatedAt === undefined || !session || hint.sessionCreatedAt === session.header.createdAt;
     if (current && !matches(current)) this.hints.delete(id);
-    if (!this.hints.has(id)) {
+    if (!this.hints.has(id) && (!session || !this.noSavedSelection.has(session))) {
       try {
         const hint = JSON.parse(await readFile(join(this.root, "harness-sessions", id + ".json"), "utf8"));
         if (!["dsh", "codex"].includes(hint.harness)) throw Error("执行底座记录无效");
@@ -242,7 +273,10 @@ export class DshCodexBridge {
         if (hint.sessionCreatedAt !== undefined && (!Number.isSafeInteger(hint.sessionCreatedAt) || hint.sessionCreatedAt < 0)) throw Error("执行对话创建时间无效");
         if (hint.policy && (!["read-only", "workspace-write"].includes(hint.policy.sandbox) || hint.policy.approvalPolicy !== "never")) throw Error("执行权限记录无效");
         if (matches(hint)) this.hints.set(id, hint);
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if (session) this.noSavedSelection.add(session);
+      }
     }
     return this.hints.get(id) ?? { harness: this.executing.get(id) ?? this.inheritHarness(
       session, this.project(id),
@@ -263,7 +297,7 @@ export class DshCodexBridge {
       try {
         const input = await this.input(run.route, messages, run.signal);
         if (input.images.length && !run.supportsImages) throw Error("DSH 项目模型未声明读图能力");
-        await control.steer(input.prompt, input.images);
+        await control.steer(input.prompt, input.images, input.orderedInputs);
         if(run.signal.aborted)return;
         // Keep input durable in the inbox until native admission succeeds. Commit the
         // transcript and only those pending identities together; later inputs stay queued.

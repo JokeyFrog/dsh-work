@@ -101,10 +101,14 @@ const stateSchema = z.object({ view: viewSchema, runId: z.string().nullable(), r
 type State = z.infer<typeof stateSchema>;
 /** Durable server projection; the client never rescans a paged chat window for totals. */
 export const codexMetricsProjection = {
-  key: "amrCodexMetrics", stateVersion: 1, stateSchema,
+  key: "amrCodexMetrics", stateVersion: 2, stateSchema,
   init: (): State => ({ view: { enabled: false, stats: { steps: 0, turns: 0, llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 }, usage: null, context: null }, runId: null, runs: {}, turns: [] }),
   apply(state: State, event: any): State {
-    if (event.type === "request/header") return state.view.enabled ? { ...state, view: { ...state.view, enabled: false } } : state;
+    if (event.type === "plugin:amr-codex/selection") {
+      const enabled = event.data.harness === "codex" && state.runId !== null;
+      return enabled === state.view.enabled ? state : { ...state, view: { ...state.view, enabled } };
+    }
+    if (event.type === "request/header" || event.type === "turn/start") return state.view.enabled ? { ...state, view: { ...state.view, enabled: false } } : state;
     if (event.type === "plugin:amr-codex/start") return { ...state, view: { ...state.view, enabled: true }, runId: event.data.runId, runs: { ...state.runs, [event.data.runId]: emptyCodexMetrics() } };
     if (event.type !== "plugin:amr-codex/metrics" || !Object.hasOwn(state.runs, event.data.runId)) return state;
     const parsed = codexMetricsSchema.safeParse(event.data.metrics);
@@ -123,4 +127,16 @@ export const codexMetricsProjection = {
     return { ...state, view: { ...state.view, stats, usage: total, context: event.data.runId === state.runId ? metrics.context ?? state.view.context : state.view.context }, runs: { ...state.runs, [event.data.runId]: metrics }, turns };
   },
   wire: { viewSchema, view: (state: State) => state.view, summary: false },
+};
+
+const selectionState = z.object({ revision: z.number().int(), harness: z.enum(["dsh", "codex"]).nullable() });
+export const conversationHarnessProjection = {
+  key: "amrHarnessSelection", stateVersion: 1, stateSchema: selectionState,
+  init: () => ({ revision: -1, harness: null }),
+  apply(state: z.infer<typeof selectionState>, event: any) {
+    if (event.type === "model/selection") return { ...state, revision: event.seq };
+    if (event.type === "plugin:amr-codex/selection") return { harness: event.data.harness, revision: event.seq };
+    return state;
+  },
+  wire: { viewSchema: selectionState, view: (state: z.infer<typeof selectionState>) => state, summary: true },
 };

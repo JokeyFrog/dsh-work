@@ -27,6 +27,16 @@ async function fixture() {
   center.catalog = async () => ({ skills: [{ id: 'skill-one', name: 'demo-skill', description: 'Demo' }], mcps: [{ id: 'service-one', name: '查询服务', description: 'Query', installable: true }] });
   return { root, w, project, center, secret: () => secret };
 }
+test('project capability admission requires a successful receipt for this owner and workspace', async () => {
+  const {root, project, center} = await fixture();
+  const target = {id:project.id, path:root, workspaceId:project.target.workspaceId};
+  const result = {projectId:project.id, kind:'mcp',status:'installed',id:'wiki'};
+  const request = {id:'one',owner:'tester',state:'completed',mcpIds:['wiki','other'],projects:[target],results:[result,{...result,id:'other',status:'failed'}]};
+  await writeFile(join(root,'memory-installs.json'), JSON.stringify([request]));
+  assert.deepEqual([...await center.installedServices(project.id,target.workspaceId,root,'tester')], ['wiki']);
+  for (const [workspace, path, owner] of [['another',root,'tester'],[target.workspaceId,root+'-copy','tester'],[target.workspaceId,root,'another']])
+    assert.equal((await center.installedServices(project.id,workspace!,path!,owner!)).size, 0);
+});
 test('skills preserve all binary bytes, reject conflicts and recognize repeat installation', async () => {
   const { root } = await fixture();
   assert.equal((await placeSkill(root, pkg, signal())).status, 'installed');

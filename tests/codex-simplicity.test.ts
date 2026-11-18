@@ -14,7 +14,7 @@ import { installCodexChat } from "../src/codex-chat-client.js";
 import { codexDiagnostic } from "../src/codex-diagnostics.js";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==";
-test("only explicit Codex Work handoffs carry the result contract through native input to Work acceptance", async t => {
+test("Codex Work handoffs preserve user input and extract acceptance after completion", async t => {
   const root = await mkdtemp(join(tmpdir(), "codex-report-")); t.after(() => rm(root, { recursive: true, force: true }));
   const submitted: any[] = [], agent = { model: { select() {} }, ctx: { tools: { restrict() {}, guard() {} } } };
   const ctx: any = { on() {}, agents: { get: () => agent },
@@ -29,8 +29,13 @@ test("only explicit Codex Work handoffs carry the result contract through native
   const project = async (request: any) => codexInput(ctx, [{ role: "user", source: { kind: "user" }, content: request.content }], { provider: "fixture", model: "fixture" }, new AbortController().signal);
   assert.equal((await project(submitted[0])).prompt, "核对当前代码");
   const task = (await project(submitted[1])).prompt;
-  assert.match(task, /AMR_RESULT/); assert.match(task, /checks/); assert.equal(task.split("AMR_RESULT").length, 2);
+  assert.equal(task, "核对当前代码");
   const result = '核对完成\nAMR_RESULT\n' + JSON.stringify({ status: "ready", summary: "已定位", questions: [], nextStep: "修复", evidence: ["src/a.ts:1"], checks: [] });
+  const record = readProgressionReport(result);
+  (host as any).modelJson = async () => ({decisionQuote: "核对完成", report: record});
+  const extract = (answer: string) => host.extractReport({} as any, answer, [], new AbortController().signal);
+  assert.equal(readProgressionReport(await extract("核对完成，依据 src/a.ts:1")).status, "ready");
+  await assert.rejects(extract("核对完成，尚缺文件"), /证据/);
   assert.equal(readProgressionReport(result).status, "ready");
 });
 

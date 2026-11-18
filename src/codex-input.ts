@@ -16,39 +16,31 @@ export async function codexInput(
   ctx: any, messages: any[],
   route: { provider: string; model: string }, signal: AbortSignal,
 ) {
-  const images: WorkerImage[] = [], indices = new Map<string, number>();
-  const inputs: string[] = [];
-  for (const message of messages) {
-    signal.throwIfAborted();
-    // DSH labels generated rules, skills and reminders as user messages too.
-    // Native Codex discovers these itself; forward only actual submitted input.
-    if (!codexUserMessage(message)) continue;
-    const content: any[] = [];
+  const images: WorkerImage[] = [], submitted: string[] = [];
+  const orderedInputs: Record<string, unknown>[] = [];
+  for (const message of messages.filter(codexUserMessage)) {
+    const texts: string[] = [];
     for (const block of message.content ?? []) {
-      if (block.type === "file") {
-        // CLI tools run on the host, which can differ from DSH's execution-world path.
-        const path = ctx.attachments.fileHostPath(block.attachment);
-        content.push({ type: "text", text: `文件附件 ${JSON.stringify(block.attachment.name)}；路径：${path ? JSON.stringify(path) : "不可用"}` });
-      } else if (block.type === "image") {
+      signal.throwIfAborted();
+      if (block.type === "image" && !block.offloaded) {
         const ref = block.attachment;
-        const path = ctx.attachments.imageHostPath?.(ref);
-        if (block.offloaded === true) {
-          content.push({ type: "text", text: `图片附件 ${JSON.stringify(ref.name)}；预览未包含；路径：${path ? JSON.stringify(path) : "不可用"}` });
-          continue;
-        }
-        let index = indices.get(ref.attachmentId);
-        if (index === undefined) {
-          const target = ctx.llm.imageRequestTarget(route.provider, route.model, ref);
-          const image = await ctx.attachments.readImageRequest(ref, target, signal);
-          index = images.length;
-          indices.set(ref.attachmentId, index);
-          images.push({ bytes: image.data, mime: image.mediaType, name: ref.name ?? "image-" + index, sourceId: message.id ?? "native" });
-          content.push({ type: "text", text: `图片附件 ${JSON.stringify(ref.name)}${path ? `；路径：${JSON.stringify(path)}` : ""}` });
-        }
-        content.push({ type: "text", text: `附图 ${index + 1}，对应本条输入。` });
-      } else if (block.type === "text") content.push(block);
+        const target = ctx.llm.imageRequestTarget(route.provider, route.model, ref);
+        const image = await ctx.attachments.readImageRequest(ref, target, signal);
+        images.push({ bytes: image.data, mime: image.mediaType, name: ref.name ?? "image", sourceId: message.id ?? "native" });
+        orderedInputs.push({ type: "image", url: `data:${image.mediaType};base64,${Buffer.from(image.data).toString("base64")}` });
+        continue;
+      }
+      let text: string;
+      if (block.type === "text") text = block.text;
+      else if (block.type === "file" || block.type === "image") {
+        const path = block.type === "file" ? ctx.attachments.fileHostPath(block.attachment) : (ctx.attachments.imageHostPath?.(block.attachment) ?? block.attachment.attachmentId);
+        if (!path) throw Error("无法取得附件的本机路径：" + block.attachment.name);
+        text = path;
+      } else continue;
+      texts.push(text);
+      orderedInputs.push({ type: "text", text, text_elements: [] });
     }
-    if (content.length) inputs.push(content.map(b => b.text).join("\n"));
+    if (texts.length) submitted.push(texts.join("\n"));
   }
-  return { prompt: inputs.join("\n\n"), images };
+  return { prompt: submitted.join("\n\n"), images, orderedInputs };
 }

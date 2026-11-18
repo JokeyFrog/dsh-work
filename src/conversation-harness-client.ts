@@ -1,6 +1,6 @@
 import type { ConversationHarness, Harness } from "./types.js";
 
-type Api = (path: string, input: Record<string, unknown>) => Promise<{ selection: ConversationHarness | null }>;
+type Api = (path: string, input: Record<string, unknown>) => Promise<{ selection: ConversationHarness | null; paths?: string[] }>;
 type Decorate = (slot: string, wrap: (Native: any) => any) => void;
 
 /** Native preset-row controls; execution and persistence remain owned by the host. */
@@ -10,8 +10,9 @@ export function installConversationHarness(ctx: any, React: any, primitives: any
   const CliIcon = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.25, strokeLinecap: "round", strokeLinejoin: "round", className: "amr-conversation-cli-icon", "aria-hidden": true },
     h("rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 2 }),
     h("path", { d: "M4.5 6 6.5 8l-2 2m4 0h3" }));
-  function Picker({ sessionId, useSession }: any) {
+  function Picker({ sessionId, useSession, useProjection }: any) {
     const running = useSession((session: any) => session?.running ?? false);
+    const revision = useProjection?.("amrHarnessSelection")?.revision;
     const [selection, setSelection] = React.useState(undefined as ConversationHarness | null | undefined);
     const [error, setError] = React.useState("");
     const [saving, setSaving] = React.useState(false);
@@ -31,10 +32,21 @@ export function installConversationHarness(ctx: any, React: any, primitives: any
     };
     React.useEffect(() => {
       current.current.alive = true;
-      const timer = setInterval(() => void load(), 5000);
-      return () => { current.current.alive = false; current.current.revision++; clearInterval(timer); };
-    }, []);
-    React.useEffect(() => { void load(); }, [running]);
+      const refresh = () => { if (document.visibilityState !== "hidden") void load(); };
+      const switched = (event: Event) => { if ((event as CustomEvent).detail === sessionId) refresh(); };
+      window.addEventListener("focus", refresh);
+      window.addEventListener("online", refresh);
+      window.addEventListener("amr-harness-selection", switched);
+      document.addEventListener("visibilitychange", refresh);
+      return () => {
+        current.current.alive = false; current.current.revision++;
+        window.removeEventListener("focus", refresh);
+        window.removeEventListener("online", refresh);
+        window.removeEventListener("amr-harness-selection", switched);
+        document.removeEventListener("visibilitychange", refresh);
+      };
+    }, [sessionId]);
+    React.useEffect(() => { void load(); }, [running, revision, sessionId]);
     const disabled = Boolean(saving || running || selection?.running || selection?.source === "task");
     React.useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
     const change = async (harness: Harness) => {
@@ -45,6 +57,7 @@ export function installConversationHarness(ctx: any, React: any, primitives: any
       try {
         const result = await api("sessions/harness/select", { sessionId, harness });
         if (state.alive) setSelection(result.selection);
+        window.dispatchEvent(new CustomEvent("amr-harness-selection", { detail: sessionId }));
       } catch (error) { if (state.alive) setError((error as Error).message); }
       finally { state.saving = false; if (state.alive) setSaving(false); }
     };
@@ -70,6 +83,33 @@ export function installConversationHarness(ctx: any, React: any, primitives: any
   function Control(props: any) {
     return useAccess() && props.sessionId ? h(Picker, { ...props, key: props.sessionId }) : null;
   }
+  function AttachmentPaths({ sessionId, files, revision }: any) {
+    const [paths, setPaths] = React.useState([] as string[]);
+    React.useEffect(() => {
+      let current = true;
+      const refresh = async () => {
+        try {
+          const result = await api("sessions/harness/files", { sessionId, files: JSON.parse(files) });
+          if (current) setPaths(result.paths ?? []);
+        } catch { if (current) setPaths([]); }
+      };
+      void refresh();
+      return () => { current = false; };
+    }, [sessionId, files, revision]);
+    return paths.length ? h("div", { "aria-label": "提交给 Codex 的文件路径", style: { overflowWrap: "anywhere" } },
+      h("small", null, "提交给 Codex 的文件路径"), ...paths.map((path: string, i: number) => h("div", {key:i}, h("code", null, path)))) : null;
+  }
+  decorate?.("conversation.composer.bar", Native => function FileReferences(props: any) {
+    const access = useAccess();
+    const revision = props.useProjection?.("amrHarnessSelection")?.revision;
+    return h(Native, { ...props, renderSlot: (name: string, owner: any, selection: any) => {
+      const original = props.renderSlot(name, owner, selection);
+      if (!access || name !== "conversation.input.attachments" || !props.sessionId) return original;
+      const files = owner.attachments.filter((a: any) => a.kind === "file").map((a: any) => owner.uploads[a.id]?.file).filter(Boolean);
+      return files.length ? h(React.Fragment, null, original, h(AttachmentPaths, {
+        key: props.sessionId + JSON.stringify(files), sessionId: props.sessionId, files: JSON.stringify(files), revision })) : original;
+    } });
+  });
   // Preset and CLI share one row, without the right-aligned hero options seat.
   decorate?.("conversation.hero.agentPreset", Native => function PresetAndCli(props: any) {
     const blank = props.useSession((session: any) => session?.blank ?? true);

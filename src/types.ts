@@ -457,6 +457,7 @@ export interface Host {
   ): Promise<string>;
   dispose?(): void;
   bindProjectHarness?(resolve:(workspaceId:string)=>{harness:Harness;assistant:Assistant}|undefined):void;
+  codexFilePaths?(sessionId: string, files: { attachmentId: string; name: string; bytes: number }[]): Promise<string[]>;
   conversationHarness?(sessionId: string): Promise<ConversationHarness | undefined>;
   selectConversationHarness?(sessionId: string, harness: Harness): Promise<ConversationHarness>;
   observe(
@@ -506,6 +507,7 @@ export interface Host {
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   replyImageSupport?(assistant: Assistant, signal: AbortSignal): Promise<boolean>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
+  extractReport?(assistant: Assistant, report: string, acceptance: string[], signal: AbortSignal): Promise<string>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(
     assistant: Assistant,
@@ -514,6 +516,7 @@ export interface Host {
     signal: AbortSignal,
   ): Promise<{ state: "read" | "recognition_failed"; detail: string }>;
   cloudSignIn?(base: string): Promise<string>;
+  refreshMemoryTools?(workspaceId?: string): Promise<void>;
   memoryInstallConversation?(assistant: Assistant, project: { id: string; name: string; workspaceId: string; path: string }, sessionId: string,
     text: string, requestId: string, signal: AbortSignal): Promise<void>;
 }
