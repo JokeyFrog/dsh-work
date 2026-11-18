@@ -4,7 +4,7 @@ updated: 2026-11-18
 ---
 # 安装识别与插件更新
 
-[0.3.9 已发布](../../../docs/verification/2026-11-18-workbench-039-release.md)，源码 `d7c8aac994a67eea2b415559a2c323cf06d619f6`。远端包回读与真实 Release 驱动的隔离更新通过，Windows 桌面尚待实机验收。本机目前实际运行含相同修复的 0.3.8 源码版。
+[0.3.9 已发布](../../../docs/verification/2026-11-18-workbench-039-release.md)，源码 `d7c8aac994a67eea2b415559a2c323cf06d619f6`。远端包回读与真实 Release 驱动的隔离更新通过，Windows 桌面尚待实机验收。本机已从发布包安装并加载 0.3.9，原数据、会话与配置的验收见[本机安装](../../../docs/verification/2026-11-18-workbench-039-release.md#本机安装验收)。
 
 2026-11-17 **稳定版 [0.3.5](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.5) 已发布**，源码 `6ff3c1d7998d40956134c93c4380edfb74f24e7b`，ZIP SHA-256 `35ed1ebbb18cccf16bb1cafa003e1f9df2a7bd49a4a99d65f462755e0806f65b`。1149 项、构建、文案、实际 ZIP 隔离安装、远端 Release 发现下载及数据配置保留通过；四目标声明、Mac 双架构登录组件及 Windows 随包投屏摘要已核对。Windows 桌面安装/验收尚未执行，见[发布回执](../../../docs/verification/2026-11-17-workbench-035-release.md)。
 
