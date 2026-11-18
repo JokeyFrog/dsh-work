@@ -4,6 +4,10 @@ updated: 2026-11-18
 ---
 # 插件安装识别与更新发布
 
+## 0.3.10 版本内容（2026-11-18）
+
+[0.3.10 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.10)，本机 DSH 已加载并恢复同步。源码、包摘要、失效推荐清理及数据保留范围见[发布与本机验收](verification/2026-11-18-workbench-0310-release.md)。
+
 ## 0.3.9 版本内容（2026-11-18）
 
 [0.3.9 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.9)，源码为 `d7c8aac994a67eea2b415559a2c323cf06d619f6`。远端 ZIP 和清单回读、真实更新发现及隔离安装均已通过。Windows 桌面实机验收待执行。[发布验收](verification/2026-11-18-workbench-039-release.md)
