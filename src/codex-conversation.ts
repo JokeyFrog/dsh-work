@@ -47,8 +47,9 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
           if (chunk.type === "usage") usage = chunk.usage;
         }
         signal.throwIfAborted();
-        agent.session.append("assistant/message", { ...position, message: {
-          id: randomUUID(), role: "assistant", source: selection, content: [{ type: "text", text }],
+        // Native Codex records its stream as plugin items. DSH requires a stream array on the settled reply.
+        agent.session.append("assistant/message", { ...position, stream: [], message: {
+          id: randomUUID(), role: "assistant", source: { ...selection, kind: "model" }, content: [{ type: "text", text }],
         }, ...(usage ? { usage } : {}) }, { surfaceOp: "append" });
       } catch (error) {
         if (!signal.aborted) wakeRequested = false;

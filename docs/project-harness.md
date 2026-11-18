@@ -78,6 +78,8 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 ## 会话与交互
 
+Codex 回合结束时，DSH 助手消息使用模型来源类型，保留实际供应商和模型。流式过程由 Codex 插件事件保存，宿主的助手消息记录空的原生流数组。旧版本留下的缺失字段可在独立副本中补齐，并经 DSH 持久化读取器和会话恢复校验。[旧对话恢复验证](verification/2026-11-18-controller-session-recovery.md#codex-项目旧对话)
+
 [DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)及[对话 I/O 适配](../src/codex-conversation.ts)，在输入入口选择执行归属；不再拦截 `llm/stream`。标题等辅助推理与 DSH 会话保留原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
 每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。首次切换到 Codex 从当前回合已提交的用户输入开始；旧 DSH 历史继续留在界面，不打包导入原生上下文。已有 Codex 线程保留自身历史；升级前已进入旧线程的内容不能追溯清除，核验新边界应新建对话。

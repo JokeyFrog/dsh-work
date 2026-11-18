@@ -9,3 +9,5 @@ updated: 2026-11-18
 [复现及验证](../../../docs/verification/2026-11-18-controller-session-recovery.md) · [进展与恢复契约](../../../docs/controller-message-turn.md#主控进展与原生会话恢复)
 
 首版通过 MR !156 合入并在本机修复 3708 个分段。随后真实请求复现暂停启动后主控缺少工具，补丁将当前主控的登记与运行时激活分开。详见[暂停启动回归](../../../docs/verification/2026-11-18-controller-session-recovery.md#暂停启动后的主控首轮)。
+
+MR !157 合入后，本机主控恢复同步后的第一个模型请求携带两个记忆查询工具，两次目录调用成功。重新打开此前完成的 Codex 项目对话时发现最终回复缺少宿主持久化所需的两个字段。新写入和历史副本均纳入原生冷恢复验证。[Codex 旧对话验证](../../../docs/verification/2026-11-18-controller-session-recovery.md#codex-项目旧对话)
