@@ -89,6 +89,16 @@ export async function loadSkillPackage(center: MemoryCenter, id: string, signal:
   }
   return pkg;
 }
+export type InstalledService = {id: string; alias: string; url: string};
+
+export function serviceFromPlan(plan: any, id: string, base: string): InstalledService | undefined {
+  const entry = plan.items?.find((item: any) => item.id === id);
+  if (!entry?.installable || !['ready', 'already_installed'].includes(entry.status)) return;
+  const url = new URL(entry.url);
+  if (url.origin !== new URL(base).origin || url.username || url.password || url.search || url.hash || typeof entry.alias !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(entry.alias))
+    throw Error('MCP 地址或别名无效');
+  return {id, alias: entry.alias, url: url.href};
+}
 export async function installMemoryResources(center: MemoryCenter, request: InstallRequest, signal: AbortSignal, progress?: (results: any[]) => Promise<void>) {
   const results: any[] = [];
   const current = async (project: InstallRequest['projects'][number]) => {
@@ -114,14 +124,12 @@ export async function installMemoryResources(center: MemoryCenter, request: Inst
         if (await exists(file)) { config = JSON.parse(await readFile(file, 'utf8')); if (config.version !== 1 || !Array.isArray(config.servers)) throw Error('已有记忆中心配置格式无效'); }
         const committed: any[] = [];
         for (const id of request.mcpIds) {
-          const item = plan.items?.find((s: any) => s.id === id);
-          if (!item?.installable || !['ready', 'already_installed'].includes(item.status)) { results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: '服务当前不可自动接入' }); continue; }
-          const url = new URL(item.url);
-          if (url.origin !== new URL(center.base).origin || url.username || url.password || url.search || url.hash || !/^[a-zA-Z0-9_-]{1,64}$/.test(item.alias)) throw Error('MCP 地址或别名无效');
+          const item = serviceFromPlan(plan, id, center.base);
+          if (!item) { results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: '服务当前不可自动接入' }); continue; }
           const existing = config.servers.find((s: any) => s.id === id || s.alias === item.alias);
-          if (existing && (existing.id !== id || existing.url !== url.href)) { results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: '已有服务配置冲突，已保留' }); continue; }
-          if (!existing) { config.servers.push({ id, alias: item.alias, url: url.href, credential: 'memory-center/current-oa-user' }); }
-          committed.push({ projectId: project.id, kind: 'mcp', id, status: existing ? 'already_installed' : 'installed', path: file, activation: 'pending' });
+          if (existing && (existing.id !== id || existing.url !== item.url || existing.alias !== item.alias)) { results.push({ projectId: project.id, kind: 'mcp', id, status: 'failed', error: '已有服务配置冲突，已保留' }); continue; }
+          if (!existing) { config.servers.push({ id, alias: item.alias, url: item.url, credential: 'memory-center/current-oa-user' }); }
+          committed.push({ projectId: project.id, kind: 'mcp', ...item, status: existing ? 'already_installed' : 'installed', path: file, activation: 'pending' });
         }
         await current(project); await projectPath(project.path, '.dsh/memory-center.json');
         await mkdir(dirname(file), { recursive: true });

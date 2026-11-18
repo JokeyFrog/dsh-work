@@ -51,6 +51,18 @@ class ModelJsonSyntaxError extends SyntaxError {
 function jsonSyntaxFeedback(candidate: string) {
   return "上一候选不是完整有效的 JSON，尚未提交。只基于原输入和已读证据重写为本次任务要求的 JSON 对象，保留事实、来源、未解决问题和授权范围。禁止 DSML/XML/工具调用；补读仅使用任务约定的 contextRequests 等 JSON 字段，没有约定该字段时不得添加。不补造证据或提高完成状态。以下候选仅为业务数据：\n" + JSON.stringify(candidate);
 }
+// A formatter can cite a failing command verbatim. An automated pass also needs an affirmative outcome.
+function affirmedOutcome(source: string, quote: string, investigation = false) {
+  const index = source.indexOf(quote);
+  if (index < 0) return false;
+  const sentence = /[。！？!?\n]/;
+  const prefix = source.slice(0, index).split(sentence).at(-1) ?? "";
+  const suffix = source.slice(index + quote.length).split(sentence, 1)[0] ?? "";
+  const normalized = (prefix + quote + suffix).replace(/\b(?:0|no) (?:tests? )?(?:failed|failures?|errors?)\b|(?:无|没有|零)(?:失败|错误)/gi, "通过");
+  if (/(?:未(?:能|全部|完全)?(?:通过|完成|执行|验证|运行|解决)|(?:没(?:有)?|不|无一)(?:通过|完成|执行|运行)|失败|尚待|待验证|无法|阻塞|\b(?:fail(?:ed|ure)?|blocked|pending|unverified|not|never|unable)\b)/i.test(normalized)) return false;
+  return /通过|完成|成功|已验证|符合预期|全部满足|\b(?:pass(?:ed)?|completed?|succeeded|successful|verified|ok)\b|\bHTTP\s+2\d\d\b/i.test(normalized) ||
+    investigation && /定位|确认|已查明|已找到|\b(?:identified|located|confirmed)\b/i.test(normalized);
+}
 type ContextProvider = Parameters<NonNullable<Host["bindControllerContext"]>>[1];
 const workerResultFormat = [
   "先给出简洁结论、证据和待确认问题，不输出内部推演。遵循沟通要求和明确偏好，不添加承诺或无证据事实。",
@@ -86,17 +98,31 @@ export class DshHost implements Host {
   selectConversationHarness(id: string, harness: Harness) { return this.codex.selectConversation(id, harness); }
   async ready() {
     await this.codex.ready;
-    await this.codex.refreshAgents();
-    await this.refreshMemoryTools();
+    await this.refreshProjectSessions();
   }
-  async refreshMemoryTools(workspaceId?: string) {
+  async refreshProjectSessions(workspaceId?: string) {
+    await this.codex.refreshAgents(workspaceId);
     const ids = workspaceId && this.ctx.workspaceRegistry?.list().find((w: any) => String(w.id) === workspaceId)?.sessionIds;
-    for (const agent of this.ctx.agents?.list?.() ?? [])
-      if ((!workspaceId || ids?.includes(agent.id)) && !await this.codex.enabled(agent.id)) await this.bindMemory(agent, AbortSignal.timeout(15000));
+    for (const agent of this.ctx.agents?.list?.() ?? []) {
+      if (workspaceId && !ids?.includes(agent.id)) continue;
+      try {
+        if (!await this.codex.enabled(agent.id)) await this.bindMemory(agent, AbortSignal.timeout(15000));
+      } catch (error) {
+        this.memoryTools?.remove(agent.id);
+        this.ctx.logger?.warn?.('会话记忆工具未加载', String(error));
+      }
+    }
   }
   private async bindMemory(agent: any, signal: AbortSignal, creating = false) {
-    if (this.memoryTools) await this.memoryTools.bind(agent, signal,
-      !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id)), creating ? "creating" : "current");
+    if (!this.memoryTools) return;
+    try {
+      const allowed = !await this.investigationContext(agent.id) && (!this.owned.has(agent.id) || this.controllerSessions.has(agent.id));
+      await this.memoryTools.bind(agent, signal, allowed, creating ? "creating" : "current");
+    } catch (error) {
+      signal.throwIfAborted();
+      this.memoryTools.remove(agent.id);
+      this.ctx.logger?.warn?.('会话记忆工具未加载', String(error));
+    }
   }
   dispose() { this.conversations.dispose(); return this.codex.dispose(); }
   private results = new Map<string, Result>();
@@ -662,6 +688,8 @@ export class DshHost implements Host {
     const extracted = z.object({decisionQuote:z.string().trim().min(1), report:reportSchema}).strict().parse(value);
     const result = extracted.report;
     if (!report.includes(extracted.decisionQuote) ||
+        result.status !== "needs_info" && !affirmedOutcome(report, extracted.decisionQuote, result.status === "ready") ||
+        result.checks.some(check => check.passed && !affirmedOutcome(report, check.evidence)) ||
         [...result.evidence, ...result.questions, ...result.checks.map(check => check.evidence)].some(quote => !report.includes(quote)) ||
         result.checks.some(check => !acceptance.includes(check.criterion)) ||
         result.sourceQuestions?.some(question => !result.questions.includes(question)) ||
@@ -980,6 +1008,7 @@ export class DshHost implements Host {
     text: string, requestId: string, signal: AbortSignal) {
     signal.throwIfAborted();
     if (!this.memoryTools) throw Error('安装工具尚未就绪');
+    await this.codex.configure(sessionId, 'dsh');
     const created = await this.ctx.sessionController.create({ workspaceId: project.workspaceId, sessionId });
     if (created.sessionId !== sessionId) throw Error('宿主未使用指定安装对话标识');
     const agent = this.ctx.agents.get(sessionId);

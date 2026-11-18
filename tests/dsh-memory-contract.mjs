@@ -38,7 +38,7 @@ try {
   let directory = root;
   const project = { id: 'project-one', name: '测试项目', target: { kind: 'local', path: root, workspaceId: 'workspace' } };
   const w = { s: { account: { username: 'tester' }, paused: false, projects: [project] }, controller: { project: { chatSessionId: controller.id } },
-    memory: { installedServices: async () => new Set(['query']), installationSession: async () => undefined, base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
+    memory: { installedServices: async () => new Map([['query',{id:'query',alias:'query',url:'http://memory.test/query-mcp'}]]), installationSession: async () => undefined, base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
   const bridge = new MemoryTools(w, {workspaceRegistry:{list:()=>[{id:'workspace', sessionIds:[projectAgent.id]}]}, workingDirectory: { ensure: async () => directory } });
   const signal = new AbortController().signal;
   await bridge.bind(controller, signal); await bridge.bind(projectAgent, signal);
@@ -74,6 +74,9 @@ try {
   assert.deepEqual(await resolved(other), ['bash'], 'same directory without project membership');
   const file = join(root, '.dsh/memory-center.json');
   const config = JSON.stringify({version:1,servers:[{id:'query',alias:'query',url:'http://memory.test/query-mcp'}]});
+  await writeFile(file,config.replace('/query-mcp','/other-mcp'));
+  assert.deepEqual(await resolved(projectAgent), ['bash'], 'same-origin endpoint is still bound to its install receipt');
+  await assert.rejects(tool.execute({tool:'tools/list'},{agent:projectAgent,signal}), /撤销/);
   await rm(file);
   assert.deepEqual(await resolved(projectAgent), ['bash'], 'next model request after removal');
   await bridge.bind(projectAgent, signal);
@@ -84,7 +87,7 @@ try {
   await writeFile(file, config);
   await bridge.bind(projectAgent, signal);
   assert.ok((await resolved(projectAgent)).includes(tool.name));
-  w.memory.installedServices = async () => new Set();
+  w.memory.installedServices = async () => new Map();
   assert.deepEqual(await resolved(projectAgent), ['bash'], 'a copied config cannot grant a capability');
   await assert.rejects(tool.execute({ tool:'tools/list' }, {agent:projectAgent,signal}), /撤销/);
   const installationAgent = { id: 'installation' };
@@ -110,6 +113,9 @@ try {
     workingDirectory:{ensure:async()=>root},sessionController:{create:async input=>{createCalls.push(input);return {sessionId:input.sessionId};},prompt:async input=>{prompts.push(input);}}},root,resolve('.'));
   host.memoryTools = bridge;
   await host.memoryInstallConversation({provider:'fixture',model:'no-model-call'}, {id:project.id,name:project.name,path:root,workspaceId:'target-workspace'}, installationAgent.id,'fixture installation context',requestId,signal);
+  assert.equal(await host.codex.enabled(installationAgent.id), false);
+  const {readFile} = await import('node:fs/promises');
+  assert.deepEqual(JSON.parse(await readFile(join(root,'harness-sessions',installationAgent.id+'.json'),'utf8')), {harness:'dsh'});
   assert.deepEqual(createCalls,[{workspaceId:'target-workspace',sessionId:installationAgent.id}]);
   assert.equal(prompts.length,1); assert.equal(prompts[0].sessionId,installationAgent.id); assert.equal(prompts[0].content[0].text,'fixture installation context');
   assert.equal(models[0].model,'no-model-call');

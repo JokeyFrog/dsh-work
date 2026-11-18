@@ -207,3 +207,40 @@ test("a new session generation ignores the prior conversation's inherited CLI sn
   assert.equal(await bridge.enabled("conversation"), true);
   assert.equal(await f.bridge().enabled("conversation"), true);
 });
+
+test("an explicit switch opens a persisted conversation before saving its selection and statistics event", async t => {
+  const f = await fixture(t);
+  const records: any[] = [];
+  let loaded = false;
+  const session = {id:"conversation",header:{createdAt:42},snapshotEvents:()=>[]};
+  const agent = {...f.agent, session};
+  const context = {...f.ctx, agents:{get:()=>loaded ? agent : undefined},
+    sessionController:{agents:{resolveAgent:async()=>{loaded=true;return {agent};}}}};
+  const bridge = new DshCodexBridge(context, f.root, {appendRecord:(_session, type, data)=>records.push([type,data]),emitAgentEvent(){}});
+  bridge.bind(()=>({harness:"dsh",assistant:{provider:"fixture",model:"fixture",path:f.root,name:"fixture"}}));
+  await bridge.selectConversation("conversation","dsh");
+  assert.equal(loaded,true);
+  assert.deepEqual(records, [["plugin:amr-codex/selection",{harness:"dsh"}]]);
+  const saved = JSON.parse(await readFile(join(f.root,"harness-sessions/conversation.json"),"utf8"));
+  assert.equal(saved.sessionCreatedAt,42);
+  await bridge.dispose();
+});
+
+test("login binds the Codex driver on an existing blank project conversation", async t => {
+  const f = await fixture(t);
+  const selection: any[] = [];
+  const agent = {...f.agent, session:{header:{createdAt:5},snapshotEvents:()=>selection}, phase:{kind:"idle",lastTurn:0},
+    model:{select:(value:any)=>selection.push({type:"model/selection",data:value})}, send(){},cancel(){}, async whenIdle(){},async runMaintenance(){}};
+  const nativeSend = agent.send;
+  const bridge = new DshCodexBridge({...f.ctx,agents:{list:()=>[agent],get:()=>agent}},f.root,{appendRecord(){},emitAgentEvent(){}});
+  await bridge.ready;
+  assert.equal(agent.send, nativeSend);
+  let loggedIn = false;
+  bridge.bind(()=>loggedIn ? {harness:"codex",assistant:{provider:"fixture",model:"fixture",path:f.root,name:"fixture"}} : undefined);
+  loggedIn = true;
+  await bridge.refreshAgents();
+  assert.notEqual(agent.send,nativeSend);
+  assert.equal(await bridge.enabled(agent.id),true);
+  await bridge.dispose();
+  assert.equal(agent.send,nativeSend);
+});

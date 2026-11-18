@@ -42,7 +42,10 @@ export class MemoryTools {
     if (cwd !== await realpath(target.path)) return [];
     const file = await projectPath(cwd, '.dsh/memory-center.json');
     const { servers } = serversSchema.parse(JSON.parse(await readFile(file, 'utf8')));
-    const allowed = servers.filter(server => installed.has(server.id));
+    const allowed = servers.filter(server => {
+      const receipt = installed.get(server.id);
+      return receipt?.alias === server.alias && receipt.url === server.url;
+    });
     const aliases = new Set<string>();
     for (const server of allowed) {
       const url = new URL(server.url);
@@ -50,7 +53,7 @@ export class MemoryTools {
         throw Error('项目 MCP 地址或别名无效');
       aliases.add(server.alias);
     }
-    return allowed;
+    return this.w.s.account?.username === owner && !memoryPaused(this.w.s) ? allowed : [];
   }
   async finished(id: string) { await this.w.memory.finishConversation(id); }
   async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current") {
@@ -132,10 +135,11 @@ export class MemoryTools {
         const matches = (current: typeof server) => current.id === server.id && current.alias === server.alias && current.url === server.url;
         conditions.set(name, async context => context.agent === agent && (await servicesForStep(context)).some(matches));
         definitions.push(definition(name, `项目 ${project.name} 的 MCP ${server.alias}。tool=tools/list 查看工具，随后按真实参数调用。`, queryParameters, async (input, exec) => {
-          if (exec.agent !== agent || !(await read(exec.signal)).some(matches)) throw Error('项目或账号已变化，或记忆服务已撤销');
+          if (exec.agent !== agent || !(await read(exec.signal)).some(matches) || this.w.s.account?.username !== owner || memoryPaused(this.w.s) ||
+              !this.w.s.projects.includes(project) || !this.ctx.workspaceRegistry?.list().some((row: any) => project.target.kind === 'local' && String(row.id) === project.target.workspaceId && row.sessionIds?.includes(agent.id))) throw Error('项目或账号已变化，或记忆服务已撤销');
           const q = querySchema.parse(input);
-          return q.tool === 'tools/list' ? this.w.memory.rpc(url.pathname as '/mcp', 'tools/list', {}, exec.signal)
-            : this.w.memory.call(url.pathname as '/mcp', q.tool, q.arguments, exec.signal);
+          return q.tool === 'tools/list' ? this.w.memory.rpc(url.pathname as '/mcp', 'tools/list', {}, exec.signal, false, owner)
+            : this.w.memory.call(url.pathname as '/mcp', q.tool, q.arguments, exec.signal, owner);
         }));
       }
     }

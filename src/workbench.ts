@@ -394,7 +394,7 @@ export class Workbench {
       await this.store.save();
     }).then(async () => {
       this.memory.associate();
-      await this.host.refreshMemoryTools?.();
+      await this.host.refreshProjectSessions?.();
       return this.credentials.importConfirmed();
     });
   }
@@ -580,7 +580,10 @@ export class Workbench {
       this.associateInternal(p, input.chatIds);
       this.event("confirm", "项目已创建", p.name, p.id);
       await this.store.save();
-      if (p.target.kind === "local") void this.controller.refreshCatalog();
+      if (p.target.kind === "local") {
+        await this.host.refreshProjectSessions?.(p.target.workspaceId);
+        void this.controller.refreshCatalog();
+      }
       return p;
     });
   }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { Workbench } from './workbench.js';
 import type { State } from './types.js';
-import { installMemoryResources } from './memory-install.js';
+import { installMemoryResources, serviceFromPlan, type InstalledService } from './memory-install.js';
 
 export const MEMORY_BASE = 'http://10.43.104.178:32125';
 export const memoryPaused = (state: Pick<State, 'paused' | 'authRecovery'>) => state.paused && !state.authRecovery;
@@ -20,6 +20,13 @@ export type InstallRequest = InstallSelection & { id: string; owner: string; cre
   jobs?: { projectId: string; sessionId: string; state: 'queued' | 'creating' | 'running' | 'completed' | 'partial'; error?: string }[];
   clientRequestId?: string; sessionId?: string; dispatchState?: 'queued' | 'sending' | 'accepted' | 'unknown';
   submittedAt?: number; dispatchError?: string; state: 'suggested' | 'queued' | 'running' | 'completed' | 'partial' | 'failed'; results?: unknown[] };
+type InstallReceipt = {projectId: string; kind: string; id: string; status: string; alias?: string; url?: string};
+function approvedServices(request: InstallRequest) {
+  const rows = (request.results ?? []) as InstallReceipt[];
+  return rows.filter(row => row?.kind === 'mcp' && request.mcpIds.includes(row.id) &&
+    ['installed','already_installed'].includes(row.status) && !rows.some(other =>
+      other?.kind === 'mcp' && other.projectId === row.projectId && other.id === row.id && other.status === 'failed'));
+}
 export interface MemoryAccess { username: string; token: string; cookie: string; expiresAt: number }
 type Credential = { getPassword(): Promise<string | null>; setPassword(value: string): Promise<unknown> };
 export class MemoryCenter {
@@ -29,6 +36,7 @@ export class MemoryCenter {
   private requests = new Map<string, InstallRequest>();
   private writes = Promise.resolve();
   private loaded = false;
+  private loading?: Promise<void>;
   private failure = '';
   private credentialStorage: 'native' | 'session' = 'native';
   private lastAttempt = 0;
@@ -61,7 +69,7 @@ export class MemoryCenter {
     clearTimeout(this.associationTimer);
     if (this.stopped || !this.w.s.account || this.association) return;
     const epoch = this.connectionEpoch;
-    const work = this.connect().then(() => {}, () => {}).finally(() => {
+    const work = this.connect().then(access => this.upgradeInstallReceipts(access.username, epoch)).catch(() => {}).finally(() => {
       if (this.association !== work) return;
       this.association = undefined;
       if (this.stopped || epoch !== this.connectionEpoch || !this.w.s.account) return;
@@ -172,13 +180,17 @@ export class MemoryCenter {
     if (typeof data.code === 'number' && data.code !== 0) throw Error('记忆中心资源不可用或没有访问权限');
     return typeof data.code === 'number' ? data.data : data;
   }
-  async rpc(path: '/mcp' | '/skill-mcp', method: string, params: unknown, signal?: AbortSignal, retried = false): Promise<any> {
+  async rpc(path: '/mcp' | '/skill-mcp', method: string, params: unknown, signal?: AbortSignal, retried = false, owner = this.owner()): Promise<any> {
+    this.current(owner);
     const access = await this.connect();
+    this.current(owner);
+    if (access.username !== owner) throw Error('记忆中心账号已变化');
     const bounded = signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000);
     let unauthorized = false;
     const transport = new StreamableHTTPClientTransport(new URL(this.base + path), {
       requestInit: { headers: { Authorization: `Bearer ${access.token}` }, redirect: 'error' },
       fetch: async (input, init) => {
+        this.current(owner);
         const response = await fetch(input, { ...init, redirect: 'error', signal: init?.signal ? AbortSignal.any([bounded, init.signal]) : bounded });
         const method = init?.method || (input instanceof Request ? input.method : 'GET');
         if (response.status === 401 && method.toUpperCase() === 'POST') unauthorized = true;
@@ -223,14 +235,15 @@ export class MemoryCenter {
       await client.close().catch(() => {});
     }
     if (failure) {
-      if (unauthorized && !retried) { this.access = undefined; await this.connect(true); return this.rpc(path, method, params, signal, true); }
+      if (unauthorized && !retried) { this.current(owner); this.access = undefined; await this.connect(true); return this.rpc(path, method, params, signal, true, owner); }
       if (bounded.aborted) throw Error('记忆中心 MCP 请求已取消或超时');
       throw Error('记忆中心 MCP 连接或工具执行失败，请在服务页核对状态');
     }
+    this.current(owner);
     return result;
   }
-  async call(path: '/mcp' | '/skill-mcp', name: string, args: unknown, signal?: AbortSignal): Promise<any> {
-    const result = await this.rpc(path, 'tools/call', { name, arguments: args }, signal);
+  async call(path: '/mcp' | '/skill-mcp', name: string, args: unknown, signal?: AbortSignal, owner = this.owner()): Promise<any> {
+    const result = await this.rpc(path, 'tools/call', { name, arguments: args }, signal, false, owner);
     if (result.structuredContent) return result.structuredContent;
     const text = result.content?.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
     if (!text) return result;
@@ -241,17 +254,22 @@ export class MemoryCenter {
     const resource = z.object({id:z.string().min(1).max(256),name:z.string().min(1).max(512),description:z.string().max(20000).optional().default('')}).passthrough();
     return { skills: z.array(resource).max(10000).parse(skills.skills ?? skills.items ?? []), mcps: z.array(resource.extend({installable:z.boolean()})).max(1000).parse(mcps.items ?? []) };
   }
+  private async loadHistory() {
+    let recovered = false;
+    try { for (const r of JSON.parse(await readFile(join(this.w.store.root, 'memory-installs.json'), 'utf8'))) {
+      if (r.state === 'running' || r.state === 'queued' && (['sending', 'accepted'].includes(r.dispatchState) || !r.jobs)) {
+        recovered = true; r.state = 'partial'; r.dispatchState = 'unknown'; r.dispatchError = '上次安装交接中断，请在原安装对话核对结果';
+      }
+      if (r.jobs) for (const job of r.jobs) if (['creating', 'running'].includes(job.state)) { job.state = 'partial'; job.error = '进程中断，请查看原安装对话'; }
+      this.requests.set(r.id, r);
+    } } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    if (recovered) await this.save();
+    this.loaded = true;
+  }
   async history() {
     if (!this.loaded) {
-      let recovered = false;
-      try { for (const r of JSON.parse(await readFile(join(this.w.store.root, 'memory-installs.json'), 'utf8'))) {
-        if (r.state === 'running' || r.state === 'queued' && (['sending', 'accepted'].includes(r.dispatchState) || !r.jobs)) {
-          recovered = true; r.state = 'partial'; r.dispatchState = 'unknown'; r.dispatchError = '上次安装交接中断，请在原安装对话核对结果';
-        }
-        if (r.jobs) for (const job of r.jobs) if (['creating', 'running'].includes(job.state)) { job.state = 'partial'; job.error = '进程中断，请查看原安装对话'; }
-        this.requests.set(r.id, r);
-      } } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-      this.loaded = true; if (recovered) await this.save();
+      this.loading ??= this.loadHistory().finally(() => { this.loading = undefined; });
+      await this.loading;
     }
     return [...this.requests.values()].sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -327,19 +345,39 @@ export class MemoryCenter {
       }
     } finally { this.dispatching = false; if ([...this.requests.values()].some(r => r.jobs?.some(j => j.state === 'queued'))) this.scheduleDispatch(); }
   }
+  private async upgradeInstallReceipts(owner: string, epoch: number) {
+    if (!this.loaded) await this.history();
+    const changed = new Set<string>();
+    for (const request of this.requests.values()) {
+      if (request.owner !== owner || memoryPaused(this.w.s)) continue;
+      const missing = approvedServices(request).filter(row => !row.url || !row.alias);
+      if (!missing.length) continue;
+      const ids = [...new Set(missing.map(row => row.id))];
+      const plan = await this.call('/skill-mcp','mcp_install_plan',{service_ids:ids}, this.w.controllerSignal, owner);
+      if (this.stopped || this.connectionEpoch !== epoch || this.w.s.account?.username !== owner) return;
+      for (const row of missing) {
+        const service = serviceFromPlan(plan, row.id, this.base);
+        const project = request.projects.find(p => p.id === row.projectId);
+        if (service && project && request.results?.includes(row)) {
+          Object.assign(row, service);
+          changed.add(project.workspaceId);
+        }
+      }
+    }
+    if (!changed.size) return;
+    await this.save();
+    for (const workspace of changed) await this.w.host?.refreshProjectSessions?.(workspace);
+  }
   async installedServices(projectId: string, workspaceId: string, path: string, owner: string) {
-    const ids = new Set<string>();
+    const services = new Map<string, InstalledService>();
     if (!this.loaded) await this.history();
     for (const request of this.requests.values()) {
       if (request.owner !== owner || !request.projects.some(p => p.id === projectId && p.workspaceId === workspaceId && p.path === path)) continue;
-      const results = (request.results ?? []) as {projectId?:string; kind?:string; id?:string; status?:string}[];
-      const failed = new Set(results.filter(r => r?.projectId === projectId && r.kind === 'mcp' && r.status === 'failed').map(r => r.id));
-      for (const result of results) {
-        if (result?.projectId === projectId && result.kind === 'mcp' && result.id && !failed.has(result.id) && request.mcpIds.includes(result.id) &&
-          (result.status === 'installed' || result.status === 'already_installed')) ids.add(result.id);
+      for (const row of approvedServices(request)) {
+        if (row.projectId === projectId && row.url && row.alias) services.set(row.id, {id:row.id,url:row.url,alias:row.alias});
       }
     }
-    return ids;
+    return services;
   }
   async installationSession(sessionId: string) {
     const owner = this.owner(); if (!this.loaded) await this.history();
@@ -400,7 +438,7 @@ export class MemoryCenter {
     } catch { job.state = 'partial'; job.error = '安装未完成，请核对逐项回执'; }
     this.aggregate(request); await this.save();
     const project = request.projects.find(p => p.id === projectId);
-    if (project && request.mcpIds.length) await this.w.host.refreshMemoryTools?.(project.workspaceId);
+    if (project && request.mcpIds.length) await this.w.host.refreshProjectSessions?.(project.workspaceId);
     return request;
   }
 }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Host, Harness, ConversationHarness } from "./types.js";
@@ -53,7 +53,7 @@ export class DshCodexBridge {
         if (this.inheritHarness(agent.session, project) === "codex") this.installPort(agent);
       }
     });
-    this.ready = Promise.all((ctx.agents?.list?.() ?? []).map((agent: any) => this.attach(agent))).then(() => {});
+    this.ready = this.refreshAgents();
     ctx.on("agent/inbox/inserted", ({ agent }: any) => {
       const run = this.active.get(agent.id);
       if (run && !run.done) { this.steer(run); return; }
@@ -110,17 +110,23 @@ export class DshCodexBridge {
     if (!agent.send) return;
     if (await this.enabled(agent.id)) this.installPort(agent);
   }
-  async refreshAgents() {
-    await Promise.all((this.ctx.agents?.list?.() ?? []).map((agent: any) => this.attach(agent)));
+  async refreshAgents(workspaceId?: string) {
+    const workspace = workspaceId && this.ctx.workspaceRegistry?.list().find((w: any) => String(w.id) === workspaceId);
+    for (const agent of this.ctx.agents?.list?.() ?? []) {
+      if (workspaceId && !workspace?.sessionIds.includes(agent.id)) continue;
+      try {
+        this.defaultModel(agent);
+        await this.attach(agent);
+      } catch (error) { this.ctx.logger?.warn?.('会话 CLI 设置无法加载', String(error)); }
+    }
   }
   private installPort(agent: any) {
     if (!agent?.send || this.closed || this.ports.has(agent) || this.ctx.agents.get(agent.id) !== agent) return;
     this.ports.set(agent, codexConversation(agent, this.ctx, this.sdk ?? { appendRecord() {} }, () => {
-      if (this.selections.has(agent.id)) throw Error("CLI 正在保存，请稍后重试");
       this.defaultModel(agent);
       const selected = (this.hints.get(agent.id)?.harness ?? this.inheritHarness(agent.session, this.project(agent.id))) === "codex";
       return selected;
-    }, request => this.execute(request)));
+    }, request => this.execute(request), () => this.selections.has(agent.id)));
   }
   bind(resolve: Resolver) { this.resolveProject = resolve; }
   async dispose() {
@@ -142,14 +148,24 @@ export class DshCodexBridge {
     const folder = join(this.root, "harness-sessions");
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const file = join(folder, id + ".json"), temporary = file + "." + randomUUID() + ".tmp";
-    await writeFile(temporary, JSON.stringify(selection), { mode: 0o600 });
-    await rename(temporary, file);
-    this.hints.set(id, selection);
     const agent = this.ctx.agents?.get(id);
+    const persist = async (value: Selection) => {
+      await writeFile(temporary, JSON.stringify(value), {mode:0o600});
+      await rename(temporary, file);
+    };
+    await persist(selection);
+    try {
+      if (agent?.session && selection.source === "conversation")
+        this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness });
+    } catch (error) {
+      const previous = this.hints.get(id);
+      if (previous) await persist(previous);
+      else await rm(file, {force:true});
+      throw error;
+    }
+    this.hints.set(id, selection);
     if (selection.harness === "codex") this.installPort(agent);
     else if (agent) await this.removePort(agent);
-    if (agent?.session && selection.source === "conversation")
-      this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness });
   }
   private async removePort(agent: any) {
     const dispose = this.ports.get(agent);
@@ -164,7 +180,7 @@ export class DshCodexBridge {
     await this.selections.get(id);
     const selection = await this.selection(id);
     const source = this.hints.has(id) ? selection.source ?? "task" : "project";
-    const running = this.ctx.agents.get(id)?.status === "running" || this.active.has(id);
+    const running = this.ctx.agents.get(id)?.status === "running" || this.ctx.agents.get(id)?.phase?.kind === "maintenance" || this.active.has(id);
     const available: Harness[] = ["dsh"];
     let reason: string | undefined;
     if (source === "task") reason = "自动任务使用派发时的 CLI，不能在此切换";
@@ -178,6 +194,12 @@ export class DshCodexBridge {
   }
   async selectConversation(id: string, harness: Harness): Promise<ConversationHarness> {
     if (!/^[\w-]{1,256}$/.test(id) || !["dsh", "codex"].includes(harness)) throw Error("执行对话或 CLI 无效");
+    if (!this.project(id)) throw Error("仅支持本地业务项目的工作对话");
+    if (!this.ctx.agents.get(id)) {
+      if (!this.ctx.sessionController?.agents) throw Error("当前宿主无法打开此历史对话");
+      const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+      if ("error" in resolved) throw resolved.error;
+    }
     if (this.selections.has(id)) throw Error("CLI 正在保存，请稍后重试");
     let release!: () => void;
     this.selections.set(id, new Promise<void>(resolve => { release = resolve; }));
@@ -191,7 +213,7 @@ export class DshCodexBridge {
         if (!codexProfile(this.ctx, this.model(id, project).provider)) throw Error("当前对话模型不支持 Codex CLI，请在模型菜单中选择 Responses 协议模型");
         await codexExecutable();
       }
-      if (this.ctx.agents.get(id)?.status === "running" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
+      if (this.ctx.agents.get(id)?.status === "running" || this.ctx.agents.get(id)?.phase?.kind === "maintenance" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
       const agent = this.ctx.agents.get(id);
       const temporaryPort = harness === "codex" && agent && !this.ports.has(agent);
       if (temporaryPort) this.installPort(agent);

@@ -36,6 +36,12 @@ test("Codex Work handoffs preserve user input and extract acceptance after compl
   const extract = (answer: string) => host.extractReport({} as any, answer, [], new AbortController().signal);
   assert.equal(readProgressionReport(await extract("核对完成，依据 src/a.ts:1")).status, "ready");
   await assert.rejects(extract("核对完成，尚缺文件"), /证据/);
+  (host as any).modelJson = async () => ({decisionQuote:"测试失败，尚未完成",report:{
+    ...record,status:"completed",evidence:["测试失败"],checks:[{criterion:"测试通过",passed:true,evidence:"测试失败"}]}});
+  await assert.rejects(host.extractReport({} as any,"测试失败，尚未完成",["测试通过"],new AbortController().signal), /证据/);
+  (host as any).modelJson = async () => ({decisionQuote:"完成",report:{...record,status:"completed",
+    evidence:["通过"],checks:[{criterion:"测试通过",passed:true,evidence:"通过"}]}});
+  await assert.rejects(host.extractReport({} as any,"测试未通过，尚未完成",["测试通过"],new AbortController().signal), /证据/);
   assert.equal(readProgressionReport(result).status, "ready");
 });
 

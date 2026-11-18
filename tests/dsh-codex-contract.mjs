@@ -285,7 +285,12 @@ try{
  assert.equal(requests.length,startRequests);results.unmarkedAndAuxiliaryPassThrough=true;
  projectHarness="dsh";
  assert.equal((await bridge.conversation(session.id)).harness,"codex","editing the project must preserve this conversation's CLI");
- await bridge.selectConversation(session.id,"dsh");checkNative();assert.equal(metricsProjection.stateOf(session).view.enabled,false);assert.equal(await chat("切回 DSH"),"Native DSH call");
+ await bridge.selectConversation(session.id,"dsh");checkNative();assert.equal(metricsProjection.stateOf(session).view.enabled,false);
+ let releaseMaintenance;
+ const nativeMaintenance=agent.runMaintenance(()=>new Promise(resolve=>releaseMaintenance=resolve));
+ await assert.rejects(bridge.selectConversation(session.id,"codex"),/正在运行/);
+ checkNative();releaseMaintenance();await nativeMaintenance;
+ assert.equal(await chat("切回 DSH"),"Native DSH call");
  const firstThread=JSON.parse(await readFile(join(root,"codex-threads",session.id+".json"),"utf8")).threadId;
  await bridge.selectConversation(session.id,"codex");
  assert.equal((await bridge.conversation(session.id)).source,"conversation");
