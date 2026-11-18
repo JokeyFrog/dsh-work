@@ -1,8 +1,12 @@
 ---
 status: current
-updated: 2026-11-17
+updated: 2026-11-18
 ---
 # 插件安装识别与更新发布
+
+## 0.3.7 稳定分发（2026-11-18）
+
+[0.3.7](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.7) 包含主控默认记忆查询、项目显式安装授权以及 Codex、DSH 会话隔离修正。源码为 `68ba58562c1c599942a4614061cd996fb32c45de`，ZIP SHA-256 为 `b2dbcf7b2a843b292bcdf6be0c44246039ffce353d0b4659c73598c989f82fc9`。本机 DSH 已更新并恢复同步，Windows 桌面实机验收待执行。[发布与本机验收](verification/2026-11-18-workbench-037-release.md)。
 
 ## 0.3.6 版本内容（2026-11-17）
 
@@ -20,7 +24,7 @@ updated: 2026-11-17
 
 工作台 0.3.0 引入 GitLab 更新。首版仍需按 [README](../README.md#安装)安装一次；后续在 Work 用户名右侧默认显示当前运行版本号，发现更新时显示带下载图标的“新版本”。入口为 28px 紧凑尺寸，与账号行的退出图标按钮等高，见[账号行验收](verification/2026-11-17-sidebar-account-row.md)。点击即下载、校验并准备新版本，窗口展示版本对照、下载百分比及安装进度，完成后显示带边框的“知道了”和“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。界面与[更新窗口验证](verification/2026-11-16-project-upgrade-ui.md)同步，已发布包的界面仍以对应 Release 为准。
 
-## 当前稳定分发（2026-11-17）
+## 0.3.5 历史稳定分发（2026-11-17）
 
 [0.3.5](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.5) 已发布，源提交 `6ff3c1d7998d40956134c93c4380edfb74f24e7b`，ZIP SHA-256 为 `35ed1ebbb18cccf16bb1cafa003e1f9df2a7bd49a4a99d65f462755e0806f65b`。远端文件回读、实际更新发现与隔离安装已通过；Windows 桌面尚未安装验收，见[发布记录](verification/2026-11-17-workbench-035-release.md)。
 
