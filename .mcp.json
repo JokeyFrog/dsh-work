@@ -8,6 +8,14 @@
     "codegraph-knowledge": {
       "command": "node",
       "args": ["scripts/codegraph/knowledge.mjs", "serve"]
+    },
+    "environment-transfer": {
+      "command": "uv",
+      "args": [
+        "run", "--with-requirements", ".agents/skills/environment-operations/requirements.txt",
+        "python", ".agents/skills/environment-operations/scripts/transfer_server.py",
+        "--repo-root", "."
+      ]
     }
   }
 }
