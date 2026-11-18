@@ -1,6 +1,5 @@
 # Start Codex with this repository as its working directory.
 [mcp_servers.codegraph]
-cwd = ".."
 command = "npx"
 args = ["--yes", "@colbymchenry/codegraph@1.6.0", "serve", "--mcp", "--path", "."]
 startup_timeout_sec = 120
@@ -9,7 +8,16 @@ CODEGRAPH_TELEMETRY = "0"
 DO_NOT_TRACK = "1"
 
 [mcp_servers.codegraph-knowledge]
-cwd = ".."
 command = "node"
 args = ["scripts/codegraph/knowledge.mjs", "serve"]
 startup_timeout_sec = 120
+
+[mcp_servers.environment-transfer]
+command = "uv"
+args = [
+  "run", "--with-requirements", ".agents/skills/environment-operations/requirements.txt",
+  "python", ".agents/skills/environment-operations/scripts/transfer_server.py",
+  "--repo-root", ".",
+]
+startup_timeout_sec = 120
+tool_timeout_sec = 3600
