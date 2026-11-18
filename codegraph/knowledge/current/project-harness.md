@@ -4,7 +4,10 @@ updated: 2026-11-18
 ---
 # 项目执行底座
 
-2026-11-18 已安装 0.3.7 在本机真实启动 Codex CLI，以只读权限调用原生命令并完成 Grok 4.5 回合。新建对话的初始模型继承另待复核。[真实验证](../../../docs/verification/2026-11-18-codex-memory-live.md)
+Codex 回合写入 DSH 的最终回复包含模型来源与宿主流数组。原生 CLI 的过程、线程及工具结果由插件事件留存。真实旧会话和项目选模已复核。[恢复记录](../../../docs/verification/2026-11-18-controller-session-recovery.md#codex-项目旧对话)
+
+
+2026-11-18 已安装 0.3.7 在本机真实启动 Codex CLI，以只读权限调用原生命令并完成 Grok 4.5 回合。该轮手动选择了模型。[真实验证](../../../docs/verification/2026-11-18-codex-memory-live.md)
 
 2026-11-18 工作台 0.3.7 已发布并更新至本机 DSH，实际运行、备份和验证范围见[发布与本机验收](../../../docs/verification/2026-11-18-workbench-037-release.md)。
 
