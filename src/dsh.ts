@@ -3,6 +3,7 @@ import { hostPlatform } from "./host-platform.js";
 import { LoginRedactions, redactLogin } from "./controller-credentials.js";
 import { AbortableCalls } from "./abortable-calls.js";
 import { catalogSlotsSchema, closureReviewSchema, projectUnderstandingSchema, todoIdentityReviewSchema } from "./controller-schema.js";
+import { controllerDisplayEvent, controllerRecordMessage, controllerRecordType } from "./controller-record.js";
 import { transcriptEntries, type TranscriptEntry } from "./controller-transcript.js";
 import { type NativeEntry } from "./controller-context.js";
 import { inputBudget, allocateTokens, type ContextComplexity } from "./context-budget.js";
@@ -155,6 +156,7 @@ export class DshHost implements Host {
     private packageRoot: string,
     codexSdk?: CodexInputSdk,
     codexRuntime?: CodexRuntime,
+    private readonly appendRecord = codexSdk?.appendRecord,
   ) {
     this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}));
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
@@ -251,7 +253,7 @@ export class DshHost implements Host {
         this.transcripts.delete(session.id);
         if (event.type === 'turn/end') void this.memoryTools?.finished(session.id).catch(() => {});
         if (this.controllerSessions.has(session.id)) {
-          if (["user/message", "assistant/message"].includes(event.type)) this.recordListener?.(session.id);
+          if (["user/message", "assistant/message", controllerRecordType].includes(event.type)) this.recordListener?.(session.id);
           const internal = this.internalPrompts.delete(event.data.source?.rpcId) || /^(?:amr-(?:notice|hikbot|record|memory):|controller:|controller-context:)/.test(event.data.source?.rpcId ?? "");
           if (event.type === "user/message" && event.data.source?.kind === "user" && !internal) {
             const text = (event.data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
@@ -853,7 +855,8 @@ export class DshHost implements Host {
     if ("error" in resolved) throw resolved.error;
     const events = resolved.agent.session.snapshotEvents(afterSeq + 1);
     const records: { seq: number; role: "assistant" | "record"; text: string }[] = [];
-    for (const event of events) {
+    for (const raw of events) {
+      const event = controllerDisplayEvent(raw);
       if (event.surfaceOp !== "append" || !["user/message", "assistant/message"].includes(event.type)) continue;
       const user = event.type === "user/message", message = user ? event.data : event.data.message;
       const rpc = message.source?.rpcId ?? "";
@@ -871,8 +874,12 @@ export class DshHost implements Host {
     signal?.throwIfAborted();
     if ("error" in resolved) throw resolved.error;
     const session = resolved.agent.session, rpcId = "amr-record:" + key;
-    if (!session.snapshotEvents().some((e: any) => e.type === "user/message" && e.data.source?.rpcId === rpcId))
-      session.append("user/message", { id: rpcId, role: "user", source: { kind: "user", rpcId }, content: [{ type: "text", text }] }, { surfaceOp: "append" });
+    const exists = session.snapshotEvents().some((event: any) =>
+      (event.type === "user/message" ? event.data : controllerRecordMessage(event))?.source?.rpcId === rpcId);
+    if (!exists) {
+      if (!this.appendRecord) throw Error("当前 DSH 缺少主控进展记录接口");
+      this.appendRecord(session, controllerRecordType, { id: rpcId, role: "user", source: { kind: "user", rpcId }, content: [{ type: "text", text }] });
+    }
     await this.ctx.sessions.flush(session);
     signal?.throwIfAborted();
   }
@@ -916,7 +923,8 @@ export class DshHost implements Host {
     const observation = await this.ctx.sessionQuery.observeSession(id, { signal: AbortSignal.timeout(ASSISTANT_TIMEOUT_MS), projectionMode: "none" });
     try {
     const entries: NativeEntry[] = [], pending: NativeEntry[] = [];
-    for (const event of observation.events) {
+    for (const raw of observation.events) {
+      const event = controllerDisplayEvent(raw);
       const data = event.data;
       if (event.type === "turn/start") pending.length = 0;
       if (event.type === "user/message" || event.type === "assistant/message" || event.type === "compaction/summary") {

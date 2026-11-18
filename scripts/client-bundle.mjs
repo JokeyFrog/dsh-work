@@ -7,5 +7,5 @@ export async function clientBundle() {
   const source = await readFile("src/client.js", "utf8");
   const marker = "/* AMR_CODEX_CHAT_INSTALL */";
   if (!source.includes(marker)) throw Error("Codex native client installation marker is missing");
-  return helper.outputFiles[0].text + "\n" + source.replace(marker, 'AmrCodexChat.installCodexChat(ctx, React, require("@deepseek-ai/dsh-client-ui-primitives"), decorate); AmrCodexChat.installConversationHarness(ctx, React, require("@deepseek-ai/dsh-client-ui-primitives"), api, () => Boolean(useMode().account), decorate);');
+  return helper.outputFiles[0].text + "\n" + source.replace(marker, 'AmrCodexChat.installControllerRecordChat(ctx.uiConversation.events); AmrCodexChat.installCodexChat(ctx, React, require("@deepseek-ai/dsh-client-ui-primitives"), decorate); AmrCodexChat.installConversationHarness(ctx, React, require("@deepseek-ai/dsh-client-ui-primitives"), api, () => Boolean(useMode().account), decorate);');
 }

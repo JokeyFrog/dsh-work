@@ -10,6 +10,7 @@ def verify_native_chat(page, base, out):
         page.wait_for_load_state('networkidle')
         assert not errors, {"errors":errors,"detail":page.evaluate("globalThis.__nativeFixtureError") }
         expect(page.locator('[data-native-case="replay"]')).to_be_visible()
+        expect(page.locator('[data-native-case="controller-record"]').get_by_text('主控进展已保存', exact=True)).to_be_visible()
         states = {}
         for name in ['live', 'answer-live', 'settled', 'closed', 'replay']:
             section = page.locator('[data-native-case="' + name + '"]')

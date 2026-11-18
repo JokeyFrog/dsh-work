@@ -1,3 +1,4 @@
+import { controllerDisplayEvent } from "./controller-record.js";
 import type { Workbench } from "./workbench.js";
 
 export function controllerSegments(w:Workbench,before?:string) {
@@ -23,7 +24,8 @@ export interface TranscriptEntry {
 
 // Presentation only: never feed this combined transcript into a model request.
 export function transcriptEntries(id: string, events: readonly any[]): TranscriptEntry[] {
-  return events.flatMap(event => {
+  return events.flatMap(raw => {
+    const event = controllerDisplayEvent(raw);
     if (event.surfaceOp !== "append" || !["user/message", "assistant/message"].includes(event.type)) return [];
     const user = event.type === "user/message", message = user ? event.data : event.data.message;
     if (user && message.source?.kind !== "user") return [];
