@@ -56,11 +56,11 @@ export class MemoryTools {
     return this.w.s.account?.username === owner && !memoryPaused(this.w.s) ? allowed : [];
   }
   async finished(id: string) { await this.w.memory.finishConversation(id); }
-  async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current") {
+  async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current", preparingController = false) {
     if (!agent?.ctx?.tools?.register) return;
     if (!this.w.s.account || memoryPaused(this.w.s)) { this.clear(agent.id); return; }
     const owner = this.w.s.account.username;
-    const isController = this.w.controller.project?.chatSessionId === agent.id;
+    const isController = preparingController || this.w.controller.project?.chatSessionId === agent.id;
     if (!isController && !projectAllowed) { this.clear(agent.id); return; }
     let pendingWorkspace: string | undefined;
     let installation;

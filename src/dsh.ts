@@ -998,7 +998,9 @@ export class DshHost implements Host {
       this.controllerSessions.add(id);
     }
     resolved.agent.model.select(await this.sessionModel(assistant));
-    await this.memoryTools?.bind(resolved.agent, AbortSignal.timeout(15000), false);
+    // A rotation creates its next Agent before the active controller pointer moves.
+    // Register now; the scoped activation condition still requires the active pointer.
+    await this.memoryTools?.bind(resolved.agent, AbortSignal.timeout(15000), false, "current", true);
     return id;
   }
   async controllerNotice(assistant: Assistant, id: string, text: string, signal: AbortSignal) {
