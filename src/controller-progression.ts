@@ -172,7 +172,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     return previous && !previous.resumedFromRunId && incompleteDelivery(t,w.s.runs) === previous &&
       previous.progression?.contentKey === todoInputKey(t) && !t.progression?.evidencePending &&
       !t.needsClarification && !t.questions?.length && t.projectId === target.id &&
-      (previous.reportRepair?.state === "failed" || !previous.result?.includes("AMR_RESULT\n")) &&
+      (previous.reportRepair?.state === "failed" || !(previous.reportRepair?.result ?? previous.result)?.includes("AMR_RESULT\n")) &&
       activity?.absentRequestIds?.includes(t.id) && !activity.unavailable.includes("pullRequests") &&
       !activity.requests?.[t.id] && activity.checkedAt >= previous.createdAt && Date.now() - activity.checkedAt < 60000;
   };
@@ -274,6 +274,7 @@ export function finishProgression(w: Workbench, run: Run) {
     if (run.progression.contentKey && run.progression.contentKey !== todoInputKey(t) || t.progression.evidencePending) {
       t.state="pending";t.progression.phase="review";t.progression.nextStep="调查期间收到补充，复核新证据后继续";return;
     }
+    if (run.reportRepair?.state === "failed" && run.harness === "codex") throw Error(run.reportRepair.error ?? "验收提取失败");
     const report = readProgressionReport(run.reportRepair?.result ?? run.result ?? "");
     if (report.status === "completed" && (!t.acceptance?.length || !report.evidence.length ||
       !t.acceptance.every(a => report.checks.some(c => c.criterion === a && c.passed && c.evidence.trim())) ||

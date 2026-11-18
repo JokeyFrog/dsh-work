@@ -28,6 +28,12 @@ export async function projectRoute(
     const { sessionId } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/) }).strict().parse(input);
     return { selection: await w.host.conversationHarness?.(sessionId) ?? null };
   }
+  if (!read && route === "sessions/harness/files") {
+    const file = z.object({ attachmentId: z.string().regex(/^sha256:[a-f0-9]{64}$/), bytes: z.number().int().nonnegative(),
+      name: z.string().min(1).max(255).regex(/^[^/\\\x00-\x1f]+$/).refine(name => name !== "." && name !== "..") });
+    const { sessionId, files } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), files: z.array(file).max(100) }).strict().parse(input);
+    return { paths: await w.host.codexFilePaths?.(sessionId, files) ?? [] };
+  }
   if (!read && route === "sessions/harness/select") {
     const { sessionId, harness } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), harness: z.enum(["dsh", "codex"]) }).strict().parse(input);
     if (!w.host.selectConversationHarness) throw Error("当前宿主不支持对话 CLI 切换");

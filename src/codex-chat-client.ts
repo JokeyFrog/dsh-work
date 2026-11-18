@@ -18,7 +18,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
   });
   registry.register({
     kind: "amr-codex-metadata", target: "chat",
-    match: Object.fromEntries(["plugin:amr-codex/thread", "plugin:amr-codex/checkpoint", "plugin:amr-codex/metrics", "plugin:amr-codex/runtime"].map(type => [type, (e: any) => ({ id: String(e.seq), role: "start", exclusive: true })])),
+    match: Object.fromEntries(["plugin:amr-codex/selection", "plugin:amr-codex/thread", "plugin:amr-codex/checkpoint", "plugin:amr-codex/metrics", "plugin:amr-codex/runtime"].map(type => [type, (e: any) => ({ id: String(e.seq), role: "start", exclusive: true })])),
     start: () => ({}), update: () => ({}),
     buildViewNode: () => null,
   });

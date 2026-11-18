@@ -14,7 +14,7 @@ import { OaAuth } from "./oa-auth.js";
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
-import { codexMetricsProjection } from "./codex-metrics.js";
+import { codexMetricsProjection, conversationHarnessProjection } from "./codex-metrics.js";
 export const name = "amr-test-work";
 export const inject = [
   "webServer",
@@ -53,9 +53,9 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
     if (typeof agent.emitAgentEvent === "function" && typeof session.appendPluginRecord === "function") codexSdk = { ...llm, appendRecord: session.appendPluginRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
   await ctx.sessionProjections.register(codexMetricsProjection);
+  await ctx.sessionProjections.register(conversationHarnessProjection);
   const codexRuntime = new CodexRuntime(root);
   const host = new DshHost(ctx, root, packageRoot,codexSdk,codexRuntime);
-  await host.ready();
   ctx.effect(() => () => host.dispose());
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(
@@ -71,6 +71,7 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   await workbench.init();
+  await host.ready();
   if (disposed) return;
   const handler = createHandler(workbench, packageRoot, req => {
     const admission = ctx.connection.admit(req);

@@ -66,6 +66,10 @@ test("durable metrics survive replay/fork, replace snapshots and preserve absent
   assert.equal(fork.view.usage?.totalTokens, 720); assert.equal(fork.view.stats.turns, 2);
   assert.equal(projection.wire.view(fork).stats.decodeMs, 0);
   assert.equal(projection.apply(fork, { type: "request/header" }).view.enabled, false);
+  const switched = projection.apply(fork, {type:"plugin:amr-codex/selection", data:{harness:"dsh"}});
+  assert.equal(switched.view.enabled, false);
+  assert.deepEqual(switched.view.stats, fork.view.stats);
+  assert.equal(projection.apply(fork, {type:"turn/start", data:{turn:3}}).view.enabled, false);
   const late = projection.apply(fork, { type: "plugin:amr-codex/metrics", data: { runId: "one", turn: 1, metrics: run.accept(update(tokens(50, 0, 10), undefined, "child")) } });
   assert.equal(late.view.usage?.totalTokens, 780);
   assert.equal(late.view.stats.turns, 2);

@@ -11,10 +11,16 @@ import packageInfo from "../package.json" with { type: "json" };
 
 export type CodexNotification = { method: string; params?: any };
 export type CodexRun = (() => void) & {
-  steer(prompt: string, images?: WorkerImage[]): Promise<void>;
+  steer(prompt: string, images?: WorkerImage[], nativeInputs?: Record<string, unknown>[]): Promise<void>;
   threadId: string;
   settled: Promise<void>;
 };
+function textAndImages(prompt: string, images: WorkerImage[]) {
+  return [
+    {type: "text", text: prompt, text_elements: []},
+    ...images.map(image => ({type: "image", url: `data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),
+  ];
+}
 type Outcome = Awaited<ReturnType<Host["observe"]>>;
 type Pending = {
   resolve: (value: any) => void;
@@ -35,6 +41,7 @@ export interface CodexHarnessInput {
   prompt: string;
   images: WorkerImage[];
   nativeInputs?: Record<string, unknown>[];
+  orderedInputs?: Record<string, unknown>[];
   message(text: string): void;
   finished(outcome: Outcome): Promise<void>;
   delta?: (text: string) => void;
@@ -293,16 +300,16 @@ export class CodexHarness {
           threadId, cwd:input.cwd, model:input.model.model,
           ...codexTurnPolicy(input.policy, input.cwd),
           ...(input.model.effort ? {effort:input.model.effort} : {}),
-          input:[{type:"text",text:input.prompt,text_elements:[]},...input.images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`})),...(input.nativeInputs ?? [])],
+          input: [...(input.orderedInputs ?? textAndImages(input.prompt, input.images)), ...(input.nativeInputs ?? [])],
         });
         turnId=started.turn?.id ?? turnId;
         if (input.notification && turnId) observers.set(turnId,input.notification);
         if (input.signal?.aborted) cancel();
         interrupt();
         const owner=input;
-        return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[])=>{
+        return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[],nativeInputs?:Record<string, unknown>[])=>{
           if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
-          await request("turn/steer",{threadId,expectedTurnId:turnId,input:[{type:"text",text:prompt,text_elements:[]},...images.map(image=>({type:"image",url:`data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`}))]});
+          await request("turn/steer",{threadId,expectedTurnId:turnId,input: nativeInputs ?? textAndImages(prompt, images)});
         }});
       } catch(error) {
         await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":cancelling?"Codex CLI 任务已在提交前停止":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});

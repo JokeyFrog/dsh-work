@@ -3,7 +3,7 @@ import { codexUserMessage, type CodexInputSdk } from "./codex-input.js";
 
 /** Adapt DSH's public conversation I/O. No DSH model step, prompt, tools or compaction runs here. */
 export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
-  selected: () => boolean, execute: (request: any) => AsyncIterable<any>) {
+  selected: () => boolean, execute: (request: any) => AsyncIterable<any>, changing = () => false) {
   const own = new Map<string, PropertyDescriptor | undefined>();
   const original = { send: agent.send, cancel: agent.cancel, whenIdle: agent.whenIdle, runMaintenance: agent.runMaintenance };
   let prototype = agent;
@@ -89,6 +89,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
   }
   replace("status", { get: () => activity ? "running" : nativeStatus() });
   replace("send", { value(message: any, target: string, wakeup: boolean) {
+    if (changing()) throw Error("CLI 正在保存，请稍后重试");
     if (!activity && (!selected() || nativeStatus() === "running")) return original.send.call(agent, message, target, wakeup);
     if (!codexUserMessage(message)) return;
     if (disposed) throw Error("Codex 对话已关闭");
@@ -106,6 +107,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
     do { await activity; await original.whenIdle.call(agent); } while (activity);
   } });
   replace("runMaintenance", { value(job: any) {
+    if (changing()) throw Error("CLI 正在保存，请稍后重试");
     if (activity) throw Error("对话正在运行");
     maintenance = true;
     try {
@@ -116,7 +118,7 @@ export function codexConversation(agent: any, ctx: any, sdk: CodexInputSdk,
     } catch (error) { maintenance = false; throw error; }
   } });
   return async () => {
-    disposed = true; abort?.abort({ kind: "disposed" }); await activity;
+    disposed = true; abort?.abort({ kind: "disposed" }); if (activity) await activity;
     for (const [name, descriptor] of own) {
       if (descriptor) Object.defineProperty(agent, name, descriptor);
       else delete agent[name];

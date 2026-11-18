@@ -9,7 +9,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { DshHost } from "../src/dsh.ts";
-import { readProgressionReport } from "../src/controller-progression.ts";
 import { MemoryTools } from "../src/memory-tools.ts";
 import { CodexHarness } from "../src/codex-harness.ts";
 import { codexMetricsProjection } from "../src/codex-metrics.ts";
@@ -80,8 +79,8 @@ const server=createServer(async(req,res)=>{
    const current=JSON.stringify(body.input.findLast(m=>m.role==="user"&&JSON.stringify(m).includes("九张图片")));
    const count=(current.match(/data:image\/png;base64,/g)??[]).length;assert.equal(count,9);output=[message(finalText)];
   }else if(mode==="work-report"){
-   assert.ok(inputs.includes("AMR_RESULT"),"explicit Work acceptance contract must reach native Codex");
-   output=[message("核对完成\nAMR_RESULT\n"+JSON.stringify({status:"ready",summary:"已核对项目",questions:[],nextStep:"修复",evidence:["README.md"],checks:[]}))];
+   assert.ok(!inputs.includes("AMR_RESULT"),"Work acceptance instructions must stay outside native Codex");
+   output=[message("调查已完成，依据 README.md。")];
   }else output=[message(finalText)];
   res.writeHead(200,{"Content-Type":"text/event-stream"});
   const event=(type,data)=>res.write("data: "+JSON.stringify({type,...data})+"\n\n");
@@ -152,6 +151,8 @@ ctx.on("agent/assistant-stream",({agent:subject,frame})=>{
 const sessions=new SessionStore(ctx);sessions.flush=async()=>{};const leave=sessions.enter(session);await sessions.announce(session);
 const agents=new AgentRegistry(ctx);
 agent=new ReactLoopAgent(ctx,session.id,{provider:"fixture",model:"fixture-coder"},session,{modelSelection:()=>modelState,inbox:()=>inboxState},0,new AbortController().signal);
+const nativeMethods = [agent.send, agent.cancel, agent.whenIdle, agent.runMaintenance];
+const checkNative = () => assert.deepEqual([agent.send, agent.cancel, agent.whenIdle, agent.runMaintenance], nativeMethods);
 const detach=agents.enter(agent);await agents.announce(agent,"startup");
 ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id,"native-dsh-preserved"]}]});
 const harness=new CodexHarness({home});
@@ -172,9 +173,9 @@ const host=new DshHost(ctx,root,root,{...llmSdk,appendRecord:appendPluginRecord,
 const bridge=host.codex; bridge.runner=harness;
 await mkdir(join(cwd,".dsh"));await writeFile(join(cwd,".dsh/memory-center.json"),"invalid JSON");
 const memory=new MemoryTools({s:{account:{username:"fixture"},paused:false,projects:[{name:"fixture",target:{kind:"local",path:await realpath(cwd)}}]},controller:{},memory:{installationSession:async()=>undefined,finishConversation:async()=>{}}},ctx);
-// The exact memory plugin failure remains reachable under DSH, while Codex never binds it.
-await assert.rejects(memory.bind(agent,new AbortController().signal),/JSON/);
-host.memoryTools={bind:async(subject,signal,allowed)=>{if(await bridge.enabled(subject.id))await memory.bind(subject,signal,allowed);},finished:async()=>{}};
+// An uninstalled config is ignored under DSH. Codex never binds memory tools.
+await memory.bind(agent,new AbortController().signal);
+host.memoryTools={remove(){},bind:async(subject,signal,allowed)=>{if(await bridge.enabled(subject.id))await memory.bind(subject,signal,allowed);},finished:async()=>{}};
 const {BasicCompactionEngine}=await load("dsh-compaction-basic");
 const compression=new BasicCompactionEngine(ctx,{auto:true});
 let codexPreparation=0,pressureCalls=0;
@@ -284,7 +285,12 @@ try{
  assert.equal(requests.length,startRequests);results.unmarkedAndAuxiliaryPassThrough=true;
  projectHarness="dsh";
  assert.equal((await bridge.conversation(session.id)).harness,"codex","editing the project must preserve this conversation's CLI");
- await bridge.selectConversation(session.id,"dsh");assert.equal(await chat("切回 DSH"),"Native DSH call");
+ await bridge.selectConversation(session.id,"dsh");checkNative();assert.equal(metricsProjection.stateOf(session).view.enabled,false);
+ let releaseMaintenance;
+ const nativeMaintenance=agent.runMaintenance(()=>new Promise(resolve=>releaseMaintenance=resolve));
+ await assert.rejects(bridge.selectConversation(session.id,"codex"),/正在运行/);
+ checkNative();releaseMaintenance();await nativeMaintenance;
+ assert.equal(await chat("切回 DSH"),"Native DSH call");
  const firstThread=JSON.parse(await readFile(join(root,"codex-threads",session.id+".json"),"utf8")).threadId;
  await bridge.selectConversation(session.id,"codex");
  assert.equal((await bridge.conversation(session.id)).source,"conversation");
@@ -329,7 +335,7 @@ try{
  const workId=await host.start({kind:"local",workspaceId:"project",name:"fixture",path:cwd},
   {provider:"fixture",model:"fixture-coder",name:"fixture",path:cwd},"核对 README.md 后交回调查结果","work-report",async()=>{},false,true,"standard",[],undefined,"amr-result","codex");
  await agents.get(workId).whenIdle();
- const receipt=await host.observe(workId);assert.equal(receipt.state,"done");assert.equal(readProgressionReport(receipt.result).status,"ready");results.workReportThroughNativeCli=true;
+ const receipt=await host.observe(workId);assert.equal(receipt.state,"done");assert.equal(receipt.result,"调查已完成，依据 README.md。");results.workPromptPreserved=true;
  const homeText=await readFile(join(root,"codex-threads",session.id+".json"),"utf8");assert.ok(!homeText.includes(key));
  await writeFile(".runtime/native-chat-compat/native-sdk-results.json",JSON.stringify({result:"PASS",...results,requests:requests.length},null,2));
  console.log(JSON.stringify({result:"PASS",...results,requests:requests.length}));

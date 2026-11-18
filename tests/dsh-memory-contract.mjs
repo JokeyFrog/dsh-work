@@ -38,8 +38,8 @@ try {
   let directory = root;
   const project = { id: 'project-one', name: '测试项目', target: { kind: 'local', path: root, workspaceId: 'workspace' } };
   const w = { s: { account: { username: 'tester' }, paused: false, projects: [project] }, controller: { project: { chatSessionId: controller.id } },
-    memory: { installationSession: async () => undefined, base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
-  const bridge = new MemoryTools(w, { workingDirectory: { ensure: async () => directory } });
+    memory: { installedServices: async () => new Map([['query',{id:'query',alias:'query',url:'http://memory.test/query-mcp'}]]), installationSession: async () => undefined, base: 'http://memory.test', catalog: async () => ({ skills: [], mcps: [] }), rpc: async () => ({ tools: [{ name: 'query' }] }) } };
+  const bridge = new MemoryTools(w, {workspaceRegistry:{list:()=>[{id:'workspace', sessionIds:[projectAgent.id]}]}, workingDirectory: { ensure: async () => directory } });
   const signal = new AbortController().signal;
   await bridge.bind(controller, signal); await bridge.bind(projectAgent, signal);
   const main = registry.definitions(controller), projectTools = registry.definitions(projectAgent);
@@ -66,6 +66,30 @@ try {
   directory = resolve(root, '..');
   await assert.rejects(tool.execute({ tool: 'tools/list' }, { agent: projectAgent, signal }), /项目或账号已变化/);
   directory = root;
+  const resolved = async agent => {
+    const set = await registry.resolve({agent, signal, modelSelection:{provider:'fixture',model:'fixture'}});
+    try { return registry.definitions(agent, set).map(tool => tool.name); } finally { set.dispose(); }
+  };
+  await bridge.bind(other, signal);
+  assert.deepEqual(await resolved(other), ['bash'], 'same directory without project membership');
+  const file = join(root, '.dsh/memory-center.json');
+  const config = JSON.stringify({version:1,servers:[{id:'query',alias:'query',url:'http://memory.test/query-mcp'}]});
+  await writeFile(file,config.replace('/query-mcp','/other-mcp'));
+  assert.deepEqual(await resolved(projectAgent), ['bash'], 'same-origin endpoint is still bound to its install receipt');
+  await assert.rejects(tool.execute({tool:'tools/list'},{agent:projectAgent,signal}), /撤销/);
+  await rm(file);
+  assert.deepEqual(await resolved(projectAgent), ['bash'], 'next model request after removal');
+  await bridge.bind(projectAgent, signal);
+  assert.deepEqual(registry.definitions(projectAgent).map(t=>t.name), ['bash']);
+  await writeFile(file, 'malformed');
+  await bridge.bind(projectAgent, signal);
+  assert.deepEqual(await resolved(projectAgent), ['bash']);
+  await writeFile(file, config);
+  await bridge.bind(projectAgent, signal);
+  assert.ok((await resolved(projectAgent)).includes(tool.name));
+  w.memory.installedServices = async () => new Map();
+  assert.deepEqual(await resolved(projectAgent), ['bash'], 'a copied config cannot grant a capability');
+  await assert.rejects(tool.execute({ tool:'tools/list' }, {agent:projectAgent,signal}), /撤销/);
   const installationAgent = { id: 'installation' };
   const installationScope = createScope(ctx, installationAgent); installationAgent.ctx = installationScope.ctx;
   const requestId = '41ff3a72-cf54-4dcb-949c-509d87985f23';
@@ -89,6 +113,9 @@ try {
     workingDirectory:{ensure:async()=>root},sessionController:{create:async input=>{createCalls.push(input);return {sessionId:input.sessionId};},prompt:async input=>{prompts.push(input);}}},root,resolve('.'));
   host.memoryTools = bridge;
   await host.memoryInstallConversation({provider:'fixture',model:'no-model-call'}, {id:project.id,name:project.name,path:root,workspaceId:'target-workspace'}, installationAgent.id,'fixture installation context',requestId,signal);
+  assert.equal(await host.codex.enabled(installationAgent.id), false);
+  const {readFile} = await import('node:fs/promises');
+  assert.deepEqual(JSON.parse(await readFile(join(root,'harness-sessions',installationAgent.id+'.json'),'utf8')), {harness:'dsh'});
   assert.deepEqual(createCalls,[{workspaceId:'target-workspace',sessionId:installationAgent.id}]);
   assert.equal(prompts.length,1); assert.equal(prompts[0].sessionId,installationAgent.id); assert.equal(prompts[0].content[0].text,'fixture installation context');
   assert.equal(models[0].model,'no-model-call');

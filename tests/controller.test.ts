@@ -3698,6 +3698,29 @@ test("stable question IDs permit polite wording and malformed legacy reports get
   assert.equal(repairs,1);assert.equal(todo.progression?.phase,"waiting");assert.equal(todo.questionItems?.[0]?.id,"device-model");assert.match(w.s.replies[0]!.text,/麻烦确认设备型号/);
 });
 
+test("Work extracts a plain Codex reply once and keeps the original investigation evidence", async t => {
+  const {w, host, local} = await fixture(t);
+  local.harness = "codex";
+  const m = message("plain-codex");
+  w.s.messages.push(m);
+  host.control = async () => ({...empty(),items:[{...draft(m),action:"change",acceptance:["测试通过"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});
+  askFor(host,()=>[{kind:"project",id:local.id}]);
+  await w.controller.run();
+  const raw = "调查完成，在 src/input.ts 找到原因。";
+  host.observe = async () => ({state:"done",result:raw});
+  let calls = 0;
+  host.extractReport = async (_assistant, text, acceptance) => {
+    assert.equal(text, raw);
+    assert.deepEqual(acceptance, ["测试通过"]);
+    calls++;
+    return "AMR_RESULT\n" + JSON.stringify({status:"ready",summary:"调查完成",questions:[],nextStep:"修复",evidence:["src/input.ts"],checks:[]});
+  };
+  await w.observeRuns(); await w.observeRuns();
+  const todo = w.s.todos[0]!, run = w.s.runs.find(r=>r.id===todo.runId)!;
+  assert.equal(calls, 1); assert.equal(run.result, raw); assert.equal(todo.progression?.phase, "ready");
+  assert.deepEqual(todo.progression.evidence, ["src/input.ts"]);
+});
+
 test("default high-match implementation delivers an MR for review and keeps the todo open",async t=>{
   const {w,host,local}=await fixture(t);const m=message("automatic-code");w.s.messages.push(m);
   host.control=async()=>({...empty(),items:[{...draft(m),action:"change",acceptance:["单深位为 null"],projectMatches:[{projectId:local.id,score:1,reason:"职责",messageIds:[m.id]}]}]});askFor(host,()=>[{kind:"project",id:local.id}]);await w.controller.run();const todo=w.s.todos[0]!;

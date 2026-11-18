@@ -12,8 +12,14 @@ def verify_conversation_cli(page, base, out):
     mutations = []
     fail_next = [False]
 
+    reads = []
     def respond(route):
         body = route.request.post_data_json
+        if route.request.url.endswith('/files'):
+            paths = ['/fixture/示例.txt'] if choices.get(body.get('sessionId'), {}).get('harness') == 'codex' else []
+            route.fulfill(json={'paths': paths})
+            return
+        reads.append(body)
         selected = choices.get(body['sessionId'])
         if route.request.url.endswith('/select'):
             mutations.append(body)
@@ -25,7 +31,7 @@ def verify_conversation_cli(page, base, out):
             choices[body['sessionId']] = selected
         route.fulfill(json={'selection': selected})
 
-    page.route('**/amr-test-work/api/sessions/harness**', respond)
+    page.context.route('**/amr-test-work/api/sessions/harness**', respond)
     page.goto(base + '/native-codex?audit=cli')
     page.wait_for_load_state('networkidle')
     control = page.locator('.amr-conversation-cli-trigger')
@@ -42,6 +48,18 @@ def verify_conversation_cli(page, base, out):
     styles = lambda locator: locator.evaluate('(el) => {const s=getComputedStyle(el);return {font:s.fontSize,lineHeight:s.lineHeight,height:el.getBoundingClientRect().height,border:s.borderWidth,bg:s.backgroundColor};}')
     assert styles(preset) == styles(control), (styles(preset), styles(control))
 
+    expect(page.get_by_text('/fixture/示例.txt', exact=True)).to_be_visible()
+    baseline = len(reads)
+    page.wait_for_timeout(5300)
+    assert len(reads) == baseline, 'idle picker should make no requests'
+    choices['conversation']['harness'] = 'dsh'
+    page.evaluate('globalThis.__cliFixture.updated()')
+    expect(control).to_have_text('DSH')
+    expect(page.get_by_text('/fixture/示例.txt', exact=True)).to_have_count(0)
+    choices['conversation']['harness'] = 'codex'
+    page.evaluate('globalThis.__cliFixture.updated()')
+    expect(control).to_have_text('Codex CLI')
+
     def pick(label):
         control.click()
         menu = page.get_by_role('menu').last
@@ -51,7 +69,13 @@ def verify_conversation_cli(page, base, out):
         expect(control).to_be_enabled()
 
     page.get_by_label('对话草稿').fill('切换后保留的未发送内容')
+    peer = page.context.new_page()
+    peer.goto(page.url)
+    peer_control = peer.locator('.amr-conversation-cli-trigger')
+    expect(peer_control).to_have_text('Codex CLI')
     pick('DSH')
+    expect(peer_control).to_have_text('DSH')
+    peer.close()
     expect(page.get_by_label('对话草稿')).to_have_value('切换后保留的未发送内容')
     assert choices['other']['harness'] == 'dsh'
     pick('Codex CLI')

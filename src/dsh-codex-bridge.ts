@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Host, Harness, ConversationHarness } from "./types.js";
@@ -27,6 +27,7 @@ export class DshCodexBridge {
   private closed = false;
   private ports = new Map<any, () => Promise<void>>();
   readonly ready: Promise<void>;
+  private noSavedSelection = new WeakSet<object>();
   private hints = new Map<string, Selection>();
   private uncertainSessions = new Set<string>();
   private active = new Map<string, Active>();
@@ -41,7 +42,18 @@ export class DshCodexBridge {
     private runner = new CodexHarness(),
   ) {
     ctx.on("agent/created", async ({ agent }: any) => { this.defaultModel(agent); await this.attach(agent); });
-    this.ready = Promise.all((ctx.agents?.list?.() ?? []).map((agent: any) => this.attach(agent))).then(() => {});
+    ctx.on("domain/changed", (change: any) => {
+      if (change.domain !== "workspace" || change.table !== "workspaces" || change.operation !== "put") return;
+      const project = this.resolveProject?.(String(change.key));
+      if (!project) return;
+      for (const id of change.value.sessionIds ?? []) {
+        const agent = this.ctx.agents.get(id);
+        if (!agent || this.inherited.has(agent.session) || this.hints.has(id)) continue;
+        this.defaultModel(agent, project);
+        if (this.inheritHarness(agent.session, project) === "codex") this.installPort(agent);
+      }
+    });
+    this.ready = this.refreshAgents();
     ctx.on("agent/inbox/inserted", ({ agent }: any) => {
       const run = this.active.get(agent.id);
       if (run && !run.done) { this.steer(run); return; }
@@ -95,15 +107,26 @@ export class DshCodexBridge {
     });
   }
   private async attach(agent: any) {
-    if (this.ports.has(agent) || !agent.send) return;
-    await this.enabled(agent.id);
-    if (this.closed || this.ports.has(agent) || this.ctx.agents.get(agent.id) !== agent) return;
+    if (!agent.send) return;
+    if (await this.enabled(agent.id)) this.installPort(agent);
+  }
+  async refreshAgents(workspaceId?: string) {
+    const workspace = workspaceId && this.ctx.workspaceRegistry?.list().find((w: any) => String(w.id) === workspaceId);
+    for (const agent of this.ctx.agents?.list?.() ?? []) {
+      if (workspaceId && !workspace?.sessionIds.includes(agent.id)) continue;
+      try {
+        this.defaultModel(agent);
+        await this.attach(agent);
+      } catch (error) { this.ctx.logger?.warn?.('会话 CLI 设置无法加载', String(error)); }
+    }
+  }
+  private installPort(agent: any) {
+    if (!agent?.send || this.closed || this.ports.has(agent) || this.ctx.agents.get(agent.id) !== agent) return;
     this.ports.set(agent, codexConversation(agent, this.ctx, this.sdk ?? { appendRecord() {} }, () => {
-      if (this.selections.has(agent.id)) throw Error("CLI 正在保存，请稍后重试");
       this.defaultModel(agent);
       const selected = (this.hints.get(agent.id)?.harness ?? this.inheritHarness(agent.session, this.project(agent.id))) === "codex";
       return selected;
-    }, request => this.execute(request)));
+    }, request => this.execute(request), () => this.selections.has(agent.id)));
   }
   bind(resolve: Resolver) { this.resolveProject = resolve; }
   async dispose() {
@@ -125,9 +148,30 @@ export class DshCodexBridge {
     const folder = join(this.root, "harness-sessions");
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const file = join(folder, id + ".json"), temporary = file + "." + randomUUID() + ".tmp";
-    await writeFile(temporary, JSON.stringify(selection), { mode: 0o600 });
-    await rename(temporary, file);
+    const agent = this.ctx.agents?.get(id);
+    const persist = async (value: Selection) => {
+      await writeFile(temporary, JSON.stringify(value), {mode:0o600});
+      await rename(temporary, file);
+    };
+    await persist(selection);
+    try {
+      if (agent?.session && selection.source === "conversation")
+        this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness });
+    } catch (error) {
+      const previous = this.hints.get(id);
+      if (previous) await persist(previous);
+      else await rm(file, {force:true});
+      throw error;
+    }
     this.hints.set(id, selection);
+    if (selection.harness === "codex") this.installPort(agent);
+    else if (agent) await this.removePort(agent);
+  }
+  private async removePort(agent: any) {
+    const dispose = this.ports.get(agent);
+    if (!dispose) return;
+    this.ports.delete(agent);
+    await dispose();
   }
   async conversation(id: string): Promise<ConversationHarness | undefined> {
     if (!/^[\w-]{1,256}$/.test(id)) throw Error("执行对话标识无效");
@@ -136,7 +180,7 @@ export class DshCodexBridge {
     await this.selections.get(id);
     const selection = await this.selection(id);
     const source = this.hints.has(id) ? selection.source ?? "task" : "project";
-    const running = this.ctx.agents.get(id)?.status === "running" || this.active.has(id);
+    const running = this.ctx.agents.get(id)?.status === "running" || this.ctx.agents.get(id)?.phase?.kind === "maintenance" || this.active.has(id);
     const available: Harness[] = ["dsh"];
     let reason: string | undefined;
     if (source === "task") reason = "自动任务使用派发时的 CLI，不能在此切换";
@@ -150,6 +194,12 @@ export class DshCodexBridge {
   }
   async selectConversation(id: string, harness: Harness): Promise<ConversationHarness> {
     if (!/^[\w-]{1,256}$/.test(id) || !["dsh", "codex"].includes(harness)) throw Error("执行对话或 CLI 无效");
+    if (!this.project(id)) throw Error("仅支持本地业务项目的工作对话");
+    if (!this.ctx.agents.get(id)) {
+      if (!this.ctx.sessionController?.agents) throw Error("当前宿主无法打开此历史对话");
+      const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
+      if ("error" in resolved) throw resolved.error;
+    }
     if (this.selections.has(id)) throw Error("CLI 正在保存，请稍后重试");
     let release!: () => void;
     this.selections.set(id, new Promise<void>(resolve => { release = resolve; }));
@@ -163,10 +213,16 @@ export class DshCodexBridge {
         if (!codexProfile(this.ctx, this.model(id, project).provider)) throw Error("当前对话模型不支持 Codex CLI，请在模型菜单中选择 Responses 协议模型");
         await codexExecutable();
       }
-      if (this.ctx.agents.get(id)?.status === "running" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
-      // New input waits in enabled() until this atomic selection write settles.
-      // A rejected write leaves the previous CLI and its native thread intact.
-      await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: this.ctx.agents.get(id)?.session?.header.createdAt });
+      if (this.ctx.agents.get(id)?.status === "running" || this.ctx.agents.get(id)?.phase?.kind === "maintenance" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
+      const agent = this.ctx.agents.get(id);
+      const temporaryPort = harness === "codex" && agent && !this.ports.has(agent);
+      if (temporaryPort) this.installPort(agent);
+      try {
+        await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: agent?.session?.header.createdAt });
+      } catch (error) {
+        if (temporaryPort && this.hints.get(id)?.harness !== "codex") await this.removePort(agent);
+        throw error;
+      }
     } finally { this.selections.delete(id); release(); }
     return (await this.conversation(id))!;
   }
@@ -177,12 +233,9 @@ export class DshCodexBridge {
   private model(id: string, project: NonNullable<ReturnType<Resolver>>) {
     return this.ctx.agents.get(id)?.model.current?.() ?? project.assistant;
   }
-  private defaultModel(agent: any) {
+  private defaultModel(agent: any, project = this.project(agent.id)) {
     if ((this.hints.has(agent.id) && this.hints.get(agent.id)?.source !== "conversation") || agent.id.startsWith("session-codex-")) return;
     const events = agent.session?.snapshotEvents();
-    // SessionController attaches workspace membership after agent/created.
-    const workspace = this.ctx.workspaceRegistry?.list().find((w: any) => w.path && w.path === agent.session?.header?.cwd);
-    const project = this.project(agent.id) ?? (workspace && this.resolveProject?.(String(workspace.id)));
     this.inheritHarness(agent.session, project);
     // A native choice (even before the first send) and prior requests belong to
     // this conversation. Project settings only seed an untouched new session.
@@ -234,7 +287,7 @@ export class DshCodexBridge {
     const current = this.hints.get(id);
     const matches = (hint: Selection) => hint.sessionCreatedAt === undefined || !session || hint.sessionCreatedAt === session.header.createdAt;
     if (current && !matches(current)) this.hints.delete(id);
-    if (!this.hints.has(id)) {
+    if (!this.hints.has(id) && (!session || !this.noSavedSelection.has(session))) {
       try {
         const hint = JSON.parse(await readFile(join(this.root, "harness-sessions", id + ".json"), "utf8"));
         if (!["dsh", "codex"].includes(hint.harness)) throw Error("执行底座记录无效");
@@ -242,7 +295,10 @@ export class DshCodexBridge {
         if (hint.sessionCreatedAt !== undefined && (!Number.isSafeInteger(hint.sessionCreatedAt) || hint.sessionCreatedAt < 0)) throw Error("执行对话创建时间无效");
         if (hint.policy && (!["read-only", "workspace-write"].includes(hint.policy.sandbox) || hint.policy.approvalPolicy !== "never")) throw Error("执行权限记录无效");
         if (matches(hint)) this.hints.set(id, hint);
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if (session) this.noSavedSelection.add(session);
+      }
     }
     return this.hints.get(id) ?? { harness: this.executing.get(id) ?? this.inheritHarness(
       session, this.project(id),
@@ -263,7 +319,7 @@ export class DshCodexBridge {
       try {
         const input = await this.input(run.route, messages, run.signal);
         if (input.images.length && !run.supportsImages) throw Error("DSH 项目模型未声明读图能力");
-        await control.steer(input.prompt, input.images);
+        await control.steer(input.prompt, input.images, input.orderedInputs);
         if(run.signal.aborted)return;
         // Keep input durable in the inbox until native admission succeeds. Commit the
         // transcript and only those pending identities together; later inputs stay queued.
