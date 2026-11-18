@@ -33,3 +33,13 @@ export async function queryControllerMemory(w: Workbench, input: unknown, signal
   current();
   return result;
 }
+
+export function wikiDocumentEvidence(rows: MemoryEvidence[]) {
+  return rows.filter(row=>row.service==="wiki" && (row.tool==="wiki_read" || row.tool==="wiki_lines") &&
+    row.id===memoryEvidenceId(row));
+}
+
+export async function readControllerMemoryEvidence(w: Workbench, query: z.infer<typeof controllerMemoryQuerySchema>, signal: AbortSignal): Promise<MemoryEvidence> {
+  const result=await queryControllerMemory(w,query,signal);
+  return {...query,result,id:memoryEvidenceId({...query,result}),readAt:Date.now()};
+}

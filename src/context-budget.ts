@@ -1,3 +1,5 @@
+export class ModelInputBudgetExceeded extends Error {}
+
 export type TokenCounter = (value: unknown) => number;
 export type ContextComplexity = "simple" | "standard" | "deep";
 export function inputBudget(capacity = 32768, output = 0) {

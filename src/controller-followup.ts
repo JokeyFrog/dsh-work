@@ -1,4 +1,5 @@
 import { availableEvidence, activityForTodo } from "./project-activity.js";
+import { wikiDocumentEvidence, type MemoryEvidence } from "./controller-memory.js";
 import { controllerAuthority } from "./controller-authority.js";
 import { canResumeInvestigation, awaitsAssessmentDecision } from "./todo-tracking.js";
 import type { Workbench } from "./workbench.js";
@@ -14,7 +15,7 @@ export function currentQuestionTarget(t:Todo,q:{text:string;correctsAt?:number})
     !!t.questionResolutions?.some(old=>old.text===q.text && old.at===q.correctsAt);
 }
 
-export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string, reviewSummary?:string) {
+export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followupSchema>|undefined,evidence:Message[], nextStep?:string, reviewSummary?:string, memoryEvidence:MemoryEvidence[] = []) {
   if (!decision || t.autoAdvance === false || ["dismissed","closed","tracking"].includes(t.state)) return;
   if (t.feedbackOnly && decision.kind !== "wait") return;
   if (decision.kind === "implement" || decision.kind === "finish" && awaitsAssessmentDecision(t,w.s.runs)) {
@@ -64,7 +65,7 @@ export function applyFollowup(w:Workbench,t:Todo,decision:z.infer<typeof followu
   // existing gaps, even when the model emits an empty questions array.
   const questions = decision.kind === 'wait' && !decision.questions?.length
     ? (t.questions ?? []).filter(q=>!resolutions.some(r=>r.text===q)) : decision.questions;
-  const known=new Set([controllerAuthority.id,...(t.answers ?? []).map(a=>a.id),...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
+  const known=new Set([...wikiDocumentEvidence(memoryEvidence).map(row=>row.id),controllerAuthority.id,...(t.answers ?? []).map(a=>a.id),...evidence.filter(m=>m.chatId===t.chatId && participants.has(m.senderId)).map(m=>m.id),...available.map(row=>row.id),
     ...w.s.runs.filter(r=>r.todoIds.includes(t.id) && r.projectId===t.projectId && r.state==="done").map(r=>r.id)]);
   if (t.confirmedProject && t.confirmedProject.id === t.projectId) known.add(t.id);
   if (new Set(resolutions.map(q=>q.text)).size!==resolutions.length || resolutions.some(q=>

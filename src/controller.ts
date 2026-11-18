@@ -750,7 +750,8 @@ export class Controller {
             throw new Error("事项项目推荐缺少已读取的原始来源");
           // Rejected follow-up evidence cannot replace the last accepted review or routing.
           const nextTodo = structuredClone(todo!);
-          applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep, review.summary);
+          applyFollowup(w, nextTodo, review.followup, round.history, review.nextStep, review.summary,
+            "memoryEvidence" in round.input ? round.input.memoryEvidence : []);
           const checkedAt = Date.now(), nextCheckAt = checkedAt + reviewDelay(nextTodo);
           nextTodo.review = {projectActivityVersion:activityForTodo(w.s,nextTodo)?.version,evidenceReadVersion:EVIDENCE_READ_VERSION, summary:review.summary,
             nextStep:review.nextStep, needsAttention:review.needsAttention, checkedAt, nextCheckAt, eventId:event.id,

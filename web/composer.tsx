@@ -32,6 +32,12 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   const suggestedText = suggestion?.text;
   const dismissed=!!suggestion && draft.dismissedReplyId===suggestion.id;
   const stale = !!draft.reply && !replies.some(r => r.id === draft.reply!.id && r.text === draft.reply!.text);
+  const withdrawn = stale && !suggestion;
+  useLayoutEffect(()=>{
+    if(withdrawn && !busy && !draft.uncertain && draft.text===draft.reply?.text){
+      onChange({...draft,text:"",reply:undefined,textId:undefined,status:"主控已撤下这条回复建议。"});
+    }
+  },[withdrawn,busy,draft,onChange]);
   const ghost = !draft.quote && !draft.text && !draft.reply && !dismissed && !!suggestion && !draft.uncertain && !busy;
   useLayoutEffect(() => {
     const node = editor.current;
@@ -93,7 +99,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
   return <form className="message-composer" aria-label={`发送到 ${chatName}`} onSubmit={e=>{e.preventDefault();void send();}}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}}
     onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files);}}>
-    <span className="sr-only" id={hintId}>{stale ? "草稿已更新，按 Tab 替换为最新建议，或改为普通消息。" : ghost ? `回复建议：${suggestedText}。按 Tab 采用草稿，编辑后再发送。` : draft.reply ? "回复草稿已采用，可编辑后发送。" : "⌘ 或 Ctrl + Enter 发送消息。"}</span>
+    <span className="sr-only" id={hintId}>{withdrawn ? "原建议已撤下，你编辑的文字已保留。" : stale ? "草稿已更新，按 Tab 替换为最新建议，或改为普通消息。" : ghost ? `回复建议：${suggestedText}。按 Tab 采用草稿，编辑后再发送。` : draft.reply ? "回复草稿已采用，可编辑后发送。" : "⌘ 或 Ctrl + Enter 发送消息。"}</span>
     <div className="composer-surface">
     {draft.quote && <div className="composer-quote" aria-label="待发送的引用">
       <div><strong>引用 · {draft.quote.senderName}</strong>
@@ -103,7 +109,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
       <button type="button" className="icon" aria-label="取消引用" disabled={busy || draft.uncertain}
         onClick={()=>update({...draft,quote:undefined,quoteUnavailable:false,textId:undefined,status:undefined})}><X size={14}/></button>
     </div>}
-    {stale && <div className="composer-stale" role="status">草稿已更新，<kbd>Tab</kbd> 替换为最新建议</div>}
+    {stale && <div className="composer-stale" role="status">{withdrawn ? "原建议已撤下，你编辑的文字已保留。" : <>草稿已更新，<kbd>Tab</kbd> 替换为最新建议</>}</div>}
     <div className="composer-editor">
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
       data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={2} maxLength={8000}
@@ -123,7 +129,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
       <button type="button" className="icon" aria-label="添加文件副本" title={draft.quote ? "引用回复使用文字正文" : "添加图片或文件副本，按顺序发送"} disabled={busy || disabled || quoteRequired || !!draft.quote || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={17}/></button>
-      {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送，原草稿保留。"})}>改为普通消息</button>}
+      {draft.reply && !busy && !draft.uncertain && <button type="button" className="text-button" onClick={()=>update({...draft,reply:undefined,dismissedReplyId:draft.reply!.id,textId:undefined,status:"将作为普通消息发送。"})}>改为普通消息</button>}
       <span className="composer-hint">⌘ / Ctrl + Enter 发送</span>
       <button className="primary" disabled={busy || disabled || needsQuote || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)}><Send size={14}/>{busy?"发送中…":"发送"}</button>
     </div>

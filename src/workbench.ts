@@ -11,7 +11,7 @@ import { canResumeInvestigation } from "./todo-tracking.js";
 import { applyDelegatedCatalogMatches } from "./controller-project-catalog.js";
 import { currentAutomaticReply } from "./automatic-reply.js";
 import { controllerAutoReplyEnabled, controllerOwnsReply, holdControllerReplies, recommendControllerReply } from "./controller-reply-policy.js";
-import { currentUnansweredReply, replySnapshot, evidenceVersion } from "./reply-feedback.js";
+import { currentUnansweredReply, pruneReplyRecommendations, replySnapshot, evidenceVersion } from "./reply-feedback.js";
 import { prepareDelivery, resumeDelivery, publishDelivery } from "./code-delivery.js";
 import { finishProgression, refreshProjectProfiles, todoInputKey } from "./controller-progression.js";
 import { attentionNotice, progressNotice } from "./controller-output.js";
@@ -1143,6 +1143,11 @@ export class Workbench {
       }
       await commit(() => {
         state.coverage = complete ? "已按最近 15 天筛选" : "接口分页未确认完整覆盖，当前显示已获取的最近 15 天会话";
+        // An opened history can observe a newer sequence while chat-list is in flight.
+        for(const old of state.chats){
+          const fresh=chats.get(old.id);
+          if(fresh && old.latestSeq>fresh.latestSeq)fresh.latestSeq=old.latestSeq;
+        }
         state.chats = [...chats.values()].sort((a, b) => b.lastTime - a.lastTime);
         if (state.groupMentionIntakeVersion !== 1) {
           for (const chat of state.chats) if (chat.kind === "group") delete state.cursors[chat.id];
@@ -1214,6 +1219,7 @@ export class Workbench {
         state.messages = state.messages.filter(m => !archived.has(m.id) || preserved.has(m.id));
         const present = new Set(state.messages.map(m => m.id));
         state.triaged = state.triaged.filter(id => present.has(id));
+        pruneReplyRecommendations(state);
         state.lastSync = Date.now(); state.syncStatus = scanErrors.length ? "error" : "idle";
         state.lastError = scanErrors.length ? `部分会话待重试：${scanErrors.join("；")}` : undefined;
         account.status = "verified";
@@ -1262,8 +1268,13 @@ export class Workbench {
       }
     }
   }
-  async history(chatId: string, aroundSeq?: number, window?: { before: number; after: number }) {
+  async history(chatId: string, aroundSeq?: number, window?: { before: number; after: number }, observeHead=false) {
     this.requireLogin();
+    const state=this.s, account=state.account!;
+    const assertOwner=()=>{
+      if(this.s!==state || this.s.account!==account || state.blockedChatIds?.includes(chatId))
+        throw Error("读取期间账号或会话状态已变化");
+    };
     if (
       !this.s.chats.some((c) => c.id === chatId) &&
       !this.s.bindings.some((b) => b.chatId === chatId)
@@ -1273,22 +1284,26 @@ export class Workbench {
       return this.s.messages.filter(m => m.chatId === chatId).sort((a, b) => a.seq - b.seq).slice(-100);
     const r = await this.cli.call(["im", "detail", "--chat-no", chatId]);
     const latest = Number(r.data?.msgCurrSeq ?? r.data?.maxId ?? 0);
+    assertOwner();
+    if(observeHead && Number.isSafeInteger(latest) && state.chats.some(c=>c.id===chatId && latest>c.latestSeq)){
+      await this.serial(async()=>{
+        assertOwner();
+        const chat=state.chats.find(c=>c.id===chatId);
+        if(!chat || latest<=chat.latestSeq)return;
+        chat.latestSeq=latest;
+        pruneReplyRecommendations(state);
+        await this.store.save();
+      });
+    }
     const end = aroundSeq ? Math.min(latest, aroundSeq + (window?.after ?? 30)) : latest;
     if (!end) return [];
-    return normalizeMessages(
-      await this.cli.call([
-        "im",
-        "messages",
-        "--chat-no",
-        chatId,
-        "--begin-seq",
-        String(Math.max(1, window && aroundSeq ? aroundSeq - window.before : end - 99)),
-        "--end-seq",
-        String(end),
-      ]),
-      chatId,
-      this.s.account!.username,
-    );
+    const response=await this.cli.call([
+      "im", "messages", "--chat-no", chatId,
+      "--begin-seq", String(Math.max(1, window && aroundSeq ? aroundSeq - window.before : end - 99)),
+      "--end-seq", String(end),
+    ]);
+    assertOwner();
+    return normalizeMessages(response,chatId,account.username);
   }
   async triage() {
     if (!this.s.account || this.s.paused) return;
