@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-17
+updated: 2026-11-18
 ---
 # 项目源映射
+
+2026-11-18，真实模型、当前桌面回放、两种执行底座隔离与已复现问题按本次报告取证。[Codex 与 DSH 隔离审查](../../../docs/analysis/2026-11-18-codex-dsh-isolation.md)
 
 2026-11-17 原生 DSH 保持性及延迟以[审查报告](../../../docs/analysis/2026-11-17-dsh-harness-latency-audit.md)和[历史记录](../history/20261117-dsh-harness-latency-audit.md)为本轮证据：基于 `66911cd` / 0.3.6，正常隔离差分请求一致；记忆配置错误仍可阻断原生 DSH。历史慢会话确认模型流 300 秒超时与传输重试，不能外推为 0.3.6 线上时延或模型本体回归；本轮仅审查记录。
 
