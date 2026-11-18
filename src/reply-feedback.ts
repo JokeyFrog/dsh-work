@@ -32,6 +32,13 @@ export function latestReplySource(s: Pick<State,"messages">, chatId: string): Me
   return s.messages.filter(m=>m.chatId===chatId).sort((a,b)=>a.seq-b.seq || a.time-b.time || a.id.localeCompare(b.id)).at(-1);
 }
 
+// The chat list can advance before the IM reader receives the new body.
+export function directReplySyncPending(s: State, chatId: string) {
+  const chat=s.chats.find(row=>row.id===chatId);
+  return chat?.kind==="direct" && chat.latestSeq>(s.cursors[chatId]??0) &&
+    !s.messages.some(m=>m.chatId===chatId && m.seq>=chat.latestSeq);
+}
+
 export function latestReplyRequest(s: State, chatId: string) {
   if (!s.chats.some(chat=>chat.id===chatId && chat.kind==="group")) return latestReplySource(s,chatId);
   return latestReplySource({messages:s.messages.filter(m=>m.chatId===chatId && isGroupMention(m,s.account?.username) && !isBotMessage(s,m))},chatId);
@@ -68,10 +75,15 @@ export function replyRequestClosed(s: State, chatId: string, ids: string[]) {
   return ids.length>0 && ids.every(id=>stopped.some(t=>t.messageIds.includes(id))) &&
     !replyContextTodos(s,chatId,ids).some(t=>t.messageIds.some(id=>ids.includes(id)));
 }
-export function replyContextVersion(s: State, chatId: string, sourceIds?: string[]) {
+export function replyContextVersion(s: State, chatId: string, sourceIds?: string[], legacyReviewClock = false) {
   const todos=replyContextTodos(s,chatId,sourceIds);
   const group=s.chats.find(chat=>chat.id===chatId && chat.kind==="group");
-  const context:unknown[]=[s.messages.filter(m=>m.chatId===chatId),todos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
+  const businessTodos = legacyReviewClock ? todos : todos.map(({review, catalogRetry, ...todo}) => {
+    if (!review) return todo;
+    const {checkedAt, nextCheckAt, eventId, ...conclusions} = review;
+    return {...todo, review: conclusions};
+  });
+  const context:unknown[]=[s.messages.filter(m=>m.chatId===chatId),businessTodos,s.runs.filter(r=>todos.some(t=>r.todoIds.includes(t.id)))];
   const clarifications=replyClarificationHistory(s,chatId);
   if(clarifications.length)context.push(clarifications);
   const closed=replyClosedRequests(s,chatId);
@@ -89,11 +101,14 @@ export function currentUnansweredReply(s: State, r: Reply) {
   const recommendation = r.recommendation;
   const source = r.unanswered;
   if (!source && !recommendation) return true;
+  if (directReplySyncPending(s,r.chatId)) return false;
   const snapshot = replySnapshot(s,r.chatId);
   if (recommendation && ((recommendation.confidence ?? 0) < RECOMMENDATION_THRESHOLD || recommendation.owner !== s.account?.username ||
       r.text !== recommendation.text || snapshot !== recommendation.snapshot ||
       recommendation.evidence?.some(binding => evidenceVersion(s,binding) !== binding.version))) return false;
-  if (!source) return true;
+  if (!source) return !!recommendation && recommendation.verifiedAt>=replyCutoff() &&
+    !s.blockedChatIds?.includes(r.chatId) && !!recommendation.sourceIds.length &&
+    recommendation.sourceIds.every(id=>s.messages.some(m=>m.id===id && m.chatId===r.chatId && m.time>=(s.chatResumedAt?.[r.chatId]??0)));
   const latest = latestReplyMessage(s,r.chatId);
   const request = source.kind==="followup" ? latestRecommendationRequest(s,r.chatId) : latestReplyRequest(s,r.chatId);
   return !!source.verifiedAt && !!latest && !!request && source.sourceIds.includes(request.id) && !s.blockedChatIds?.includes(r.chatId) && latest === source.latestMessageId &&
@@ -105,6 +120,27 @@ export function currentUnansweredReply(s: State, r: Reply) {
     source.sourceIds.every(id=>s.messages.some(m=>m.id===id && m.chatId===r.chatId && !m.own && m.time>=Math.max(replyCutoff(),s.chatResumedAt?.[r.chatId]??0))) &&
     !s.replies.some(other=>other.id!==r.id && other.state!=="draft" &&
       (source.kind!=="followup" || other.state!=="sent") && overlapsReply(other,source.sourceIds));
+}
+
+// Keep delivery receipts and dedicated clarification records for reconciliation.
+export function pruneReplyRecommendations(s: State) {
+  const controller=s.projects.find(p=>p.controller)?.controller;
+  if(!controller || !s.account)return false;
+  const stale=s.replies.filter(r=>r.state==="draft" && !r.clarification && !r.automatic &&
+    (r.unanswered || r.recommendation) && !currentUnansweredReply(s,r));
+  if(!stale.length)return false;
+  retireReplyDrafts(s,stale);
+  return true;
+}
+
+export function retireReplyDrafts(s: State, drafts: Reply[]) {
+  const controller = s.projects.find(p => p.controller)?.controller;
+  const generated = drafts.filter(r => r.state === "draft" && !r.automatic && !r.clarification && (r.unanswered || r.recommendation));
+  if (!controller || !generated.length) return;
+  const retired = new Set(generated);
+  const review = controller.replyReview ??= {checked: {}};
+  review.manualSources = [...new Set([...(review.manualSources ?? []), ...generated.flatMap(replySources)])];
+  s.replies = s.replies.filter(r => !retired.has(r));
 }
 
 // All manually held controller answers are available in the source conversation.

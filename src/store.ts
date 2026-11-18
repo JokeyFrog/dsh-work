@@ -1,5 +1,6 @@
 import { verifiedMerge } from "./merge-state.js";
 import { controllerConcurrency } from "./controller-concurrency.js";
+import { replyContextVersion } from "./reply-feedback.js";
 import { holdControllerReplies } from "./controller-reply-policy.js";
 import { mkdir, readFile, rename, writeFile, chmod, rm } from "node:fs/promises";
 import { recoverTodoAnswers } from "./todo-answers.js";
@@ -190,6 +191,15 @@ export function migrateState(value: any): State {
       const raw = reply.unanswered?.[key];
       if (typeof raw === "string" && raw.startsWith("[")) reply.unanswered[key] = createHash("sha256").update(raw).digest("hex");
     }
+  }
+  // Only a matching old snapshot proves that dropping scheduler fields preserves
+  // the previously verified facts. A changed source must go through review again.
+  for(const reply of (value.replies??[]) as State["replies"]){
+    const binding=reply.unanswered;
+    if(reply.state!=="draft" || !binding?.contextVersion || !value.account)continue;
+    const current=replyContextVersion(value,reply.chatId,binding.sourceIds);
+    if(binding.contextVersion!==current && binding.contextVersion===replyContextVersion(value,reply.chatId,binding.sourceIds,true))
+      binding.contextVersion=current;
   }
   holdControllerReplies(value);
   return value;

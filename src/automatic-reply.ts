@@ -7,7 +7,7 @@ import { automaticReplySchema, replyVerificationSchema } from "./controller-sche
 import { digest } from "./controller-context.js";
 import { isBotMessage, todoReplyCounterpart } from "./message-context.js";
 import { noticeDeployment, verifyNoticeDeployment } from "./deployment-notice.js";
-import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion, replyClarificationHistory, replyClosedRequests } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, directReplySyncPending, evidenceVersion, replySnapshot, replyHistory, type ReplyEvidenceBinding, overlapsReply, latestReplyMessage, latestReplyRequest, latestRecommendationRequest, replyCutoff, replyContextVersion, unansweredSourceVersion, replyClarificationHistory, replyClosedRequests } from "./reply-feedback.js";
 import { memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
 import { clarificationHistory, clarificationTextIssue, clarificationWaiting } from "./clarification-policy.js";
 import { clarificationVoice, clarificationVoiceKey, plainClarification } from "./clarification-voice.js";
@@ -36,7 +36,7 @@ export function currentPreparedReply(w: Workbench, r: Reply) {
   const a=r.automatic ?? r.recommendation, p=w.controller.project;
   return !!a && !w.s.paused && w.s.account?.username===a.owner && p?.id===a.controllerId && p.controller?.enabled &&
     (a.purpose !== "clarification" || a.styleKey===clarificationVoiceKey(w,r.chatId) && !clarificationWaiting(w.s,r.chatId,r.at[0]!,r.id)) &&
-    !w.s.blockedChatIds?.includes(r.chatId) && r.text===a.text &&
+    !w.s.blockedChatIds?.includes(r.chatId) && !directReplySyncPending(w.s,r.chatId) && r.text===a.text &&
     Date.now()-a.verifiedAt<10*60000 && replySnapshot(w.s,r.chatId)===a.snapshot &&
     (a.evidence ?? []).every(b=>evidenceVersion(w.s,b)===b.version) &&
     a.sourceIds.length>0 && r.at.length===1 &&
@@ -255,6 +255,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
     todo, deploymentNotice: notice, verifiedMerges,
     previousReplies: replyHistory(w.s, [source.chatId]).slice(reviewDraft ? -30 : -10),
     contactClarifications: clarificationHistory(w.s,source.senderId),
+    memoryEvidence: reviewDraft ? context?.memoryEvidence : undefined,
     existingTodos: reviewDraft ? context?.existingTodos : undefined,
     workHistory: reviewDraft ? context?.workHistory : undefined,
     sourceClarifications: reviewDraft ? context?.sourceClarifications : undefined,
@@ -296,7 +297,7 @@ export async function prepareAutomaticReply(w: Workbench, candidate: unknown, me
   const text = clarification ? proposal.text : ASSISTANT_LABEL + "\n" + proposal.text.replace(/^【工作台助理】\s*/, "");
   const prior = w.s.replies.find(r => r.id === id);
   const manual = !controllerAutoReplyEnabled(w.s) || proposal.delivery === "draft" || clarification && sources.every(m => m.time < replyCutoff()) ||
-    !!context?.recommendationReview || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
+    !!context?.recommendationReview || p.controller?.replyReview?.manualSources?.some(id=>messageIds.includes(id)) || confidence < AUTO_REPLY_THRESHOLD || !!prior?.recommendation ||
     reviewDraft && w.s.replies.some(r => r.state === "draft" && (r.unanswered || r.recommendation) && overlapsReply(r,messageIds));
   const prepared = {owner, controllerId:p.id, sourceIds:proposal.messageIds, snapshot, text, verifiedAt:Date.now(), evidence:bindings,
     ...(clarification ? { purpose: "clarification" as const, styleKey:digest(voice), ...(todo ? { todoId: todo.id } : {}) } : {})};

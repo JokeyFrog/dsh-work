@@ -145,8 +145,8 @@ export interface ControllerConfiguration {
 export interface ControllerState {
   autoReplyEnabled?: boolean;
   workModels?: ControllerModels;
-  replyReview?: { checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
-    outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed";reason?:string;confidence?:number;reviewedFocusIds?:string[] }> };
+  replyReview?: { manualSources?: string[]; checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
+    outcome?:"prepared"|"no_reply"|"insufficient_evidence"|"failed"|"superseded";reason?:string;confidence?:number;sourceIds?:string[];reviewedFocusIds?:string[] }> };
   savedSshInputs?: string[];
   maskedLegacySshInputs?: string[];
   pendingConfiguration?: ControllerConfiguration;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { State } from "./types.js";
+import { currentUnansweredReply } from "./reply-feedback.js";
 import { chatDisplayName } from "./chat-display.js";
 
 // This projection is never written back into the evidence store.
@@ -10,6 +11,7 @@ export function workSnapshot(state: State, view = "todos"): State & {controllerH
   return {
     ...visible,
     triaged:[],cursors:{},inboxScans:{},
+    replies:state.replies.filter(r=>r.state!=="draft" || !r.unanswered && !r.recommendation || currentUnansweredReply(state,r)),
     controllerHistoryCount:state.projects.find(p=>p.controller)?.controller?.context?.sessions.length ?? 0,
     projects:state.projects.map(({controllerSync,botMessages,controller,...project})=>({
       ...project,botMessages:[],

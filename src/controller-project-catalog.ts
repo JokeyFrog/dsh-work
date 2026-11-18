@@ -59,12 +59,16 @@ export async function assessCatalogBatch(w: Workbench, controller: WorkProject, 
   if (!understood.length) return;
   const cutoff = Math.max(...understood.map(p => p.profile!.updatedAt));
   const catalogKey = digest(projects);
+  // A new request can miss intake matching even when the project profiles are current.
+  const needsRoute = (t: Todo) => !t.projectMatches?.length &&
+    (!t.recommendedProjectId || t.recommendedProjectId === t.catalogReview?.matches[0]?.projectId);
   const eligible = (t: Todo) => t.state === "pending" && t.controllerId === controller.id &&
     t.projectId === controller.id && !t.confirmedProject && t.autoAdvance !== false &&
-    t.createdAt <= cutoff && !w.isTodoBlocked(t);
+    (t.createdAt <= cutoff || needsRoute(t)) && !w.isTodoBlocked(t);
   const attempted = new Set<string>();
   const take = () => {
-    const due = state.todos.filter(eligible).map(t => input(state, t, catalogKey)).filter(({ t, key }) =>
+    const due = state.todos.filter(eligible).map(t => input(state, t, catalogKey)).filter(({ t, row, key }) =>
+      (t.createdAt <= cutoff || row.sources.length > 0) &&
       !attempted.has(key) && t.catalogReview?.key !== key && !(t.catalogRetry?.key === key && t.catalogRetry.after > Date.now()));
     const first = due[0];
     if (!first) return;

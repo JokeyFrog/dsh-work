@@ -62,7 +62,7 @@ export class ArchiveIndex {
       } catch(error) { db.exec("ROLLBACK"); throw error; }
     });
   }
-  async search(kind: "messages" | "rounds", words: string[]) {
+  async search(kind: "messages" | "rounds", words: string[], chatId?:string) {
     if (!words.length) return [];
     return this.database(async db => {
       const directory = join(this.root,"context",kind);
@@ -106,9 +106,9 @@ export class ArchiveIndex {
           db.exec("COMMIT");
         } catch(error) { db.exec("ROLLBACK"); throw error; }
       }
-      return db.prepare(`SELECT value FROM documents WHERE kind=? AND EXISTS
+      return db.prepare(`SELECT value FROM documents WHERE kind=? AND (? IS NULL OR json_extract(value,'$.chatId')=?) AND EXISTS
         (SELECT 1 FROM json_each(?) AS term WHERE instr(documents.text,term.value)>0) ORDER BY file,id`)
-        .all(kind,JSON.stringify([...new Set(words)])).map(row=>JSON.parse(row.value as string));
+        .all(kind,chatId??null,chatId??null,JSON.stringify([...new Set(words)])).map(row=>JSON.parse(row.value as string));
     });
   }
 }

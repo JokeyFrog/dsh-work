@@ -76,6 +76,20 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     touch_field.tap()
     expect(touch_field).to_have_value(original)
     touch.screenshot(path='.runtime/verification/work-surface/reply-touch-adopted.png', full_page=True)
+    touch_pending = touch_snapshot['workProgress']['pendingReplyIds']
+    touch_pending.remove('suggestion-0')
+    expect(touch_field).to_have_value('', timeout=10000)
+    expect(touch.locator('.composer-status')).to_contain_text('主控已撤下')
+    touch_pending.append('suggestion-0')
+    expect(touch.locator('.composer-suggestion')).to_be_visible(timeout=10000)
+    touch_field.tap()
+    touch_field.fill('我补充的现场信息')
+    touch_pending.remove('suggestion-0')
+    expect(touch.locator('.composer-stale')).to_contain_text('原建议已撤下', timeout=10000)
+    expect(touch_field).to_have_value('我补充的现场信息')
+    expect(touch.locator('.message-composer button.primary')).to_be_disabled()
+    touch_pending.append('suggestion-0')
+    checks.append('withdrawing a recommendation clears its adopted text and preserves an edited reply until explicit adoption or detachment')
     long_text = ('完整建议，保留换行和长路径：/workspace/' + 'device_' * 14 + '\n') * 6
     next(r for r in touch_snapshot['replies'] if r['id'] == 'suggestion-0')['text'] = long_text
     touch.reload(); touch.wait_for_load_state('networkidle')

@@ -3949,6 +3949,32 @@ test("adding a local project summarizes during a busy inbox and reviews existing
   assert.equal(todo.catalogReview?.matches[0]?.score, .96);
 });
 
+test("unrouted requests arriving after a project profile can receive one evidence-based recommendation without dispatch", async t => {
+  const {w, p, host, root, starts} = await fixture(t);
+  const target = {kind:"local" as const, workspaceId:"catalog", path:root, name:"载具接口"};
+  await writeFile(join(root,"README.md"),"项目负责载具绑定接口与字段约定");
+  host.projects = async () => [{id:target.workspaceId, path:root, name:target.name}];
+  host.describeProject = async () => ({summary:"载具接口", responsibilities:["载具绑定"], keywords:["字段"]});
+  const project = await w.createProject({id:randomUUID(), target, chatIds:[], provider:"test", model:"test-model"});
+  await w.controller.refreshCatalog();
+  assert.ok(project.profile?.understanding);
+  const fresh = addLifecycleTodo(w,p,"unassigned"), selected = addLifecycleTodo(w,p,"already-routed");
+  fresh.createdAt = selected.createdAt = project.profile!.updatedAt + 1;
+  selected.recommendedProjectId = project.id;
+  let assessments = 0;
+  host.assessProjectCatalog = async (_assistant, input) => {
+    assessments++;
+    assert.deepEqual(input.todos.map(row => row.todoId), [fresh.id]);
+    return {reviews:[{todoId:fresh.id, matches:[{projectId:project.id, score:.97, reason:"来源与项目职责相符", messageIds:fresh.messageIds}]}]};
+  };
+  await w.controller.refreshCatalog();
+  await w.controller.refreshCatalog();
+  assert.equal(assessments,1);
+  assert.equal(fresh.recommendedProjectId,project.id);
+  assert.equal(fresh.projectId,p.id); assert.equal(fresh.projectMatches,undefined);
+  assert.equal(selected.catalogReview,undefined); assert.equal(starts.length,0);
+});
+
 test("catalog scores expand only references within the original batch and todo", async t => {
   const { root, p } = await fixture(t);
   const dsh = new DshHost({on:()=>{}} as any, root, resolve("."));
@@ -6046,7 +6072,7 @@ test("proactive supplements discard a late verification after pending work chang
   host.control=async(_a,json)=>reviewResult(JSON.parse(json),1);
   host.verifyReply=async()=>{todo.detail="候选生成后范围已变化";return supportedReply();};
   await w.controller.unanswered.run();assert.equal(w.s.replies.length,0);
-  assert.match(p.controller!.replyReview!.checked[todo.messageIds[0]!]!.error!,/变化/);
+  assert.equal(p.controller!.replyReview!.checked[todo.messageIds[0]!]!.outcome,"superseded");
 });
 
 test("group reply review keeps the latest mention as its request after other members continue talking",async t=>{
@@ -6457,15 +6483,116 @@ test("latest recommendation uses private history and skips obsolete drafts befor
   const original=structuredClone(w.s.replies[0]!);
   const newer={...reviewMessage("newest-topic",1000),seq:3};w.s.messages.push(newer);
   assert.equal(pendingReplies(w.s).length,0);
-  await w.controller.unanswered.run();assert.equal(w.s.replies.length,1,"do not fall back to an older topic during the grace period");
+  await w.controller.unanswered.run();assert.equal(w.s.replies.length,0,"retire the obsolete draft while the new topic settles");
   newer.time=Date.now()-4000;
   await w.controller.unanswered.run();
-  assert.equal(w.s.replies.length,2,"new recommendation preserves the other source's history");
-  assert.deepEqual(w.s.replies.find(r=>r.id===original.id),original);
+  assert.equal(w.s.replies.length,1);
+  assert.equal(w.s.replies.some(r=>r.id===original.id),false);
   assert.deepEqual(pendingReplies(w.s)[0]!.unanswered!.sourceIds,[newer.id]);
   w.s.messages.push({...reviewMessage("owner-answered"),seq:4,own:true});
   assert.equal(pendingReplies(w.s).length,0);
-  await w.controller.unanswered.run();assert.equal(w.s.replies.length,2);
+  await w.controller.unanswered.run();assert.ok(w.s.replies.every(r=>r.id!==original.id));
+});
+
+test("a confident withdrawal clears legacy recommendation-only copies and preserves personal and delivery records",async t=>{
+  const {w,p,host}=await fixture(t);
+  const m=reviewMessage("outdated-legacy");w.s.messages.push(m);
+  const {replySnapshot}=await import("../src/reply-feedback.js");
+  const base:Reply={id:"personal",runId:"personal",state:"draft",text:"个人输入",at:["alice"],chatId:m.chatId};
+  const keep:Reply[]=[base,...(["sent","unknown","sending"] as const).map(state=>({...base,id:state,state}))];w.s.replies.push(...keep);
+  for(const id of ["legacy-a","legacy-b"]){
+    w.s.replies.push({...base,id,recommendation:{owner:"owner",controllerId:p.id,sourceIds:[m.id],snapshot:replySnapshot(w.s,m.chatId),
+      text:base.text,confidence:.96,verifiedAt:Date.now()-20*60000,reason:"先前已核验"}});
+  }
+  host.control=async()=>({...empty(),replyReview:[{messageIds:[m.id],reason:"该问题已经解决",confidence:.99}]});
+  await w.controller.unanswered.run();assert.deepEqual(w.s.replies,keep);
+  assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,"no_reply");
+});
+
+test("upgrading recommendation evidence preserves a verified draft only for its original business facts",async t=>{
+  const {w,p,host}=await fixture(t);
+  const m={...reviewMessage("upgrade-facts"),seq:20};w.s.messages.push(m);
+  const todo=addLifecycleTodo(w,p,"upgrade-review");todo.messageIds=[m.id];
+  todo.review={eventId:"original",checkedAt:1,nextCheckAt:2,summary:"等待现场记录",nextStep:"核对版本",needsAttention:false};
+  host.control=async(_a,json)=>reviewResult(JSON.parse(json));host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();
+  const {pendingReplies,replyContextVersion}=await import("../src/reply-feedback.js");
+  const {migrateState}=await import("../src/store.js");
+  const original=structuredClone(w.s), reply=original.replies[0]!;
+  const legacy=replyContextVersion(original,m.chatId,reply.unanswered!.sourceIds,true);
+  assert.notEqual(legacy,reply.unanswered!.contextVersion);reply.unanswered!.contextVersion=legacy;
+  const migrated=migrateState(structuredClone(original));
+  assert.deepEqual(pendingReplies(migrated).map(r=>r.id),[reply.id]);
+  original.todos.find(t=>t.id===todo.id)!.detail="更换了接口版本";
+  assert.deepEqual(pendingReplies(migrateState(original)),[]);
+});
+
+test("recommendations await direct message sync before displaying or regenerating a draft",async t=>{
+  const {w,host}=await fixture(t);
+  w.s.chats[0]!.kind="direct";
+  const m=reviewMessage("direct-head");w.s.messages.push(m);
+  let builds=0;
+  host.control=async(_a,json)=>{builds++;return reviewResult(JSON.parse(json));};
+  host.verifyReply=async()=>supportedReply();
+  await w.controller.unanswered.run();const r=w.s.replies[0]!;
+  w.cli.call=async args=>args[1]==="detail"?{data:{msgCurrSeq:m.seq+1}}:{data:[]};
+  await Workbench.prototype.history.call(w,m.chatId,undefined,undefined,true);
+  assert.equal(w.s.chats[0]!.latestSeq,m.seq+1);
+  assert.deepEqual(w.progress.pendingReplyIds,[]);
+  await assert.rejects(w.send(r.id,r.text));
+  await w.controller.unanswered.run();assert.equal(builds,1);assert.deepEqual(w.s.replies,[]);
+  w.s.messages.push({...m,id:"new-head",seq:m.seq+1});await w.controller.unanswered.run();
+  assert.equal(builds,2);assert.equal(w.progress.draftReplies,1);
+});
+
+test("recommendations can read scoped historical originals and wiki evidence before independent verification",async t=>{
+  const {w,p,host}=await fixture(t,{...config,autoReplyEnabled:false});
+  const entry={...reviewMessage("old-interface"),text:"上次约定的绑定接口传哪个字段？"};
+  w.s.messages.push(entry);
+  const {ControllerArchive}=await import("../src/controller-archive.js");
+  const older={...entry,id:"original-contract",time:Date.now()-25*86400000,text:"绑定接口使用标准载具字段。"};
+  await new ControllerArchive(p.assistant.path).put("messages","archived",[older,{...older,id:"other-chat",chatId:"private-other"}]);
+  const calls:string[]=[];
+  w.memory.call=async(_path,tool)=>{calls.push(tool);return tool==="wiki_search"?{items:[{path:"binding"}]}:{content:"字段名为 carrierType。"};};
+  let verified=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);
+    const rows=input.memoryEvidence??[];
+    if(!input.retrieval?.responses.length)return {...empty(),contextRequests:[{kind:"search",scope:"messages",query:"绑定接口"}]};
+    assert.deepEqual(input.history.map((m:Message)=>m.id),[older.id]);
+    if(!rows.length)return {...empty(),contextRequests:[{kind:"memory",service:"wiki",tool:"wiki_search",arguments:{query:"绑定接口"}}]};
+    if(rows.length===1)return {...empty(),contextRequests:[{kind:"memory",service:"wiki",tool:"wiki_read",arguments:{path:rows[0].result.items[0].path}}]};
+    return {...empty(),replyReview:[{messageIds:[entry.id],text:"上次约定使用标准载具字段，字段名是 carrierType。",reason:"前次约定与接口文档一致",confidence:.96,
+      claims:[{text:"前次约定",sourceIds:[older.id]},{text:"字段名",sourceIds:[rows[1].id]}]}]};
+  };
+  host.verifyReply=async(_a,json)=>{
+    const input=JSON.parse(json);assert.ok(input.context.some((m:Message)=>m.id===older.id));
+    assert.equal(input.memoryEvidence[1].result.content,"字段名为 carrierType。");verified++;return supportedReply();
+  };
+  await w.controller.unanswered.run();
+  assert.deepEqual(calls,["wiki_search","wiki_read"]);assert.equal(verified,1);assert.equal(w.progress.draftReplies,1);
+  assert.ok(!w.s.messages.some(m=>m.id===older.id));assert.equal(w.s.replies[0]!.state,"draft");
+});
+
+for(const failure of ["cross-chat","provider","oversize","search-only","mixed-action"] as const)
+test(`recommendation evidence requests reject invalid sources: ${failure}`,async t=>{
+  const {w,host,p}=await fixture(t);const m=reviewMessage("bounded-read");w.s.messages.push(m);let reads=0,verifications=0;
+  w.memory.call=async()=>{reads++;if(failure==="provider")throw Error("private provider diagnostic");return {text:failure==="oversize"?"x".repeat(97000):"目录命中"};};
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json),attempt=input.retrieval.responses.find((r:any)=>r.request.kind==="memory");
+    if(failure==="cross-chat")return {...empty(),contextRequests:[{kind:"search",scope:"messages",chatId:"other",query:"接口"}]};
+    if(!attempt)return {...empty(),...(failure==="mixed-action"?{items:[draft(m)]}:{}),
+      contextRequests:[{kind:"memory",service:"wiki",tool:"wiki_search",arguments:{query:"接口"}}]};
+    const id=input.memoryEvidence[0]?.id??"memory:unread";
+    if(failure!=="search-only"){
+      assert.equal(attempt.count,0);assert.match(attempt.issue,/知识库|预算/);assert.doesNotMatch(json,/private provider diagnostic/);
+    }
+    const result=reviewResult(input);result.replyReview![0]!.claims![0]!.sourceIds=[id];return result;
+  };
+  host.verifyReply=async()=>{verifications++;return supportedReply();};
+  await w.controller.unanswered.run();assert.equal(verifications,0);assert.deepEqual(w.s.replies,[]);
+  assert.equal(reads,failure==="cross-chat" || failure==="mixed-action"?0:1);
+  assert.equal(p.controller!.replyReview!.checked[m.id]?.outcome,"failed");
 });
 
 test("a recommendation expires at the weekly boundary and when supporting context is edited",async t=>{
@@ -6592,7 +6719,8 @@ test("weekly history that exceeds the real token budget cannot yield a partial r
     stream:async function*(){calls++;yield {type:'text-delta',text:JSON.stringify(empty())};yield {type:'finish',reason:{kind:'stop'}};},
   }},root,resolve('.'));
   await w.controller.unanswered.run();
-  assert.equal(calls,0);assert.equal(w.s.replies.length,0);assert.match(p.controller!.replyReview!.checked[latest.id]!.error!,/预算/);
+  assert.equal(calls,0);assert.equal(w.s.replies.length,0);const outcome=p.controller!.replyReview!.checked[latest.id]!;
+  assert.match(outcome.reason!,/预算/);assert.equal(outcome.retryAt!-outcome.checkedAt!,30*60000);
 });
 
 test("reply recommendations above 16000 tokens use the DSH input budget in both passes",async t=>{
@@ -6772,14 +6900,16 @@ test('implicit same-topic matches also require identity review for a fresh group
   await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);assert.equal(reviews,1);assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);assert.ok(!w.s.triaged.includes(anchor.id));
 });
 
-for(const change of ['unrelated-memory','unrelated-todo','routing-metadata'] as const)test(`weekly recommendation remains valid after ${change}`,async t=>{
+for(const change of ['unrelated-memory','unrelated-todo','routing-metadata','review-clock'] as const)test(`weekly recommendation remains valid after ${change}`,async t=>{
   const {w,host,p}=await fixture(t);const m={...reviewMessage('stable-'+change),seq:20};w.s.messages.push(m);
   const linked=addLifecycleTodo(w,p,'linked-'+change);linked.messageIds=[m.id];
+  if(change==='review-clock')linked.review={checkedAt:1,nextCheckAt:2,eventId:'before',summary:'等待现场记录',nextStep:'跟踪现场记录',needsAttention:false};
   const unrelated=addLifecycleTodo(w,p,'other-'+change);unrelated.messageIds=['another-request'];
   const entered=deferred(),release=deferred();host.verifyReply=async()=>supportedReply();
   host.control=async(_a,json)=>{const input=JSON.parse(json);entered.resolve();await release.promise;return reviewResult(input);};
   const work=w.controller.unanswered.run();await entered.promise;
   if(change==='unrelated-memory')p.controller!.memories.push({id:'other-memory',fact:'另一个项目的工作记录',messageIds:['other-source'],createdAt:Date.now()});
+  if(change==='review-clock')Object.assign(linked.review!,{checkedAt:3,nextCheckAt:4,eventId:'after'});
   if(change==='unrelated-todo')unrelated.detail='另一个请求有新进展';
   if(change==='routing-metadata'){linked.routingCheckedAt=Date.now();linked.catalogReview={key:'refreshed-catalog',at:Date.now(),matches:[]};}
   release.resolve();await work;const {pendingReplies}=await import('../src/reply-feedback.js');
@@ -6795,7 +6925,10 @@ for(const change of ['linked-todo','communication-style'] as const)test(`weekly 
   if(change==='linked-todo')linked.detail='版本有实际变化，旧答复不能使用';
   else p.controller!.memories.push({id:'style-change',fact:'正式称呼并保持简洁',messageIds:['owner-style-source'],createdAt:Date.now(),style:{dimension:'tone',basis:'explicit'}});
   release.resolve();await work;const {pendingReplies}=await import('../src/reply-feedback.js');
-  assert.equal(pendingReplies(w.s).length,0);assert.equal(p.controller!.replyReview!.checked[m.id]!.outcome,'failed');
+  assert.equal(pendingReplies(w.s).length,0);const check=p.controller!.replyReview!.checked[m.id]!;
+  assert.equal(check.outcome,'superseded');assert.equal(check.retryAt!-check.checkedAt!,3000);
+  t.mock.method(Date,'now',()=>check.retryAt!+1);
+  await w.controller.unanswered.run();assert.equal(pendingReplies(w.s).length,1);
 });
 
 test("startup focus and background drains share the configured review limit", {timeout:10000}, async t=>{
@@ -7246,6 +7379,50 @@ for (const related of [true, false]) test(`cited execution evidence is read thro
   if(!related){await assert.rejects(w.controller.run(undefined,undefined,undefined,event),/coverage.execution/);return;}
   await w.controller.run(undefined,undefined,undefined,event);
   assert.equal(calls,2);assert.ok(todo.review);assert.equal(w.s.runs.length,3);
+});
+
+for(const doc of [true,false])test(`lifecycle resolves factual blockers using read wiki documents only: document=${doc}`,async t=>{
+  const {w,p,host}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"wiki-blocker");const question="绑定接口的字段名是什么？";
+  todo.questions=[question,"现场使用哪个版本？"];todo.needsClarification=true;
+  w.memory.call=async()=>({content:doc?"绑定接口字段名为 carrierType。":"文档目录索引"});
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json),row=input.memoryEvidence[0];
+    if(!row)return {...empty(),contextRequests:[{kind:"memory",service:"wiki",tool:doc?"wiki_read":"wiki_search",arguments:doc?{path:"binding"}:{query:"绑定"}}]};
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:"已核对接口口径",nextStep:"继续核对现场版本",needsAttention:false,
+      followup:{kind:"investigate",messageIds:todo.messageIds,resolvedQuestions:[{text:question,reason:"文档给出 carrierType",sourceIds:[row.id]}]}}};
+  };
+  let checked=false;host.reviewOwnerAttention=async(_a,json)=>{
+    const ctx=JSON.parse(json).context;assert.equal(ctx.memoryEvidence[0].result.content,"绑定接口字段名为 carrierType。");
+    checked=true;return {withinScope:true,questionsSupported:true,reviewSupported:true,needed:false,reason:"口径有正文，现场版本仍需核实"};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  const run=w.controller.run(undefined,undefined,undefined,event);
+  if(!doc){await assert.rejects(run,/问题消解/);assert.equal(checked,false);assert.equal(todo.questions.length,2);return;}
+  await run;assert.equal(checked,true);assert.deepEqual(todo.questions,["现场使用哪个版本？"]);
+  assert.match(todo.questionResolutions![0]!.sourceIds[0]!,/^memory:/);
+});
+
+test("a verified wiki answer resumes a waiting investigation once through the normal dispatch queue",async t=>{
+  const {w,p,local,host,starts}=await fixture(t);
+  const todo=addLifecycleTodo(w,p,"resume-wiki");const question="标准绑定使用哪个字段？";
+  todo.projectId=local.id;todo.target=local.target;todo.action="investigate";todo.confirmedProject={id:local.id,action:"investigate"};
+  todo.questions=[question];todo.needsClarification=true;
+  const {todoInputKey}=await import("../src/controller-progression.js");
+  todo.progression={phase:"waiting",inputKey:"prior",waitKey:todoInputKey(todo)};
+  w.memory.call=async()=>({content:"标准绑定使用 carrierType。"});
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json),row=input.memoryEvidence[0];
+    if(!row)return {...empty(),contextRequests:[{kind:"memory",service:"wiki",tool:"wiki_lines",arguments:{path:"binding",start:1,end:3}}]};
+    return {...lifecycleResult(input),lifecycleReview:{todoId:todo.id,summary:"字段口径已核实",nextStep:"继续原项目调查",needsAttention:false,
+      followup:{kind:"investigate",messageIds:todo.messageIds,resolvedQuestions:[{text:question,reason:"标准绑定使用 carrierType",sourceIds:[row.id]}]}}};
+  };
+  const event=reconcileLifecycle(w.s,p,()=>false).pending[todo.id]!;
+  Object.assign(event,{blocked:true,error:"问题消解必须引用当前问题和本轮已读取的事实或平台授权",attempts:3,recoveryVersion:"decision-evidence-v11"});
+  reconcileLifecycle(w.s,p,()=>false);assert.equal(event.blocked,false);assert.equal(event.attempts,3);
+  await w.controller.run(undefined,undefined,undefined,event);
+  await w.controller.advance();await w.controller.advance();
+  assert.equal(starts.length,1);assert.equal(todo.progression.phase,"investigating");assert.match(starts[0]!.prompt,/carrierType/);
 });
 
 for (const readable of [true,false]) test(`question resolution lookup references require a successful concrete read: readable=${readable}`,async t=>{

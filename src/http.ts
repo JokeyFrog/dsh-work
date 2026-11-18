@@ -252,7 +252,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
             })
             .strict()
             .parse(input);
-          const messages = await workbench.history(v.chatId, v.aroundSeq);
+          const messages = await workbench.history(v.chatId, v.aroundSeq, undefined, true);
           for (const m of messages)
             if (m.attachment)
               workbench.files.register(

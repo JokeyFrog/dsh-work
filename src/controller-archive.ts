@@ -29,12 +29,12 @@ export class ControllerArchive {
     }
     return found.sort((a, b) => relevance(b.summary, query) - relevance(a.summary, query) || b.time - a.time);
   }
-  async searchMessages(query: string, exclude: Set<string>, max = 20): Promise<Message[]> {
+  async searchMessages(query: string, exclude: Set<string>, max = 20, scope?: {chatId:string;accept:(m:Message)=>boolean}): Promise<Message[]> {
     if (!query.trim()) return [];
     const found = new Map<string, Message>();
-    const rows:Message[]=await this.index.search("messages",query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? []);
-    for (const row of rows) if (!exclude.has(row.id)) found.set(row.id,row);
-    return [...found.values()].sort((a,b)=>relevance(b.text,query)-relevance(a.text,query)).slice(0,max);
+    const rows:Message[]=await this.index.search("messages",query.toLowerCase().match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2}/gu) ?? [],scope?.chatId);
+    for (const row of rows) if (!exclude.has(row.id) && (!scope || scope.accept(row))) found.set(row.id,row);
+    return [...found.values()].sort((a,b)=>relevance(b.text,query)-relevance(a.text,query) || b.time-a.time || a.id.localeCompare(b.id)).slice(0,max);
   }
   async get<T>(kind: string, key: string): Promise<T | undefined> {
     try { return JSON.parse(await readFile(join(this.root,"context",kind,digest(key)+".json"),"utf8")); }

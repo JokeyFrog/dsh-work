@@ -1,14 +1,18 @@
+import { ModelInputBudgetExceeded } from "./context-budget.js";
 import { WorkPool } from "./work-pool.js";
 import { controllerConcurrency } from "./controller-concurrency.js";
+import { ControllerSessions } from "./controller-sessions.js";
+import { replyRetrieval } from "./reply-retrieval.js";
 import { AbortableCalls } from "./abortable-calls.js";
 import { controllerAssistant } from "./controller-models.js";
 import type { Workbench } from "./workbench.js";
 import type { Message, Reply } from "./types.js";
 import { controllerResultSchema } from "./controller-schema.js";
-import { communicationStyle, digest } from "./controller-context.js";
+import { communicationStyle, digest, relevance } from "./controller-context.js";
 import { isBotMessage, isGroupMention, originalMessage } from "./message-context.js";
 import { readControllerImages } from "./controller-images.js";
-import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, currentUnansweredReply, latestReplyMessage, latestRecommendationRequest, latestReplySource, replyCutoff, replyContextVersion, replyContextTodos, overlapsReply, replyHistory, unansweredSourceVersion } from "./reply-feedback.js";
+import { RECOMMENDATION_THRESHOLD, evidenceVersion, replySnapshot, currentUnansweredReply, directReplySyncPending, pruneReplyRecommendations, retireReplyDrafts, latestReplyMessage, latestRecommendationRequest, latestReplySource, replyCutoff, replyContextVersion, replyContextTodos, overlapsReply, replyHistory, unansweredSourceVersion } from "./reply-feedback.js";
+import { wikiDocumentEvidence } from "./controller-memory.js";
 import { controllerAutoReplyEnabled } from "./controller-reply-policy.js";
 import { chatDisplayName } from "./chat-display.js";
 import { replyReviewPolicy, replyReviewExamples, replyDraftSupport } from "./reply-review-policy.js";
@@ -18,7 +22,7 @@ import { prepareAutomaticReply, recordPreparedReply, type AutomaticReplySources 
 const DRAFT_REVIEW_INTERVAL=15*60000;
 const QUIET_REVIEW_INTERVAL=30*60000;
 
-const instructions = `你只负责准备一条供当前对方使用的近期回复建议，不创建事项或记忆，不执行工具。
+const instructions = `你只负责准备一条供当前对方使用的近期回复建议，不创建事项或记忆。先核对同会话 conversation、history 中原约定、后续更正与现有回执。引用、简称或旧决定不清楚时，返回 contextRequests=[{kind:"search",scope:"messages",query:"具体名称"}] 补读本会话历史原文。涉及业务规则、技术口径而原文缺少答案时，先用 contextRequests=[{kind:"memory",service:"wiki",tool:"wiki_search",arguments:{query:"具体术语"}}] 查主控知识库；再用 wiki_read 或 wiki_lines 取得所需正文。参数不确定时用 tools/list。补读输出只含空 answer、空 items/memories 和 contextRequests。收到资料后逐项核对适用版本、已答内容及冲突，claims 引用历史消息 ID 或正文的 memoryEvidence.id。无命中或取证失败时保留未知，不把已有问题换个说法当作答复。
 replyDelivery=recommendation 时，主动答复已关闭，通过核验的内容只生成推荐，由本人确认发送；所有实际发送状态以回执为准。
 replyTask.focus 是系统要求优先核对的原请求：先读 focus.messages，再读对应 existingTodos 和 workHistory；确认哪些问题仍未答、哪些新结论尚未回告。newMessages 是本轮实际核对的原请求；entryMessages 只确定当前收件人和会话版本，不把已结束的近期话题当作取消 focus 的依据。若 focus 已真正解决，再核对当前请求及其他相关事项；没有未决问题或实质新增内容时不生成正文。
 focus.kind=clarification 时，本轮任务是围绕 focus.questions 准备必要澄清或给本人确认的条件建议，不是要求你立即给出未知的技术答案。优先核对 sourceQuestions 中对方掌握的事实；其他业务选择可提出明确附条件、未执行的低风险处理方向，不能假装已作决定。只有这些具体问题已实际回答、重复待发/结果未知、要求等待或根本无必要下一步时才不拟正文；没有实施回执本身不是拒绝准备问题或建议的理由。
@@ -74,8 +78,9 @@ export class UnansweredReplies {
       this.w.s.replies.some(r=>r.chatId===m.chatId && r.state==="sent" && overlapsReply(r,[m.id]));
   }
   private draft(m:Message) {
-    return this.w.s.replies.find(r=>r.chatId===m.chatId && r.state==="draft" && !r.clarification &&
-      (r.unanswered || r.recommendation) && overlapsReply(r,[m.id]) && currentUnansweredReply(this.w.s,r));
+    return this.w.s.replies.filter(r=>r.chatId===m.chatId && r.state==="draft" && !r.clarification &&
+      (r.unanswered || r.recommendation) && overlapsReply(r,[m.id]) && currentUnansweredReply(this.w.s,r))
+      .sort((a,b)=>(b.unanswered?.verifiedAt??b.recommendation?.verifiedAt??0)-(a.unanswered?.verifiedAt??a.recommendation?.verifiedAt??0))[0];
   }
   private contextVersion(m:Message) {
     return replyContextVersion(this.w.s,m.chatId,this.sources(m).map(source=>source.id));
@@ -87,7 +92,7 @@ export class UnansweredReplies {
     return requests.filter(m=>{
       const chat=w.s.chats.find(chat=>chat.id===m.chatId);
       const sources=this.sources(m);
-      if (!chat || !["direct","group"].includes(chat.kind) || m.own || m.senderId===owner || isBotMessage(w.s,m) ||
+      if (!chat || directReplySyncPending(w.s,m.chatId) || !["direct","group"].includes(chat.kind) || m.own || m.senderId===owner || isBotMessage(w.s,m) ||
         !m.senderId || !(m.text || m.attachment) || m.time<Math.max(c.since,replyCutoff(),w.s.chatResumedAt?.[m.chatId]??0) ||
         Date.now()-Math.max(sources.at(-1)!.time,latestReplySource(w.s,m.chatId)?.time??0)<3000 || w.s.blockedChatIds?.includes(m.chatId) || w.controller.replyChats.has(m.chatId) || this.active.has(m.chatId) && m.chatId!==includeChatId ||
         chat.kind==="group" && !sources.some(source=>isGroupMention(source,owner))) return false;
@@ -115,7 +120,7 @@ export class UnansweredReplies {
     const s = this.w.s, p = this.w.controller.project!;
     const bindings = s.replies.filter(r => r.state === "draft" && r.recommendation && overlapsReply(r,[m.id]))
       .flatMap(r => r.recommendation!.evidence ?? []);
-    return digest(["proactive-reply-coverage-v8", replySnapshot(s,m.chatId), this.contextVersion(m),
+    return digest(["proactive-reply-coverage-v9", replySnapshot(s,m.chatId), this.contextVersion(m),
       s.messages.filter(row => row.chatId === m.chatId && row.time >= replyCutoff()).map(row => row.id),
       controllerAssistant(p,"replies"), p.controller!.preferences, communicationStyle(p.controller!.memories), p.controller!.autoProgress,
       bindings.map(b => evidenceVersion(s,b))]);
@@ -137,6 +142,16 @@ export class UnansweredReplies {
     const present=new Set(w.s.messages.filter(m=>m.time>=replyCutoff()).map(m=>m.id));
     for (const id of Object.keys(state.checked)) if (!present.has(id)) delete state.checked[id];
     const current=()=>w.s.account?.username===owner && w.controller.project===p && p.controller===c && c.enabled && !w.s.paused;
+    await w.serial(async()=>{
+      if(!current())return;
+      const changed=pruneReplyRecommendations(w.s);
+      const retained=state.manualSources && new Set(w.s.messages.map(m=>m.id));
+      const kept=state.manualSources?.filter(id=>retained?.has(id));
+      if(changed || kept?.length!==state.manualSources?.length){
+        state.manualSources=kept;
+        await w.store.save();
+      }
+    });
     const concurrency=controllerConcurrency(c.replyConcurrency);
     const visited=new Set<string>();
     const take=()=>{
@@ -153,9 +168,10 @@ export class UnansweredReplies {
         const signal=AbortSignal.any([w.controllerSignal,abort.signal,AbortSignal.timeout(180000)]);
         const preferences=digest([controllerAssistant(p,"replies"),c.preferences,communicationStyle(c.memories),c.autoProgress]);
         let before=replySnapshot(w.s,seed.chatId), beforeContext=this.contextVersion(seed);
+        let attemptedVersion=this.version(seed);
         const assertCurrent=()=>{
           signal.throwIfAborted();
-          if(!current() || w.controller.replyChats.has(seed.chatId) || w.s.blockedChatIds?.includes(seed.chatId) ||
+          if(!current() || directReplySyncPending(w.s,seed.chatId) || w.controller.replyChats.has(seed.chatId) || w.s.blockedChatIds?.includes(seed.chatId) ||
             sources.some(m=>m.time<Math.max(replyCutoff(),w.s.chatResumedAt?.[seed.chatId]??0)) ||
             replySnapshot(w.s,seed.chatId)!==before || this.contextVersion(seed)!==beforeContext || digest([controllerAssistant(p,"replies"),c.preferences,communicationStyle(c.memories),c.autoProgress])!==preferences)
             throw Error("未回复消息的会话或主控状态已变化");
@@ -184,7 +200,7 @@ export class UnansweredReplies {
               });
               const latest=this.candidates(seed.chatId).find(m=>m.chatId===seed.chatId);
               if (!latest) return;
-              seed=latest;sources=this.sources(seed);active.source=seed;
+              seed=latest;sources=this.sources(seed);active.source=seed;attemptedVersion=this.version(seed);
               beforeContext=this.contextVersion(seed);
             }
             const followup=this.followup(seed),draft=this.draft(seed);
@@ -240,7 +256,16 @@ export class UnansweredReplies {
             const evidenceContext={existingTodos,workHistory,sourceClarifications,closedRequests,reviewFocus,projectActivities:{},recommendationReview};
             const input={...evidenceContext,mode:"unanswered-replies",replyDelivery:controllerAutoReplyEnabled(w.s)?"automatic":"recommendation",replyTask:{kind,focus:reviewFocus,textOnly:nativeTextMode,existingDraft:recommendationReview?.existingDraft},owner,now:Date.now(),preferences:c.preferences,
               communicationStyle:communicationStyle(c.memories),newMessages:nativeTextMode?sources.map(textEvidence):sources,conversation,replyHistory:replyHistory(w.s,[seed.chatId])};
-            const modelInput={...input,newMessages:reviewFocus.messages,entryMessages:input.newMessages};
+            const baseInput={...input,newMessages:reviewFocus.messages,entryMessages:input.newMessages};
+            const sessions=new ControllerSessions(w,p);
+            const budget=await sessions.budget(controllerAssistant(p,"replies"),signal);
+            const retrieval=replyRetrieval(w,sessions,seed,conversation,budget-sessions.count(baseInput)-sessions.count(instructions)-512,assertCurrent,signal);
+            const modelInput={...baseInput,...retrieval.context};
+            const query=reviewFocus.messages.map(m=>m.text).join(" ").trim().slice(0,200);
+            if(query.length>=2 && relevance(query,query)>0){
+              active.stage="查询历史原文";
+              await retrieval.read({kind:"search",scope:"messages",query});
+            }
             assertCurrent();
             const imageInputVersion=()=>{
               const state={...w.s,messages:w.s.messages.map(originalMessage)};
@@ -252,7 +277,7 @@ export class UnansweredReplies {
             if(!nativeTextMode)await readControllerImages(w,controllerAssistant(p,"replies"),owner,sources,imageContext,signal,{remaining:8,bytesLeft:20*1024*1024,includeHistory:false});
             if (imageInputVersion()!==imageInput) throw Error("读图期间来源或事项已变化");
             before=replySnapshot(w.s,seed.chatId);beforeContext=this.contextVersion(seed);
-            assertCurrent();
+            assertCurrent();attemptedVersion=this.version(seed);
             const unsupported = sources.filter(m => m.attachment && m.attachment.kind !== "image");
             if (unsupported.length) {
               await w.serial(async () => {
@@ -289,7 +314,18 @@ export class UnansweredReplies {
               const reviewed=result.replyReview.flatMap(row=>row.messageIds);
               return reviewed.length!==sources.length || new Set(reviewed).size!==sources.length || reviewed.some(id=>!sources.some(m=>m.id===id)) ? "未回复消息来源覆盖不完整" : undefined;
             };
-            let result=bindEntry(controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(modelInput),signal,instructions)));
+            const generate=async()=>controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify(modelInput),signal,instructions));
+            let result=await generate();
+            for(let round=0;result.contextRequests?.length;round++){
+              assertCurrent();
+              if(round>=4)throw Error("推荐补读轮数已到上限，等待新的证据");
+              active.stage="补读回复依据";
+              await retrieval.expand(result);
+              assertCurrent();
+              active.stage="构建回复";
+              result=await generate();
+            }
+            result=bindEntry(result);
             assertCurrent();
             if(formatError(result)){
               result=bindEntry(controllerResultSchema.parse(await control(controllerAssistant(p,"replies"),JSON.stringify({...modelInput,
@@ -307,6 +343,7 @@ export class UnansweredReplies {
               const invalid=formatError(result);if(invalid)throw Error(invalid);
             }
             const prepared:Reply[]=[];
+            let verifiedSources:string[]|undefined;
             let outcome:"prepared"|"no_reply"|"insufficient_evidence"="no_reply",reason="",confidence=0;
             for(let attempt=0;attempt<2;attempt++) {
               const row=result.replyReview![0]!;
@@ -318,14 +355,16 @@ export class UnansweredReplies {
               outcome="insufficient_evidence";
               if(!row.claims?.length || row.confidence<RECOMMENDATION_THRESHOLD)break;
               const id=(followup?"answer:followup:":"answer:")+digest(followup ? [owner,seed.chatId,[...row.messageIds].sort(),before,beforeContext] : [owner,seed.chatId,[...row.messageIds].sort()]);
-              if(row.claims?.some(claim=>claim.sourceIds.some(id=>!input.conversation.some(m=>m.id===id) && !workHistory.some(r=>r.id===id) && !existingTodos.some(t=>t.id===id))))
+              const history=[...retrieval.context.history,...input.conversation];
+              const documents=wikiDocumentEvidence(retrieval.context.memoryEvidence);
+              if(row.claims?.some(claim=>claim.sourceIds.some(id=>!history.some(m=>m.id===id) && !workHistory.some(r=>r.id===id) && !existingTodos.some(t=>t.id===id) && !documents.some(doc=>doc.id===id))))
                 throw Error("回复建议引用了未读取的证据");
               if(!w.host.verifyReply)throw Error("缺少推荐回复的独立证据复核能力");
               active.stage="核对依据";
               const supplements=existingTodos.some(t=>!t.messageIds.some(id=>row.messageIds.includes(id)) && row.claims?.some(claim=>claim.sourceIds.some(id=>
                 id===t.id || t.messageIds.includes(id) || workHistory.some(r=>r.id===id && r.todoIds.includes(t.id)))));
               const manual=attempt>0 || nativeTextMode || sourceBindingAdjusted || !!recommendationReview || supplements || row.textOnly || reviewFocus.kind==="clarification" || sourceClarifications.some(r=>r.state==="draft");
-              const automatic=await prepareAutomaticReply(w,{messageIds:row.messageIds,text:row.text,confidence:row.confidence,claims:row.claims,textOnly:nativeTextMode || row.textOnly,...(manual ? {delivery:"draft"} : {})},sources,input.conversation,signal,{...evidenceContext,reviewRequestIds:[...reviewRequestIds]},true);
+              const automatic=await prepareAutomaticReply(w,{messageIds:row.messageIds,text:row.text,confidence:row.confidence,claims:row.claims,textOnly:nativeTextMode || row.textOnly,...(manual ? {delivery:"draft"} : {})},sources,history,signal,{...evidenceContext,memoryEvidence:retrieval.context.memoryEvidence,reviewRequestIds:[...reviewRequestIds]},true);
               assertCurrent();
               reason=automatic.reason;
               if(automatic?.suppressed){outcome="no_reply";break;}
@@ -343,7 +382,7 @@ export class UnansweredReplies {
                 outgoingCount:w.s.outgoingMessages?.filter(m=>m.chatId===seed.chatId).length??0,
                 replyCount:w.s.replies.filter(r=>r.chatId===seed.chatId && r.state!=="draft").length,
               }});
-              if(prepared.length)outcome="prepared";
+              if(prepared.length){outcome="prepared";verifiedSources=[...new Set(row.claims.flatMap(claim=>claim.sourceIds))];}
               break;
             }
             active.stage="保存结果";
@@ -360,9 +399,18 @@ export class UnansweredReplies {
                   w.s.replies.push(reply);
                 }
               }
-              if(!prepared.length && outcome==="no_reply")w.s.replies=w.s.replies.filter(r=>r.state!=="draft" || !r.unanswered ||
-                r.unanswered.focusTodoId!==reviewFocus.todoId || !overlapsReply(r,sources.map(m=>m.id)));
-              for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence,reviewedFocusIds:reviewed,...(moreFocus?{retryAt:Date.now()+1000}:{})};
+              if(!prepared.length && outcome==="no_reply"){
+                const sourceIds=sources.map(m=>m.id);
+                const retired=w.s.replies.filter(r=>{
+                  if(r.state!=="draft" || r.chatId!==seed.chatId || r.automatic || r.clarification ||
+                    !overlapsReply(r,sourceIds))return false;
+                  if(r.unanswered)return r.unanswered.focusTodoId===reviewFocus.todoId;
+                  const related=r.recommendation?.evidence?.filter(b=>b.kind==="todo")??[];
+                  return !!r.recommendation && (reviewFocus.todoId ? related.some(b=>b.id===reviewFocus.todoId) : !related.length);
+                });
+                retireReplyDrafts(w.s,retired);
+              }
+              for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome,reason,confidence,sourceIds:verifiedSources,reviewedFocusIds:reviewed,...(moreFocus?{retryAt:Date.now()+1000}:{})};
               await w.store.save();
             });
             saved=true;
@@ -378,7 +426,12 @@ export class UnansweredReplies {
           // Preemption does not consume coverage. Other failures back off independently.
           if(!abort.signal.aborted)await w.serial(async()=>{
             if(!current())return;
-            for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:Date.now(),outcome:"failed",retryAt:Date.now()+60000,error:error instanceof Error?error.message:"答复复核失败"};
+            const changed=attemptedVersion!==this.version(seed);
+            const now=Date.now();
+            const failure=changed ? {outcome:"superseded" as const,retryAt:now+3000,reason:"证据已更新，按最新内容重新核对"} :
+              error instanceof ModelInputBudgetExceeded ? {outcome:"insufficient_evidence" as const,retryAt:now+QUIET_REVIEW_INTERVAL,reason:error.message} :
+              {outcome:"failed" as const,retryAt:now+60000,error:error instanceof Error?error.message:"答复复核失败"};
+            for(const m of sources)state.checked[m.id]={version:this.version(m),checkedAt:now,...failure};
             await w.store.save();
           });
         } finally {if(this.active.get(seed.chatId)===active)this.active.delete(seed.chatId);}

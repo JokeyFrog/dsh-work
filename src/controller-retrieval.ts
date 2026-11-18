@@ -24,7 +24,7 @@ import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
 import {validateTodoTransitions} from "./controller-closure.js";
-import { controllerMemoryServices, queryControllerMemory, memoryEvidenceId, type MemoryEvidence } from "./controller-memory.js";
+import { controllerMemoryServices, readControllerMemoryEvidence, wikiDocumentEvidence, type MemoryEvidence } from "./controller-memory.js";
 
 class EvidenceLookupError extends Error {}
 const activeReaders = new WeakMap<Workbench, AbortableCalls>();
@@ -217,12 +217,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     let count = 0, nextOffset: number | undefined, issue: string | undefined, projectIds: string[] | undefined;
     if (q.kind === "memory") {
       const { kind, ...query } = q;
-      let result: unknown;
-      try { result = await queryControllerMemory(w, query, signal); }
+      let row: MemoryEvidence;
+      try { row = await readControllerMemoryEvidence(w, query, signal); }
       catch { assertCurrent(); throw new EvidenceLookupError("记忆中心 MCP 查询未成功；保留知识缺口，可稍后重试，不能把未取得的知识当作事实"); }
       assertCurrent();
-      const row = { ...query, result, id: memoryEvidenceId({ ...query, result }), readAt: Date.now() };
-      if (JSON.stringify(result).length > 96000 || sessions.count({ ...input, memoryEvidence: [...input.memoryEvidence, row] }) > limit)
+      if (JSON.stringify(row.result).length > 96000 || sessions.count({ ...input, memoryEvidence: [...input.memoryEvidence, row] }) > limit)
         throw new EvidenceLookupError("知识证据超过本轮预算；请缩小检索范围、条数或正文行范围后补读");
       input.memoryEvidence.push(row); count = 1;
     } else if (q.kind === "around") {
@@ -508,7 +507,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       result.coverage = coverage;
       const ids = new Set([...messages.map(m => m.id), ...input.history.map(m => m.id), ...input.existingTodos.flatMap(t => [t.id,...(t.answers ?? []).map(a=>a.id)]),
         ...input.projects.filter(p => p.description).map(p => p.id), ...input.communicationStyle.map(style=>style.id), ...input.replyHistory.map(r => r.id), ...input.retrieval.responses.map(r => r.id), "preferences", "communicationStyle", controllerAuthority.id, ...(event ? [event.id] : [])]);
-      for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries]) {
+      for (const row of [...input.memories, ...input.workHistory, ...input.roundSummaries, ...input.memoryEvidence]) {
         if ("id" in row && typeof row.id === "string") ids.add(row.id);
         if ("sourceId" in row && typeof row.sourceId === "string") ids.add(row.sourceId);
       }
@@ -659,7 +658,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             const missing = followup.projectEvidenceIds.filter(id => !records.has(id));
             if (missing.length) throw new Error("推进引用了未读取的项目记录：" + JSON.stringify(missing) + "。请引用本事项项目本轮已读记录；执行回执放在 coverage.execution。");
           }
-          const resolutionSources = new Set([controllerAuthority.id, ...(todo!.answers ?? []).map(a=>a.id), ...input.history.map(m => m.id),
+          const resolutionSources = new Set([...wikiDocumentEvidence(input.memoryEvidence).map(row=>row.id),controllerAuthority.id, ...(todo!.answers ?? []).map(a=>a.id), ...input.history.map(m => m.id),
             ...input.workHistory.filter(r => r.state === "done").map(r => r.id), ...projectIds]);
           if (todo!.confirmedProject && todo!.confirmedProject.id === todo!.projectId) resolutionSources.add(todo!.id);
           // Persist concrete evidence IDs, never temporary lookup handles. Failed
@@ -679,7 +678,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if(followup?.messageIds.some(id=>!input.history.some(m=>m.id===id)))throw new Error("推进引用了未读取的消息");
           if(result.automaticReply && result.todoTransitions?.length)throw new Error("进展答复与关闭事项分开复核");
           reviewedTodo=structuredClone(todo!);
-          applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep, result.lifecycleReview?.summary);
+          applyFollowup(w, reviewedTodo, followup, input.history, result.lifecycleReview?.nextStep, result.lifecycleReview?.summary, input.memoryEvidence);
           if(todo!.resolutionCheck && reviewedTodo.resolutionCheck)throw Error("待核对的原结论尚未按固定版本来源完成复核");
           if (result.todoTransitions?.some(d=>d.projectMerge)) {
             try { validateTodoTransitions(w,result,input.history,new Set(versions.keys()),Date.now(),undefined,input.mergeDiffs); }
@@ -712,7 +711,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           correctionTarget: todo?.resolutionCheck,
           originalMessages: [...messages, ...input.history].filter(m => originalIds.has(m.id)),
           messages: [...messages, ...input.history], review: result.lifecycleReview,
-          projectActivities:input.projectActivities,workHistory:input.workHistory,resolutionEvidence:input.resolutionEvidence,
+          memoryEvidence:input.memoryEvidence,projectActivities:input.projectActivities,workHistory:input.workHistory,resolutionEvidence:input.resolutionEvidence,
         }, signal, reviewedTodo?.questions);
         assertCurrent();
         if (attentionCheck) input.ownerAttentionChecks.push(attentionCheck);
