@@ -53,3 +53,5 @@ Work 待办下的记忆中心使用插件原生界面，通过 `http://10.43.104
 身份交换接口仍为中心 `POST /api/v1/auth/dsh/connect`，固定服务端验证工作台真实 active robot-sso 用户及 OA 一致性；重用中心原 SSO 用户登记和个人凭据锁。官方 MCP SDK 负责初始化、会话、分页、取消与回收。平台连接设置统一展示云端 Agent 和记忆中心的能力及关联状态。
 
 本轮主控安装残留清理见[清理验证](verification/2026-11-13-memory-install-controller-cleanup.md)。新链路实际检查见[原生页面与项目安装验证](verification/2026-11-13-memory-native-resources.md)，紧凑卡片布局见[界面验证](verification/2026-11-13-memory-center-layout.md)。先前嵌入页面和主控交接的记录仅说明当时实现，不能作为当前需求验收。
+
+当前主控在暂停状态下恢复时，宿主会预先登记知识库和技能查询。DSH 每次构建模型请求、工作台每次执行工具时各自核对当前主控、账号与暂停状态。恢复同步后的第一轮便可查询。验证见[主控恢复验收](verification/2026-11-18-controller-session-recovery.md)。
