@@ -27,3 +27,11 @@ updated: 2026-11-18
 继续打开隔离项目的原 Codex 对话时，DSH 报 `format v4 message requires a producer-owned source kind`。本机 4 个包含 Codex 启动记录的会话中，1 个有此问题。其第 41 号助手回复有模型和供应商，但缺少模型来源类型以及 DSH 要求的流数组。原生 Codex 的过程仍完整保存在插件事件里。
 
 修复保留源对话、线程、正文和流式事件。在旧记录的独立副本上仅补齐这两个字段，使用 DSH 实际的磁盘读取器和会话构造器验证全部 46 条事件。自动化覆盖新回合冷恢复、旧回合修复、重复运行及非 Codex 对话隔离。[写入实现](../../src/codex-conversation.ts) · [旧会话恢复](../../scripts/recover-codex-session.ts)
+
+## 本机最终验收
+
+本机 DSH 0.2.2-rc.2 从已锁定的提交 `baedd4b1d845` 加载工作台 0.3.8，注册和启用实例均为 1，已恢复同步。安装前确认 AWS 回合正常完成，工作台与原生对话均无正在执行的用户任务。修正通过 [!156](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/156)、[!157](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/157) 和 [!158](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/merge_requests/158) 合入 develop。本机从合入提交构建，沿用 0.3.8 版本号。
+
+同一只读项目对话重新打开后，原回复在界面可见。用其第 2 轮继续调用 Grok 4.5，原生 Codex 线程号与第 1 轮一致。原生执行记录包含实际读取 README.md 的终端调用，工具输出与文件第二行一致，DSH 返回 `RELEASE_191A4CA` 并正常结束。再次打开对话可见两个回合。用宿主持久化读取器独立恢复完整的 79 条事件，也重新读取了当初报错的主控分段、其引用的历史分段和完成两个目录查询的分段。
+
+最终停机备份核对了 3945 份会话日志。以第一次停机的 3923 份日志为基准，逐份对照已经校验的修复副本或原件，全部保留为当前日志前缀。账号、项目、会话、事项、执行和已发记录均已核对。同步恢复后，验收时 7 条过期消息已按原文归档，3 条自动草稿的来源被后台重新判定为无需回复，草稿原件在停机备份内。最终安装构建、1158 项测试和真实 SDK、Codex CLI 契约通过。原始日志与备份保存在本任务工作区的 `.runtime/environment-operations/controller-recovery/` 和 `.runtime/verification/`。
