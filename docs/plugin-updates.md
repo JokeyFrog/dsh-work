@@ -4,6 +4,12 @@ updated: 2026-11-18
 ---
 # 插件安装识别与更新发布
 
+## 0.3.9 版本内容（2026-11-18）
+
+0.3.9 修正主控进展在旧会话冷恢复时造成的消息顺序错误、暂停启动后首轮记忆查询缺失，以及 Codex 最终回复缺少宿主必需字段造成的对话历史加载失败。真实主控查询与 Codex 原线程续聊均已在本机验证。[修复验收](verification/2026-11-18-controller-session-recovery.md)
+
+已有的受损历史需先备份再执行针对性的恢复。本机受影响历史已完成修复，其他设备上的历史恢复需单独处理。[恢复记录](verification/2026-11-18-controller-session-recovery.md#本机最终验收)
+
 ## 0.3.7 稳定分发（2026-11-18）
 
 [0.3.7](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.7) 包含主控默认记忆查询、项目显式安装授权以及 Codex、DSH 会话隔离修正。源码为 `68ba58562c1c599942a4614061cd996fb32c45de`，ZIP SHA-256 为 `b2dbcf7b2a843b292bcdf6be0c44246039ffce353d0b4659c73598c989f82fc9`。本机 DSH 已更新并恢复同步，Windows 桌面实机验收待执行。[发布与本机验收](verification/2026-11-18-workbench-037-release.md)。
