@@ -22,7 +22,7 @@ python3 scripts/codegraph/mcp_smoke.py
 可重建文档图导出为 snapshots/documents.jsonl，随源码提交。没有迁移历史时无需创建迁移或缺口关闭清单。
 
 Codex 读取项目配置 [.codex/config.toml](../.codex/config.toml)，Claude Code 读取 [.mcp.json](../.mcp.json)。
-从项目根启动客户端，并在新会话中核对 codegraph 与 codegraph-knowledge 服务。当前会话尚未加载工具时使用上述 CLI。
+从项目根新建 Codex 会话。代码查询和知识库查询使用会话的工作目录定位本仓索引与脚本。环境传输服务使用 uv 和项目绑定的 Home 共享脚本；可用 `deployment_transfer` 的 `plan` 操作离线验证目标和文件摘要。[新会话验收](knowledge/history/20261118-project-mcp.md)
 Codex 的项目级 MCP 配置与工作目录选项依据 [OpenAI 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp)。
 
 本工具只用于本地研发检索；模拟浏览器结果不证明真实业务服务可用。工具不修改个人权限配置，不运行全局 codegraph install。
