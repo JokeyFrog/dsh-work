@@ -58,10 +58,14 @@ export class MemoryTools {
   async finished(id: string) { await this.w.memory.finishConversation(id); }
   async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current", preparingController = false) {
     if (!agent?.ctx?.tools?.register) return;
-    if (!this.w.s.account || memoryPaused(this.w.s)) { this.clear(agent.id); return; }
-    const owner = this.w.s.account.username;
     const isController = preparingController || this.w.controller.project?.chatSessionId === agent.id;
-    if (!isController && !projectAllowed) { this.clear(agent.id); return; }
+    // DSH resolves tools before pre-step. Restore the controller registrations even at paused boot;
+    // their per-request condition and execution guard both check the current account and pause state.
+    if (!this.w.s.account || !isController && (!projectAllowed || memoryPaused(this.w.s))) {
+      this.clear(agent.id);
+      return;
+    }
+    const owner = this.w.s.account.username;
     let pendingWorkspace: string | undefined;
     let installation;
     try { installation = !isController && await this.w.memory.installationSession(agent.id); }

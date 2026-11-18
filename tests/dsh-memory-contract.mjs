@@ -131,6 +131,20 @@ try {
   assert.deepEqual(await resolved(nextController), [], 'changing account revokes pending registrations');
   w.s.account.username = 'tester';
   assert.deepEqual(await resolved(other), ['bash'], 'external Agents remain unchanged');
+  // Reproduce desktop boot with the controller restored while synchronization is paused.
+  bridge.remove(nextController.id);
+  w.s.paused = true;
+  await rotationHost.ensureControllerSession({provider:'fixture',model:'fixture'},nextController.id,async()=>{});
+  await bridge.bind(nextController,signal); // host.ready refreshes live agents before synchronization resumes
+  assert.deepEqual(await resolved(nextController),[]);
+  w.s.paused = false;
+  assert.deepEqual((await resolved(nextController)).sort(), ['mcp__amr-memory-skills__query','mcp__amr-memory-wiki__query'],
+    'first request after resuming a paused desktop must expose both controller tools before pre-step');
+  w.s.paused = true;
+  const pausedQuery=registry.definitions(nextController).find(tool=>tool.name==='mcp__amr-memory-wiki__query');
+  await assert.rejects(pausedQuery.execute({tool:'tools/list'}, {agent:nextController,signal}),/当前主控/);
+  assert.deepEqual(await resolved(nextController),[]);
+  w.s.paused = false;
   await nextScope.dispose();
   await rotationHost.dispose();
 
