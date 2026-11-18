@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-16
+updated: 2026-11-18
 ---
 # 开发工具与仓库
 
@@ -14,6 +14,8 @@ updated: 2026-11-16
 初始化与验证方法见 [CodeGraph 使用说明](../../README.md)。当前 chat 是否已经载入 MCP 工具须单独核对，配置文件存在不代表当前会话已重新加载。
 
 ## 本机 DSH 插件安装
+
+2026-11-18 工作台 0.3.7 已发布并更新至本机 DSH，实际运行、备份和验证范围见[发布与本机验收](../../../docs/verification/2026-11-18-workbench-037-release.md)。
 
 2026-11-10 后续已按用户授权合入 develop 并加载 `4122430ccaec`，旧发布源 5f059bc 保留为回滚目标。539 项合并回归、45 个运行文件摘要、原生唯一组件、配置与原数据保留通过；原澄清事项已进入真实调查。见[发布验收](../../../docs/verification/2026-11-10-controller-reliability-develop.md)。
 
