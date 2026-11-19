@@ -23,7 +23,7 @@ import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, digest, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { styleSamples, styleSampleKey, updateCommunicationStyle } from "./communication-style.js";
-import { messageTurn, messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
+import { plainTurnText, messageTurn, messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -408,7 +408,9 @@ export class Controller {
     const eligible = new Set(rows.map(m => m.id));
     // A slow failed newest input may be retry-ready before the next slot. Give
     // unattempted inputs the recent slots so that retry cannot starve the runner-up.
-    const recent = [...rows.filter(m => !state.messageRetries?.[m.id]), ...rows.filter(m => state.messageRetries?.[m.id])];
+    const fresh = rows.filter(m => !state.messageRetries?.[m.id]);
+    const recent = [...fresh, ...rows.filter(m => state.messageRetries?.[m.id])];
+    const freshIds = new Set(fresh.map(m => m.id));
     const focused=(state.messagePriority ?? []).flatMap(id=>rows.filter(m=>m.id===id));
     const ordered = (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
     // Rotate chats across batches as well as within one concurrent batch.
@@ -416,7 +418,10 @@ export class Controller {
     ordered.sort((a,b)=>(chatOrder.get(a.chatId)??-1)-(chatOrder.get(b.chatId)??-1));
     const prioritized=[...focused,...ordered.filter(m=>!focused.includes(m))];
     for (const seed of prioritized) {
-      const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
+      // Retry plain text individually so one unresolved decision cannot keep
+      // otherwise independent messages in the same failed batch.
+      if (plainTurnText(seed) && state.messageRetries?.[seed.id]) return [seed];
+      const messages = messageTurn(this.w.s, seed, plainTurnText(seed) ? freshIds : eligible, this.sessions.count);
       if (messages.length) return messages;
     }
     return [];
@@ -1082,6 +1087,7 @@ export class Controller {
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
+        const mixedText = newMessages.length > 1 && newMessages.every(plainTurnText);
         const plannedTitles = new Map<string,string>();
         const validated = result.items.map((d) => {
           const sources = d.messageIds.map((id) => evidence.get(id));
@@ -1124,10 +1130,12 @@ export class Controller {
           if (old && transitions.some(transition => transition.todo === old))
             throw Error("同一事项不能同时更新和变更关闭状态");
           const titleKey = JSON.stringify([first.chatId,first.senderId,d.title]);
-          const id = old?.id ?? plannedTitles.get(titleKey) ?? digest([first.chatId,first.senderId,d.topic]).slice(0,24);
-          if (!old) plannedTitles.set(titleKey,id);
+          const id = old?.id ?? (mixedText ? undefined : plannedTitles.get(titleKey)) ?? digest([first.chatId,first.senderId,d.topic]).slice(0,24);
+          if (!old && !mixedText) plannedTitles.set(titleKey,id);
           return {d, first, old, notice, id, crossCoordination};
         });
+        if (mixedText && new Set(validated.map(item => item.id)).size !== validated.length)
+          throw Error("同一文字批次的多项结论指向同一待办，请重新核对各事项来源");
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateCommunicationStyle(
           updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects),
@@ -1231,7 +1239,7 @@ export class Controller {
             w.s.todos.some(
               (t) =>
                 t.id === id ||
-                (t.chatId === first.chatId &&
+                (!mixedText && t.chatId === first.chatId &&
                   t.senderId === first.senderId &&
                   t.title === d.title),
             )

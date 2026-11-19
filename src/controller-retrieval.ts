@@ -19,7 +19,7 @@ import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema,
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
-import { controllerMessagePolicy, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage } from "./message-context.js";
+import { controllerMessagePolicy, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage, plainTurnText } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
@@ -32,14 +32,25 @@ export const retrievalCancellationPending = (w: Workbench) => !!activeReaders.ge
 
 // Resolve the same identity during evidence acquisition and again at publication.
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
-  const match=todos.find(t => item.todoId ? t.id === item.todoId :
-    source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
+  const sameRequester = (t: Todo) => !!source && t.chatId === source.chatId && t.senderId === source.senderId;
+  const match = item.todoId ? todos.find(t => t.id === item.todoId)
+    : todos.find(t => sameRequester(t) && t.topic === item.topic) ?? todos.find(t => sameRequester(t) && t.title === item.title);
   return match?.consolidatedInto ? todos.find(t=>t.id===match.consolidatedInto) : match;
 }
 
 export function controllerItemSource(s: State, controllerId: string, incoming: Message[], item: ControllerResult["items"][number], evidence: Map<string,Message>) {
-  return (!item.todoId ? incoming.find(message => item.messageIds.includes(message.id) && canCreateControllerTodo(s,message,controllerId)) : undefined)
-    ?? evidence.get(item.messageIds[0]!);
+  if (!item.todoId) {
+    const byId = new Map(incoming.map(m => [m.id, m]));
+    for (const id of item.messageIds) {
+      const message = byId.get(id);
+      if (message && canCreateControllerTodo(s, message, controllerId)) return message;
+    }
+  }
+  return evidence.get(item.messageIds[0]!);
+}
+
+function directTodoPreview(todo: Todo) {
+  return {id: todo.id, title: todo.title, state: todo.state, questions: todo.questions?.slice(0, 2).map(q => q.slice(0, 160))};
 }
 
 // This is an evidence reader, not a topic classifier. Only the model decides
@@ -97,6 +108,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     for (const m of rows) if (!messageVersions.has(m.id)) messageVersions.set(m.id,messageVersion(live.get(m.id)));
   };
   observeMessages(messages);
+  const previewVersions = new Map<string,string>();
+  let checkPreviews = false;
   const projectSnapshots=new Map<string,string>();
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
@@ -134,6 +147,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
+  const privateText = !event && input.chats[0]?.kind === "direct" && messages.every(plainTurnText);
   if (!event) {
     if(w.s.chats.some(c=>c.id===chatId && c.kind==="direct")){
       const recent=w.s.todos.filter(t=>t.controllerId===p.id && t.chatId!==chatId && t.state==="pending" && !t.feedbackOnly &&
@@ -184,6 +198,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw Error("已读取的消息已变化，请重新取证");
     for (const [id,version] of versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
       throw Error("取证后待办状态已变化，重新读取后再处理");
+    if (checkPreviews) for (const [id,version] of previewVersions) {
+      const current = w.s.todos.find(t => t.id === id);
+      if (!current || digest(directTodoPreview(current)) !== version)
+        throw Error("首轮判断使用的待办摘要已变化，请重新核对");
+    }
     for(const [id,version] of projectSnapshots)if(activityVersion(w.s.projects.find(project=>project.id===id)?.activity)!==version)
       throw Error("已读取的项目记录已变化，请重新取证");
     for(const [id,version] of runSnapshots)if(digest(w.s.runs.find(run=>run.id===id)??null)!==version)
@@ -389,6 +408,30 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   }
   if (!todo) await addMessages(w.s.messages.filter(m => m.chatId === chatId && m.seq > Math.max(...messages.map(m => m.seq)) && m.time >= Math.max(...messages.map(m => m.time)) && allowed(m))
     .sort((a, b) => b.seq - a.seq).slice(0, 15).reverse());
+  // Supply nearby speech before the first model decision. Stop at a rich
+  // message so an answer to an image or quote cannot lose its referent.
+  if (privateText) {
+    const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
+    const query = messages.map(m => m.text).join("\n");
+    const candidates = w.s.todos.filter(t => t.controllerId === p.id && t.chatId === chatId && linked.has(t.id) && !t.feedbackOnly)
+      .map(t => ({todo: t, score: relevance(t.title + "\n" + (t.topic ?? ""), query)}))
+      .sort((a,b) => b.score - a.score || b.todo.createdAt - a.todo.createdAt).slice(0, 5);
+    for (const {todo} of candidates) {
+      const preview = directTodoPreview(todo);
+      input.todoCandidates.push(preview);
+      if (sessions.count(input) > limit - 512) { input.todoCandidates.pop(); break; }
+      previewVersions.set(todo.id, digest(preview));
+    }
+    const preceding = w.s.messages.filter(m => m.chatId === chatId && m.seq < messages[0]!.seq && m.time >= (w.s.chatResumedAt?.[chatId] ?? 0) && allowed(m))
+      .sort((a,b) => b.seq - a.seq).slice(0, 4);
+    const nearby: Message[] = [];
+    const historyLimit = Math.min(1000, limit - sessions.count(input) - 512);
+    for (const m of preceding) {
+      if (!plainTurnText(m) || m.time > messages[0]!.time || messages[0]!.time - m.time > 10 * 60000 || sessions.count([...nearby, m]) > historyLimit) break;
+      nearby.push(m);
+    }
+    if (nearby.length) await addMessages(nearby);
+  }
   const latestMessages = () => digest(w.s.messages.filter(m => m.chatId === chatId)
     .sort((a, b) => b.seq - a.seq).slice(0, 15).map(originalMessage));
   const tailVersion = latestMessages();
@@ -688,7 +731,9 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             }
           }
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
-        if (messages.length > 1) {
+        checkPreviews = privateText && round === 0 && !result.items.length && !result.memories.length &&
+          !result.todoTransitions?.length && !result.automaticReply && !result.deferred;
+        if (messages.length > 1 || checkPreviews) {
           const decisions = result.messageDecisions ?? [];
           if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
               decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");

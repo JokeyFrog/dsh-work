@@ -12,9 +12,11 @@ mode=interaction 是原生对话/HikBot 的结构化整理：只使用已提供�
 
 ## 消息回合（mode=message-turn）
 
-此模式通常只有一条 newMessages 入口；同一私聊中，对方连续发言可按时间顺序合成最多 8 条输入。合并只表示发言连续，不能据此假定属于同一事项。前置程序只确定准入和调度，不判断事项关联。同一消息可包含多个事项；同群、同人、时间相近只提供检索线索。按以下流程完成本回合：
+此模式通常只有一条 newMessages 入口；同一私聊中，双方连续的文字交谈可按时间顺序合成最多 8 条输入。每项新待办的 messageIds 首位填实际提出该诉求的本轮消息，后列相关补充。本人转述、承诺和对方提问按各自原话归属。合并只表示发言连续，不能据此假定属于同一事项。前置程序只确定准入和调度，不判断事项关联。同一消息可包含多个事项；同群、同人、时间相近只提供检索线索。按以下流程完成本回合：
 
-1. 先理解入口。涉及“这个/仍然/前面的”等指代、截图缺背景或结论依赖前后回复时，请求 around。只读取已到达消息，不等待未来回复。
+1. 首轮先逐条判断 newMessages，结合 history 的相邻原话和 todoCandidates 的事项标题、状态及待答问题。如果每条都能确定无需行动，立即返回最终结果，messageDecisions 逐条写 no_action 和具体理由，按已读证据填写 coverage、handoff，不发 contextRequests。寒暄或确认收悉可能属于此类，但简短的回答也可能解决待办问题；新要求、纠正、承诺、通知义务、状态变化和指代不清的入口继续核实。混合批次里的独立诉求分别建项，同批不等于同一目标。
+
+   先理解入口。涉及“这个/仍然/前面的”等指代、截图缺背景或结论依赖前后回复时，请求 around。只读取已到达消息，不等待未来回复。
 2. 识别到工作诉求时，先 search todos 查找已有事项候选；需要关联候选时再用 todo 读取其完整状态和执行回执。候选名称不足以证明同一事项，是否关联由你根据证据判断。已完成事项保持状态；已关闭事项可按下文规则重开；运行中的事项可关联新证据，实际运行状态仍由回执管理。查询无命中仅表示本次范围未找到，不代表全局不存在。
 3. 有明确缺口才继续取证：search messages 查历史、search rounds 查相关已完成回合的交接摘要、search memories 查有效工作习惯。projects 列出插件已关联、当前可访问的项目。preview 是职责线索，linkedToChat 表示当前会话有绑定；组件名可以和仓库名不同。读取已有待办时优先用它的 projectId 和已确认的归属。用 project 请求补读合理候选的 description 和来源，候选被裁剪或职责不符时用 search projects 扩展查找。仅凭 preview 不能评分或派发。围绕已读消息继续分页或扩展，不把多个不相关话题混入本回合。
 4. 取证时仅返回 JSON {"answer":"需要查明的具体信息","items":[],"memories":[],"communicationStyles":[],"contextRequests":[请求]}。每次最多 3 个请求；剩余扩展次数见 retrieval.remainingRounds，普通回合最多 4 轮、人工指定入口最多 12 轮。取证请求与最终工作结果分开返回。请求结果会累计到 history、todoCandidates、existingTodos、projects、projectEvidenceCandidates、runCandidates、memories、workHistory、roundSummaries；retrieval.responses 记录条数和下一页 offset。不得重复相同查询；有下一页且仍缺必要证据时调整 offset。

@@ -27,17 +27,44 @@ export function todoEvidenceParticipants(s:State,t:Todo):Set<string> {
   return new Set([t.senderId,...(owner?[owner]:[]),...s.messages.filter(m=>original.has(m.id) && m.chatId===t.chatId).map(m=>m.senderId),...(counterpart?[counterpart]:[])]);
 }
 
-// A transport turn is consecutive speech, never a classification of its topics.
+// Only native text records can cross speaker boundaries. Older records, quotes
+// and attachments keep the short same-speaker turn and its evidence rules.
+export const plainTurnText = (m: Message) =>
+  m.imType === "text" && !!m.senderId && !!m.text.trim() && !m.attachment && !m.quote && !m.controllerInput;
+
 export function messageTurn(s: State, anchor: Message, eligible: Set<string>, count: (value: unknown) => number, now = Date.now()) {
-  if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct") || anchor.own || anchor.senderId === s.account?.username) return [anchor];
+  if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct")) return [anchor];
+  const owner = s.account?.username;
+  const plain = plainTurnText(anchor);
+  if (plain && (!owner || anchor.own !== (anchor.senderId === owner))) return [anchor];
+  if (!plain && (anchor.own || anchor.senderId === owner)) return [anchor];
   const timeline = s.messages.filter(m => m.chatId === anchor.chatId).sort((a, b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
   const index = timeline.findIndex(m => m.id === anchor.id);
-  const same = (m: Message, previous: Message) => eligible.has(m.id) && !m.own && m.senderId === anchor.senderId && Math.abs(m.time - previous.time) <= 20000;
-  let first = index, last = index;
-  while (first > 0 && same(timeline[first - 1]!, timeline[first]!)) first--;
-  // Start from the earliest unsent part; long speech is split without dropping messages.
-  last = first;
-  while (last + 1 < timeline.length && last - first + 1 < 8 && same(timeline[last + 1]!, timeline[last]!) && count(timeline.slice(first, last + 2)) <= 6000) last++;
+  if (index < 0 || !eligible.has(anchor.id)) return [];
+  let peer = anchor.senderId === owner ? undefined : anchor.senderId;
+  const adjacent = (m: Message, previous: Message) => {
+    if (!eligible.has(m.id) || Math.abs(m.time - previous.time) > (plain ? 90000 : 20000)) return false;
+    if (!plain) return !m.own && m.senderId === anchor.senderId;
+    if (!plainTurnText(m) || m.own !== (m.senderId === owner)) return false;
+    if (m.own) return true;
+    peer ??= m.senderId;
+    return peer === m.senderId;
+  };
+  let first = index;
+  while (first > 0) {
+    const previous = timeline[first - 1]!;
+    if (plain && (index - first + 2 > 8 || anchor.time - previous.time > 180000 ||
+        previous.time > timeline[first]!.time || count(timeline.slice(first - 1, index + 1)) > 6000)) break;
+    if (!adjacent(previous, timeline[first]!)) break;
+    first--;
+  }
+  let last = first;
+  while (last + 1 < timeline.length && last - first + 1 < 8) {
+    const next = timeline[last + 1]!;
+    if (plain && (next.time < timeline[last]!.time || next.time - timeline[first]!.time > 180000) ||
+        !adjacent(next, timeline[last]!) || count(timeline.slice(first, last + 2)) > 6000) break;
+    last++;
+  }
   if (last === timeline.length - 1 && now - timeline[last]!.time < 3000) return [];
   return timeline.slice(first, last + 1);
 }
