@@ -104,7 +104,12 @@ export class PluginUpdates {
       this.state.phase = "error";
       this.state.error = error instanceof UpdateError ? error.message : "更新未完成，原插件与数据已保留，请重试。";
       if (this.prepared) this.state.error += ` 上次已准备的版本为 ${this.prepared.version}。`;
-    }).finally(() => { if (this.installing === work) this.installing = undefined; });
+    }).finally(() => {
+      if (this.installing === work) {
+        this.installing = undefined;
+        if (this.state.phase === "installing" && this.prepared) this.state.phase = "ready";
+      }
+    });
     this.installing = work;
     return this.snapshot();
   }
@@ -149,7 +154,6 @@ export class PluginUpdates {
         });
         activated = true;
         this.prepared = { version: release.version, installed };
-        this.state.phase = "ready";
       } catch (error) {
         // A failed recovery must retain the new directory as well as the backup.
         if (error instanceof UpdateError && error.code === "UPDATE_ROLLBACK") activated = true;

@@ -252,3 +252,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 2026-11-19，Codex 模型 503 等待、停止与按宿主安装 CLI 以[执行契约](../../../docs/project-harness.md)和[开发验证](../history/20261119-codex-503-and-install.md)核对。
 
 2026-11-19，模型等待的调度依据[主控推进](../../../docs/controller-progression.md)，请求恢复、CLI 修复与本机验证依据[开发记录](../history/20261119-model-wait-recovery.md)。
+
+2026-11-19，0.3.11 的更新器安装状态与发布准备见[更新契约](../../../docs/plugin-updates.md)和[准备记录](../history/20261119-workbench-0311-preparation.md)。

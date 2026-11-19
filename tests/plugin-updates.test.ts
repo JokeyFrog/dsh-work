@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -110,6 +112,38 @@ test("a newer release can replace a prepared package before the first restart", 
   assert.equal(result.currentVersion, "0.2.0");
   const installed = JSON.parse(await readFile(join(f.profile, "node_modules", PLUGIN_NAME, "package.json"), "utf8"));
   assert.equal(installed.version, "0.3.10");
+});
+test("ready is published after the installation lock is released", async t => {
+  const feed = releaseFeed();
+  const f = await fixture(t, feed);
+  await f.updates.check(true);
+  let entered!: () => void, release!: () => void;
+  const locked = new Promise<void>(resolve => { entered = resolve; });
+  const proceed = new Promise<void>(resolve => { release = resolve; });
+  const unlink = fs.promises.unlink;
+  t.mock.method(fs.promises, "unlink", async (path: Parameters<typeof unlink>[0]) => {
+    if (String(path) === join(f.data, "updates", "install.lock")) {
+      entered();
+      await proceed;
+    }
+    return unlink(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    f.updates.begin("0.3.9");
+    await locked;
+    assert.equal(f.updates.snapshot().phase, "installing");
+    release();
+    assert.equal((await settled(f.updates)).phase, "ready");
+    feed.versions.push("0.3.10");
+    await f.updates.check(true);
+    assert.equal(f.updates.snapshot().latestVersion, "0.3.10");
+  } finally {
+    release();
+    await f.updates.stop();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 test("a failed or withdrawn offer never downloads the cached package; a later click retries", async t => {
   const feed = releaseFeed();
