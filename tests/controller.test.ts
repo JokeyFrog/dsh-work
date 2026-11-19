@@ -3245,7 +3245,7 @@ test('first private text decision sees the preceding exchange and local todo pre
     assert.deepEqual(input.history.map((m:Message)=>m.id),['earlier']);
     assert.ok(input.todoCandidates.some((t:Todo)=>t.id==='nearby-todo'));
     assert.equal(input.existingTodos.length,0);
-    return {...empty(),messageDecisions:[ack,smile].map(m=>({messageId:m.id,status:'no_action',reason:'前文已确认收悉，没有新诉求'}))};
+    return {...empty(),messageDecisions:[ack,smile].map(m=>({messageId:m.id,status:'no_action',noAction:{kind:'informational' as const},reason:'前文已确认收悉，没有新诉求'}))};
   };
   await w.controller.run();
   assert.equal(calls,1);
@@ -3264,10 +3264,33 @@ test('a changed pending question prevents a stale first-round acknowledgement', 
   host.control = async (_a,json) => {
     assert.deepEqual(JSON.parse(json).todoCandidates.find((c:Todo)=>c.id===todo.id).questions,['文件已收到吗？']);
     todo.questions = ['是否批准重启？'];
-    return {...empty(),messageDecisions:[{messageId:row.id,status:'no_action',reason:'已确认收悉'}]};
+    return {...empty(),messageDecisions:[{messageId:row.id,status:'no_action',noAction:{kind:'informational'},reason:'已确认收悉'}]};
   };
   await assert.rejects(w.controller.run(),/待办摘要已变化/);
   assert.deepEqual(w.s.triaged,[]);
+});
+
+test('a private approval request cannot use an unobserved completion or unread card to disappear', async t => {
+  for (const kind of ['missing', 'resolved', 'tracked', 'complete'] as const) {
+    const {w,host} = await fixture(t);
+    w.s.chats[0]!.kind = 'direct';
+    const request = {...message('request'),imType:'text',seq:1,time:Date.now()-12000,text:'请开通接口权限'};
+    const response = {...message('response'),imType:'text',seq:2,time:Date.now()-9000,senderId:'owner',own:true,
+      text:kind==='complete'?'权限已开通':'已经转给审批人'};
+    w.s.messages = [request,response];
+    host.control = async () => ({...empty(),messageDecisions:[request,response].map(m=>({
+      messageId:m.id,status:'no_action',reason:'已核对交付情况',
+      noAction:kind==='missing'?undefined:kind==='tracked'?{kind:'tracked',todoId:'unread'}:
+        {kind:'resolved',messageId:response.id,quote:'权限已开通'},
+    }))});
+    if (kind==='complete') {
+      await w.controller.run();
+      assert.deepEqual(w.s.triaged,[request.id,response.id]);
+    } else {
+      await assert.rejects(w.controller.run(),/无需动作结论|结果原话|完整待办/);
+      assert.deepEqual(w.s.triaged,[]);
+    }
+  }
 });
 
 test('mixed private speakers preserve independent goals and the requester named by each item', async t => {
@@ -3311,7 +3334,7 @@ test('retrying a mixed text batch can finish the independent entries individuall
   host.control=async(_a,json)=>{
     const input=JSON.parse(json);assert.equal(input.newMessages.length,1);
     if(input.newMessages[0].id==='requires-evidence') throw Error('证据尚未就绪');
-    return {...empty(),messageDecisions:[{messageId:'thanks',status:'no_action',reason:'已收到'}]};
+    return {...empty(),messageDecisions:[{messageId:'thanks',status:'no_action',noAction:{kind:'informational'},reason:'已收到'}]};
   };
   await w.controller.drain();
   assert.deepEqual(w.s.triaged,['thanks']);

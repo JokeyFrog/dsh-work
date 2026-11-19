@@ -731,15 +731,28 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             }
           }
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
-        checkPreviews = privateText && round === 0 && !result.items.length && !result.memories.length &&
+        const textWithoutWork = privateText && !result.items.length && !result.memories.length &&
           !result.todoTransitions?.length && !result.automaticReply && !result.deferred;
-        if (messages.length > 1 || checkPreviews) {
+        checkPreviews = textWithoutWork && round === 0;
+        if (messages.length > 1 || textWithoutWork) {
           const decisions = result.messageDecisions ?? [];
           if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
               decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
           if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
           if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
             throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
+        }
+        if (privateText) for (const decision of result.messageDecisions ?? []) {
+          if (decision.status !== "no_action") continue;
+          const basis = decision.noAction;
+          if (!basis) throw Error("纯文字的无需动作结论须说明 noAction 依据，未兑现的请求应继续跟进");
+          if (basis.kind === "resolved") {
+            const receipt = [...messages, ...input.history].find(m => m.id === basis.messageId && m.chatId === chatId);
+            if (!receipt?.text.includes(basis.quote)) throw Error("已办妥的判断必须引用本会话实读消息中的结果原话");
+          } else if (basis.kind === "tracked" && (!versions.has(basis.todoId) ||
+              !input.messagePolicies.find(m => m.messageId === decision.messageId)?.updateTodoIds.includes(basis.todoId))) {
+            throw Error("仍待处理的请求须读取并引用与此入口关联的完整待办，或保存新的跟进事项");
+          }
         }
         for (const item of result.items) {
           if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
