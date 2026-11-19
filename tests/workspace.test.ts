@@ -227,6 +227,32 @@ async function conversationFixture(t: any) {
   (f.w as any).gateways.set(p.id, { send: async (text: string) => { sent.push(text); }, stop() {} });
   return { ...f, p, rows, prompts, sent };
 }
+test("local project welcome and help list every channel command in Markdown", async t => {
+  const { w } = await fixture(t);
+  const p = await w.createProject({ provider: "test", model: "model", id: randomUUID(), target, chatIds: [] });
+  w.s.bots = [{ ...bot }];
+  const sent: string[] = [];
+  w.cloud.request = async (path, body) => {
+    if (path.endsWith("/local-binding")) return { data: { generation: "generation-one" } };
+    if (path.endsWith("/polls")) return { data: { gateway_online: true, messages: [] } };
+    if (path.endsWith("/messages")) {
+      sent.push((body as { text: string }).text);
+      return { data: { state: "pending" } };
+    }
+    throw Error(path);
+  };
+  await w.bindBot(p.id, bot.id);
+  await w.onBotMessage(p.id, inbound("help", "/help"));
+  assert.equal(sent.length, 2);
+  for (const message of sent) {
+    for (const command of ["/help", "/todos", "/task 事项内容", "/run 待办编号", "/status",
+      "/bind", "/bind 对话编号", "/switch", "/switch 对话编号", "/bind off"]) {
+      assert.ok(message.includes("`" + command + "`"), `缺少 ${command}\n${message}`);
+    }
+    assert.match(message, /\n\n### 待办与进度\n\n- /);
+    assert.match(message, /\n\n### 项目对话\n\n- /);
+  }
+});
 test("channel binding lists only project conversations, switches and survives state reload", async t => {
   const { w, p, rows, prompts, root } = await conversationFixture(t);
   assert.match(await w.botCommand(p, inbound("list", "/bind")), /11111111 需求讨论/);
@@ -256,7 +282,7 @@ test("bound channel retains todo commands and rejects foreign, short and ambiguo
   await w.botCommand(p, inbound("task", "/task 核对项目接口"));
   assert.match(await w.botCommand(p, inbound("todos", "/todos")), /核对项目接口/);
   assert.match(await w.botCommand(p, inbound("status", "/status")), /1 项待办/);
-  assert.match(await w.botCommand(p, inbound("help", "/help")), /\/bind.*\n\/switch/);
+  assert.ok((await w.botCommand(p, inbound("help", "/help"))).includes("`/switch 对话编号`"));
   assert.equal(prompts.length, 0);
   assert.equal(w.s.todos.length, 1);
 });
