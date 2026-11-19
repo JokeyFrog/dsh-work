@@ -23,7 +23,7 @@ import { ControllerSessions } from "./controller-sessions.js";
 import { assembleContext, contextState, digest, migrateMemories, updateMemories } from "./controller-context.js";
 import { ControllerArchive } from "./controller-archive.js";
 import { styleSamples, styleSampleKey, updateCommunicationStyle } from "./communication-style.js";
-import { messageTurn, messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, controllerMessagePolicy } from "./message-context.js";
+import { plainTurnText, messageTurn, messageCutoff, groupMessageCutoff, conversationHistory, isBotMessage, canCreateControllerTodo, controllerMessagePolicy } from "./message-context.js";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -404,19 +404,24 @@ export class Controller {
         return changed || !retry?.blocked && Date.now() >= (retry?.nextAttemptAt ?? 0);
       })
       .sort((a, b) => b.time - a.time || b.seq - a.seq || a.id.localeCompare(b.id));
-    // Three recent inputs, then the oldest eligible input: priority without starvation.
-    const eligible = new Set(rows.map(m => m.id));
-    // A slow failed newest input may be retry-ready before the next slot. Give
-    // unattempted inputs the recent slots so that retry cannot starve the runner-up.
-    const recent = [...rows.filter(m => !state.messageRetries?.[m.id]), ...rows.filter(m => state.messageRetries?.[m.id])];
+    // Fresh inputs take the recent slots. A failed plain entry retries alone,
+    // even when another entry in its chat is chosen first.
+    const fresh: Message[] = [], retries: Message[] = [];
+    const batchableIds = new Set<string>();
+    for (const m of rows) {
+      const retry = state.messageRetries?.[m.id];
+      (retry ? retries : fresh).push(m);
+      if (!retry || !plainTurnText(m)) batchableIds.add(m.id);
+    }
     const focused=(state.messagePriority ?? []).flatMap(id=>rows.filter(m=>m.id===id));
-    const ordered = (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
+    const ordered = (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : [...fresh, ...retries];
     // Rotate chats across batches as well as within one concurrent batch.
     const chatOrder=new Map((state.messageChatOrder ?? []).map((id,index)=>[id,index]));
     ordered.sort((a,b)=>(chatOrder.get(a.chatId)??-1)-(chatOrder.get(b.chatId)??-1));
     const prioritized=[...focused,...ordered.filter(m=>!focused.includes(m))];
     for (const seed of prioritized) {
-      const messages = messageTurn(this.w.s, seed, eligible, this.sessions.count);
+      if (!batchableIds.has(seed.id)) return [seed];
+      const messages = messageTurn(this.w.s, seed, batchableIds, this.sessions.count);
       if (messages.length) return messages;
     }
     return [];
@@ -857,7 +862,10 @@ export class Controller {
     if (w.s.paused) throw new Error("工作台已暂停");
     if (!text && !c.enabled) return;
     const owner = w.s.account!.username;
-    if (anchor && incoming!.some(source => !pendingMessages(w.s, { controllerId: p.id, since: c.since }).some(m => m.id === source.id))) return;
+    if (anchor) {
+      const pending = new Set(pendingMessages(w.s, {controllerId: p.id, since: c.since}).map(m => m.id));
+      if (incoming!.some(m => !pending.has(m.id))) return;
+    }
     if (
       !text && !anchor &&
       (!c.enabled ||
@@ -1082,7 +1090,6 @@ export class Controller {
         const evidence = new Map(
           [...history, ...newMessages].map((m) => [m.id, m]),
         );
-        const plannedTitles = new Map<string,string>();
         const validated = result.items.map((d) => {
           const sources = d.messageIds.map((id) => evidence.get(id));
           if (
@@ -1115,19 +1122,18 @@ export class Controller {
           if (old && w.isTodoBlocked(old)) throw new Error("待办来源群已屏蔽");
           if (d.todoId && !old) throw new Error("主控更新引用无效");
           const incoming = sources.filter(m => newMessages.some(n => n.id === m!.id));
-          if (!incoming.some(m => {
-            const policy = controllerMessagePolicy(w.s, m!, p.id);
-            return policy.canCreate || Boolean(old && policy.updateTodoIds.includes(old.id));
-          })) throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
+          if (!incoming.some(m => canCreateControllerTodo(w.s, m!, p.id) ||
+              old && controllerMessagePolicy(w.s, m!, p.id).updateTodoIds.includes(old.id)))
+            throw new Error("群待办必须引用本轮有效的 @ 本人或 @ 所有人入口");
           if (d.deploymentNotice && !d.messageIds.includes(d.deploymentNotice.messageId)) throw Error("上线通知请求必须属于本事项来源");
           const notice = reviewedNotice(old ?? first, d, [...newMessages,...history], owner, w.s.replies);
           if (old && transitions.some(transition => transition.todo === old))
             throw Error("同一事项不能同时更新和变更关闭状态");
-          const titleKey = JSON.stringify([first.chatId,first.senderId,d.title]);
-          const id = old?.id ?? plannedTitles.get(titleKey) ?? digest([first.chatId,first.senderId,d.topic]).slice(0,24);
-          if (!old) plannedTitles.set(titleKey,id);
+          const id = old?.id ?? digest([first.chatId, first.senderId, d.topic]).slice(0,24);
           return {d, first, old, notice, id, crossCoordination};
         });
+        if (new Set(validated.map(item => item.id)).size !== validated.length)
+          throw Error("多项结论指向同一待办，请重新核对各事项来源");
         if (result.memories.some(memory => !memory.messageIds.some(id => newMessages.some(m => m.id === id)))) throw new Error("记忆变更必须引用本轮用户消息");
         const memories = updateCommunicationStyle(
           updateMemories(c.memories, result.memories.filter(memory => memory.messageIds.every(id => !incompleteChats.has(evidence.get(id)?.chatId ?? ""))), evidence, owner, w.s.projects),
@@ -1227,16 +1233,7 @@ export class Controller {
             }
             continue;
           }
-          if (
-            w.s.todos.some(
-              (t) =>
-                t.id === id ||
-                (t.chatId === first.chatId &&
-                  t.senderId === first.senderId &&
-                  t.title === d.title),
-            )
-          )
-            continue;
+          if (w.s.todos.some(t => t.id === id)) continue;
           createdTitles.push(d.title);
           changes.push(`- 新增待办：${d.title}`);
           w.s.todos.push({

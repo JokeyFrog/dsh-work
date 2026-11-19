@@ -27,17 +27,41 @@ export function todoEvidenceParticipants(s:State,t:Todo):Set<string> {
   return new Set([t.senderId,...(owner?[owner]:[]),...s.messages.filter(m=>original.has(m.id) && m.chatId===t.chatId).map(m=>m.senderId),...(counterpart?[counterpart]:[])]);
 }
 
-// A transport turn is consecutive speech, never a classification of its topics.
+// Only native text records can cross speaker boundaries. Older records, quotes
+// and attachments keep the short same-speaker turn and its evidence rules.
+export const plainTurnText = (m: Message) =>
+  m.imType === "text" && !!m.senderId && !!m.text.trim() && !m.attachment && !m.quote && !m.controllerInput;
+
 export function messageTurn(s: State, anchor: Message, eligible: Set<string>, count: (value: unknown) => number, now = Date.now()) {
-  if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct") || anchor.own || anchor.senderId === s.account?.username) return [anchor];
+  if (!s.chats.some(c => c.id === anchor.chatId && c.kind === "direct")) return [anchor];
+  const owner = s.account?.username;
+  const plain = plainTurnText(anchor);
+  if (plain && (!owner || anchor.own !== (anchor.senderId === owner))) return [anchor];
+  if (!plain && (anchor.own || anchor.senderId === owner)) return [anchor];
   const timeline = s.messages.filter(m => m.chatId === anchor.chatId).sort((a, b) => a.seq - b.seq || a.time - b.time || a.id.localeCompare(b.id));
   const index = timeline.findIndex(m => m.id === anchor.id);
-  const same = (m: Message, previous: Message) => eligible.has(m.id) && !m.own && m.senderId === anchor.senderId && Math.abs(m.time - previous.time) <= 20000;
-  let first = index, last = index;
-  while (first > 0 && same(timeline[first - 1]!, timeline[first]!)) first--;
-  // Start from the earliest unsent part; long speech is split without dropping messages.
-  last = first;
-  while (last + 1 < timeline.length && last - first + 1 < 8 && same(timeline[last + 1]!, timeline[last]!) && count(timeline.slice(first, last + 2)) <= 6000) last++;
+  if (index < 0 || !eligible.has(anchor.id)) return [];
+  let peer = anchor.own ? undefined : anchor.senderId;
+  const canExtend = (first: number, last: number, side: "before" | "after") => {
+    const before = side === "before";
+    const m = timeline[before ? first : last]!;
+    const gap = before ? timeline[first + 1]!.time - m.time : m.time - timeline[last - 1]!.time;
+    if (!eligible.has(m.id)) return false;
+    if (plain) {
+      if (gap < 0 || gap > 90000 || !plainTurnText(m) || m.own !== (m.senderId === owner)) return false;
+      if (!m.own && peer && m.senderId !== peer) return false;
+      if (timeline[last]!.time - timeline[first]!.time > 180000) return false;
+    } else if (m.own || m.senderId !== anchor.senderId || Math.abs(gap) > 20000) return false;
+    if ((plain || !before) && (last - first >= 8 || count(timeline.slice(first, last + 1)) > 6000)) return false;
+    if (!m.own) peer = m.senderId;
+    return true;
+  };
+  // Legacy speech starts from the earliest consecutive incoming line. Native
+  // text keeps the selected anchor inside a time-, size- and speaker-bound turn.
+  let first = index;
+  while (first > 0 && canExtend(first - 1, index, "before")) first--;
+  let last = first;
+  while (last + 1 < timeline.length && canExtend(first, last + 1, "after")) last++;
   if (last === timeline.length - 1 && now - timeline[last]!.time < 3000) return [];
   return timeline.slice(first, last + 1);
 }
@@ -60,23 +84,31 @@ export function canCreateControllerTodo(s: State, m: Message, controllerId: stri
     (chat?.kind === "group" && isGroupMention(m, s.account?.username));
 }
 
-// Group follow-ups are evidence for existing work, not permission to create work.
-export function controllerMessagePolicy(s: State, m: Message, controllerId: string) {
-  const canCreate = canCreateControllerTodo(s, m, controllerId);
-  const sources = new Set<string>(), blockedSources = new Set<string>();
+// The batch shares one synchronous view of chat membership and blocked sources.
+// Each message still has its own mention, closure time and quoted source.
+export function controllerMessagePolicies(s: State, messages: Message[], controllerId: string) {
+  if (!messages.length) return [];
+  const sourcesByChat = new Map(messages.map(m => [m.chatId, new Set<string>()]));
   const blockedChats = new Set(s.blockedChatIds);
-  // Derive lookups for this synchronous decision; state can change between calls.
+  const blockedSources = new Set<string>();
   for (const source of s.messages) {
-    if (source.chatId === m.chatId) sources.add(source.id);
+    sourcesByChat.get(source.chatId)?.add(source.id);
     if (blockedChats.has(source.chatId)) blockedSources.add(source.id);
   }
-  const blocked = (t: Todo) => blockedChats.has(t.chatId) || t.messageIds.some(id => blockedSources.has(id));
-  const updateTodoIds = s.todos.filter(t => (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
-    (t.chatId === m.chatId || t.messageIds.some(id => sources.has(id))) && !blocked(t))
-    .map(t => t.id);
-  const quotedSource = m.quote?.sourceId;
-  const quotedTodoIds = quotedSource ? s.todos.filter(t => t.messageIds.includes(quotedSource) && !blocked(t)).map(t => t.id) : [];
-  return { messageId: m.id, canCreate, updateTodoIds, ...(quotedSource && {quotedTodoIds}) };
+  const visible = s.todos.filter(t => !blockedChats.has(t.chatId) && !t.messageIds.some(id => blockedSources.has(id)));
+  const related = new Map([...sourcesByChat].map(([chatId, sources]) =>
+    [chatId, visible.filter(t => t.chatId === chatId || t.messageIds.some(id => sources.has(id)))]));
+  return messages.map(m => {
+    const updateTodoIds = related.get(m.chatId)!.filter(t => t.state === "pending" || t.state === "running" ||
+      canResumeInvestigation(t, s.runs) || (t.state === "closed" && m.time > (t.closure?.at ?? Infinity))).map(t => t.id);
+    const quote = m.quote?.sourceId;
+    return {messageId: m.id, canCreate: canCreateControllerTodo(s, m, controllerId), updateTodoIds,
+      ...(quote && {quotedTodoIds: visible.filter(t => t.messageIds.includes(quote)).map(t => t.id)})};
+  });
+}
+
+export function controllerMessagePolicy(s: State, message: Message, controllerId: string) {
+  return controllerMessagePolicies(s, [message], controllerId)[0]!;
 }
 
 // Context is supporting evidence only; the caller still validates new-message sources.

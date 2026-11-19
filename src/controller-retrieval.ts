@@ -19,7 +19,7 @@ import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema,
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
-import { controllerMessagePolicy, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage } from "./message-context.js";
+import { controllerMessagePolicies, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage, plainTurnText } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
@@ -32,14 +32,25 @@ export const retrievalCancellationPending = (w: Workbench) => !!activeReaders.ge
 
 // Resolve the same identity during evidence acquisition and again at publication.
 export function matchingTodo(todos: Todo[], item: ControllerResult["items"][number], source?: Message) {
-  const match=todos.find(t => item.todoId ? t.id === item.todoId :
-    source && t.chatId === source.chatId && t.senderId === source.senderId && (t.topic === item.topic || t.title === item.title));
+  const sameRequester = (t: Todo) => !!source && t.chatId === source.chatId && t.senderId === source.senderId;
+  const match = item.todoId ? todos.find(t => t.id === item.todoId)
+    : todos.find(t => sameRequester(t) && t.topic === item.topic) ?? todos.find(t => sameRequester(t) && t.title === item.title);
   return match?.consolidatedInto ? todos.find(t=>t.id===match.consolidatedInto) : match;
 }
 
 export function controllerItemSource(s: State, controllerId: string, incoming: Message[], item: ControllerResult["items"][number], evidence: Map<string,Message>) {
-  return (!item.todoId ? incoming.find(message => item.messageIds.includes(message.id) && canCreateControllerTodo(s,message,controllerId)) : undefined)
-    ?? evidence.get(item.messageIds[0]!);
+  if (!item.todoId) {
+    const byId = new Map(incoming.map(m => [m.id, m]));
+    for (const id of item.messageIds) {
+      const message = byId.get(id);
+      if (message && canCreateControllerTodo(s, message, controllerId)) return message;
+    }
+  }
+  return evidence.get(item.messageIds[0]!);
+}
+
+function directTodoPreview(todo: Todo) {
+  return {id: todo.id, title: todo.title, state: todo.state, questions: todo.questions?.slice(0, 2).map(q => q.slice(0, 160))};
 }
 
 // This is an evidence reader, not a topic classifier. Only the model decides
@@ -97,6 +108,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     for (const m of rows) if (!messageVersions.has(m.id)) messageVersions.set(m.id,messageVersion(live.get(m.id)));
   };
   observeMessages(messages);
+  const previewVersions = new Map<string,string>();
+  let checkPreviews = false;
   const projectSnapshots=new Map<string,string>();
   const runSnapshots=new Map<string,string>();
   const activityVersion=(activity:ProjectActivity|undefined)=>digest(activity?[activity.version,activity.sources,activity.unavailable,activity.requests,activity.checkedRequestIds]:null);
@@ -118,13 +131,13 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     projectEvidenceCandidates: [] as {projectId:string;total:number;nextOffset?:number;items:ReturnType<typeof projectEvidenceIndex>["items"]}[],
     runCandidates: [] as {id:string;todoIds:string[];state:Run["state"];createdAt:number;hasResult:boolean}[],
     mergeDiffs: [] as MergeDiff[],
-    todoIdentityReviews: [] as {todoId:string;key:string;sameTodo:boolean;reason:string}[],
+    todoIdentityReviews: [] as {todoId?:string;key:string;sameTodo:boolean;reason:string}[],
     deploymentNoticeDelivery: todo?.deploymentNotice?.replyId ? w.s.replies.find(r => r.id === todo.deploymentNotice!.replyId)?.state : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     replyHistory: replyHistory(w.s, [chatId]),
-    messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
+    messagePolicies: controllerMessagePolicies(w.s, messages, p.id),
     existingTodos: [] as Todo[], todoCandidates: [] as object[],
     projects: [] as { id: string; name: string; preview?: string; description?: string; sources?: string[]; linkedToChat?: boolean }[],
     omittedProjectCandidates: 0,
@@ -134,15 +147,16 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     validationFeedback: [] as string[],
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
+  const privateText = !event && input.chats[0]?.kind === "direct" && messages.every(plainTurnText);
+  const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
   if (!event) {
-    if(w.s.chats.some(c=>c.id===chatId && c.kind==="direct")){
+    if (input.chats[0]?.kind === "direct") {
       const recent=w.s.todos.filter(t=>t.controllerId===p.id && t.chatId!==chatId && t.state==="pending" && !t.feedbackOnly &&
         t.autoAdvance!==false && ["answer","summarize"].includes(t.action) && !w.isTodoBlocked(t) &&
         t.createdAt>=Date.now()-7*86400000 && w.s.chats.some(c=>c.id===t.chatId && c.kind==="direct"));
       input.todoCandidates.push(...recent.sort((a,b)=>b.createdAt-a.createdAt).slice(0,16)
         .map(({id,title,chatId,senderName})=>({id,title,chatId,senderName})));
     }
-    const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
     input.todoCandidates.push(...w.s.todos.filter(t => t.feedbackOnly && linked.has(t.id)).map(t =>
       ({ id: t.id, title: t.title, feedbackOnly: true })));
   }
@@ -184,6 +198,11 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw Error("已读取的消息已变化，请重新取证");
     for (const [id,version] of versions) if (digest(w.s.todos.find(t => t.id === id) ?? null) !== version)
       throw Error("取证后待办状态已变化，重新读取后再处理");
+    if (checkPreviews) for (const [id,version] of previewVersions) {
+      const current = w.s.todos.find(t => t.id === id);
+      if (!current || digest(directTodoPreview(current)) !== version)
+        throw Error("首轮判断使用的待办摘要已变化，请重新核对");
+    }
     for(const [id,version] of projectSnapshots)if(activityVersion(w.s.projects.find(project=>project.id===id)?.activity)!==version)
       throw Error("已读取的项目记录已变化，请重新取证");
     for(const [id,version] of runSnapshots)if(digest(w.s.runs.find(run=>run.id===id)??null)!==version)
@@ -389,6 +408,29 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   }
   if (!todo) await addMessages(w.s.messages.filter(m => m.chatId === chatId && m.seq > Math.max(...messages.map(m => m.seq)) && m.time >= Math.max(...messages.map(m => m.time)) && allowed(m))
     .sort((a, b) => b.seq - a.seq).slice(0, 15).reverse());
+  // Supply nearby speech before the first model decision. Stop at a rich
+  // message so an answer to an image or quote cannot lose its referent.
+  if (privateText) {
+    const query = messages.map(m => m.text).join("\n");
+    const candidates = w.s.todos.filter(t => t.controllerId === p.id && t.chatId === chatId && linked.has(t.id) && !t.feedbackOnly)
+      .map(t => ({todo: t, score: relevance(t.title + "\n" + (t.topic ?? ""), query)}))
+      .sort((a,b) => b.score - a.score || b.todo.createdAt - a.todo.createdAt).slice(0, 5);
+    for (const {todo} of candidates) {
+      const preview = directTodoPreview(todo);
+      input.todoCandidates.push(preview);
+      if (sessions.count(input) > limit - 512) { input.todoCandidates.pop(); break; }
+      previewVersions.set(todo.id, digest(preview));
+    }
+    const preceding = w.s.messages.filter(m => m.chatId === chatId && m.seq < messages[0]!.seq && m.time >= (w.s.chatResumedAt?.[chatId] ?? 0) && allowed(m))
+      .sort((a,b) => b.seq - a.seq).slice(0, 4);
+    const nearby: Message[] = [];
+    const historyLimit = Math.min(1000, limit - sessions.count(input) - 512);
+    for (const m of preceding) {
+      if (!plainTurnText(m) || m.time > messages[0]!.time || messages[0]!.time - m.time > 10 * 60000 || sessions.count([...nearby, m]) > historyLimit) break;
+      nearby.push(m);
+    }
+    if (nearby.length) await addMessages(nearby);
+  }
   const latestMessages = () => digest(w.s.messages.filter(m => m.chatId === chatId)
     .sort((a, b) => b.seq - a.seq).slice(0, 15).map(originalMessage));
   const tailVersion = latestMessages();
@@ -403,6 +445,34 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const plans = state.retrievalPlans ??= {};
   for (const [key,plan] of Object.entries(plans)) if (Date.now()-plan.at > 86400000) delete plans[key];
   const clearRetrieval = () => { delete plans[planKey]; };
+  const entryIds = new Set(messages.map(m => m.id));
+  const validateMessageDecisions = (result: ControllerResult, round: number) => {
+    const work = [...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply ? [result.automaticReply] : [])];
+    const noWork = privateText && !work.length && !result.deferred;
+    checkPreviews = noWork && round === 0;
+    const decisions = result.messageDecisions ?? [];
+    if (messages.length > 1 || noWork) {
+      const decided = new Set(decisions.map(d => d.messageId));
+      if (decisions.length !== messages.length || decided.size !== messages.length || decisions.some(d => !entryIds.has(d.messageId)))
+        throw Error("连续私聊必须逐条说明处理结论");
+      if (decisions.some(d => d.status === "deferred")) throw Error("连续私聊仍有未解决的消息，整轮保留待处理");
+      const handled = new Set(work.flatMap(row => row.messageIds));
+      if (decisions.some(d => d.status === "handled" && !handled.has(d.messageId))) throw Error("连续私聊处理结论缺少对应事项或记忆来源");
+    }
+    if (!privateText) return;
+    for (const {messageId, status, noAction: basis} of decisions) {
+      if (status !== "no_action") continue;
+      if (!basis) throw Error("纯文字的无需动作结论须说明 noAction 依据，未兑现的请求应继续跟进");
+      if (basis.kind === "resolved") {
+        const matchesReceipt = (m: Message) => m.id === basis.messageId && m.chatId === chatId;
+        const receipt = messages.find(matchesReceipt) ?? input.history.find(matchesReceipt);
+        if (!receipt?.text.includes(basis.quote)) throw Error("已办妥的判断必须引用本会话实读消息中的结果原话");
+      }
+      if (basis.kind === "tracked" && (!versions.has(basis.todoId) ||
+          !input.messagePolicies.find(m => m.messageId === messageId)?.updateTodoIds.includes(basis.todoId)))
+        throw Error("仍待处理的请求须读取并引用与此入口关联的完整待办，或保存新的跟进事项");
+    }
+  };
   const previous = plans[planKey];
   const selectors: ContextRequest[] = [];
   const selectorLimit = expansionLimit * 3;
@@ -419,7 +489,22 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw error;
     }
   }
-  const identityDecisions = new Map<string, boolean>();
+  const reviewIdentity = async (key: string, current: Todo | undefined, item: ControllerResult["items"][number],
+    evidence: Iterable<Message>, entryMessageIds?: string[]) => {
+    const cached = input.todoIdentityReviews.find(review => review.key === key);
+    if (cached) return cached;
+    if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
+    const ids = new Set([...(current?.messageIds ?? []), ...item.messageIds]);
+    const sources = new Map<string, Message>();
+    for (const m of evidence) if (ids.has(m.id)) sources.set(m.id, m);
+    const verdict = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
+      JSON.stringify({currentTodo: current, proposedItem: item, messages: [...sources.values()], entryMessageIds}), signal));
+    assertCurrent();
+    const review = {...(current && {todoId: current.id}), key, ...verdict};
+    input.todoIdentityReviews.push(review);
+    checkBudget();
+    return review;
+  };
   const identityRejected = new Set<string>();
   let correctedEvidence = false;
   let correctedFormat = false, correctedCoverage = false;
@@ -538,8 +623,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
-      // A fresh group request can also name an existing candidate. Verify that
-      // reassignment independently before it can replace another open request.
+      // Confirm that a proposed private card describes one deliverable, whether
+      // it is new or adds evidence to existing work.
       let identityFeedback: string | undefined;
       for (const item of !event ? result.items : []) {
         const evidence = new Map([...w.s.messages,...input.history,...messages].map(message=>[message.id,message]));
@@ -560,18 +645,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           for (const candidate of overlaps) {
             if (!versions.has(candidate.id)) await request({ kind: 'todo', id: candidate.id });
             const current = input.existingTodos.find(t => t.id === candidate.id)!;
-            const key = digest(['new-item', current, item]);
-            let sameTodo = identityDecisions.get(key);
-            if (sameTodo === undefined) {
-              if (!w.host.reviewTodoIdentity) throw Error('缺少独立事项关联复核，保留原待办与消息入口');
-              const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-              const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
-                JSON.stringify({currentTodo:current,proposedItem:item,messages:[...evidence.values()].filter(m=>sourceIds.has(m.id))}),signal));
-              assertCurrent(); sameTodo=review.sameTodo;
-              identityDecisions.set(key,sameTodo);
-              input.todoIdentityReviews.push({todoId:current.id,key,...review}); checkBudget();
-            }
-            if (sameTodo) {
+            const review = await reviewIdentity(digest(['new-item', current, item]), current, item, evidence.values());
+            if (review.sameTodo) {
               if (round >= expansionLimit) throw Error('新建事项与原待办重复，保留原事项等待正确接续');
               identityFeedback = `新建事项与原待办重复：${current.id}（${current.title}）。已补读完整原事项，请使用该 todoId 接续，保留原请求、验收条件和授权，不创建另一张卡片。`;
               break;
@@ -580,41 +655,43 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (identityFeedback) break;
         }
         const current = input.existingTodos.find(todo => todo.id === matched?.id);
-        const foreign = !!current && current.chatId!==chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
-        if(foreign && current!.coordinationMerges?.length && item.messageIds.every(id=>current!.messageIds.includes(id)))continue;
-        if(foreign){
-          if(current!.controllerId!==p.id || current!.feedbackOnly || current!.autoAdvance===false || current!.state!=="pending" ||
-            !["answer","summarize"].includes(current!.action) || !["answer","summarize"].includes(item.action) ||
-            !w.s.chats.some(c=>c.id===current!.chatId && c.kind==="direct")) throw Error("跨会话关联只能补充原私聊协调事项");
-          const original=new Set(current!.requestMessageIds??current!.messageIds);
-          if(!input.history.some(m=>m.chatId===current!.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
+        const foreign = current && current.chatId !== chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
+        if (foreign) {
+          if (current.coordinationMerges?.length && item.messageIds.every(id=>current.messageIds.includes(id))) continue;
+          if (current.controllerId !== p.id || current.feedbackOnly || current.autoAdvance === false || current.state !== "pending" ||
+              !["answer","summarize"].includes(current.action) || !["answer","summarize"].includes(item.action))
+            throw Error("跨会话关联只能补充原私聊协调事项");
+          const original = new Set(current.requestMessageIds ?? current.messageIds);
+          if (!input.history.some(m=>m.chatId===current.chatId && original.has(m.id))) throw Error("跨会话关联未读原始需求");
         }
-        const anchor = messages.find(message => item.messageIds.includes(message.id) &&
-          (foreign || w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")) &&
-          canCreateControllerTodo(w.s,message,p.id) && (foreign || !current?.messageIds.includes(message.id)));
-        if (!current || !anchor) continue;
-        const key = digest([versions.get(current.id),item]);
-        let sameTodo = identityDecisions.get(key);
-        let reason = "此前已独立核对为其他事项";
-        if (sameTodo === undefined) {
-          if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
-          const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-          const sources = [...new Map((foreign ? [...input.history,...messages] : [...evidence.values()]).filter(message=>sourceIds.has(message.id)).map(m=>[m.id,m])).values()];
-            if(foreign && !sources.some(m=>m.chatId===chatId && m.own && m.senderId===owner)){
-              identityFeedback="跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
-              if(round>=expansionLimit)throw Error(identityFeedback);
-              break;
-            }
-          const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
-            JSON.stringify({currentTodo:current,proposedItem:item,messages:sources}),signal));
-          assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
-          identityDecisions.set(key,sameTodo);
-          input.todoIdentityReviews.push({todoId:current.id,key,sameTodo,reason}); checkBudget();
+        const added = item.messageIds.filter(id => !current?.messageIds.includes(id));
+        const privateProposal = privateText && (!current || current.chatId === chatId) && added.length > 0;
+        if (current && privateProposal && added.some(id => !entryIds.has(id) && !w.s.triaged.includes(id))) {
+          identityFeedback = "其他待整理消息只作为背景，其新增来源在各自回合核对。请按本轮入口与原待办核对同一交付，保留原统计口径，独立事项分别整理。";
+          if (input.validationFeedback.includes(identityFeedback) || round >= expansionLimit) throw Error(identityFeedback);
+          break;
         }
+        const groupUpdate = current && input.chats[0]?.kind === "group";
+        if (!messages.some(m => item.messageIds.includes(m.id) && canCreateControllerTodo(w.s, m, p.id) &&
+            (foreign || privateProposal || (groupUpdate && added.includes(m.id))))) continue;
+        const coordination = foreign ? [...input.history, ...messages] : undefined;
+        if (coordination && !coordination.some(m => m.chatId === chatId && m.own && m.senderId === owner &&
+            (current!.messageIds.includes(m.id) || item.messageIds.includes(m.id)))) {
+          identityFeedback = "跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
+          if (round >= expansionLimit) throw Error(identityFeedback);
+          break;
+        }
+        const key = current ? digest([versions.get(current.id), item]) : digest(["create", item]);
+        const {sameTodo, reason} = await reviewIdentity(key, current, item, coordination ?? evidence.values(),
+          privateProposal ? messages.map(m => m.id) : undefined);
         if (!sameTodo) {
-          if (identityRejected.has(current.id) || round >= expansionLimit) throw Error("独立事项关联复核拒绝覆盖原待办："+reason);
-          identityRejected.add(current.id);
-          identityFeedback = `独立事项关联复核：${current.id} 原目标为“${current.title}”。${reason}。保留该原事项；为新独立事项省略 todoId 并使用新的 topic，不沿用原 topic。`;
+          const target = current?.id ?? digest(item.messageIds.toSorted());
+          if (identityRejected.has(target) || round >= expansionLimit)
+            throw Error((current ? "独立事项关联复核拒绝覆盖原待办：" : "拟建待办包含不同交付，保留消息：") + reason);
+          identityRejected.add(target);
+          identityFeedback = current
+            ? `独立事项关联复核：${current.id} 原目标为“${current.title}”。${reason}。保留该原事项；为新独立事项省略 todoId 并使用新的 topic，不沿用原 topic。`
+            : `拟建待办“${item.title}”包含不同交付。${reason}。请按各自可验收的结果分别建项，每项引用对应原话；已办妥的按回执说明。`;
           break;
         }
       }
@@ -688,14 +765,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             }
           }
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
-        if (messages.length > 1) {
-          const decisions = result.messageDecisions ?? [];
-          if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
-              decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
-          if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-          if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
-            throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
-        }
+        validateMessageDecisions(result, round);
         for (const item of result.items) {
           if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
           if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");

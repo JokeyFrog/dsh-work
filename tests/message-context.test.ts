@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyState } from "../src/store.js";
-import { canCreateControllerTodo, controllerMessagePolicy } from "../src/message-context.js";
+import { canCreateControllerTodo, controllerMessagePolicies, controllerMessagePolicy } from "../src/message-context.js";
 import type { Message, Todo } from "../src/types.js";
 
 const message = (id:string, chatId="group", time=Date.now()):Message =>
@@ -38,6 +38,13 @@ test("indexed message policies preserve linked, reopened, quoted and blocked tod
   assert.deepEqual(controllerMessagePolicy(s,incoming,"controller"),{
     messageId:"incoming",canCreate:false,updateTodoIds:["same-chat","linked","closed-before"],quotedTodoIds:["quoted-done"],
   });
+  const later={...incoming,id:"later",time:now+2,quote:undefined};
+  const other=message("other","elsewhere",now);
+  assert.deepEqual(controllerMessagePolicies(s,[incoming,later,other],"controller").map(row=>[row.updateTodoIds,row.quotedTodoIds]),[
+    [["same-chat","linked","closed-before"],["quoted-done"]],
+    [["same-chat","linked","closed-before","closed-after"],undefined],
+    [["missing-source"],undefined],
+  ]);
   s.messages[0]!.chatId="elsewhere";
   s.messages[2]!.chatId="group";
   s.todos[0]!.state="done";
@@ -49,10 +56,11 @@ test("indexed message policies preserve linked, reopened, quoted and blocked tod
 
 test("full message policies bound source reads with many unrelated todo links", () => {
   const s=emptyState();let reads=0;
-  s.messages=Array.from({length:2500},(_,i)=>({...message("m"+i,i===2499?"group":"other"),
-    get id(){assert.ok(++reads<=5000,"todo links must not rescan every source message");return "m"+i;},
+  s.messages=Array.from({length:2500},(_,i)=>({...message("m"+i),
+    get chatId(){assert.ok(++reads<=5000,"a batch must scan the source history once");return i===2499?"group":"other";},
   }));
   s.todos=Array.from({length:100},(_,i)=>todo("t"+i,{messageIds:Array.from({length:10},(_,j)=>"absent-"+i+"-"+j)}));
   s.todos.push(todo("linked",{messageIds:["m2499"]}));
-  assert.deepEqual(controllerMessagePolicy(s,message("incoming"),"controller").updateTodoIds,["linked"]);
+  const batch=Array.from({length:8},(_,i)=>message("incoming"+i));
+  assert.deepEqual(controllerMessagePolicies(s,batch,"controller").map(p=>p.updateTodoIds),batch.map(()=>["linked"]));
 });

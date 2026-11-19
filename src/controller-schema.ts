@@ -132,7 +132,14 @@ export const controllerResultSchema = z
     handoff: z.string().trim().min(1).max(1200).optional(),
     deferred: z.boolean().optional(),
     coverage: evidenceCoverageSchema.optional(),
-    messageDecisions: z.array(z.object({ messageId: z.string().min(1), status: z.enum(["handled", "no_action", "deferred"]), reason: z.string().trim().min(1).max(300) }).strict()).max(8).optional(),
+    messageDecisions: z.array(z.object({
+      messageId: z.string().min(1), status: z.enum(["handled", "no_action", "deferred"]), reason: z.string().trim().min(1).max(300),
+      noAction: z.discriminatedUnion("kind", [
+        z.object({kind: z.literal("informational")}).strict(),
+        messageQuote.extend({kind: z.literal("resolved")}),
+        z.object({kind: z.literal("tracked"), todoId: z.string().min(1)}).strict(),
+      ]).optional(),
+    }).strict()).max(8).optional(),
     communicationStyles: z.array(communicationStyleSchema).max(4).optional(),
     items: z
       .array(

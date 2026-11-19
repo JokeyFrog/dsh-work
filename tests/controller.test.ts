@@ -3207,6 +3207,268 @@ test('private speech boundaries honor quiet time, owner replies, sender changes,
   assert.equal(messageTurn(w.s,w.s.messages[9]!,eligible,countTokens,now).length,8);
 });
 
+test('plain direct exchanges cross speakers with a three-minute bound and keep rich and ineligible boundaries', async t => {
+  const { messageTurn } = await import('../src/message-context.js');
+  const {w} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const start = Date.now() - 500000;
+  const rows = ['alice','owner','alice','owner','alice','bob','owner','bob','bob'].map((senderId,i) => ({
+    ...message('row-'+i), seq:i+1, senderId, own:senderId==='owner', imType:'text', time:start+60000*i,
+  }));
+  w.s.messages = rows;
+  const ids = new Set(rows.map(m => m.id));
+  const turn = (i:number) => messageTurn(w.s,rows[i]!,ids,countTokens,start+600000).map(m=>m.id);
+  assert.deepEqual(turn(0), ['row-0','row-1','row-2','row-3']);
+  ids.delete('row-1');
+  assert.deepEqual(turn(0), ['row-0']);
+  assert.deepEqual(turn(2), ['row-2','row-3','row-4']);
+  rows[3]!.imType='quote_message';
+  assert.deepEqual(turn(2), ['row-2']);
+  rows[3]!.imType='image';
+  assert.deepEqual(turn(2), ['row-2']);
+  rows[3]!.imType='text';rows[2]!.time-=31000;
+  assert.deepEqual(turn(2), ['row-2']);
+});
+
+test('first private text decision sees the preceding exchange and local todo preview and commits once', async t => {
+  const {w,host,p}=await fixture(t);
+  w.s.chats[0]!.kind='direct';
+  const before={...message('earlier'),imType:'text',seq:1,time:Date.now()-50000,text:'文件已收到，谢谢'};
+  const ack={...message('ack'),imType:'text',seq:2,time:Date.now()-12000,own:true,senderId:'owner',text:'不客气'};
+  const smile={...message('smile'),imType:'text',seq:3,time:Date.now()-5000,text:'哈哈'};
+  w.s.messages=[before,ack,smile];w.s.triaged=[before.id];
+  w.s.todos.push({...draft(before),title:'另一个待办',id:'nearby-todo',controllerId:p.id,projectId:p.id,chatId:before.chatId,senderId:'alice',senderName:'Alice',createdAt:before.time,target:p.target,state:'pending'});
+  let calls=0;
+  host.control=async(_a,json)=>{
+    calls++;
+    const input=JSON.parse(json);
+    assert.deepEqual(input.history.map((m:Message)=>m.id),['earlier']);
+    assert.ok(input.todoCandidates.some((t:Todo)=>t.id==='nearby-todo'));
+    assert.equal(input.existingTodos.length,0);
+    return {...empty(),messageDecisions:[ack,smile].map(m=>({messageId:m.id,status:'no_action',noAction:{kind:'informational' as const},reason:'前文已确认收悉，没有新诉求'}))};
+  };
+  await w.controller.run();
+  assert.equal(calls,1);
+  assert.deepEqual(w.s.triaged,['earlier','ack','smile']);
+  assert.equal(w.s.todos.length,1);
+});
+
+test('a changed pending question prevents a stale first-round acknowledgement', async t => {
+  const {w,p,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const row = {...message('ack'), imType:'text', text:'可以', time:Date.now()-12000};
+  const todo:Todo = {...draft(row),id:'preview',controllerId:p.id,projectId:p.id,chatId:row.chatId,senderId:'alice',senderName:'Alice',
+    createdAt:row.time-1000,target:p.target,state:'pending',questions:['文件已收到吗？']};
+  w.s.todos.push(todo);
+  w.s.messages = [row];
+  host.control = async (_a,json) => {
+    assert.deepEqual(JSON.parse(json).todoCandidates.find((c:Todo)=>c.id===todo.id).questions,['文件已收到吗？']);
+    todo.questions = ['是否批准重启？'];
+    return {...empty(),messageDecisions:[{messageId:row.id,status:'no_action',noAction:{kind:'informational'},reason:'已确认收悉'}]};
+  };
+  await assert.rejects(w.controller.run(),/待办摘要已变化/);
+  assert.deepEqual(w.s.triaged,[]);
+});
+
+test('a private approval request cannot use an unobserved completion or unread card to disappear', async t => {
+  for (const kind of ['missing', 'resolved', 'tracked', 'complete'] as const) {
+    const {w,host} = await fixture(t);
+    w.s.chats[0]!.kind = 'direct';
+    const request = {...message('request'),imType:'text',seq:1,time:Date.now()-12000,text:'请开通接口权限'};
+    const response = {...message('response'),imType:'text',seq:2,time:Date.now()-9000,senderId:'owner',own:true,
+      text:kind==='complete'?'权限已开通':'已经转给审批人'};
+    w.s.messages = [request,response];
+    host.control = async () => ({...empty(),messageDecisions:[request,response].map(m=>({
+      messageId:m.id,status:'no_action',reason:'已核对交付情况',
+      noAction:kind==='missing'?undefined:kind==='tracked'?{kind:'tracked',todoId:'unread'}:
+        {kind:'resolved',messageId:response.id,quote:'权限已开通'},
+    }))});
+    if (kind==='complete') {
+      await w.controller.run();
+      assert.deepEqual(w.s.triaged,[request.id,response.id]);
+    } else {
+      await assert.rejects(w.controller.run(),/无需动作结论|结果原话|完整待办/);
+      assert.deepEqual(w.s.triaged,[]);
+    }
+  }
+});
+
+test('mixed private speakers preserve independent goals and the requester named by each item', async t => {
+  const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';
+  const one={...message('owner-request'),own:true,senderId:'owner',text:'请开放仓库权限',imType:'text',seq:1,time:Date.now()-30000};
+  const two={...message('peer-request'),text:'另外请整理测试报告',imType:'text',seq:2,time:Date.now()-12000};
+  w.s.messages=[one,two];
+  host.control=async(_a,json)=>{
+    assert.deepEqual(JSON.parse(json).newMessages.map((m:Message)=>m.id),[one.id,two.id]);
+    return {...empty(),items:[draft(one,'permissions'),{...draft(two,'report'),messageIds:[two.id,one.id]}],
+      messageDecisions:[one,two].map(m=>({messageId:m.id,status:'handled',reason:'独立请求已按发起人建项'}))};
+  };
+  await w.controller.run();
+  assert.deepEqual(w.s.todos.map(t=>[t.topic,t.senderId]),[['permissions','owner'],['report','alice']]);
+  assert.deepEqual(w.s.triaged,[one.id,two.id]);
+});
+
+test('independent private requests with the same display title keep both topics and sources', async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const rows = ['仓库访问权限','会议室预订权限'].map((text,i) => ({
+    ...message('request-'+i), text, imType:'text', seq:i+1, time:Date.now()-20000+i*1000,
+  }));
+  w.s.messages = rows;
+  host.control = async () => ({...empty(),items:rows.map(m => ({...draft(m,m.text),title:'核对权限'})),
+    messageDecisions:rows.map(m=>({messageId:m.id,status:'handled',reason:'已分别建项'}))});
+  await w.controller.run();
+  assert.deepEqual(w.s.todos.map(t=>[t.topic,t.messageIds]),rows.map(m=>[m.text,[m.id]]));
+  const {matchingTodo} = await import('../src/controller-retrieval.js');
+  assert.equal(matchingTodo(w.s.todos,{...draft(rows[1]!,rows[1]!.text),title:'核对权限'},rows[1])?.id,w.s.todos[1]!.id);
+});
+
+for (const distinct of [true,false]) test(`same-title decisions from a single entry use the actual task identity: distinct=${distinct}`, async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const source = {...message('two-requests'),imType:'text',time:Date.now()-12000,text:'核对仓库访问权限，另外核对会议室预订权限'};
+  w.s.messages = [source];
+  const topics = distinct ? ['repository','room'] : ['repository','repository'];
+  host.control = async () => ({...empty(),items:topics.map(topic=>({...draft(source,topic),title:'核对权限'}))});
+  if (distinct) {
+    await w.controller.run();
+    assert.deepEqual(w.s.todos.map(t=>[t.topic,t.messageIds]),topics.map(topic=>[topic,[source.id]]));
+    assert.deepEqual(w.s.triaged,[source.id]);
+  } else {
+    await assert.rejects(w.controller.run(),/多项结论指向同一待办/);
+    assert.deepEqual(w.s.todos,[]);
+    assert.deepEqual(w.s.triaged,[]);
+  }
+});
+
+for (const correct of [true,false]) test(`one private card must have one independently verifiable outcome: correct=${correct}`, async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const rows = ['把看板地址发我','很多任务没有触发，查一下'].map((text,i)=>({
+    ...message('goal-'+i),imType:'text',seq:i+1,text,time:Date.now()-20000+i*1000,
+  }));
+  w.s.messages = rows;
+  const both = rows.map(m=>m.id);
+  const two = rows.map((m,i)=>({...draft(m,i?'triggers':'dashboard'),title:m.text}));
+  const mixed = {...two[0]!,title:'提供看板并排查任务触发',messageIds:both};
+  const examined:string[] = [];
+  host.reviewTodoIdentity = async (_a,raw) => {
+    const {currentTodo,proposedItem,messages,entryMessageIds}=JSON.parse(raw);
+    assert.equal(currentTodo,undefined);
+    assert.deepEqual(entryMessageIds,both);
+    assert.deepEqual(messages.map((m:Message)=>m.id),proposedItem.messageIds);
+    examined.push(proposedItem.title);
+    return {sameTodo:proposedItem.messageIds.length===1,reason:'发地址和排查未触发可以分别验收'};
+  };
+  host.control = async (_a,raw) => ({...empty(),
+    items:correct && JSON.parse(raw).validationFeedback.length ? two : [mixed],
+    messageDecisions:rows.map(m=>({messageId:m.id,status:'handled',reason:'按具体交付跟进'}))});
+  if (correct) {
+    await w.controller.run();
+    assert.deepEqual(w.s.todos.map(t=>[t.topic,t.messageIds]),[['dashboard',[both[0]]],['triggers',[both[1]]]]);
+    assert.deepEqual(w.s.triaged,both);
+    assert.deepEqual(examined,[mixed.title,...two.map(t=>t.title)]);
+  } else {
+    await assert.rejects(w.controller.run(),/拟建待办包含不同交付/);
+    assert.deepEqual(w.s.todos,[]);
+    assert.deepEqual(w.s.triaged,[]);
+    assert.deepEqual(examined,[mixed.title]);
+  }
+});
+
+for (const sameRun of [true,false]) test(`a private update to a previous run checks the specific batch before writing: same=${sameRun}`, async t => {
+  const {w,p,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const now = Date.now();
+  const original = {...message('morning'), imType:'text', seq:1, time:now-3600000, text:'核对上午发起的 400 条与 267 条记录'};
+  w.s.messages = [original];
+  host.control = async () => ({...empty(), items:[draft(original,'counts')]});
+  await w.controller.run();
+  const old = structuredClone(w.s.todos[0]!);
+  const entry = {...message('new-count'), imType:'text', seq:2, time:now-12000,
+    text:sameRun?'更正上午那批数，实际为 500 条':'下午新一批 500 条开始了'};
+  w.s.messages.push(entry);
+  p.controller!.lastFinishedAt = 0;
+  let checks = 0;
+  host.reviewTodoIdentity = async (_assistant, json) => {
+    checks++;
+    const input = JSON.parse(json);
+    assert.deepEqual(input.entryMessageIds,[entry.id]);
+    assert.deepEqual(new Set(input.messages.map((m:Message)=>m.id)),new Set([original.id,entry.id]));
+    return {sameTodo:sameRun,reason:sameRun?'原文明确更正同一批次':'新一次运行不是上午计数的更正'};
+  };
+  host.control = async () => ({...empty(),items:[{...draft(entry,'counts'),todoId:old.id,title:'上午发起 500 条与 267 条记录'}]});
+  askFor(host,()=>[{kind:'todo',id:old.id}]);
+  if (sameRun) {
+    await w.controller.run();
+    assert.equal(w.s.todos.length,1);
+    assert.deepEqual(w.s.todos[0]!.messageIds,[original.id,entry.id]);
+    assert.ok(w.s.triaged.includes(entry.id));
+  } else {
+    await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);
+    assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);
+    assert.ok(!w.s.triaged.includes(entry.id));
+  }
+  assert.equal(checks,1);
+});
+
+test('updating a private card cannot attach another waiting entry as historical evidence', async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const now = Date.now();
+  const original = {...message('original-run'),imType:'text',seq:1,time:now-3600000,text:'核对上午那批的数量'};
+  w.s.messages = [original];
+  host.control = async () => ({...empty(),items:[draft(original,'run')]});
+  await w.controller.run();
+  const old = structuredClone(w.s.todos[0]!);
+  const entry = {...message('fresh-run'),imType:'text',seq:2,time:now-300000,text:'又发起了一批'};
+  const later = {...message('other-question'),imType:'text',seq:3,time:now-10000,text:'脚本能否拆开？'};
+  w.s.messages.push(entry,later);
+  const qualified = {...draft(entry,'run'),todoId:old.id,messageIds:[entry.id,later.id]};
+  host.control = async (_a,prompt) => JSON.parse(prompt).existingTodos.length ? {...empty(),items:[qualified]} :
+    {answer:'读取原事项',items:[],memories:[],contextRequests:[{kind:'todo',id:old.id}]};
+  host.reviewTodoIdentity=async()=>assert.fail('a separate waiting entry must not reach identity review as a new card source');
+  await assert.rejects((w.controller as any).turn(w.controllerSignal,undefined,undefined,undefined,[entry],(commit:()=>Promise<void>)=>commit()),/其他待整理消息只作为背景/);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);
+  assert.deepEqual(w.s.triaged,[original.id]);
+});
+
+test('retrying a mixed text batch can finish the independent entries individually', async t => {
+  const {w,p,host}=await fixture(t); w.s.chats[0]!.kind='direct';
+  const rows=[{...message('requires-evidence'),imType:'text',seq:1,time:Date.now()-40000},
+    {...message('thanks'),imType:'text',senderId:'owner',own:true,seq:2,time:Date.now()-30000}];
+  w.s.messages=rows;
+  host.control=async()=>{throw Error('回合暂时失败');};
+  await assert.rejects(w.controller.run(),/暂时失败/);
+  for(const row of rows) contextState(p).messageRetries![row.id]!.nextAttemptAt=0;
+  host.control=async(_a,json)=>{
+    const input=JSON.parse(json);assert.equal(input.newMessages.length,1);
+    if(input.newMessages[0].id==='requires-evidence') throw Error('证据尚未就绪');
+    return {...empty(),messageDecisions:[{messageId:'thanks',status:'no_action',noAction:{kind:'informational'},reason:'已收到'}]};
+  };
+  await w.controller.drain();
+  assert.deepEqual(w.s.triaged,['thanks']);
+  assert.ok(contextState(p).messageRetries!['requires-evidence']);
+});
+
+test('a rich message cannot pull a retrying plain text source back into its batch', async t => {
+  const {w,p,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const retry = {...message('retry-text'),imType:'text',seq:1,time:Date.now()-18000};
+  w.s.messages = [retry];
+  host.control = async () => {throw Error('暂时失败');};
+  await assert.rejects(w.controller.run(),/暂时失败/);
+  contextState(p).messageRetries![retry.id]!.nextAttemptAt = 0;
+  const rich = {...message('new-quote'),imType:'quote_message',seq:2,time:Date.now()-10000};
+  w.s.messages.push(rich);
+  host.control = async (_a,json) => {
+    assert.deepEqual(JSON.parse(json).newMessages.map((m:Message)=>m.id),[rich.id]);
+    return empty();
+  };
+  await w.controller.run();
+  assert.deepEqual(w.s.triaged,[rich.id]);
+});
+
 test('private speech cannot silently acknowledge an omitted constituent message', async t => {
   const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';
   w.s.messages=[{...message('part-a'),time:Date.now()-5000,seq:1},{...message('part-b'),time:Date.now()-4000,seq:2}];
