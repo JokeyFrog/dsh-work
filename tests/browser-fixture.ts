@@ -6,7 +6,7 @@ import { workSnapshot, createSnapshotResponder } from "../src/work-snapshot.js";
 import { CodexRuntime } from "../src/codex-runtime.js";
 // Production assets + isolated synthetic services. This process cannot call HikLink or DSH.
 import { createServer } from "node:http";
-import { readFile, mkdtemp, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp, mkdir } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { emptyState, Store } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
@@ -26,6 +26,7 @@ const target: Target = {
 };
 let state: State = emptyState();
 const downloads: any[] = [];
+const sentImages = new Map<string, Buffer>();
 const fixtureUploads: {name:string|null;bytes:number;content:string}[] = [];
 const catalog: {projects:{id:string;name:string;path:string}[];models:Model[]} = {
   projects: [
@@ -112,6 +113,13 @@ const controllerWorkbench = new Workbench(
 );
 await controllerWorkbench.init();
 controllerWorkbench.cli.call=async args=>{
+  if (args[0] === "im" && args[1] === "download") {
+    const image = sentImages.get(args[args.indexOf("--file-id") + 1]!);
+    if (image) {
+      await writeFile(args[args.indexOf("--output") + 1]!, image);
+      return {errcode:0};
+    }
+  }
   if (args[0] === "im" && ["messages","reply"].includes(args[1]!)) {
     const chatId = args[args.indexOf("--chat-no") + 1]!;
     const seq = Number(args[args.indexOf(args[1] === "reply" ? "--seq-id" : "--begin-seq") + 1]);
@@ -135,9 +143,11 @@ controllerWorkbench.cli.call=async args=>{
     if(file && process.env.FIXTURE_SEND_FAIL === "1") throw Error("fixture timeout");
     const seq=Math.max(0,...state.messages.filter(m=>m.chatId===chatId).map(m=>m.seq))+1;
     const bytes=file ? await readFile(file) : undefined;
+    const fileId = "sent-" + chatId + "-" + seq;
+    if (kind === "image" && bytes) sentImages.set(fileId, bytes);
     state.messages.push({id:chatId+":"+seq,chatId,seq,senderId:state.account!.username,senderName:"当前用户",own:true,time:Date.now(),
       text:file ? "" : args[args.indexOf("--content")+1]!,
-      ...(file ? {attachment:{key:"im:sent-"+seq,source:"im" as const,kind,name:basename(file),size:bytes!.length,fileId:"sent-"+seq}} : {})});
+      ...(file ? {attachment:{key:"im:"+fileId,source:"im" as const,kind,name:basename(file),size:bytes!.length,fileId}} : {})});
     return {errcode:0};
   }
   return {data:[]};
@@ -404,6 +414,10 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(resolve("dist", file)));
       return;
     }
+    if (path.endsWith("/files/preview") && url.searchParams.get("key")?.startsWith("im:sent-")) {
+      await binaryRoute(controllerWorkbench,"files/preview",req,res,resolve("."),url);
+      return;
+    }
     if (path.endsWith("/bots/avatar") || path.endsWith("/files/preview")) {
       res.setHeader("Content-Type", "image/png");
       res.end(await readFile(resolve("assets/bot-avatars/2.png")));
@@ -557,6 +571,11 @@ const server = createServer(async (req, res) => {
       state.projects.find((p) => p.id === input.id)!.bot = undefined;
     else if (route === "bots/sync") output = { items: state.bots };
     else if (route === "files/download") {
+      if (input.key.startsWith("im:sent-")) {
+        const attachment = state.messages.find(m => m.attachment?.key === input.key)!.attachment!;
+        controllerWorkbench.files.register(state.account!.username, attachment);
+        await projectRoute(controllerWorkbench, route, false, input);
+      }
       downloads.push({
         key: input.key,
         state: "downloaded",

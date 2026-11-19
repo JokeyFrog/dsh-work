@@ -44,6 +44,24 @@ def verify_composer_queue(page, goto, shot, checks):
     expect(field).to_have_value('')
     checks.append('one image is acknowledged before text starts')
 
+    field, send = setup([], '前面旧内容后面')
+    field.evaluate("""e => {
+        e.setSelectionRange(2, 5);
+        const data = new DataTransfer();
+        for (const name of ['paste-1.png', 'paste-2.png'])
+            data.items.add(new File(['fixture'], name, {type:'image/png'}));
+        data.setData('text/plain', '图中所示');
+        e.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, clipboardData:data}));
+    }""")
+    expect(field).to_have_value('前面图中所示后面')
+    assert field.evaluate('e => [e.selectionStart, e.selectionEnd]') == [6, 6]
+    send.click()
+    waiting(['paste-1.png']); receipt()
+    waiting(['paste-1.png', 'paste-2.png']); receipt()
+    waiting(['paste-1.png', 'paste-2.png', '前面图中所示后面']); receipt()
+    expect(field).to_have_value('')
+    checks.append('one clipboard paste inserts its text at the selection and queues its images in order')
+
     field, send = setup(['first.png', 'second.png'])
     # Repeated additions append, including paste and drop.
     page.get_by_label('选择文件副本').set_input_files(file('third.png'))

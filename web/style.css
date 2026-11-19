@@ -1719,13 +1719,22 @@ dialog::backdrop {
   gap: 7px;
   margin-top: 10px;
 }
+.attachment-image-button {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: 220px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--surface-muted);
+}
+.attachment-image-button:has(img) { cursor: zoom-in; }
 .attachment-preview {
   width: 100%;
-  max-height: 220px;
+  height: 100%;
   object-fit: contain;
-  border-radius: 5px;
-  margin-bottom: 10px;
-  background: var(--surface-muted);
 }
 .document-search {
   display: flex;
@@ -2475,6 +2484,7 @@ dialog::backdrop {
 .document-items > .attachment-card.image {
   width: 100%;
 }
+.document-items .attachment-image-button { max-height: 120px; }
 .document-items .attachment-preview {
   width: auto;
   max-width: 100%;

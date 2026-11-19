@@ -247,7 +247,9 @@ export class FileTransfers {
             ? "image/gif"
             : bytes.subarray(8, 12).toString() === "WEBP"
               ? "image/webp"
-              : undefined;
+              : bytes.subarray(0, 2).toString() === "BM"
+                ? "image/bmp"
+                : undefined;
     if (!mime) throw new Error("此图片格式请下载后打开");
     return { bytes, mime };
   }
