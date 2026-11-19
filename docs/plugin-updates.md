@@ -4,6 +4,11 @@ updated: 2026-11-19
 ---
 # 插件安装识别与更新发布
 
+## 0.3.11 版本内容（2026-11-19）
+
+包含 Codex 模型 503 等待恢复、主控并发让位、会话停止、Codex CLI 检测及修复。更新器等安装锁释放后才显示“待重启”，用户可立即检查后续版本。模型调用和停止语义见[执行底座](project-harness.md)，本机安装及发布状态以实际回执为准。
+
+
 ## 0.3.10 版本内容（2026-11-18）
 
 [0.3.10 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.10)，本机 DSH 已加载并恢复同步。源码、包摘要、失效推荐清理及数据保留范围见[发布与本机验收](verification/2026-11-18-workbench-0310-release.md)。
@@ -87,7 +92,7 @@ Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<�
 | POST updates/check | 空对象 | 明确刷新版本检查后返回状态 |
 | POST updates/install | 空对象，兼容旧客户端的可选 version | 立即返回任务状态。后台重新检查 Release 并安装最高稳定版本，重复点击共用进行中的任务。旧客户端提交的 version 须与服务端展示的版本一致，实际目标由这次检查决定 |
 
-phase 为 idle、checking、available、downloading、installing、ready 或 error。ready 表示安装入口已切换、需要重启，当前进程仍运行 currentVersion；只有新进程实际加载新包后 currentVersion 才变化。客户端不提交下载地址或安装路径。
+phase 为 idle、checking、available、downloading、installing、ready 或 error。ready 表示安装入口已切换、更新锁已释放、需要重启，当前进程仍运行 currentVersion；只有新进程实际加载新包后 currentVersion 才变化。客户端不提交下载地址或安装路径。
 
 ## 开发环境发布
 
