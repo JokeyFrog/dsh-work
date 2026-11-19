@@ -45,7 +45,7 @@ installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);installControllerRecordChat(events);
 let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
-installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}});
+installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}}, async (route, data) => { const response = await fetch("/amr-test-work/api/"+route, {method:"POST", headers:{"Content-Type":"application/json","x-hikwork-client":"1"},body:JSON.stringify(data)}); return response.json(); });
 const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
 const data=audit&&!["questions","form","cli","metrics"].includes(audit)?dataset.auditCases[audit]:dataset;

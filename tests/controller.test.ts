@@ -8871,3 +8871,52 @@ test('an uncertain notice prevents its remaining chunks from sending after resta
   w.outbox.connected(p.id,'uncertain');await w.flushControllerNotices();
   assert.equal(calls,1);
 });
+
+test("a 503 wait frees a single controller slot but keeps project ownership until recovery", {timeout:5000}, async t => {
+  const { w, p, local, host } = await fixture(t);
+  p.controller!.maxWorkers = 1;
+  p.controller!.historyImportedAt = 0;
+  const other = structuredClone(local);
+  other.id = randomUUID(); other.target = { kind: "local", workspaceId: "other", path: "/example/other", name: "独立项目" };
+  w.s.projects.push(other);
+  host.projects = async () => [local, other].map(project => {
+    assert.equal(project.target.kind, "local");
+    return { id: project.target.workspaceId, path: project.target.path, name: project.name };
+  });
+  function schedule(name: string, project: WorkProject) {
+    const todo = addSchedulingTodo(w, p, name);
+    todo.projectMatches = [{ projectId: project.id, score: 1, reason: "明确项目", messageIds: todo.messageIds }];
+    return todo;
+  }
+  const first = schedule("waiting", local);
+  await w.controller.advance();
+  const run = w.s.runs.find(r => r.id === first.runId)!;
+  const gate = w.workerWaits.open(run.sessionId!, () => true)!;
+  const parallel = w.workerWaits.open(run.sessionId!, () => false)!;
+  assert.equal(gate.park(), false, "concurrent child work retains the slot");
+  parallel.close();
+  assert.equal(gate.park(), true);
+  assert.equal(w.workerWaits.isWaiting(run), true);
+  assert.equal(w.workerWaits.occupied(p.id), 0);
+  const same = schedule("same-project", local), healthy = schedule("healthy", other);
+  await w.controller.advance();
+  assert.equal(same.state, "pending"); assert.equal(healthy.state, "running");
+  const healthyRun = w.s.runs.find(r => r.id === healthy.runId)!;
+  const second = w.workerWaits.open(healthyRun.sessionId!, () => true)!;
+  assert.equal(second.park(), false, "only one parked task for a one-worker controller");
+  second.close();
+  const cancel = new AbortController();
+  const cancelled = gate.acquire(cancel.signal);
+  cancel.abort(); await assert.rejects(cancelled, { name: "AbortError" });
+  let resumed = false;
+  const resume = gate.acquire(t.signal).then(() => { resumed = true; });
+  assert.equal(resumed, false);
+  assert.equal(w.workerWaits.occupied(p.id), 2, "new work must leave the next free slot to a queued recovery");
+  healthyRun.state = "done";
+  await w.controller.advance();
+  await resume;
+  assert.equal(w.workerWaits.isWaiting(run), false);
+  assert.equal(w.workerWaits.occupied(p.id), 1);
+  assert.equal(first.runId, run.id); assert.equal(same.state, "pending");
+  gate.close();
+});

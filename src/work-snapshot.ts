@@ -5,11 +5,12 @@ import { currentUnansweredReply } from "./reply-feedback.js";
 import { chatDisplayName } from "./chat-display.js";
 
 // This projection is never written back into the evidence store.
-export function workSnapshot(state: State, view = "todos"): State & {controllerHistoryCount:number} {
+export function workSnapshot(state: State, view = "todos", waiting?: (run: State["runs"][number]) => boolean): State & {controllerHistoryCount:number} {
   const {triaged,cursors,inboxScans,chatResumedAt,channelNotices,...visible}=state;
   const sources=new Set(state.todos.flatMap(t=>t.messageIds));
   return {
     ...visible,
+    runs: waiting ? state.runs.map(run => waiting(run) ? { ...run, modelWaiting: true } : run) : state.runs,
     triaged:[],cursors:{},inboxScans:{},
     replies:state.replies.filter(r=>r.state!=="draft" || !r.unanswered && !r.recommendation || currentUnansweredReply(state,r)),
     controllerHistoryCount:state.projects.find(p=>p.controller)?.controller?.context?.sessions.length ?? 0,

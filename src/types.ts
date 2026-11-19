@@ -282,6 +282,7 @@ export interface Todo {
   projectId?: string;
 }
 export interface Run {
+  modelWaiting?: boolean; // Live workbench projection.
   harness?: Harness;
   resumedFromRunId?: string;
   delivery?: import("./code-delivery.js").Delivery;

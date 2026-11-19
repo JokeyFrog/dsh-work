@@ -15,7 +15,9 @@ const png='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1
 await writeFile('.runtime/codex-compat-audit/view.png',Buffer.from(png,'base64'));
 const started=(item:any)=>({method:'item/started',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
 const completed=(item:any)=>({method:'item/completed',params:{threadId:'audit-thread',turnId:'audit-turn',item}});
+const wait = { waitId:"d039d396-5b9b-45c6-ba14-efc3c096a982", since:Date.now()-15000, nextAt:Date.now()+3600000, attempt:2, phase:"delay", waiting:true };
 const cases:any={
+ 'child-wait':[{method:'thread/started',params:{thread:{id:'audit-child',agentNickname:'分析员'}}},{method:'amr/retry503',params:{threadId:'audit-child',turnId:'child-turn',...wait}}],
  'collaboration':[completed({id:'collab',type:'collabAgentToolCall',tool:'spawnAgent',status:'completed',senderThreadId:'audit-thread',receiverThreadIds:['audit-child'],prompt:'AUDIT_COLLAB_TASK',agentsStates:{'audit-child':{status:'completed',message:'AUDIT_COLLAB_RESULT'}}}),
    {method:'thread/started',params:{thread:{id:'audit-child',agentNickname:'分析员'}}},
    {method:'item/completed',params:{threadId:'audit-child',item:{id:'child-answer',type:'agentMessage',text:'AUDIT_CHILD_RESULT'}}},
@@ -24,7 +26,7 @@ const cases:any={
  'image-generation':[completed({id:'image-generation',type:'imageGeneration',status:'completed',result:png,revisedPrompt:'AUDIT_GENERATED_IMAGE'})],
  'native-error':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_ERROR',codexErrorInfo:'contextWindowExceeded'},willRetry:false}}],
  'native-recovered':[{method:'error',params:{threadId:'audit-thread',turnId:'recovery-turn',error:{message:'AUDIT_NATIVE_RECOVERED'},willRetry:true}},{method:'turn/completed',params:{threadId:'audit-thread',turn:{id:'recovery-turn',status:'completed'}}}],
- 'relay-wait':[{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:true}}],
+ 'relay-wait':[{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',...wait}}],
  'relay-continues':[{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:true}},{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:false}}],
  'native-retry':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_RETRY'},willRetry:true}}],
  'plan-stream':[started({id:'plan',type:'plan',text:''}),{method:'item/plan/delta',params:{threadId:'audit-thread',turnId:'audit-turn',itemId:'plan',delta:'AUDIT_PLAN_DRAFT'}}],

@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
@@ -35,6 +36,7 @@ export async function codexExecutable(managedRoot?: string) {
 export interface CodexHarnessInput {
   id: string;
   sessionId?: string;
+  dshSessionId?: string;
   root: string;
   cwd: string;
   model: CodexModel;
@@ -70,26 +72,32 @@ export class CodexHarness {
     if (!/^[\w-]+$/.test(initial.id)) throw Error("Codex CLI 任务标识无效");
     const key = initial.sessionId;
     const runtime = await this.options.runtime?.launch();
-    const fingerprint = runtime?.fingerprint ?? "default";
+    const launch = await (this.options.runtime?.cliLaunch() ?? codexLaunch({ managedRoot: initial.root }));
+    const fingerprint = JSON.stringify([launch.executable, runtime?.fingerprint]);
     const cached = key && this.clients.get(key);
     if (cached && cached.fingerprint === fingerprint) return cached.begin(initial);
     if (cached) {
-      if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束，PowerShell 设置将在下一轮生效");
+      if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束，运行环境设置将在下一轮生效");
       initial = { ...initial, thread: initial.thread ?? cached.thread() };
       cached.dispose();
     }
-    const launch = await codexLaunch({ managedRoot: initial.root });
+    const childTurns = new Map<string, string>();
     const lifetime = new AbortController();
     const relay = await codexRelay(initial.model, lifetime.signal, (thread, turn, metric) => {
       const observer = turn ? observers.get(turn) ?? input.notification : input.notification;
       try { observer?.({ method: "amr/responseMetric", params: { threadId: thread ?? threadId, turnId: turn, metric } }); } catch {}
-    }, (thread, turn) => {
+    }, (thread, turn, model) => {
       const runtime = this.options.runtime;
       if (!runtime?.retry.enabled) return;
       const parent = thread === threadId && (!turn || !turnId || turn === turnId);
-      const owner = input, nativeTurn = turn ?? turnId;
+      const owner = input, nativeTurn = turn ?? (thread && childTurns.get(thread)) ?? turnId;
       const observer = observers.get(nativeTurn) ?? owner.notification;
+      const waitId = randomUUID();
       return {
+        bodyRoot: runtime.bodyRoot,
+        idempotent: Boolean(model.provider && runtime.retry.idempotentProviders?.includes(model.provider)),
+        worker: owner.dshSessionId ? runtime.workerWait?.(owner.dshSessionId, () => parent && !childTurns.size) : undefined,
+        onWait: stop => runtime.registerWait(waitId, stop),
         disabled: runtime.retry.disabled,
         turnSignal: parent ? abort.signal : undefined,
         intervalSeconds: () => runtime.retry.intervalSeconds,
@@ -97,8 +105,8 @@ export class CodexHarness {
           if (parent && input === owner) cancel();
           else if (thread && nativeTurn) void request("turn/interrupt", {threadId: thread, turnId: nativeTurn}).catch(() => {});
         },
-        report(waiting) {
-          try { observer?.({ method: "amr/retry503", params: { threadId: thread, turnId: nativeTurn, waiting } }); } catch {}
+        report(waiting, details) {
+          try { observer?.({ method: "amr/retry503", params: { threadId: thread, turnId: nativeTurn, waiting, waitId, ...details } }); } catch {}
         },
       };
     });
@@ -234,6 +242,8 @@ export class CodexHarness {
         currentEffort=threadSettings?.effort ?? threadSettings?.collaborationMode?.settings?.reasoning_effort ?? null;
       }
       const parentThread = !message.params?.threadId || message.params.threadId === threadId;
+      if (!parentThread && message.method === "turn/started" && message.params.turn?.id) childTurns.set(message.params.threadId, message.params.turn.id);
+      if (!parentThread && message.method === "turn/completed" && childTurns.get(message.params.threadId) === message.params.turn?.id) childTurns.delete(message.params.threadId);
       if (message.method === "turn/started" && parentThread) {
         turnId = message.params?.turn?.id ?? turnId;
         if (input.notification) observers.set(turnId,input.notification);

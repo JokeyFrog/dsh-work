@@ -32,7 +32,13 @@ def verify_native_chat(page, base, out):
 
 def audit_native_chat(page, base, out):
     observations = {}
-    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered','relay-wait','relay-continues']
+    stopped = []
+    page.route('**/api/codex-runtime/wait-status', lambda route: route.fulfill(json={'active': True}))
+    def stop_wait(route):
+        stopped.append(route.request.post_data_json['id'])
+        route.fulfill(json={'stopped': True})
+    page.route('**/api/codex-runtime/stop-wait', stop_wait)
+    cases = ['child-wait','plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered','relay-wait','relay-continues']
     for name in cases:
         page.goto(base + '/native-codex?mode=verbose&audit=' + name)
         page.wait_for_load_state('networkidle')
@@ -50,6 +56,12 @@ def audit_native_chat(page, base, out):
             'horizontalOverflow': page.evaluate('document.documentElement.scrollWidth > innerWidth'),
         }
         page.screenshot(path=str(out / ('native-audit-' + name + '.png')),full_page=True)
+        if name in ['relay-wait', 'child-wait']:
+            expect(section).to_contain_text('第 2 次重试')
+            section.get_by_role('button', name='停止本次任务').click()
+            expect(section).to_contain_text('本次模型等待已结束')
+    assert stopped == ['d039d396-5b9b-45c6-ba14-efc3c096a982'] * 2
+    assert '等待模型服务' in observations['child-wait']['text']
     assert 'AUDIT_PLAN_DRAFT' in observations['plan-complete']['text'], observations
     assert observations['mcp-image']['imageCount'] == 1, observations
     assert observations['mcp-image']['imagesDecoded'], observations

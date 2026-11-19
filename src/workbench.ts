@@ -1,3 +1,4 @@
+import { ControllerWorkerWaits } from "./controller-worker-waits.js";
 import { ControllerOutbox } from "./controller-outbox.js";
 import { PeriodicTask } from "./periodic-task.js";
 import { BotConversations, isConversationCommand } from "./bot-conversations.js";
@@ -84,6 +85,9 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  readonly workerWaits = new ControllerWorkerWaits(() => this.s, () => this.controllerSignal, () => {
+    if (this.started && !this.stopped && !this.controllerSignal.aborted) void this.controller.advance().catch(() => {});
+  });
   memory = new MemoryCenter(this);
   readonly botConversations = new BotConversations(this);
   merges = new ProjectMergeQueue(this);
@@ -148,6 +152,7 @@ export class Workbench {
     public packageRoot: string,
     public credentialEntry: CredentialEntryFactory = unavailableCredentialEntry,
   ) {
+    store.onSaved = () => this.workerWaits.wake();
     host.bindProjectHarness?.(workspaceId=>{
       if(!this.s.account)return;
       const project=this.s.projects.find(p=>!p.controller && p.target.kind==="local" && p.target.workspaceId===workspaceId);
@@ -1567,7 +1572,7 @@ export class Workbench {
           !c.controller.rules.some(r => r.id === dispatch.rule.id && r.enabled &&
             (todos as Todo[]).every(t => matchesRule(r,t,state.messages)))) throw Error("派发规则已失效");
         const active = state.runs.filter(r => ["queued","running","unknown"].includes(r.state));
-        if (active.filter(r => r.todoIds.some(id => state.todos.some(t => t.id === id && t.controllerId === c.id))).length + groups.size > c.controller.maxWorkers ||
+        if (this.workerWaits.occupied(c.id) + groups.size > c.controller.maxWorkers ||
           (todos as Todo[]).some(t => active.some(r => r.projectId === t.projectId))) throw Error("自动派发等待空位");
       }
     for (const [todo, project] of assignments) {

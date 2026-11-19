@@ -56,6 +56,7 @@ test("unavailable manual path fails explicitly rather than silently reverting to
 test("changing PowerShell waits for the next turn, resumes the native thread and records effective configuration", async t => {
   const root = await mkdtemp(join(tmpdir(), "codex-shell-switch-")), executable = join(root, "codex.mjs"), log = join(root, "rpc.jsonl");
   await writeFile(executable, `import {createInterface} from 'node:readline';import {appendFileSync} from 'node:fs';
+if(process.argv.includes('--version')){console.log('codex-cli 0.169.0');process.exit(0);}
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
 appendFileSync(${JSON.stringify(log)},JSON.stringify({env:{PATH:process.env.PATH,PYTHONUTF8:process.env.PYTHONUTF8}})+'\\n');
 createInterface({input:process.stdin}).on('line',line=>{
