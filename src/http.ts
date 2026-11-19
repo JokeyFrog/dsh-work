@@ -157,7 +157,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         if (!updates) throw new Error("请从 DSH 打开插件更新");
         if (read && route === "updates/status") result = updates.snapshot();
         else if (!read && route === "updates/check") { z.object({}).strict().parse(input); await updates.check(true); result = updates.snapshot(); }
-        else if (!read && route === "updates/install") result = updates.begin(z.object({version:z.string().max(40)}).strict().parse(input).version);
+        else if (!read && route === "updates/install") result = updates.begin(z.object({version:z.string().min(1).max(40).optional()}).strict().parse(input).version);
         else throw new Error("不支持的更新操作");
       }
       else if (read && route === "navigation")

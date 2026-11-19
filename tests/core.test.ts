@@ -418,11 +418,11 @@ test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out c
     401,
   );
 });
-test("plugin update writes require the admitted owner, client header and a strict version request", async t => {
+test("plugin update writes require the admitted owner, client header and accept latest or a displayed version", async t => {
   const { w } = await fixture(t);
   const updates = new PluginUpdates("unused", "unused", "unused");
   let installed = "";
-  updates.begin = version => { installed = version; return { currentVersion:"0.2.0", latestVersion:version, phase:"downloading" }; };
+  updates.begin = version => { installed = version ?? "latest"; return { currentVersion:"0.2.0", latestVersion:version, phase:"downloading" }; };
   const server = createServer(createHandler(w, resolve("."), req => req.headers["x-test-owner"] === "owner" ? undefined : 403, updates));
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r)); t.after(() => server.close());
   const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/updates/install`;
@@ -431,8 +431,9 @@ test("plugin update writes require the admitted owner, client header and a stric
   assert.equal((await request({"X-Test-Owner":"owner"},{version:"0.3.0"})).status,403);
   const headers={"X-Test-Owner":"owner","X-Hikwork-Client":"1"};
   assert.equal((await request(headers,{version:"0.3.0",url:"https://external.invalid/file"})).status,400);
-  assert.equal((await request(headers,{})).status,400);
   assert.equal(installed,"");
+  assert.equal((await request(headers,{})).status,200);
+  assert.equal(installed,"latest");
   assert.equal((await request(headers,{version:"0.3.0"})).status,200);
   assert.equal(installed,"0.3.0");
 });

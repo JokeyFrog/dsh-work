@@ -13,14 +13,14 @@ import { hostPlatform } from "../src/host-platform.js";
 import { gitlabBytes } from "../src/gitlab-client.js";
 
 const commit="a".repeat(40);
-function archive(overrides: Record<string,string>={}) {
+function archive(overrides: Record<string,string>={}, version = "0.3.0") {
   return Buffer.from(zipSync(Object.fromEntries(Object.entries({
-    "package.json":JSON.stringify({name:PLUGIN_NAME,version:"0.3.0",type:"module",dsh:{bundle:{patch:"./cordis.patch.yml"}}}),
-    "release.json":JSON.stringify({version:"0.3.0",commit}),
+    "package.json":JSON.stringify({name:PLUGIN_NAME,version,type:"module",dsh:{bundle:{patch:"./cordis.patch.yml"}}}),
+    "release.json":JSON.stringify({version,commit}),
     "lib/index.js":"export const name = 'amr-test-work';", "lib/client.js":"// client", "dist/index.html":"<!doctype html>", "dist/app.js":"// app", "cordis.patch.yml":"[]", "node_modules/zod/package.json":"{}", ...overrides,
   }).map(([file,text])=>[file,strToU8(text)]))));
 }
-async function fixture(t: test.TestContext, options: {bytes?:Buffer;tamper?:boolean;releases?:unknown[]}={}) {
+async function fixture(t: test.TestContext, options: {bytes?:Buffer;tamper?:boolean;releases?:unknown[]; download?: (url:string) => Promise<Buffer>}={}) {
   const root=await mkdtemp(join(tmpdir(),"amr update "));t.after(()=>rm(root,{recursive:true,force:true}));
   const old=join(root,"旧版本"),profile=join(root,"profile"),data=join(root,"data");
   await Promise.all([mkdir(old),mkdir(join(profile,"node_modules"),{recursive:true}),mkdir(data)]);
@@ -33,6 +33,7 @@ async function fixture(t: test.TestContext, options: {bytes?:Buffer;tamper?:bool
   const manifest={schema:1,name:PLUGIN_NAME,version:"0.3.0",commit,targets:["win32-x64"],file:`${PLUGIN_NAME}-0.3.0.zip`,bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")};
   const updates=new PluginUpdates(data,old,profile,{target:"win32-x64",download:async url=>{
     requests.push(url);
+    if (options.download) return options.download(url);
     if(url.includes("/releases?"))return Buffer.from(JSON.stringify(options.releases??[{tag_name:"v2.3.0-cast"},{tag_name:"workbench-v0.3.0",commit:{id:commit}}]));
     if(url.endsWith(RELEASE_MANIFEST))return Buffer.from(JSON.stringify(manifest));
     return options.tamper?Buffer.from("tampered"):bytes;
@@ -42,8 +43,8 @@ async function fixture(t: test.TestContext, options: {bytes?:Buffer;tamper?:bool
 }
 async function settled(updates:PluginUpdates) {
   const limit=Date.now()+5000;
-  while(["downloading","installing"].includes(updates.snapshot().phase)&&Date.now()<limit)await new Promise(resolve=>setTimeout(resolve,10));
-  assert.ok(!["downloading","installing"].includes(updates.snapshot().phase));
+  while(["checking","downloading","installing"].includes(updates.snapshot().phase)&&Date.now()<limit)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(!["checking","downloading","installing"].includes(updates.snapshot().phase));
   return updates.snapshot();
 }
 test("updates select only stable workbench releases, include runtime dependencies and preserve data/configuration",async t=>{
@@ -59,6 +60,99 @@ test("updates select only stable workbench releases, include runtime dependencie
   assert.equal(JSON.parse(await readFile(join(f.old,"package.json"),"utf8")).version,"0.2.0");
   const restarted=new PluginUpdates(f.data,next,f.profile,{download:async()=>Buffer.from("[]")});await restarted.init();
   assert.equal(restarted.snapshot().currentVersion,"0.3.0");await restarted.stop();
+});
+function releaseFeed() {
+  const versions = ["0.3.9", "0.3.7"];
+  const packages = new Map<string, Buffer>();
+  const download = async (url: string) => {
+    if (url.includes("/releases?")) return Buffer.from(JSON.stringify(
+      versions.map(version => ({ tag_name: "workbench-v" + version, commit: { id: commit } }))
+    ));
+    const version = versions.find(item => url.includes("/" + item + "/"));
+    assert.ok(version, "unexpected release URL " + url);
+    const bytes = packages.get(version) ?? archive({}, version);
+    packages.set(version, bytes);
+    if (url.endsWith(".zip")) return bytes;
+    return Buffer.from(JSON.stringify({
+      schema: 1, name: PLUGIN_NAME, version, commit, targets: ["win32-x64"],
+      file: PLUGIN_NAME + "-" + version + ".zip", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex")
+    }));
+  };
+  return { versions, download };
+}
+test("one click refreshes a cached offer and installs only the newest stable package", async t => {
+  const feed = releaseFeed();
+  const f = await fixture(t, feed);
+  await f.updates.check(true);
+  assert.equal(f.updates.snapshot().latestVersion, "0.3.9");
+  feed.versions.push("0.3.10");
+  f.updates.begin("0.3.9"); // a previously rendered client still sends its displayed version
+  f.updates.begin();
+  const result = await settled(f.updates);
+  assert.equal(result.phase, "ready");
+  assert.equal(result.latestVersion, "0.3.10");
+  assert.deepEqual(f.requests.filter(url => url.endsWith(".zip")), [packageUrl("0.3.10", PLUGIN_NAME + "-0.3.10.zip")]);
+  const installed = JSON.parse(await readFile(join(f.profile, "node_modules", PLUGIN_NAME, "package.json"), "utf8"));
+  assert.equal(installed.version, "0.3.10");
+});
+test("a newer release can replace a prepared package before the first restart", async t => {
+  const feed = releaseFeed();
+  const f = await fixture(t, feed);
+  await f.updates.check(true);
+  f.updates.begin("0.3.9");
+  assert.equal((await settled(f.updates)).phase, "ready");
+  feed.versions.push("0.3.10");
+  await f.updates.check(true);
+  assert.equal(f.updates.snapshot().latestVersion, "0.3.10");
+  f.updates.begin();
+  const result = await settled(f.updates);
+  assert.equal(result.phase, "ready");
+  assert.equal(result.currentVersion, "0.2.0");
+  const installed = JSON.parse(await readFile(join(f.profile, "node_modules", PLUGIN_NAME, "package.json"), "utf8"));
+  assert.equal(installed.version, "0.3.10");
+});
+test("a failed or withdrawn offer never downloads the cached package; a later click retries", async t => {
+  const feed = releaseFeed();
+  let offline = false;
+  const f = await fixture(t, { download: async url => {
+    if (offline) throw new Error("offline");
+    return feed.download(url);
+  }});
+  await f.updates.check(true);
+  offline = true;
+  f.updates.begin();
+  assert.equal((await settled(f.updates)).phase, "error");
+  offline = false;
+  feed.versions.length = 0;
+  f.updates.begin();
+  assert.equal((await settled(f.updates)).phase, "idle");
+  assert.equal(f.requests.some(url => url.endsWith(".zip")), false);
+  feed.versions.push("0.3.10");
+  f.updates.begin();
+  assert.equal((await settled(f.updates)).latestVersion, "0.3.10");
+  assert.equal(f.updates.snapshot().phase, "ready");
+});
+test("a recovered staged installation survives a failed replacement", async t => {
+  const feed = releaseFeed();
+  const f = await fixture(t, feed);
+  f.updates.begin();
+  assert.equal((await settled(f.updates)).phase, "ready");
+  const prepared = await realpath(join(f.profile, "node_modules", PLUGIN_NAME));
+  const receipt = join(f.data, "updates", "installed.json");
+  const before = await readFile(receipt, "utf8");
+  await f.updates.stop();
+  const resumed = new PluginUpdates(f.data, f.old, f.profile, { target: "win32-x64", download: async url =>
+    url.endsWith(".zip") ? Buffer.from("corrupt") : feed.download(url)
+  });
+  t.after(() => resumed.stop());
+  await resumed.init();
+  await resumed.check(true);
+  assert.equal(resumed.snapshot().phase, "ready");
+  feed.versions.push("0.3.10");
+  resumed.begin();
+  assert.match((await settled(resumed)).error!, /上次已准备的版本为 0\.3\.9/);
+  assert.equal(await realpath(join(f.profile, "node_modules", PLUGIN_NAME)), prepared);
+  assert.equal(await readFile(receipt, "utf8"), before);
 });
 test("tampered download leaves the active link and complete profile untouched",async t=>{
   const f=await fixture(t,{tamper:true});await f.updates.check(true);f.updates.begin("0.3.0");
