@@ -57,6 +57,25 @@ import type { WorkProject } from "./types.js";
 import { WonderCastDriver } from "./wondercast.js";
 import { MemoryCenter } from './memory-center.js';
 
+const projectBotCommandGuide = [
+  "### 待办与进度",
+  "",
+  "- `/todos` 查看待办和编号",
+  "- `/task 事项内容` 添加一条待办",
+  "- `/run 待办编号` 执行待办，多个编号用空格分开",
+  "- `/status` 查看项目进度和最近的执行记录",
+  "",
+  "### 项目对话",
+  "",
+  "- `/bind` 列出本项目可关联的对话和编号",
+  "- `/bind 对话编号` 关联已有对话，接下来发的消息会在该对话中继续",
+  "- `/switch` 查看当前关联和可切换的对话",
+  "- `/switch 对话编号` 切换到选定的对话",
+  "- `/bind off` 解除对话关联，回到项目助理",
+  "",
+  "随时发送 `/help` 查看这份命令说明。",
+].join("\n");
+
 export const targetKey = (t: Target) =>
   t.kind === "local"
     ? `local:${t.workspaceId}`
@@ -820,7 +839,12 @@ export class Workbench {
           if (!binding.introductionQueued) {
             const introduction = p.controller
               ? "**主控已连接**\n\n这里展示主控回复和工作进展。DSH 中你的输入只保留在本地；你也可以在这里直接与主控对话。\n\n任务执行仍按工作台的交办规则推进。"
-              : "你好，我是 DSH 项目助理，已通过平台网关连接此通道。\n你可以在这里发送消息，或使用 /todos 查看待办、/status 查看进度；关联前的历史不会补发。任务执行仍需按工作台规则确认。";
+              : [
+                  "**你好，我是 DSH 项目助理。**",
+                  "项目已连接到这个通道。你可以直接发消息给我，也可以用下面的命令管理待办或继续已有对话。",
+                  projectBotCommandGuide,
+                  "通道从本次关联开始同步消息。任务执行沿用工作台的确认规则。",
+                ].join("\n\n");
             await gateway.send(introduction, "association:" + binding.generation);
             if (p.bot !== binding) return;
             binding.introductionQueued = true;
@@ -953,7 +977,7 @@ export class Workbench {
       );
     const todos = this.s.todos.filter((t) => t.projectId === p.id);
     if (/^(\/help|帮助)$/.test(text))
-      return `${p.name}\n/todos 查看待办\n/status 查看进度\n/task 事项内容 新增待办\n/run 待办编号 执行任务\n/bind [对话编号] 查看并关联当前项目对话\n/switch [对话编号] 查看并切换当前项目对话\n/bind off 解除对话关联\n关联后普通文字进入选定对话；未关联时由项目助理处理。`;
+      return `${p.name}\n\n${projectBotCommandGuide}`;
     if (/^(\/todos|待办|待办事项|列出待办事项|查看待办)$/.test(text))
       return (
         todos

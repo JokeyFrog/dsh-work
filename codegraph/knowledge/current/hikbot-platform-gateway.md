@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-16
+updated: 2026-11-19
 ---
 # HikBot 集中网关
+
+本地普通项目首次连接 HikBot 时，开场语与 `/help` 使用同一份 Markdown 命令清单，列出待办、进度及项目对话的操作。每次关联只介绍一次。见[网关契约](../../../docs/hikbot-platform-gateway.md#归属恢复与去重)与[开场语验证](../history/20261119-hikbot-welcome-commands.md)。
 
 2026-11-16，本地普通项目增加 `/bind [对话编号]` 和 `/switch [对话编号]`，仅关联及切换当前项目未归档的原生对话；`/bind off` 恢复项目助理处理。普通文字继续选定原生对话，保留模型、工具、CLI 与历史，待办命令仍由工作台处理；主控及云端保持各自对话归属。回执在投递前固定原对话与稳定请求，重投恢复原答复，切换和换绑停止旧结果。契约见[普通项目对话关联](../../../docs/hikbot-platform-gateway.md#普通项目对话关联与切换2026-11-16)，实际检查与未部署边界见[本轮验证](../../../docs/verification/2026-11-16-hikbot-conversation-commands.md)。
 
