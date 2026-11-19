@@ -22,6 +22,12 @@ updated: 2026-11-17
 
 ## Windows Shell 与运行统计（2026-11-17）
 
+“设置 → Codex CLI 运行环境”显示 DSH 主机系统和实际 CLI 启动路径。Windows、macOS 的 x64 和 arm64 主机缺少 CLI 时可点击“安装 Codex CLI”。插件按宿主系统和架构下载固定的官方 0.169.0 平台包，校验 SHA-512，用系统 tar 解包并运行版本检查，成功后将完整发行目录移入插件数据目录的 `codex-cli`。会话选择器和执行器共用路径查找。有效的显式 `AMR_CODEX_BIN` 优先；路径失效时可修正配置或使用插件安装的 CLI。安装仅写插件数据目录。
+
+“模型返回 503 时自动重试”默认关闭。开启后，插件保留当前 Responses 或 compact 请求，在上游 HTTP 503 时等待并重发同一请求。等待间隔默认 15 秒，可设为 1 至 3600 秒，服务端给出更晚的 Retry-After 时以服务端为准。插件运行期间持续等待，恢复后沿原生线程和回合继续。进入本轮等待和恢复时在会话显示状态。会话停止按钮可中断单一任务，设置页关闭开关会请求中断所有正在等待的回合。已开始输出的响应仍交由 Codex 原生流处理。插件不会重新提交用户消息或回放已完成的工具。
+
+宿主设置接口为 `GET codex-runtime/status`、`POST codex-runtime/detect`、`POST codex-runtime/install`（空对象）和 `POST codex-runtime/retry`（enabled、intervalSeconds），沿用工作台宿主访问权限。PowerShell 的 `configure` 接口和已保存的旧配置继续有效。
+
 “设置 → Codex CLI 运行环境”支持自动选择本机已安装的最新 PowerShell 7+（稳定版优先）、重新检测、从检测结果选择或填写 `pwsh.exe` 绝对路径。检测 PATH、Program Files 下的 PowerShell 版本目录和用户安装/WindowsApps 入口，使用无 profile、非交互、限时探测取得真实 PSHOME 路径；按实际数字版本排序、去重。不会下载安装 PowerShell。偏好在插件数据目录 `codex-runtime.json` 原子保存，手动路径验证失败保留旧设置；自动发现缓存 60 秒，启动前再次验证，自动候选消失时重新检测。
 
 只为自有 Codex 子进程把所选目录置于 PATH 首位并启用 Python UTF-8，保留全局环境与 Codex 配置。未找到 PowerShell 7 或手动路径失效时明确报错。设置变化从下一回合生效：Shell 路径或版本变化时关闭空闲旧 executor，恢复同一原生线程；原进程内的临时终端结束。运行中的回合继续使用原配置。Windows 环境通过子进程 PATH 与 UTF-8 变量提供；2026-11-17 按用户要求移除每轮环境提示，提示词及工具使用指导由 Codex 原生加载。`plugin:amr-codex/runtime` 记录 CLI 入口/userAgent、插件版本、模型/思考等级、权限、所选 Shell 与 UTF-8 状态；实际命令以原生 commandExecution 回执为准，不记录提供方凭据。

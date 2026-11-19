@@ -42,6 +42,19 @@ def verify_codex_runtime(page, base, out):
     page.goto(base + '/amr-test-work/?view=settings')
     section = page.locator('.codex-runtime-settings')
     expect(section).to_contain_text('PowerShell 7.6.2')
+    toggle = section.get_by_role('checkbox', name='模型返回 503 时自动重试')
+    expect(toggle).not_to_be_checked()
+    toggle.check()
+    interval = section.get_by_label('重试间隔（秒）')
+    expect(interval).to_have_value('15')
+    interval.fill('23')
+    section.get_by_role('button', name='保存间隔').click()
+    expect(section.get_by_role('button', name='保存间隔')).to_be_disabled()
+    page.reload()
+    expect(toggle).to_be_checked()
+    expect(interval).to_have_value('23')
+    toggle.uncheck()
+    expect(interval).to_have_count(0)
     section.get_by_label('版本选择').select_option('manual')
     section.get_by_label('已检测到的版本').select_option('C:\\Tools\\PowerShell\\pwsh.exe')
     section.get_by_role('button', name='保存设置').click()
@@ -62,7 +75,34 @@ def verify_codex_runtime(page, base, out):
     expect(section).to_contain_text('PowerShell 7.6.2')
     page.screenshot(path=str(out / 'codex-powershell-settings.png'), full_page=True)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    # Simulate the two host operating systems without installing on the browser machine.
+    sample = page.request.get(base + '/amr-test-work/api/codex-runtime/status').json()
+    for os, path in [('win32', r'C:\DSH\codex-cli\bin\codex.exe'), ('darwin', '/Users/test/DSH/codex-cli/bin/codex')]:
+        current = dict(sample, platform=os, cli={'installable': True})
+        def status_route(route):
+            route.fulfill(json=current)
+        calls = []
+        def install_route(route):
+            calls.append(route.request.post_data_json)
+            if len(calls) == 1:
+                route.fulfill(status=409, json={'error': '安装包下载失败'})
+            else:
+                current['cli'] = {'path': path, 'installable': False}
+                route.fulfill(json=current)
+        page.route('**/api/codex-runtime/status', status_route)
+        page.route('**/api/codex-runtime/install', install_route)
+        page.reload()
+        button = section.get_by_role('button', name='安装 Codex CLI')
+        button.click()
+        expect(section.get_by_role('alert')).to_contain_text('安装包下载失败')
+        button.click()
+        expect(section).to_contain_text(path)
+        expect(button).to_have_count(0)
+        assert calls == [{}, {}]
+        page.screenshot(path=str(out / ('codex-cli-settings-' + os + '.png')), full_page=True)
+        page.unroute('**/api/codex-runtime/status', status_route)
+        page.unroute('**/api/codex-runtime/install', install_route)
     result = {'result': 'PASS', 'viewport': page.viewport_size, 'actualNativeMetrics': actual,
-              'checks': ['native replay totals', 'detailed/compact pills', 'cache and context', 'native dialogs', 'automatic and manual PowerShell', 'reload persistence', 'invalid path preserves choice', 'redetection']}
+              'checks': ['native replay totals', 'detailed/compact pills', 'cache and context', 'native dialogs', 'automatic and manual PowerShell', 'reload persistence', 'invalid path preserves choice', 'redetection', '503 opt-in and interval persistence', 'Windows/macOS CLI installation states and retry']}
     (out / 'codex-runtime-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
     return result

@@ -32,7 +32,7 @@ def verify_native_chat(page, base, out):
 
 def audit_native_chat(page, base, out):
     observations = {}
-    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered']
+    cases = ['plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered','relay-wait','relay-continues']
     for name in cases:
         page.goto(base + '/native-codex?mode=verbose&audit=' + name)
         page.wait_for_load_state('networkidle')
@@ -60,8 +60,12 @@ def audit_native_chat(page, base, out):
     assert 'AUDIT_CHILD_RESULT' in observations['collaboration']['text'], observations['collaboration']
     assert 'AUDIT_COLLAB_RESULT' in observations['collaboration']['text'], observations['collaboration']
     assert 'AUDIT_NATIVE_ERROR' in observations['native-error']['text'], observations['native-error']
+    assert '正在等待自动重试' in observations['relay-wait']['text']
+    assert '正在继续本次任务' in observations['relay-continues']['text']
     assert 'Codex 正在重试' in observations['native-retry']['text'], observations['native-retry']
     assert 'Codex 已恢复' in observations['native-recovered']['text'], observations['native-recovered']
+    assert '正在等待自动重试' in observations['relay-wait']['text']
+    assert '正在继续本次任务' in observations['relay-continues']['text']
     assert 'Codex 正在重试' not in observations['native-recovered']['text'], observations['native-recovered']
     assert all(not case['horizontalOverflow'] for case in observations.values()), observations
     result = {'status':'AUDIT_COMPLETE','nativeComponents':True,'observations':observations,

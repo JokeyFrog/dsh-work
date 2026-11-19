@@ -3006,6 +3006,13 @@ dialog::backdrop {
 .codex-runtime-settings p { color:var(--muted);line-height:1.6 }
 .codex-runtime-settings .account-sync-details { grid-template-columns:minmax(120px,1fr) minmax(0,3fr);margin:0 }
 .codex-runtime-settings [role=alert] { color:var(--danger) }
+.codex-runtime-settings .codex-cli-path { margin:18px 0 12px;overflow-wrap:anywhere }
+.codex-retry-settings { margin:20px 0;border-block:1px solid var(--line);padding:16px 0 }
+.codex-runtime-settings .codex-retry-toggle { display:flex;flex-direction:row;align-items:center;gap:8px;width:fit-content }
+.codex-retry-toggle input[type=checkbox] { width:auto }
+.codex-runtime-settings .codex-retry-interval { display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px }
+.codex-retry-interval input { max-width:12em }
+.codex-retry-settings p { margin:8px 0 }
 .account-profile-row { display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0 }
 .account-profile { display:flex;align-items:center;gap:12px;min-width:0 }
 .account-initial { display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;background:var(--surface-soft,#f3f4f6);color:var(--text-secondary);font-size:18px;font-weight:500 }

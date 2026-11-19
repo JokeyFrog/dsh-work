@@ -92,6 +92,12 @@ try {
       assert.equal((await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
       const settings=await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner'}});
       assert.equal(settings.status,200);assert.equal((await settings.json()).platform,process.platform);
+      for (const action of ['retry','install']) {
+        const url = runtimeUrl.replace('/status', '/' + action);
+        const call = (owner, data) => fetch(url, { method: 'POST', headers: {'X-Hikwork-Client':'1',Authorization:owner,'Content-Type':'application/json'},body:JSON.stringify(data) });
+        assert.equal((await call('fixture-guest', {})).status, 403);
+        assert.equal((await call('fixture-owner', {url:'fixture'})).status, 400);
+      }
       const invalid=await fetch(runtimeUrl.replace('/status','/configure'),{method:'POST',headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner','Content-Type':'application/json'},body:'{"mode":"invalid"}'});
       assert.equal(invalid.status,400);
     } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

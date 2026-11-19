@@ -150,6 +150,8 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         if (!codexRuntime) throw Error("请从 DSH 打开 Codex 运行设置");
         if (read && route === "codex-runtime/status") result = await codexRuntime.status();
         else if (!read && route === "codex-runtime/detect") { z.object({}).strict().parse(input); result = await codexRuntime.status(true); }
+        else if (!read && route === "codex-runtime/retry") result = await codexRuntime.configureRetry(input);
+        else if (!read && route === "codex-runtime/install") { z.object({}).strict().parse(input); result = await codexRuntime.install(); }
         else if (!read && route === "codex-runtime/configure") result = await codexRuntime.configure(input);
         else throw Error("不支持的 Codex 设置操作");
       }
