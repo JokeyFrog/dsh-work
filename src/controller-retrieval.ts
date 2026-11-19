@@ -623,21 +623,28 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (identityFeedback) break;
         }
         const current = input.existingTodos.find(todo => todo.id === matched?.id);
-        const foreign = !!current && current.chatId!==chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
-        if(foreign && current!.coordinationMerges?.length && item.messageIds.every(id=>current!.messageIds.includes(id)))continue;
-        if(foreign){
-          if(current!.controllerId!==p.id || current!.feedbackOnly || current!.autoAdvance===false || current!.state!=="pending" ||
-            !["answer","summarize"].includes(current!.action) || !["answer","summarize"].includes(item.action) ||
-            !w.s.chats.some(c=>c.id===current!.chatId && c.kind==="direct")) throw Error("跨会话关联只能补充原私聊协调事项");
-          const original=new Set(current!.requestMessageIds??current!.messageIds);
-          if(!input.history.some(m=>m.chatId===current!.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
-        }
         if (!current) continue;
+        const foreign = current.chatId!==chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
+        if(foreign && current.coordinationMerges?.length && item.messageIds.every(id=>current.messageIds.includes(id)))continue;
+        if(foreign){
+          if(current.controllerId!==p.id || current.feedbackOnly || current.autoAdvance===false || current.state!=="pending" ||
+            !["answer","summarize"].includes(current.action) || !["answer","summarize"].includes(item.action) ||
+            !w.s.chats.some(c=>c.id===current.chatId && c.kind==="direct")) throw Error("跨会话关联只能补充原私聊协调事项");
+          const original=new Set(current.requestMessageIds??current.messageIds);
+          if(!input.history.some(m=>m.chatId===current.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
+        }
         const newPrivateEvidence = privateText && current.chatId === chatId &&
           item.messageIds.some(id => !current.messageIds.includes(id));
-        const anchor = messages.find(message => item.messageIds.includes(message.id) && canCreateControllerTodo(w.s,message,p.id) &&
-          (foreign || newPrivateEvidence || !current.messageIds.includes(message.id) && w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")));
-        if (!anchor) continue;
+        if (newPrivateEvidence && item.messageIds.some(id => !current.messageIds.includes(id) &&
+            !messages.some(m => m.id === id) && !w.s.triaged.includes(id))) {
+          identityFeedback = "其他待整理消息只作为背景，其新增来源在各自回合核对。请按本轮入口与原待办核对同一交付，保留原统计口径，独立事项分别整理。";
+          if (input.validationFeedback.includes(identityFeedback) || round >= expansionLimit) throw Error(identityFeedback);
+          break;
+        }
+        const group = input.chats[0]?.kind === "group";
+        const needsReview = messages.some(message => item.messageIds.includes(message.id) && canCreateControllerTodo(w.s,message,p.id) &&
+          (foreign || newPrivateEvidence || (group && !current.messageIds.includes(message.id))));
+        if (!needsReview) continue;
         const key = digest([versions.get(current.id),item]);
         let sameTodo = identityDecisions.get(key);
         let reason = "此前已独立核对为其他事项";

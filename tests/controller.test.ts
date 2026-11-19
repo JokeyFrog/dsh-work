@@ -3359,6 +3359,27 @@ for (const sameRun of [true,false]) test(`a private update to a previous run che
   assert.equal(checks,1);
 });
 
+test('updating a private card cannot attach another waiting entry as historical evidence', async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const now = Date.now();
+  const original = {...message('original-run'),imType:'text',seq:1,time:now-3600000,text:'核对上午那批的数量'};
+  w.s.messages = [original];
+  host.control = async () => ({...empty(),items:[draft(original,'run')]});
+  await w.controller.run();
+  const old = structuredClone(w.s.todos[0]!);
+  const entry = {...message('fresh-run'),imType:'text',seq:2,time:now-300000,text:'又发起了一批'};
+  const later = {...message('other-question'),imType:'text',seq:3,time:now-10000,text:'脚本能否拆开？'};
+  w.s.messages.push(entry,later);
+  const qualified = {...draft(entry,'run'),todoId:old.id,messageIds:[entry.id,later.id]};
+  host.control = async (_a,prompt) => JSON.parse(prompt).existingTodos.length ? {...empty(),items:[qualified]} :
+    {answer:'读取原事项',items:[],memories:[],contextRequests:[{kind:'todo',id:old.id}]};
+  host.reviewTodoIdentity=async()=>assert.fail('a separate waiting entry must not reach identity review as a new card source');
+  await assert.rejects((w.controller as any).turn(w.controllerSignal,undefined,undefined,undefined,[entry],(commit:()=>Promise<void>)=>commit()),/其他待整理消息只作为背景/);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);
+  assert.deepEqual(w.s.triaged,[original.id]);
+});
+
 test('retrying a mixed text batch can finish the independent entries individually', async t => {
   const {w,p,host}=await fixture(t); w.s.chats[0]!.kind='direct';
   const rows=[{...message('requires-evidence'),imType:'text',seq:1,time:Date.now()-40000},
