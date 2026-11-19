@@ -164,7 +164,7 @@ export function WorkOverview({ s, onPendingTodos, onOwnerTodos, onPendingReplies
         {merges.length > 0 && <StatusRow title="合入跟进" active={runningMerges.length > 0}>{runningMerges.length} 项运行 · {merges.length - runningMerges.length} 项排队或待回执</StatusRow>}
         <StatusRow title="后台检查" active={checks.length > 0}>{checks.length ? checks.join(" · ") : s.paused ? "已暂停" : controller?.enabled ? "等待巡检" : "未启用"}</StatusRow></dl>
         {runs.map(run =>
-          <p className="pixel-current-message" key={run.id}>{run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}
+          <p className="pixel-current-message" key={run.id}>{run.modelWaiting ? "等待模型服务" : run.state === "running" ? "执行中" : "排队中"} · {run.todoIds.map(id => s.todos.find(t => t.id === id)?.title ?? id).join("、")}</p>)}
         {merges.map(t => <p className="pixel-current-message" key={t.id}>{todoStatus(t, s).label} · {t.title}</p>)}</> },
     { title: "反馈会话", kind: "feedback", detail: sending ? `${sending} 条发送中` : `${number.format(p.draftReplies)} 条待发送`, active: sending > 0,
       content: <><button className="text-button" onClick={onPendingReplies}>查看待回复对话 · {number.format(p.draftReplies)} 条草稿 ↗</button><p className="pixel-popover-muted">进入对话查看浅色草稿，按 Tab 采用后可编辑并发送。</p><dl className="pixel-status-list">

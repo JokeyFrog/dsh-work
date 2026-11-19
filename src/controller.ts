@@ -1356,7 +1356,7 @@ export class Controller {
       c.autoProgress !== "off" && !state.paused && !c.pendingConfiguration;
     const take = () => {
       const active = state.runs.filter(r => ["running", "queued", "unknown"].includes(r.state));
-      if (active.filter(r => r.todoIds.some(id => state.todos.some(t => t.id === id && t.controllerId === p.id))).length >= c.maxWorkers) return;
+      if (this.w.workerWaits.occupied(p.id) >= c.maxWorkers) return;
       const todo = state.todos.find(t => {
         if (t.autoAdvance === false || t.controllerId !== p.id || !(t.state === "pending" || incompleteDelivery(t, state.runs)) ||
           this.w.isTodoBlocked(t) || attempted.has(digest([t.id,todoInputKey(t)]))) return false;

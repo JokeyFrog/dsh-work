@@ -3,7 +3,7 @@ import { codexQuestionComposer } from "./codex-question.js";
 import { codexMetricsComponent } from "./codex-metrics-client.js";
 
 /** Native Chat nodes over Codex events. This layer never starts, edits or schedules CLI work. */
-export function installCodexChat(ctx: any, React: any, primitives: any, decorate: (slot: string, wrap: any, all?: boolean) => void) {
+export function installCodexChat(ctx: any, React: any, primitives: any, decorate: (slot: string, wrap: any, all?: boolean) => void, api?: (route: string, data: object) => Promise<any>) {
   decorate("conversation.composer", (Native: any) => codexQuestionComposer(React, primitives, Native), true);
   for (const slot of ["conversation.composer", "conversation.composer.dock"]) decorate(slot, (Native: any) => codexMetricsComponent(React, Native), true);
   const registry = ctx.uiConversation.events;
@@ -85,6 +85,36 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       return { ...base, kind: "tool-call", data: { root, codexImages: codexImages(item), codexProgress: state.status === "running" ? item.progress : undefined } };
     },
   });
+  function ModelWait({ params }: any) {
+    const [now, setNow] = React.useState(Date.now);
+    const [active, setActive] = React.useState(true), [busy, setBusy] = React.useState(false), [error, setError] = React.useState("");
+    React.useEffect(() => {
+      if (!params.waitId || !params.waiting || !active) return;
+      let mounted = true;
+      api?.("codex-runtime/wait-status", { id: params.waitId }).then(value => {
+        if (mounted) setActive(value.active);
+      }).catch(() => {});
+      const timer = setInterval(() => setNow(Date.now()), 1000);
+      return () => { mounted = false; clearInterval(timer); };
+    }, [params.waitId, params.waiting, active]);
+    if (!params.waiting) return React.createElement("p", { role: "status" }, "模型服务已恢复，正在继续本次任务。");
+    if (!active) return React.createElement("p", { role: "status" }, "本次模型等待已结束。");
+    const seconds = (ms: number) => Math.max(0, Math.ceil(ms / 1000));
+    const remaining = seconds(params.nextAt - now);
+    const timing = params.since ? "已等 " + seconds(now - params.since) + " 秒 · " + (params.phase === "capacity" ? "等待执行名额" :
+      remaining ? remaining + " 秒后第 " + params.attempt + " 次重试" : "正在重新连接") : "";
+    const stop = async () => {
+      setBusy(true); setError("");
+      try { await api!("codex-runtime/stop-wait", { id: params.waitId }); setActive(false); }
+      catch { setError("未能停止，请重试"); }
+      finally { setBusy(false); }
+    };
+    return React.createElement("div", null,
+      React.createElement("p", { role: "status" }, "模型服务暂时不可用（503），正在等待自动重试。"),
+      timing && React.createElement("span", null, timing + " "),
+      params.waitId && api && React.createElement("button", { type: "button", disabled: busy, onClick: stop }, "停止本次任务"),
+      error && React.createElement("span", { role: "alert" }, error));
+  }
   function NativeFinalFallback({ props, owner, selection }: any) {
     const node=owner.node;
     const key=props.useChat((snapshot: any) => snapshot.locations.getStep(node.data.turn,node.data.step)
@@ -101,8 +131,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
         const paragraph = (text: string, key?: string) => React.createElement("p", { key, style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "8px 0" } }, text);
         if (node?.kind === "amr-codex-diagnostic") {
           const params = node.data, error = params.turn?.error ?? params.error, recovered = params.turn?.status === "completed";
-          if (typeof params.waiting === "boolean") return React.createElement("p", { role: "status" },
-            params.waiting ? "模型服务暂时不可用（503），正在等待自动重试。可停止本次任务。" : "模型服务已恢复，正在继续本次任务。");
+          if (typeof params.waiting === "boolean") return React.createElement(ModelWait, { key: params.waitId, params });
           if (params.turn?.status === "interrupted") return React.createElement("p", { role: "status" }, "Codex 已停止");
           return React.createElement("div", { role: params.willRetry || recovered ? "status" : "alert" },
             paragraph(recovered ? "Codex 已恢复" : params.willRetry ? "Codex 正在重试" : "Codex 执行失败"), paragraph(diagnosticText(error)));
@@ -117,7 +146,8 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
         if (node?.kind === "amr-codex-subagent") {
           const child = node.data;
           return React.createElement("details", { open: child.status === "inProgress" },
-            React.createElement("summary", null, "子代理 · " + child.name + " · " + statusLabel(child.status)),
+            React.createElement("summary", null, "子代理 · " + child.name + " · " + (child.wait?.waiting ? "等待模型服务" : statusLabel(child.status))),
+            child.wait && React.createElement(ModelWait, { key: child.wait.waitId, params: child.wait }),
             child.error && paragraph(diagnosticText(child.error)),
             ...Object.values(child.items).flatMap((state: any) => {
               const item = state.item;
@@ -155,6 +185,8 @@ function statusLabel(status: string) { return ({ inProgress: "进行中", runnin
 function diagnosticText(error: any) { return typeof error === "string" ? error : [error?.message, error?.additionalDetails, error?.codexErrorInfo ? JSON.stringify(error.codexErrorInfo) : undefined].filter(Boolean).join("\n"); }
 function childState(previous: any, event: any) {
   const p = event.params ?? {}, child = { ...previous, name: p.thread?.agentNickname ?? previous?.name ?? p.threadId ?? p.thread?.id ?? "Codex", status: previous?.status ?? "inProgress", items: { ...previous?.items } };
+  if (event.method === "amr/retry503") child.wait = p;
+  if (["turn/started", "turn/completed", "error"].includes(event.method)) delete child.wait;
   if (event.method === "turn/started") child.status = "inProgress";
   if (event.method === "turn/completed") { child.status = p.turn?.status; child.error = p.turn?.error; }
   if (event.method === "thread/status/changed") child.status = p.status?.type === "idle" ? "completed" : p.status?.type ?? child.status;

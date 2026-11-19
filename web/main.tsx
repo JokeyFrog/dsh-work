@@ -779,7 +779,7 @@ function Runs({
                         : ""
                   }
                 >
-                  {statusLabels[r.state]}
+                  {r.modelWaiting ? "等待模型服务" : statusLabels[r.state]}
                 </Badge>
               </div>
               <div className="run-tasks">

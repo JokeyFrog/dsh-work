@@ -70,6 +70,8 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
     packageRoot,
     credentials,
   );
+  await codexRuntime.cleanRequests();
+  codexRuntime.workerWait = (session, canYield) => workbench.workerWaits.open(session, canYield);
   host.memoryTools = new MemoryTools(workbench, ctx);
   ctx.effect(() => () => host.memoryTools?.dispose());
   let disposed=false;

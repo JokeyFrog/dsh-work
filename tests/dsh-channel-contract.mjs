@@ -92,7 +92,7 @@ try {
       assert.equal((await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
       const settings=await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner'}});
       assert.equal(settings.status,200);assert.equal((await settings.json()).platform,process.platform);
-      for (const action of ['retry','install']) {
+      for (const action of ['retry','install','wait-status','stop-wait']) {
         const url = runtimeUrl.replace('/status', '/' + action);
         const call = (owner, data) => fetch(url, { method: 'POST', headers: {'X-Hikwork-Client':'1',Authorization:owner,'Content-Type':'application/json'},body:JSON.stringify(data) });
         assert.equal((await call('fixture-guest', {})).status, 403);

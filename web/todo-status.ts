@@ -46,6 +46,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
     const run = s.runs.find(r => r.id === t.runId);
     return status("需核对结果", t.review?.nextStep ?? run?.error ?? t.progression?.nextStep ?? "查看执行记录，核对本轮结果", "amber");
   }
+  if (t.state === "running" && active.some(r => r.id === t.runId && r.modelWaiting)) return status("等待模型服务", "服务恢复并取得执行名额后继续原任务", "amber");
   if (t.state === "running") return status(t.progression?.phase === "investigating" ? "调查中" : "执行中", t.autoAdvance === false ? "已启动任务继续运行，后续跟进已暂停" : "已启动任务，等待结果", "blue");
   if (!controller) return status("主控未配置", "请先在主控设置中配置 Agent");
   if (s.paused) return status("工作台已暂停", "恢复工作台后才能继续推进");
@@ -66,7 +67,7 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (!s.hostAvailable || !target.profile) return status("待检查项目", "主控将检查项目是否打开及执行能力是否可用");
   if (!confirmed && !manual && (!matched || best?.projectId !== target.id)) return status("待确认项目", "项目匹配不足或存在歧义，请确认项目归属", "amber");
   if (active.some(r => r.projectId === target.id)) return status("等待项目空闲", "同项目有运行中或结果待核对的任务，当前事项等待");
-  if (active.filter(r => r.todoIds.some(id => s.todos.some(todo => todo.id === id && todo.controllerId === controller.id))).length >= controller.controller.maxWorkers)
+  if ((s.controllerWorkerCount ?? active.filter(r => r.todoIds.some(id => s.todos.some(todo => todo.id === id && todo.controllerId === controller.id))).length) >= controller.controller.maxWorkers)
     return status("等待执行名额", "主控已达到并发上限，释放后继续");
   if (t.autoAdvance === false) return status("跟进已暂停", "再次交办后继续当前事项", "");
   return status("待主控推进", "主控将调查、澄清并完成本地实现与验证，提交关联合并请求后等待审查", "green");

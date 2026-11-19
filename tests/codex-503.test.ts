@@ -2,9 +2,13 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type RequestListener } from "node:http";
 import { Readable } from "node:stream";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { retryAt } from "../src/codex-503.js";
+import { captureRequestBody, cleanDeadRequestBodies } from "../src/codex-request-body.js";
 import { codexRelay } from "../src/codex-relay.js";
 import { CodexRuntime } from "../src/codex-runtime.js";
 import { findCodex } from "../src/host-platform.js";
@@ -115,4 +119,76 @@ test("an unavailable explicit CLI can be repaired by installing the managed exec
   const lookup = { managedRoot: "/profile", platform: "darwin", env: { AMR_CODEX_BIN: explicit } };
   assert.equal(await findCodex({ ...lookup, exists: async file => file === managed }), managed);
   assert.equal(await findCodex({ ...lookup, exists: async () => true }), explicit);
+});
+
+test("backoff is bounded, jittered and respects both Retry-After forms", () => {
+  const now = Date.UTC(2026, 0, 1);
+  assert.equal(retryAt(null, 15, 1, now, 0), now + 15_000);
+  assert.equal(retryAt(null, 15, 3, now, 0.5), now + 45_000);
+  assert.equal(retryAt("invalid", 15, 30, now, 1), now + 300_000);
+  assert.equal(retryAt("900", 15, 30, now, 1), now + 900_000);
+  assert.equal(retryAt(new Date(now + 600_000).toUTCString(), 15, 1, now), now + 600_000);
+  assert.equal(retryAt(null, 3600, 30, now, 0), now + 3_600_000);
+});
+
+test("small chunked uploads stay in memory and startup deletes only abandoned encrypted spills", async t => {
+  const root = await mkdtemp(join(tmpdir(), "amr-model-body-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const small = await captureRequestBody(Readable.from(["small", " request"]), root, t.signal);
+  assert.equal(Buffer.from(small.bytes!).toString(), "small request");
+  assert.deepEqual(await readdir(root), []);
+  await small.dispose();
+
+  const marker = "synthetic private text ".repeat(108_000);
+  const live = await captureRequestBody(Readable.from([marker]), root, t.signal);
+  const directories = await readdir(root);
+  assert.equal(directories.length, 1);
+  assert.equal((await readFile(join(root, directories[0]!, "body"))).includes("synthetic private text"), false);
+  const moduleURL = new URL("../src/codex-request-body.ts", import.meta.url).href;
+  execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { Readable } from "node:stream";
+    import { captureRequestBody } from ${JSON.stringify(moduleURL)};
+    await captureRequestBody(Readable.from([Buffer.alloc(3_000_000, 65)]), process.argv[1], new AbortController().signal);
+    process.exit(0);
+  `, root]);
+  assert.equal((await readdir(root)).length, 2);
+  await cleanDeadRequestBodies(root);
+  assert.deepEqual(await readdir(root), directories);
+  await live.dispose();
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("wait controls target a single live request and expire independently", () => {
+  const runtime = new CodexRuntime(tmpdir());
+  const ids = [randomUUID(), randomUUID()];
+  const stopped: string[] = [];
+  const done = ids.map(id => runtime.registerWait(id, () => stopped.push(id)));
+  done[0]!();
+  assert.equal(runtime.stopWait(ids[0]!).stopped, false);
+  assert.equal(runtime.hasWait(ids[1]!), true);
+  assert.equal(runtime.stopWait(ids[1]!).stopped, true);
+  assert.deepEqual(stopped, [ids[1]]);
+  done[1]!();
+});
+
+test("deduplication uses a distinct key per eligible request and none for an unlisted provider", async t => {
+  const keys: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    keys.push(req.headers["idempotency-key"] as string | undefined);
+    req.resume(); res.writeHead(keys.length === 1 ? 503 : 200).end("ok");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address === "object");
+  const model = {provider: "opted", model: "fixture", baseURL: "http://127.0.0.1:" + address.port, headers: {}};
+  const relay = await codexRelay(model, t.signal, undefined, (_thread, _turn, selected) => ({
+    idempotent: selected.provider === "opted", disabled: t.signal, intervalSeconds: () => 0, stop() {}, report() {},
+  }));
+  t.after(async () => { relay.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
+  const post = async () => {
+    const response = await fetch(relay.url + "/responses", { method: "POST", headers: { Authorization: "Bearer " + relay.token }, body: "fixture" });
+    assert.equal(await response.text(), "ok");
+  };
+  await post(); await post();
+  relay.updateModel({ ...model, provider: "unlisted" }); await post();
+  assert.ok(keys[0]); assert.equal(keys[0], keys[1]); assert.notEqual(keys[0], keys[2]); assert.ok(keys[2]); assert.equal(keys[3], undefined);
 });

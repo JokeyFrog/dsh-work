@@ -45,14 +45,18 @@ def verify_codex_runtime(page, base, out):
     toggle = section.get_by_role('checkbox', name='模型返回 503 时自动重试')
     expect(toggle).not_to_be_checked()
     toggle.check()
-    interval = section.get_by_label('重试间隔（秒）')
+    section.get_by_text('高级重试设置').click()
+    interval = section.get_by_label('初始重试间隔（秒）')
     expect(interval).to_have_value('15')
     interval.fill('23')
-    section.get_by_role('button', name='保存间隔').click()
-    expect(section.get_by_role('button', name='保存间隔')).to_be_disabled()
+    section.get_by_label('支持请求去重的服务商 ID').fill('example-provider')
+    section.get_by_role('button', name='保存重试设置').click()
+    expect(section.get_by_role('button', name='保存重试设置')).to_be_disabled()
     page.reload()
     expect(toggle).to_be_checked()
+    section.get_by_text('高级重试设置').click()
     expect(interval).to_have_value('23')
+    expect(section.get_by_label('支持请求去重的服务商 ID')).to_have_value('example-provider')
     toggle.uncheck()
     expect(interval).to_have_count(0)
     section.get_by_label('版本选择').select_option('manual')
@@ -78,7 +82,7 @@ def verify_codex_runtime(page, base, out):
     # Simulate the two host operating systems without installing on the browser machine.
     sample = page.request.get(base + '/amr-test-work/api/codex-runtime/status').json()
     for os, path in [('win32', r'C:\DSH\codex-cli\bin\codex.exe'), ('darwin', '/Users/test/DSH/codex-cli/bin/codex')]:
-        current = dict(sample, platform=os, cli={'installable': True})
+        current = dict(sample, platform=os, cli={'installable': True, 'health': 'broken' if os == 'darwin' else 'missing', **({'path': path} if os == 'darwin' else {})})
         def status_route(route):
             route.fulfill(json=current)
         calls = []
@@ -87,12 +91,12 @@ def verify_codex_runtime(page, base, out):
             if len(calls) == 1:
                 route.fulfill(status=409, json={'error': '安装包下载失败'})
             else:
-                current['cli'] = {'path': path, 'installable': False}
+                current['cli'] = {'path': path, 'installable': False, 'health': 'ready', 'version': '0.169.0', 'origin': 'managed'}
                 route.fulfill(json=current)
         page.route('**/api/codex-runtime/status', status_route)
         page.route('**/api/codex-runtime/install', install_route)
         page.reload()
-        button = section.get_by_role('button', name='安装 Codex CLI')
+        button = section.get_by_role('button', name='修复 Codex CLI' if os == 'darwin' else '安装 Codex CLI')
         button.click()
         expect(section.get_by_role('alert')).to_contain_text('安装包下载失败')
         button.click()
@@ -102,7 +106,13 @@ def verify_codex_runtime(page, base, out):
         page.screenshot(path=str(out / ('codex-cli-settings-' + os + '.png')), full_page=True)
         page.unroute('**/api/codex-runtime/status', status_route)
         page.unroute('**/api/codex-runtime/install', install_route)
+    snapshot = page.request.get(base + '/amr-test-work/api/state').json()
+    snapshot['runs'] = [{'id':'model-wait-run', 'todoIds': [], 'target': {'kind':'local','workspaceId':'fixture','name':'等待验收项目','path':'/fixture'}, 'state':'running', 'harness':'codex', 'modelWaiting':True, 'createdAt':1}]
+    page.route('**/api/state', lambda route: route.fulfill(json=snapshot))
+    page.goto(base + '/amr-test-work/?view=runs')
+    expect(page.locator('.run-card').filter(has_text='等待验收项目')).to_contain_text('等待模型服务')
+    page.unroute('**/api/state')
     result = {'result': 'PASS', 'viewport': page.viewport_size, 'actualNativeMetrics': actual,
-              'checks': ['native replay totals', 'detailed/compact pills', 'cache and context', 'native dialogs', 'automatic and manual PowerShell', 'reload persistence', 'invalid path preserves choice', 'redetection', '503 opt-in and interval persistence', 'Windows/macOS CLI installation states and retry']}
+              'checks': ['native replay totals', 'detailed/compact pills', 'cache and context', 'native dialogs', 'automatic and manual PowerShell', 'reload persistence', 'invalid path preserves choice', 'redetection', '503 opt-in and interval persistence', 'Windows/macOS CLI install and repair actions', 'waiting status in run history']}
     (out / 'codex-runtime-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
     return result

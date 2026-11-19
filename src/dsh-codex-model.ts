@@ -38,6 +38,7 @@ const profileSchema = z.object({
     .optional(),
 });
 export interface CodexModel {
+  provider?: string;
   model: string;
   baseURL: string;
   headers: Record<string, string>;
@@ -121,6 +122,7 @@ export async function resolveCodexModel(
         ? (mapping[selected.reasoningEffort] ?? undefined)
         : selected.reasoningEffort;
   return {
+    provider: assistant.provider,
     model: selected.model,
     baseURL: profile.baseURL.replace(/\/+$/, ""),
     headers,

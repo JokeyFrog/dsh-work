@@ -8,12 +8,13 @@ export function CodexRuntimeSettings() {
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [path, setPath] = useState("");
   const [interval, setIntervalDraft] = useState("15");
+  const [providers, setProviders] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const accept = (value: CodexRuntimeStatus) => { setStatus(value); setMode(value.config.mode); setPath(value.config.mode === "manual" ? value.config.path : value.selected?.path ?? ""); };
   useEffect(() => {
     let live = true;
     api<CodexRuntimeStatus>("codex-runtime/status").then(value => {
-      if (live) { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); }
+      if (live) { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", ")); }
     }, e => { if (live) setError(e.message); });
     return () => { live = false; };
   }, []);
@@ -22,19 +23,20 @@ export function CodexRuntimeSettings() {
     try {
       const value = await api<CodexRuntimeStatus>("codex-runtime/" + action, data);
       if (status) setStatus(value);
-      else { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); }
+      else { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", ")); }
       if (action === "configure") { accept(value); setNotice("已保存，下次发送消息时生效。"); }
       if (action === "retry") {
-        setIntervalDraft(String(value.retry.intervalSeconds));
+        setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", "));
         setNotice(value.retry.enabled ? "已保存 503 自动重试设置。" : "已关闭自动重试。");
       }
-      if (action === "install") setNotice("Codex CLI 安装完成。");
+      if (action === "install") setNotice("插件专用 Codex CLI 已就绪。");
     } catch (e) {
       if (action === "retry") setStatus(status);
       setError(e instanceof Error ? e.message : "设置未完成，请重试");
     }
     finally { setBusy(""); }
   }
+  const providerIds = [...new Set(providers.split(/[,，\n]/).map(value => value.trim()).filter(Boolean))];
   return <section className="account-settings-section codex-runtime-settings" aria-labelledby="codex-runtime-title">
     <div className="settings-section-heading"><Terminal size={18} aria-hidden="true" /><h2 id="codex-runtime-title">Codex CLI 运行环境</h2>
       <button type="button" disabled={!!busy} onClick={() => void update("detect")}>重新检测</button></div>
@@ -42,9 +44,11 @@ export function CodexRuntimeSettings() {
     {notice && <p role="status">{notice}</p>}
     {!status ? !error && <p role="status">正在读取运行环境…</p> : <>
       <dl className="account-sync-details codex-cli-path"><div><dt>DSH 主机</dt><dd>{{win32:"Windows",darwin:"macOS"}[status.platform] ?? status.platform}</dd></div>
+        <div><dt>CLI 状态</dt><dd>{{ready:"可用",broken:"需要修复",missing:"未检测到"}[status.cli.health]} {status.cli.version}</dd></div>
+        {status.cli.origin && <div><dt>来源</dt><dd>{{managed:"插件专用",configured:"指定路径",system:"系统安装"}[status.cli.origin]}</dd></div>}
         <div><dt>Codex CLI 路径</dt><dd>{status.cli.path ?? "未检测到 Codex CLI"}</dd></div></dl>
       {status.cli.error && <p role="alert">{status.cli.error}</p>}
-      {status.cli.installable && <button type="button" disabled={!!busy} onClick={() => void update("install")}>{busy === "install" ? "正在下载安装…" : "安装 Codex CLI"}</button>}
+      {status.cli.installable && <button type="button" disabled={!!busy} onClick={() => void update("install")}>{busy === "install" ? "正在下载安装…" : status.cli.health === "broken" || status.cli.path ? "修复 Codex CLI" : "安装 Codex CLI"}</button>}
       {!status.cli.path && !status.cli.installable && !status.cli.error && <p>请在此主机上手动安装 Codex CLI。</p>}
       <div className="codex-retry-settings">
         {status.retryError && <p role="alert">{status.retryError}</p>}
@@ -55,12 +59,15 @@ export function CodexRuntimeSettings() {
             void update("retry", retry);
           }}/>模型返回 503 时自动重试</label>
         <p>在原回合等待模型恢复。会话中的停止按钮可结束当前任务，关闭此开关会停止正在等待重试的任务。</p>
-        {status.retry.enabled && <form className="codex-retry-interval" onSubmit={e => {
-          e.preventDefault(); void update("retry", { enabled: true, intervalSeconds: Number(interval) });
+        {status.retry.enabled && <details><summary>高级重试设置</summary><form className="codex-retry-interval" onSubmit={e => {
+          e.preventDefault(); void update("retry", { enabled: true, intervalSeconds: Number(interval), ...(providerIds.length ? { idempotentProviders: providerIds } : {}) });
         }}>
-          <label>重试间隔（秒）<input type="number" min="1" max="3600" step="1" required value={interval} disabled={!!busy} onChange={e => setIntervalDraft(e.target.value)}/></label>
-          <button type="submit" disabled={!!busy || Number(interval) === status.retry.intervalSeconds}>保存间隔</button>
-        </form>}
+          <label>初始重试间隔（秒）<input type="number" min="1" max="3600" step="1" required value={interval} disabled={!!busy} onChange={e => setIntervalDraft(e.target.value)}/></label>
+          <p>连续失败会逐步延长等待时间。服务商要求等待更久时，按服务商指定的时间重试。</p>
+          <label>支持请求去重的服务商 ID<input value={providers} onChange={e => setProviders(e.target.value)} disabled={!!busy} spellCheck={false}/></label>
+          <p>仅填写已确认支持 Idempotency-Key 的 DSH 服务商 ID，多个用逗号分隔。留空时关闭此功能。</p>
+          <button type="submit" disabled={!!busy || Number(interval) === status.retry.intervalSeconds && JSON.stringify(providerIds) === JSON.stringify(status.retry.idempotentProviders ?? [])}>保存重试设置</button>
+        </form></details>}
       </div>
       {status.platform === "win32" && <>
       <p>自动检测本机已安装的 PowerShell 7 及以上版本，也可指定使用的路径。</p>

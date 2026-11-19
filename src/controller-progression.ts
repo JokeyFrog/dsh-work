@@ -195,14 +195,14 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
     return true;
   }
   const active = w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state));
-  if (active.some(r => r.projectId === target.id) || active.filter(r => r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return true;
+  if (active.some(r => r.projectId === target.id) || w.workerWaits.occupied(p.id) >= c.maxWorkers) return true;
   await w.validateTarget(target.target);
   // Reserve capacity atomically; preparation and host I/O never hold this queue.
   const run = await w.serial(async () => {
     if (signal.aborted || w.s !== state || state.account !== account || w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
       t.feedbackOnly || t.pullRequest || t.autoAdvance === false || (previous ? !canResume() : t.state !== "pending") || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
       !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
-    if (w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state) && r.todoIds.some(id => w.s.todos.some(t => t.id === id && t.controllerId === p!.id))).length >= c.maxWorkers) return;
+    if (w.workerWaits.occupied(p!.id) >= c.maxWorkers) return;
     if (w.s.runs.some(r => ["queued", "running", "unknown"].includes(r.state) && r.projectId === target.id)) return;
     if (phase === "execute" && t.autoAdvance === true && t.followupAction !== t.action && !(rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
     const run: Run = { id: randomUUID(), todoIds: [t.id], target: structuredClone(target.target), projectId: target.id,

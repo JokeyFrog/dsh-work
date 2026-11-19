@@ -11,6 +11,7 @@ import { codexSessionRecovery } from "../scripts/recover-codex-session.ts";
 import { deflateSync,zstdCompressSync } from "node:zlib";
 import { DshHost } from "../src/dsh.ts";
 import { MemoryTools } from "../src/memory-tools.ts";
+import { CodexRuntime } from "../src/codex-runtime.ts";
 import { CodexHarness } from "../src/codex-harness.ts";
 import { codexMetricsProjection } from "../src/codex-metrics.ts";
 import { nativeLoop } from "./dsh-native-loop.mjs";
@@ -81,6 +82,7 @@ const server=createServer(async(req,res)=>{
    const current=JSON.stringify(body.input.findLast(m=>m.role==="user"&&JSON.stringify(m).includes("九张图片")));
    const count=(current.match(/data:image\/png;base64,/g)??[]).length;assert.equal(count,9);output=[message(finalText)];
   }else if(mode==="work-report"){
+   if(wire===1){res.writeHead(503).end("busy");return;}
    assert.ok(!inputs.includes("AMR_RESULT"),"Work acceptance instructions must stay outside native Codex");
    output=[message("调查已完成，依据 README.md。")];
   }else output=[message(finalText)];
@@ -157,7 +159,8 @@ const nativeMethods = [agent.send, agent.cancel, agent.whenIdle, agent.runMainte
 const checkNative = () => assert.deepEqual([agent.send, agent.cancel, agent.whenIdle, agent.runMaintenance], nativeMethods);
 const detach=agents.enter(agent);await agents.announce(agent,"startup");
 ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id,"native-dsh-preserved"]}]});
-const harness=new CodexHarness({home});
+const runtime=new CodexRuntime(root);
+const harness=new CodexHarness({home,runtime});
 const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
 harness.start=async input=>{
  assert.equal(input.policy.sandbox,mode==="full-access"?"danger-full-access":"read-only");
@@ -171,7 +174,7 @@ harness.start=async input=>{
  };
  return control;
 };
-const host=new DshHost(ctx,root,root,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent});
+const host=new DshHost(ctx,root,root,{...llmSdk,appendRecord:appendPluginRecord,emitAgentEvent},runtime);
 const bridge=host.codex; bridge.runner=harness;
 await mkdir(join(cwd,".dsh"));await writeFile(join(cwd,".dsh/memory-center.json"),"invalid JSON");
 const memory=new MemoryTools({s:{account:{username:"fixture"},paused:false,projects:[{name:"fixture",target:{kind:"local",path:await realpath(cwd)}}]},controller:{},memory:{installationSession:async()=>undefined,finishConversation:async()=>{}}},ctx);
@@ -355,10 +358,19 @@ try{
  assert.equal(new Set(turns).size,turns.length,"CLI switching must preserve distinct DSH turn identities");
  assert.equal(codexPreparation,0);assert.ok(pressureCalls>0);results.noDshPreparationOrCompaction=true;results.malformedMemoryIsolated=true;
  mode="work-report";wire=0;
+ await runtime.configureRetry({enabled:true,intervalSeconds:1,idempotentProviders:["fixture"]});
+ const workerSessions=[];
+ runtime.workerWait=id=>{workerSessions.push(id);};
  const workId=await host.start({kind:"local",workspaceId:"project",name:"fixture",path:cwd},
   {provider:"fixture",model:"fixture-coder",name:"fixture",path:cwd},"核对 README.md 后交回调查结果","work-report",async()=>{},false,true,"standard",[],undefined,"amr-result","codex");
  await agents.get(workId).whenIdle();
  const receipt=await host.observe(workId);assert.equal(receipt.state,"done");assert.equal(receipt.result,"调查已完成，依据 README.md。");results.workPromptPreserved=true;
+ assert.deepEqual(workerSessions,[workId]);assert.equal(wire,2);
+ const diagnostics=agents.get(workId).session.snapshotEvents().filter(e=>e.type==="plugin:amr-codex/diagnostic").map(e=>e.data.event.params);
+ const outage=diagnostics.find(p=>p.waiting===true);
+ assert.ok(outage?.waitId && outage.since && outage.nextAt);
+ assert.ok(diagnostics.some(p=>p.waitId===outage.waitId && p.turnId===outage.turnId && p.waiting===false));
+ results.work503Recovery=true;
  const homeText=await readFile(join(root,"codex-threads",session.id+".json"),"utf8");assert.ok(!homeText.includes(key));
  await writeFile(".runtime/native-chat-compat/native-sdk-results.json",JSON.stringify({result:"PASS",...results,requests:requests.length},null,2));
  console.log(JSON.stringify({result:"PASS",...results,requests:requests.length}));

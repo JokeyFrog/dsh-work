@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
@@ -10,7 +10,7 @@ import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
 export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void,
-  retryContext?: (thread?: string, turn?: string) => Retry503Context | undefined) {
+  retryContext?: (thread: string | undefined, turn: string | undefined, model: CodexModel) => Retry503Context | undefined) {
   const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
   let route = snapshot(model);
   const threads = new Map<string, CodexModel>();
@@ -68,7 +68,8 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
         redirect: "error",
         signal: AbortSignal.any([signal, abort.signal]),
       };
-      const retry = req.method === "POST" ? retryContext?.(thread, turn) : undefined;
+      const retry = req.method === "POST" ? retryContext?.(thread, turn, selected) : undefined;
+      if (retry?.idempotent) headers.set("Idempotency-Key", typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : randomUUID());
       if (req.method === "POST") {
         if (!retry) options.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
         options.duplex = "half";

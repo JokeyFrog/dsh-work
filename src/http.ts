@@ -151,6 +151,8 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         if (read && route === "codex-runtime/status") result = await codexRuntime.status();
         else if (!read && route === "codex-runtime/detect") { z.object({}).strict().parse(input); result = await codexRuntime.status(true); }
         else if (!read && route === "codex-runtime/retry") result = await codexRuntime.configureRetry(input);
+        else if (!read && route === "codex-runtime/wait-status") result = { active: codexRuntime.hasWait(z.object({ id: z.string().uuid() }).strict().parse(input).id) };
+        else if (!read && route === "codex-runtime/stop-wait") result = codexRuntime.stopWait(z.object({ id: z.string().uuid() }).strict().parse(input).id);
         else if (!read && route === "codex-runtime/install") { z.object({}).strict().parse(input); result = await codexRuntime.install(); }
         else if (!read && route === "codex-runtime/configure") result = await codexRuntime.configure(input);
         else throw Error("不支持的 Codex 设置操作");
@@ -172,7 +174,8 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         };
       else if (read && route === "state")
         result = {
-          ...workSnapshot(workbench.s.account ? workbench.s : emptyState(),String(req.headers["x-hikwork-view"] ?? "todos")),
+          ...workSnapshot(workbench.s.account ? workbench.s : emptyState(),String(req.headers["x-hikwork-view"] ?? "todos"), run => workbench.workerWaits.isWaiting(run)),
+          controllerWorkerCount: workbench.s.account && workbench.controller.project ? workbench.workerWaits.occupied(workbench.controller.project.id) : 0,
           workProgress: workbench.progress,
           backgroundActivity: workbench.controller.backgroundActivity,
           controllerActivities: workbench.controller.currentActivities,

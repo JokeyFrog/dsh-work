@@ -2,12 +2,16 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, readdir, rename, writeFile, rm } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import type { WorkerWait } from "./codex-503.js";
+import { cleanDeadRequestBodies } from "./codex-request-body.js";
 import { z } from "zod";
-import { findCodex } from "./host-platform.js";
+import { codexLaunch } from "./host-platform.js";
 import { installCodex, supportsCodexInstall } from "./codex-install.js";
 
 const retrySchema = z.object({
   enabled: z.boolean(),
+  idempotentProviders: z.array(z.string().trim().min(1).max(256)).max(128).optional(),
   intervalSeconds: z.number().int().min(1).max(3600),
 }).strict();
 export type CodexRetryConfig = z.infer<typeof retrySchema>;
@@ -26,7 +30,7 @@ export const powershellConfigSchema = z.discriminatedUnion("mode", [
 ]);
 type Config = z.infer<typeof powershellConfigSchema>;
 export type PowerShell = { path: string; version: string };
-export type CodexRuntimeStatus = { platform: string; cli: {path?: string; installable: boolean; error?: string}; retry: CodexRetryConfig; retryError?: string; config: Config; candidates: PowerShell[]; selected?: PowerShell; error?: string };
+export type CodexRuntimeStatus = { platform: string; cli: {path?: string; version?: string; origin?: "configured" | "managed" | "system"; health: "ready" | "broken" | "missing"; installable: boolean; error?: string}; retry: CodexRetryConfig; retryError?: string; config: Config; candidates: PowerShell[]; selected?: PowerShell; error?: string };
 type Options = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; arch?: string; candidates?: () => Promise<string[]>; probe?: (path: string) => Promise<PowerShell> };
 
 function validPath(path: string) {
@@ -71,15 +75,30 @@ async function candidates(env: NodeJS.ProcessEnv) {
 /** Local plugin preference. No global PATH, Terminal defaults or Codex config are changed. */
 export class CodexRuntime {
   private retryValue: CodexRetryConfig = defaultRetry;
+  private cleanupError?: string;
   private retryLoaded?: Promise<void>;
   private retryError?: string;
   private retryDisabled = new AbortController();
+  readonly bodyRoot: string;
+  workerWait?: (sessionId: string, canYield: () => boolean) => WorkerWait | undefined;
+  private waits = new Map<string, () => void>();
+  registerWait(id: string, stop: () => void) {
+    this.waits.set(id, stop);
+    return () => { this.waits.delete(id); };
+  }
+  hasWait(id: string) { return this.waits.has(id); }
+  stopWait(id: string) {
+    const stop = this.waits.get(id);
+    stop?.();
+    return { stopped: Boolean(stop) };
+  }
   private installation?: Promise<void>;
   private readonly platform;
   private readonly env;
   private discovery?: { at: number; value: Promise<PowerShell[]> };
   private writes: Promise<unknown> = Promise.resolve();
   constructor(private root: string, private options: Options = {}) {
+    this.bodyRoot = join(root, "codex-requests");
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
   }
@@ -105,26 +124,47 @@ export class CodexRuntime {
     await operation;
     return this.status();
   }
-  private async cli(): Promise<CodexRuntimeStatus["cli"]> {
+  cliLaunch() {
+    return codexLaunch({ platform: this.platform, arch: this.options.arch, env: this.env, managedRoot: this.root });
+  }
+  private cliProbe?: { at: number; result: Promise<CodexRuntimeStatus["cli"]> };
+  cliStatus(refresh = false) {
+    if (refresh || !this.cliProbe || Date.now() - this.cliProbe.at > 15_000)
+      this.cliProbe = { at: Date.now(), result: this.probeCli() };
+    return this.cliProbe.result;
+  }
+  private async probeCli(): Promise<CodexRuntimeStatus["cli"]> {
     const arch = this.options.arch ?? process.arch;
-    try {
-      const path = await findCodex({ platform: this.platform, arch, env: this.env, managedRoot: this.root });
-      return { path, installable: false };
-    } catch {
-      return { installable: supportsCodexInstall(this.platform, arch),
-        ...(this.env.AMR_CODEX_BIN ? { error: "AMR_CODEX_BIN 指定的 CLI 无法使用，请修正路径或安装插件专用 CLI。" } : {}) };
+    const installable = supportsCodexInstall(this.platform, arch);
+    let launch;
+    try { launch = await this.cliLaunch(); }
+    catch {
+      return { health: "missing", installable, ...(this.env.AMR_CODEX_BIN ? { path: this.env.AMR_CODEX_BIN, origin: "configured", error: "指定的 CLI 路径不可用。" } : {}) };
     }
+    const entry = { path: launch.executable, origin: launch.origin };
+    try {
+      const { stdout } = await promisify(execFile)(launch.command, [...launch.args, "--version"], {
+        env: launch.env, timeout: 5000, windowsHide: true, maxBuffer: 8192,
+      });
+      const match = /^codex-cli (\d+\.\d+\.\d+[\w.+-]*)$/.exec(stdout.trim());
+      if (match) return { ...entry, health: "ready", version: match[1], installable: false };
+    } catch { /* Expose a repair action for an existing but unusable executable. */ }
+    return { ...entry, health: "broken", installable, error: "Codex CLI 版本检测失败，可安装插件专用副本进行修复。" };
   }
   async install() {
     this.installation ??= (async () => {
-      const current = await this.cli();
-      if (current.path) return;
+      const current = await this.cliStatus(true);
+      if (current.health === "ready") return;
       if (!current.installable) throw Error(current.error ?? "此主机暂不支持自动安装 Codex CLI");
-      try { await installCodex(this.root, this.platform, this.options.arch ?? process.arch); }
-      catch (error) { if (!(await this.cli()).path) throw error; }
+      await installCodex(this.root, this.platform, this.options.arch ?? process.arch, this.env.AMR_CODEX_BIN);
+      if ((await this.cliStatus(true)).health !== "ready") throw Error("安装完成后 CLI 仍无法启动，请重新检测");
     })().finally(() => { this.installation = undefined; });
     await this.installation;
     return this.status();
+  }
+  async cleanRequests() {
+    try { await cleanDeadRequestBodies(this.bodyRoot); this.cleanupError = undefined; }
+    catch { this.cleanupError = "未能清理上次退出留下的加密暂存文件。请检查插件数据目录权限后重新检测。"; }
   }
   private async config(): Promise<Config> {
     try { return powershellConfigSchema.parse(JSON.parse(await readFile(join(this.root, "codex-runtime.json"), "utf8"))); }
@@ -143,8 +183,10 @@ export class CodexRuntime {
     return this.discovery.value;
   }
   async status(refresh = false): Promise<CodexRuntimeStatus> {
-    const [shell, cli] = await Promise.all([this.shellStatus(refresh), this.cli(), this.loadRetry()]);
-    return { ...shell, cli, retry: { ...this.retryValue }, ...(this.retryError ? { retryError: this.retryError } : {}) };
+    if (refresh && this.cleanupError) await this.cleanRequests();
+    const [shell, cli] = await Promise.all([this.shellStatus(refresh), this.cliStatus(refresh), this.loadRetry()]);
+    const retryError = [this.retryError, this.cleanupError].filter(Boolean).join(" ");
+    return { ...shell, cli, retry: { ...this.retryValue }, ...(retryError ? { retryError } : {}) };
   }
   private async shellStatus(refresh = false): Promise<Omit<CodexRuntimeStatus, "cli" | "retry" | "retryError">> {
     await this.writes.catch(() => {});

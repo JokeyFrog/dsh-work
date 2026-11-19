@@ -250,3 +250,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 2026-11-16 推荐覆盖的语义结论以[服务端消息审计](../../../docs/analysis/2026-11-16-reply-coverage-audit.md)及[当前已知边界](../current/work-surface.md#推荐覆盖语义审计2026-11-16)为准：26 个私聊、7 个明确个人提及群逐项核对，发现四个会话仍值得生成建议；整会话澄清互斥、最近话题覆盖和模型漏读分别取证。本轮仅记录问题，没有修复覆盖逻辑或发送业务消息。
 
 2026-11-19，Codex 模型 503 等待、停止与按宿主安装 CLI 以[执行契约](../../../docs/project-harness.md)和[开发验证](../history/20261119-codex-503-and-install.md)核对。
+
+2026-11-19，模型等待的调度依据[主控推进](../../../docs/controller-progression.md)，请求恢复、CLI 修复与本机验证依据[开发记录](../history/20261119-model-wait-recovery.md)。

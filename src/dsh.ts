@@ -158,7 +158,7 @@ export class DshHost implements Host {
     codexRuntime?: CodexRuntime,
     private readonly appendRecord = codexSdk?.appendRecord,
   ) {
-    this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}));
+    this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}),codexRuntime);
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/created", async ({ agent }: any) => {
       if (this.memoryTools && !await this.codex.enabled(agent.id)) await this.bindMemory(agent, AbortSignal.timeout(15000), true);

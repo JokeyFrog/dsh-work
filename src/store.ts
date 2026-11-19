@@ -29,6 +29,7 @@ export const emptyState = (): State => ({
   syncStatus: "idle",
 });
 export class Store {
+  onSaved?: () => void;
   state: State = emptyState();
   private tail = Promise.resolve();
   private disposed = false;
@@ -117,6 +118,7 @@ export class Store {
           await writeFile(temporary, snapshot, { mode: 0o600, flag: "wx" });
           if (this.disposed) return;
           await this.replace(temporary, file);
+          this.onSaved?.();
         } finally {
           await rm(temporary, { force: true });
         }

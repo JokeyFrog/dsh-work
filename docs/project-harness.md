@@ -22,11 +22,13 @@ updated: 2026-11-17
 
 ## Windows Shell 与运行统计（2026-11-17）
 
-“设置 → Codex CLI 运行环境”显示 DSH 主机系统和实际 CLI 启动路径。Windows、macOS 的 x64 和 arm64 主机缺少 CLI 时可点击“安装 Codex CLI”。插件按宿主系统和架构下载固定的官方 0.169.0 平台包，校验 SHA-512，用系统 tar 解包并运行版本检查，成功后将完整发行目录移入插件数据目录的 `codex-cli`。会话选择器和执行器共用路径查找。有效的显式 `AMR_CODEX_BIN` 优先；路径失效时可修正配置或使用插件安装的 CLI。安装仅写插件数据目录。
+“设置 → Codex CLI 运行环境”显示 DSH 主机系统、CLI 来源、路径、版本和可用状态。Windows、macOS 的 x64 和 arm64 主机可一键安装或修复。插件校验官方 0.169.0 平台包的 SHA-512，在独立目录解包并运行版本检查，再原子切换插件数据目录中的活动版本指针。旧版目录继续可用。修复外部 CLI 时，插件保留原文件并在插件内启用专用副本。修改显式路径后会优先使用新路径。
 
-“模型返回 503 时自动重试”默认关闭。开启后，插件保留当前 Responses 或 compact 请求，在上游 HTTP 503 时等待并重发同一请求。等待间隔默认 15 秒，可设为 1 至 3600 秒，服务端给出更晚的 Retry-After 时以服务端为准。插件运行期间持续等待，恢复后沿原生线程和回合继续。进入本轮等待和恢复时在会话显示状态。会话停止按钮可中断单一任务，设置页关闭开关会请求中断所有正在等待的回合。已开始输出的响应仍交由 Codex 原生流处理。插件不会重新提交用户消息或回放已完成的工具。
+“模型返回 503 时自动重试”默认关闭。开启后，仅重发尚未向 Codex 输出数据且返回 HTTP 503 的 Responses 或 compact 请求。DSH 持续运行期间，服务恢复后沿原线程和回合继续。已交给 Codex 的结果由原生回合持有，插件不重送用户输入和已完成的工具。高级设置中的初始间隔默认 15 秒，范围为 1 至 3600 秒。连续失败会指数退避并加入随机延迟，通常最多 5 分钟，初始间隔更大时沿用该上限。Retry-After 指定更晚时间时优先遵循。主对话及子代理显示已等时长、下次尝试或等待执行名额。卡片停止操作作用于对应等待，关闭总开关会停止当前等待重试的任务。
 
-宿主设置接口为 `GET codex-runtime/status`、`POST codex-runtime/detect`、`POST codex-runtime/install`（空对象）和 `POST codex-runtime/retry`（enabled、intervalSeconds），沿用工作台宿主访问权限。PowerShell 的 `configure` 接口和已保存的旧配置继续有效。
+已确认支持 Idempotency-Key 的服务商可在高级设置填写其 DSH 服务商 ID。同一请求的重试共用一个请求标识，服务端的去重范围与保留期由该服务商决定。上传实际大小不超过 2 MiB 时存于内存，超过后加密暂存，密钥仅在当前进程内。请求结束后清理，插件启动时清理已退出进程遗留的暂存目录。
+
+宿主接口包括 `GET codex-runtime/status`、`POST codex-runtime/detect`、`POST codex-runtime/install`（空对象）和 `POST codex-runtime/retry`（enabled、intervalSeconds、可选 idempotentProviders）。`POST codex-runtime/wait-status` 与 `POST codex-runtime/stop-wait` 接收单次等待 ID，沿用工作台宿主访问权限。PowerShell 的 configure 接口及旧重试配置继续有效。
 
 “设置 → Codex CLI 运行环境”支持自动选择本机已安装的最新 PowerShell 7+（稳定版优先）、重新检测、从检测结果选择或填写 `pwsh.exe` 绝对路径。检测 PATH、Program Files 下的 PowerShell 版本目录和用户安装/WindowsApps 入口，使用无 profile、非交互、限时探测取得真实 PSHOME 路径；按实际数字版本排序、去重。不会下载安装 PowerShell。偏好在插件数据目录 `codex-runtime.json` 原子保存，手动路径验证失败保留旧设置；自动发现缓存 60 秒，启动前再次验证，自动候选消失时重新检测。
 
