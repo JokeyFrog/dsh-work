@@ -2,7 +2,7 @@ import { newRequestId } from "./request-id.js";
 import {useEffect, useId, useLayoutEffect, useRef, useState} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {api, binary} from "./ui.js";
-import { QuotedImage } from "./message-quote.js";
+import { ImagePreview } from "./image-preview.js";
 import type { Message, Reply } from "../src/types.js";
 
 type DraftAttachment = {file:File; id:string};
@@ -53,16 +53,29 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     update({...draft,text:suggestedText,reply:{id:suggestion.id,text:suggestion.text},dismissedReplyId:undefined,textId:undefined,status:undefined});
     editor.current?.focus();
   };
-  const attach = (files:FileList|null) => {
+  const attach = (files:FileList|null, pastedText = "") => {
     if (!files?.length || quoteRequired || draft.quote || sending.current || busy || disabled || draft.uncertain) return;
-    const added=Array.from(files);
-    if (added.some(file=>!file.size || file.size > 100*1024*1024)) {update({...draft,status:"请选择非空且每个不超过 100 MB 的文件。"});return;}
-    update({...draft,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:newRequestId()}))],status:undefined});
+    const field = editor.current;
+    let text = draft.text;
+    if (field && pastedText) {
+      const {selectionStart, selectionEnd, maxLength} = field;
+      const available = Math.max(0, maxLength - text.length + selectionEnd - selectionStart);
+      field.setRangeText(pastedText.slice(0, available), selectionStart, selectionEnd, "end");
+      text = field.value;
+    }
+    const next = {...draft, text, textId:text === draft.text ? draft.textId : undefined};
+    const added = Array.from(files);
+    if (added.some(file=>!file.size || file.size > 100*1024*1024)) {
+      update({...next,status:"请选择非空且每个不超过 100 MB 的文件。"});
+      return;
+    }
+    update({...next,attachments:[...(draft.attachments ?? []),...added.map(file=>({file,id:newRequestId()}))],status:undefined});
   };
   const send = async () => {
     if (sending.current || busy || disabled || needsQuote || stale || draft.uncertain || (!draft.text.trim() && !draft.attachments?.length)) return;
     sending.current=true;
-    let current:MessageDraft={...draft,sending:true,status:undefined};
+    // Sending a file changes the conversation and retires its pending suggestion.
+    let current:MessageDraft={...draft,reply:draft.attachments?.length ? undefined : draft.reply,sending:true,status:undefined};
     update(current);
     let delivered=false;
     try {
@@ -103,7 +116,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     <div className="composer-surface">
     {draft.quote && <div className="composer-quote" aria-label="待发送的引用">
       <div><strong>引用 · {draft.quote.senderName}</strong>
-        {draft.quote.attachment ? <QuotedImage key={draft.quote.attachment.key} image={draft.quote.attachment}/> :
+        {draft.quote.attachment ? <ImagePreview key={draft.quote.attachment.key} image={draft.quote.attachment} quoted/> :
           <span>{draft.quote.text}</span>}
       </div>
       <button type="button" className="icon" aria-label="取消引用" disabled={busy || draft.uncertain}
@@ -114,9 +127,13 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     <textarea ref={editor} aria-label="消息内容" aria-describedby={suggestion || draft.reply ? hintId : undefined}
       data-suggesting={ghost || undefined} placeholder={ghost ? suggestedText : `发送消息给 ${chatName}…`} rows={2} maxLength={8000}
       value={draft.text} disabled={busy || disabled || draft.uncertain}
-      onChange={e=>update({...draft,text:e.target.value,reply:e.target.value ? draft.reply ?? (!draft.quote && !dismissed && suggestion ? {id:suggestion.id,text:suggestion.text} : undefined) : undefined,textId:undefined,status:undefined})}
+      onChange={e=>update({...draft,text:e.target.value,reply:e.target.value ? draft.reply : undefined,textId:undefined,status:undefined})}
       onPointerDown={e=>{if(e.pointerType === "touch" && ghost) adopt();}}
-      onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files);}}}
+      onPaste={e=>{
+        if (!e.clipboardData.files.length || draft.quote || quoteRequired) return;
+        e.preventDefault();
+        attach(e.clipboardData.files,e.clipboardData.getData("text/plain"));
+      }}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return;
         if(e.key==="Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (ghost || stale) && suggestedText){e.preventDefault();adopt();}
@@ -126,6 +143,7 @@ export function MessageComposer({chatId, chatName, draft, onChange, onSent, disa
     </div>
     {!!draft.attachments?.length && <div className="composer-attachments">{draft.attachments.map(attachment=><AttachmentPreview key={attachment.id} file={attachment.file} disabled={busy || disabled || !!draft.uncertain}
       onRemove={()=>update({...draft,attachments:draft.attachments!.filter(item=>item.id!==attachment.id)})}/>)}</div>}
+    {!!draft.attachments?.length && draft.reply && <small className="composer-hint">附件发完后，文字将作为普通消息发送。</small>}
     <div className="composer-actions">
       <input ref={picker} type="file" multiple hidden aria-label="选择文件副本" onChange={e=>{attach(e.target.files);e.target.value="";}}/>
       <button type="button" className="icon" aria-label="添加文件副本" title={draft.quote ? "引用回复使用文字正文" : "添加图片或文件副本，按顺序发送"} disabled={busy || disabled || quoteRequired || !!draft.quote || draft.uncertain} onClick={()=>picker.current?.click()}><Paperclip size={17}/></button>

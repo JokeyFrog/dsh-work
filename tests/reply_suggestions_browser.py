@@ -1,4 +1,5 @@
 """Feedback composer flow against the repository's synthetic browser service."""
+import hashlib
 import re
 import time
 from playwright.sync_api import expect
@@ -90,6 +91,16 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     expect(touch.locator('.message-composer button.primary')).to_be_disabled()
     touch_pending.append('suggestion-0')
     checks.append('withdrawing a recommendation clears its adopted text and preserves an edited reply until explicit adoption or detachment')
+    touch.get_by_label('选择文件副本').set_input_files('assets/bot-avatars/1.png')
+    expect(touch.get_by_text('附件发完后，文字将作为普通消息发送。')).to_be_visible()
+    touch.route('**/api/messages/send-file?*', lambda route: route.fulfill(json={'state':'sent'}))
+    touch.route('**/api/messages/send', lambda route: route.fulfill(json={'state':'sent'}))
+    with touch.expect_request('**/api/messages/send') as text_request:
+        touch.locator('.message-composer button.primary').click()
+    assert text_request.value.post_data_json['content'] == '我补充的现场信息'
+    assert 'reply' not in text_request.value.post_data_json
+    expect(touch_field).to_have_value('')
+    checks.append('attachment with explicitly adopted and edited text sends the displayed ordinary message')
     long_text = ('完整建议，保留换行和长路径：/workspace/' + 'device_' * 14 + '\n') * 6
     next(r for r in touch_snapshot['replies'] if r['id'] == 'suggestion-0')['text'] = long_text
     touch.reload(); touch.wait_for_load_state('networkidle')
@@ -163,9 +174,40 @@ def verify_reply_suggestions(page, goto, shot, checks, base):
     checks.append('stale edits and ambiguous delivery preserve input and never resurrect older feedback')
 
     open_chat('问题排查讨论组')
-    expect(page.locator('.composer-suggestion')).to_be_visible()
-    field.press('Tab')
+    expect(page.locator('.composer-suggestion')).to_contain_text(reply(3)['text'].strip())
+    field.fill('后面就这样了')
+    # A 1×1 red, 24-bit BMP exercises the same supported formats as the image sender.
+    bmp = bytes.fromhex('424d3a000000000000003600000028000000010000000100000001001800'
+                        '0000000004000000000000000000000000000000000000000000ff00')
+    files = [{'name': '步骤1.png', 'mimeType': 'image/png', 'buffer': Path('assets/bot-avatars/1.png').read_bytes()},
+             {'name': '步骤2.bmp', 'mimeType': 'image/bmp', 'buffer': bmp}]
+    page.get_by_label('选择文件副本').set_input_files(files)
     send.click()
+    expect(page.locator('.message.own .attachment-card.image')).to_have_count(2)
+    expect(page.locator('.message.own .message-text').filter(has_text='后面就这样了')).to_be_visible()
+    expect(field).to_be_editable()
+    expect(field).to_have_value('')
+    assert 'reply' not in sent_requests[-1]
+    history = page.request.post(base + '/amr-test-work/api/history', data={'chatId': 'triage'}).json()
+    messages = [m for m in history if m['own']]
+    assert [m['attachment']['name'] if m.get('attachment') else m['text'] for m in messages[-3:]] == [
+        '步骤1.png', '步骤2.bmp', '后面就这样了']
+    for file in files:
+        thumb = page.get_by_role('button', name='查看原图：' + file['name'])
+        thumb.click()
+        dialog = page.get_by_role('dialog', name=file['name'])
+        image = dialog.get_by_role('img', name=file['name'])
+        expect(image).to_be_visible()
+        digest = image.evaluate("""async img => {
+            await img.decode();
+            const bytes = await (await fetch(img.src)).arrayBuffer();
+            const hash = await crypto.subtle.digest('SHA-256', bytes);
+            return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+        }""")
+        assert digest == hashlib.sha256(file['buffer']).hexdigest()
+        page.keyboard.press('Escape')
+    checks.append('each sent PNG and BMP previews its own original bytes from message history')
+    checks.append('two acknowledged images followed by user text despite the pending suggestion being withdrawn')
     expect(page.get_by_role('heading', name='暂无待回复对话', exact=True)).to_be_visible()
     assert snapshot()['workProgress']['draftReplies'] == 0
     page.reload(); page.wait_for_load_state('networkidle')

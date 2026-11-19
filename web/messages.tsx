@@ -352,7 +352,7 @@ export function Messages({
                         <CopyMessage message={m} />
                       </div>
                       {m.quote ? <QuotedBubble message={m} quote={m.quote}/> : m.attachment ? (
-                        <AttachmentCard a={m.attachment} s={s} run={run} />
+                        <AttachmentCard a={m.attachment} s={s} run={run} previewOnView={m.own} />
                       ) : (
                         <p className="message-text">{m.text || "此消息类型暂不展示正文"}</p>
                       )}
