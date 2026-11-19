@@ -581,8 +581,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
-      // A fresh group request can also name an existing candidate. Verify that
-      // reassignment independently before it can replace another open request.
+      // Verify new private-text evidence and group requests before they can
+      // replace the scope of an existing item.
       let identityFeedback: string | undefined;
       for (const item of !event ? result.items : []) {
         const evidence = new Map([...w.s.messages,...input.history,...messages].map(message=>[message.id,message]));
@@ -632,10 +632,12 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           const original=new Set(current!.requestMessageIds??current!.messageIds);
           if(!input.history.some(m=>m.chatId===current!.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
         }
-        const anchor = messages.find(message => item.messageIds.includes(message.id) &&
-          (foreign || w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")) &&
-          canCreateControllerTodo(w.s,message,p.id) && (foreign || !current?.messageIds.includes(message.id)));
-        if (!current || !anchor) continue;
+        if (!current) continue;
+        const newPrivateEvidence = privateText && current.chatId === chatId &&
+          item.messageIds.some(id => !current.messageIds.includes(id));
+        const anchor = messages.find(message => item.messageIds.includes(message.id) && canCreateControllerTodo(w.s,message,p.id) &&
+          (foreign || newPrivateEvidence || !current.messageIds.includes(message.id) && w.s.chats.some(chat => chat.id === message.chatId && chat.kind === "group")));
+        if (!anchor) continue;
         const key = digest([versions.get(current.id),item]);
         let sameTodo = identityDecisions.get(key);
         let reason = "此前已独立核对为其他事项";
@@ -649,7 +651,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
               break;
             }
           const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
-            JSON.stringify({currentTodo:current,proposedItem:item,messages:sources}),signal));
+            JSON.stringify({currentTodo:current,proposedItem:item,messages:sources,
+              ...(newPrivateEvidence && {entryMessageIds:messages.map(m=>m.id)})}),signal));
           assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
           identityDecisions.set(key,sameTodo);
           input.todoIdentityReviews.push({todoId:current.id,key,sameTodo,reason}); checkBudget();

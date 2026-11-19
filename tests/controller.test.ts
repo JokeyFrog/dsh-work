@@ -3323,6 +3323,42 @@ test('independent private requests with the same display title keep both topics 
   assert.equal(matchingTodo(w.s.todos,{...draft(rows[1]!,rows[1]!.text),title:'核对权限'},rows[1])?.id,w.s.todos[1]!.id);
 });
 
+for (const sameRun of [true,false]) test(`a private update to a previous run checks the specific batch before writing: same=${sameRun}`, async t => {
+  const {w,p,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const now = Date.now();
+  const original = {...message('morning'), imType:'text', seq:1, time:now-3600000, text:'核对上午发起的 400 条与 267 条记录'};
+  w.s.messages = [original];
+  host.control = async () => ({...empty(), items:[draft(original,'counts')]});
+  await w.controller.run();
+  const old = structuredClone(w.s.todos[0]!);
+  const entry = {...message('new-count'), imType:'text', seq:2, time:now-12000,
+    text:sameRun?'更正上午那批数，实际为 500 条':'下午新一批 500 条开始了'};
+  w.s.messages.push(entry);
+  p.controller!.lastFinishedAt = 0;
+  let checks = 0;
+  host.reviewTodoIdentity = async (_assistant, json) => {
+    checks++;
+    const input = JSON.parse(json);
+    assert.deepEqual(input.entryMessageIds,[entry.id]);
+    assert.deepEqual(new Set(input.messages.map((m:Message)=>m.id)),new Set([original.id,entry.id]));
+    return {sameTodo:sameRun,reason:sameRun?'原文明确更正同一批次':'新一次运行不是上午计数的更正'};
+  };
+  host.control = async () => ({...empty(),items:[{...draft(entry,'counts'),todoId:old.id,title:'上午发起 500 条与 267 条记录'}]});
+  askFor(host,()=>[{kind:'todo',id:old.id}]);
+  if (sameRun) {
+    await w.controller.run();
+    assert.equal(w.s.todos.length,1);
+    assert.deepEqual(w.s.todos[0]!.messageIds,[original.id,entry.id]);
+    assert.ok(w.s.triaged.includes(entry.id));
+  } else {
+    await assert.rejects(w.controller.run(),/独立事项关联复核拒绝/);
+    assert.deepEqual(JSON.parse(JSON.stringify(w.s.todos[0])),old);
+    assert.ok(!w.s.triaged.includes(entry.id));
+  }
+  assert.equal(checks,1);
+});
+
 test('retrying a mixed text batch can finish the independent entries individually', async t => {
   const {w,p,host}=await fixture(t); w.s.chats[0]!.kind='direct';
   const rows=[{...message('requires-evidence'),imType:'text',seq:1,time:Date.now()-40000},
