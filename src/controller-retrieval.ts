@@ -131,7 +131,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     projectEvidenceCandidates: [] as {projectId:string;total:number;nextOffset?:number;items:ReturnType<typeof projectEvidenceIndex>["items"]}[],
     runCandidates: [] as {id:string;todoIds:string[];state:Run["state"];createdAt:number;hasResult:boolean}[],
     mergeDiffs: [] as MergeDiff[],
-    todoIdentityReviews: [] as {todoId:string;key:string;sameTodo:boolean;reason:string}[],
+    todoIdentityReviews: [] as {todoId?:string;key:string;sameTodo:boolean;reason:string}[],
     deploymentNoticeDelivery: todo?.deploymentNotice?.replyId ? w.s.replies.find(r => r.id === todo.deploymentNotice!.replyId)?.state : undefined,
     mode: event ? "lifecycle-event" : "message-turn", event, owner, now: Date.now(), preferences: controller.preferences,
     communicationStyle: communicationStyle(controller.memories),
@@ -489,18 +489,18 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw error;
     }
   }
-  const reviewIdentity = async (key: string, current: Todo, item: ControllerResult["items"][number],
+  const reviewIdentity = async (key: string, current: Todo | undefined, item: ControllerResult["items"][number],
     evidence: Iterable<Message>, entryMessageIds?: string[]) => {
     const cached = input.todoIdentityReviews.find(review => review.key === key);
     if (cached) return cached;
     if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
-    const ids = new Set([...current.messageIds, ...item.messageIds]);
+    const ids = new Set([...(current?.messageIds ?? []), ...item.messageIds]);
     const sources = new Map<string, Message>();
     for (const m of evidence) if (ids.has(m.id)) sources.set(m.id, m);
     const verdict = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
       JSON.stringify({currentTodo: current, proposedItem: item, messages: [...sources.values()], entryMessageIds}), signal));
     assertCurrent();
-    const review = {todoId: current.id, key, ...verdict};
+    const review = {...(current && {todoId: current.id}), key, ...verdict};
     input.todoIdentityReviews.push(review);
     checkBudget();
     return review;
@@ -623,8 +623,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         }
         throw new Error("取证覆盖检查缺少本轮有效来源：" + invalid.join("；"));
       }
-      // Verify new private-text evidence and group requests before they can
-      // replace the scope of an existing item.
+      // Confirm that a proposed private card describes one deliverable, whether
+      // it is new or adds evidence to existing work.
       let identityFeedback: string | undefined;
       for (const item of !event ? result.items : []) {
         const evidence = new Map([...w.s.messages,...input.history,...messages].map(message=>[message.id,message]));
@@ -655,41 +655,43 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           if (identityFeedback) break;
         }
         const current = input.existingTodos.find(todo => todo.id === matched?.id);
-        if (!current) continue;
-        const foreign = current.chatId!==chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
-        if(foreign && current.coordinationMerges?.length && item.messageIds.every(id=>current.messageIds.includes(id)))continue;
-        if(foreign){
-          if(current.controllerId!==p.id || current.feedbackOnly || current.autoAdvance===false || current.state!=="pending" ||
-            !["answer","summarize"].includes(current.action) || !["answer","summarize"].includes(item.action) ||
-            !w.s.chats.some(c=>c.id===current.chatId && c.kind==="direct")) throw Error("跨会话关联只能补充原私聊协调事项");
-          const original=new Set(current.requestMessageIds??current.messageIds);
-          if(!input.history.some(m=>m.chatId===current.chatId && original.has(m.id)))throw Error("跨会话关联未读原始需求");
+        const foreign = current && current.chatId !== chatId && [current.chatId,chatId].every(id=>w.s.chats.some(c=>c.id===id && c.kind==="direct"));
+        if (foreign) {
+          if (current.coordinationMerges?.length && item.messageIds.every(id=>current.messageIds.includes(id))) continue;
+          if (current.controllerId !== p.id || current.feedbackOnly || current.autoAdvance === false || current.state !== "pending" ||
+              !["answer","summarize"].includes(current.action) || !["answer","summarize"].includes(item.action))
+            throw Error("跨会话关联只能补充原私聊协调事项");
+          const original = new Set(current.requestMessageIds ?? current.messageIds);
+          if (!input.history.some(m=>m.chatId===current.chatId && original.has(m.id))) throw Error("跨会话关联未读原始需求");
         }
-        const newPrivateEvidence = privateText && current.chatId === chatId &&
-          item.messageIds.some(id => !current.messageIds.includes(id));
-        if (newPrivateEvidence && item.messageIds.some(id => !current.messageIds.includes(id) &&
-            !entryIds.has(id) && !w.s.triaged.includes(id))) {
+        const added = item.messageIds.filter(id => !current?.messageIds.includes(id));
+        const privateProposal = privateText && (!current || current.chatId === chatId) && added.length > 0;
+        if (current && privateProposal && added.some(id => !entryIds.has(id) && !w.s.triaged.includes(id))) {
           identityFeedback = "其他待整理消息只作为背景，其新增来源在各自回合核对。请按本轮入口与原待办核对同一交付，保留原统计口径，独立事项分别整理。";
           if (input.validationFeedback.includes(identityFeedback) || round >= expansionLimit) throw Error(identityFeedback);
           break;
         }
-        const group = input.chats[0]?.kind === "group";
-        const needsReview = messages.some(message => item.messageIds.includes(message.id) && canCreateControllerTodo(w.s,message,p.id) &&
-          (foreign || newPrivateEvidence || (group && !current.messageIds.includes(message.id))));
-        if (!needsReview) continue;
+        const groupUpdate = current && input.chats[0]?.kind === "group";
+        if (!messages.some(m => item.messageIds.includes(m.id) && canCreateControllerTodo(w.s, m, p.id) &&
+            (foreign || privateProposal || (groupUpdate && added.includes(m.id))))) continue;
         const coordination = foreign ? [...input.history, ...messages] : undefined;
         if (coordination && !coordination.some(m => m.chatId === chatId && m.own && m.senderId === owner &&
-            (current.messageIds.includes(m.id) || item.messageIds.includes(m.id)))) {
+            (current!.messageIds.includes(m.id) || item.messageIds.includes(m.id)))) {
           identityFeedback = "跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
           if (round >= expansionLimit) throw Error(identityFeedback);
           break;
         }
-        const {sameTodo, reason} = await reviewIdentity(digest([versions.get(current.id), item]), current, item,
-          coordination ?? evidence.values(), newPrivateEvidence ? messages.map(m => m.id) : undefined);
+        const key = current ? digest([versions.get(current.id), item]) : digest(["create", item]);
+        const {sameTodo, reason} = await reviewIdentity(key, current, item, coordination ?? evidence.values(),
+          privateProposal ? messages.map(m => m.id) : undefined);
         if (!sameTodo) {
-          if (identityRejected.has(current.id) || round >= expansionLimit) throw Error("独立事项关联复核拒绝覆盖原待办："+reason);
-          identityRejected.add(current.id);
-          identityFeedback = `独立事项关联复核：${current.id} 原目标为“${current.title}”。${reason}。保留该原事项；为新独立事项省略 todoId 并使用新的 topic，不沿用原 topic。`;
+          const target = current?.id ?? digest(item.messageIds.toSorted());
+          if (identityRejected.has(target) || round >= expansionLimit)
+            throw Error((current ? "独立事项关联复核拒绝覆盖原待办：" : "拟建待办包含不同交付，保留消息：") + reason);
+          identityRejected.add(target);
+          identityFeedback = current
+            ? `独立事项关联复核：${current.id} 原目标为“${current.title}”。${reason}。保留该原事项；为新独立事项省略 todoId 并使用新的 topic，不沿用原 topic。`
+            : `拟建待办“${item.title}”包含不同交付。${reason}。请按各自可验收的结果分别建项，每项引用对应原话；已办妥的按回执说明。`;
           break;
         }
       }

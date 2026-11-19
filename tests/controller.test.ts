@@ -3341,6 +3341,41 @@ for (const distinct of [true,false]) test(`same-title decisions from a single en
   }
 });
 
+for (const correct of [true,false]) test(`one private card must have one independently verifiable outcome: correct=${correct}`, async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const rows = ['把看板地址发我','很多任务没有触发，查一下'].map((text,i)=>({
+    ...message('goal-'+i),imType:'text',seq:i+1,text,time:Date.now()-20000+i*1000,
+  }));
+  w.s.messages = rows;
+  const both = rows.map(m=>m.id);
+  const two = rows.map((m,i)=>({...draft(m,i?'triggers':'dashboard'),title:m.text}));
+  const mixed = {...two[0]!,title:'提供看板并排查任务触发',messageIds:both};
+  const examined:string[] = [];
+  host.reviewTodoIdentity = async (_a,raw) => {
+    const {currentTodo,proposedItem,messages,entryMessageIds}=JSON.parse(raw);
+    assert.equal(currentTodo,undefined);
+    assert.deepEqual(entryMessageIds,both);
+    assert.deepEqual(messages.map((m:Message)=>m.id),proposedItem.messageIds);
+    examined.push(proposedItem.title);
+    return {sameTodo:proposedItem.messageIds.length===1,reason:'发地址和排查未触发可以分别验收'};
+  };
+  host.control = async (_a,raw) => ({...empty(),
+    items:correct && JSON.parse(raw).validationFeedback.length ? two : [mixed],
+    messageDecisions:rows.map(m=>({messageId:m.id,status:'handled',reason:'按具体交付跟进'}))});
+  if (correct) {
+    await w.controller.run();
+    assert.deepEqual(w.s.todos.map(t=>[t.topic,t.messageIds]),[['dashboard',[both[0]]],['triggers',[both[1]]]]);
+    assert.deepEqual(w.s.triaged,both);
+    assert.deepEqual(examined,[mixed.title,...two.map(t=>t.title)]);
+  } else {
+    await assert.rejects(w.controller.run(),/拟建待办包含不同交付/);
+    assert.deepEqual(w.s.todos,[]);
+    assert.deepEqual(w.s.triaged,[]);
+    assert.deepEqual(examined,[mixed.title]);
+  }
+});
+
 for (const sameRun of [true,false]) test(`a private update to a previous run checks the specific batch before writing: same=${sameRun}`, async t => {
   const {w,p,host} = await fixture(t);
   w.s.chats[0]!.kind = 'direct';
