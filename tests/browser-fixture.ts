@@ -454,6 +454,7 @@ const server = createServer(async (req, res) => {
     let output: any = { ok: true };
     if (route === "codex-runtime/status") output = await codexRuntime.status();
     else if (route === "codex-runtime/detect") output = await codexRuntime.status(true);
+    else if (route === "codex-runtime/retry") output = await codexRuntime.configureRetry(input);
     else if (route === "codex-runtime/configure") output = await codexRuntime.configure(input);
     else if (route === "state")
       output = {

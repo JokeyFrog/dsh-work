@@ -43,7 +43,7 @@ export class CodexMirror {
       return metrics;
     }
     const turnId = p.turnId ?? p.turn?.id ?? "current";
-    if (event.method === "error" || event.method === "turn/completed" && (p.turn?.error || this.diagnostics.has(turnId))) {
+    if (event.method === "amr/retry503" || event.method === "error" || event.method === "turn/completed" && (p.turn?.error || this.diagnostics.has(turnId))) {
       this.diagnostics.add(turnId);
       this.publish("plugin:amr-codex/diagnostic", { ...this.position, runId: this.runId, turnId, event });
     }

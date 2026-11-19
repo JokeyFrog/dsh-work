@@ -33,7 +33,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     kind: "amr-codex-diagnostic", target: "chat",
     match: { "plugin:amr-codex/diagnostic": (e: any) => ({ id: e.data.runId + ":" + e.data.turnId, role: "start", exclusive: true }) },
     start: (_c: any, match: any) => match.event.data.event.params,
-    update: (c: any, match: any) => ({ ...c.state, ...match.event.data.event.params, willRetry: match.event.data.event.method === "error" && match.event.data.event.params.willRetry }),
+    update: (c: any, match: any) => ({ error: c.state.error, ...match.event.data.event.params }),
     buildViewNode: (c: any) => node(c, "amr-codex-diagnostic", c.state),
   });
   function node(c: any, kind: string, data: any) {
@@ -101,6 +101,9 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
         const paragraph = (text: string, key?: string) => React.createElement("p", { key, style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "8px 0" } }, text);
         if (node?.kind === "amr-codex-diagnostic") {
           const params = node.data, error = params.turn?.error ?? params.error, recovered = params.turn?.status === "completed";
+          if (typeof params.waiting === "boolean") return React.createElement("p", { role: "status" },
+            params.waiting ? "模型服务暂时不可用（503），正在等待自动重试。可停止本次任务。" : "模型服务已恢复，正在继续本次任务。");
+          if (params.turn?.status === "interrupted") return React.createElement("p", { role: "status" }, "Codex 已停止");
           return React.createElement("div", { role: params.willRetry || recovered ? "status" : "alert" },
             paragraph(recovered ? "Codex 已恢复" : params.willRetry ? "Codex 正在重试" : "Codex 执行失败"), paragraph(diagnosticText(error)));
         }

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-18
+updated: 2026-11-19
 ---
 # 项目执行底座
 
@@ -62,3 +62,5 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 [历史兼容审查](../../../docs/verification/2026-11-14-codex-native-chat-compatibility.md)的六类问题以[原生嵌入验收](../../../docs/verification/2026-11-14-codex-native-embedding.md)记录处理。真实 CLI 0.147.0 的工具目录与直接启动逐项一致，原生工具、skills/MCP 图片及审批、终端跨轮次、resume/fork 通过合成验证；DSH SDK 0.2.2-rc.2 实际 driver 和原生组件浏览器验证通过。桌面真实模型覆盖以上方部署证据为准。
 
 来源：[完整契约](../../../docs/project-harness.md)、[桥接器](../../../src/dsh-codex-bridge.ts)、[CLI 适配器](../../../src/codex-harness.ts)、[权限适配](../../../src/codex-policy.ts)、[事件镜像](../../../src/codex-mirror.ts)、[客户端投影](../../../src/codex-chat-client.ts)、[模型边界](../../../src/dsh-codex-model.ts)、[回环转接](../../../src/codex-relay.ts)。
+
+2026-11-19，Codex 对话支持按设置等待第三方 HTTP 503，在同一模型请求恢复。开关默认关闭。设置页展示实际 CLI 入口并支持 Windows、macOS 的本机安装。运行与停止语义见[执行契约](../../../docs/project-harness.md)，验证见[开发记录](../history/20261119-codex-503-and-install.md)。

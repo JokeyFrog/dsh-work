@@ -4,11 +4,13 @@ import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import type { CodexModel } from "./dsh-codex-model.js";
+import { fetchWith503Wait, type Retry503Context } from "./codex-503.js";
 import { codexDiagnostic } from "./codex-diagnostics.js";
 import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
-export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void) {
+export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void,
+  retryContext?: (thread?: string, turn?: string) => Retry503Context | undefined) {
   const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
   let route = snapshot(model);
   const threads = new Map<string, CodexModel>();
@@ -66,12 +68,14 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
         redirect: "error",
         signal: AbortSignal.any([signal, abort.signal]),
       };
+      const retry = req.method === "POST" ? retryContext?.(thread, turn) : undefined;
       if (req.method === "POST") {
-        options.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+        if (!retry) options.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
         options.duplex = "half";
       }
       const meter = metric && url.pathname === "/v1/responses" ? responseMeter(receipt => metric(thread, turn, receipt)) : undefined;
-      const upstream = await fetch(selected.baseURL + url.pathname.slice(3) + url.search, options);
+      const target = selected.baseURL + url.pathname.slice(3) + url.search;
+      const upstream = retry ? await fetchWith503Wait(target, options, req, retry) : await fetch(target, options);
       if (!upstream.ok || !upstream.body) {
         // Preserve native error codes/types and backoff/request identities. Bound an untrusted body.
         const chunks: Uint8Array[] = []; let length = 0;

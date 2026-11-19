@@ -3,6 +3,22 @@ import { mkdir, readFile, readdir, rename, writeFile, rm } from "node:fs/promise
 import { join, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { findCodex } from "./host-platform.js";
+import { installCodex, supportsCodexInstall } from "./codex-install.js";
+
+const retrySchema = z.object({
+  enabled: z.boolean(),
+  intervalSeconds: z.number().int().min(1).max(3600),
+}).strict();
+export type CodexRetryConfig = z.infer<typeof retrySchema>;
+const defaultRetry: CodexRetryConfig = { enabled: false, intervalSeconds: 15 };
+
+async function saveConfig(root: string, name: string, value: unknown) {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const file = join(root, name), temporary = file + "." + randomUUID() + ".tmp";
+  try { await writeFile(temporary, JSON.stringify(value), { mode: 0o600 }); await rename(temporary, file); }
+  finally { await rm(temporary, { force: true }); }
+}
 
 export const powershellConfigSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("auto") }).strict(),
@@ -10,8 +26,8 @@ export const powershellConfigSchema = z.discriminatedUnion("mode", [
 ]);
 type Config = z.infer<typeof powershellConfigSchema>;
 export type PowerShell = { path: string; version: string };
-export type CodexRuntimeStatus = { platform: string; config: Config; candidates: PowerShell[]; selected?: PowerShell; error?: string };
-type Options = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; candidates?: () => Promise<string[]>; probe?: (path: string) => Promise<PowerShell> };
+export type CodexRuntimeStatus = { platform: string; cli: {path?: string; installable: boolean; error?: string}; retry: CodexRetryConfig; retryError?: string; config: Config; candidates: PowerShell[]; selected?: PowerShell; error?: string };
+type Options = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; arch?: string; candidates?: () => Promise<string[]>; probe?: (path: string) => Promise<PowerShell> };
 
 function validPath(path: string) {
   return win32.isAbsolute(path) && /^pwsh\.exe$/i.test(win32.basename(path)) && !/[\x00-\x1f]/.test(path);
@@ -54,6 +70,11 @@ async function candidates(env: NodeJS.ProcessEnv) {
 
 /** Local plugin preference. No global PATH, Terminal defaults or Codex config are changed. */
 export class CodexRuntime {
+  private retryValue: CodexRetryConfig = defaultRetry;
+  private retryLoaded?: Promise<void>;
+  private retryError?: string;
+  private retryDisabled = new AbortController();
+  private installation?: Promise<void>;
   private readonly platform;
   private readonly env;
   private discovery?: { at: number; value: Promise<PowerShell[]> };
@@ -61,6 +82,49 @@ export class CodexRuntime {
   constructor(private root: string, private options: Options = {}) {
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
+  }
+  private loadRetry() {
+    return this.retryLoaded ??= readFile(join(this.root, "codex-retry.json"), "utf8")
+      .then(raw => { this.retryValue = retrySchema.parse(JSON.parse(raw)); })
+      .catch(error => {
+        if (error.code === "ENOENT") return;
+        this.retryError = "503 重试设置无法读取，当前已关闭自动重试。重新保存可修复设置。";
+      });
+  }
+  get retry() { return { ...this.retryValue, disabled: this.retryDisabled.signal }; }
+  async configureRetry(value: unknown) {
+    const config = retrySchema.parse(value);
+    const operation = this.writes.catch(() => {}).then(async () => {
+      await this.loadRetry();
+      await saveConfig(this.root, "codex-retry.json", config);
+      this.retryValue = config;
+      this.retryError = undefined;
+      if (!config.enabled) { this.retryDisabled.abort(); this.retryDisabled = new AbortController(); }
+    });
+    this.writes = operation;
+    await operation;
+    return this.status();
+  }
+  private async cli(): Promise<CodexRuntimeStatus["cli"]> {
+    const arch = this.options.arch ?? process.arch;
+    try {
+      const path = await findCodex({ platform: this.platform, arch, env: this.env, managedRoot: this.root });
+      return { path, installable: false };
+    } catch {
+      return { installable: supportsCodexInstall(this.platform, arch),
+        ...(this.env.AMR_CODEX_BIN ? { error: "AMR_CODEX_BIN 指定的 CLI 无法使用，请修正路径或安装插件专用 CLI。" } : {}) };
+    }
+  }
+  async install() {
+    this.installation ??= (async () => {
+      const current = await this.cli();
+      if (current.path) return;
+      if (!current.installable) throw Error(current.error ?? "此主机暂不支持自动安装 Codex CLI");
+      try { await installCodex(this.root, this.platform, this.options.arch ?? process.arch); }
+      catch (error) { if (!(await this.cli()).path) throw error; }
+    })().finally(() => { this.installation = undefined; });
+    await this.installation;
+    return this.status();
   }
   private async config(): Promise<Config> {
     try { return powershellConfigSchema.parse(JSON.parse(await readFile(join(this.root, "codex-runtime.json"), "utf8"))); }
@@ -79,6 +143,10 @@ export class CodexRuntime {
     return this.discovery.value;
   }
   async status(refresh = false): Promise<CodexRuntimeStatus> {
+    const [shell, cli] = await Promise.all([this.shellStatus(refresh), this.cli(), this.loadRetry()]);
+    return { ...shell, cli, retry: { ...this.retryValue }, ...(this.retryError ? { retryError: this.retryError } : {}) };
+  }
+  private async shellStatus(refresh = false): Promise<Omit<CodexRuntimeStatus, "cli" | "retry" | "retryError">> {
     await this.writes.catch(() => {});
     const config = await this.config();
     if (this.platform !== "win32") return { platform: this.platform, config, candidates: [] };
@@ -97,17 +165,14 @@ export class CodexRuntime {
         if (!validPath(config.path)) throw Error("请选择 PowerShell 7 或更高版本的 pwsh.exe 绝对路径");
         validated(await (this.options.probe ?? probe)(config.path));
       }
-      await mkdir(this.root, { recursive: true, mode: 0o700 });
-      const file = join(this.root, "codex-runtime.json"), temporary = file + "." + randomUUID() + ".tmp";
-      try { await writeFile(temporary, JSON.stringify(config), { mode: 0o600 }); await rename(temporary, file); }
-      finally { await rm(temporary, { force: true }); }
+      await saveConfig(this.root, "codex-runtime.json", config);
     });
     this.writes = operation;
     await operation;
     return this.status();
   }
   async launch() {
-    let status = await this.status();
+    let [status] = await Promise.all([this.shellStatus(), this.loadRetry()]);
     if (status.error) throw Error(status.error);
     // Re-probe even a cached automatic candidate before launching a new turn.
     let verified: PowerShell | undefined;
@@ -115,7 +180,7 @@ export class CodexRuntime {
       try { verified = validated(await (this.options.probe ?? probe)(status.selected.path)); }
       catch {
         if (status.config.mode === "manual") throw Error("所选 PowerShell 路径不可用，请重新检测或切换路径");
-        status = await this.status(true);
+        status = await this.shellStatus(true);
         if (!status.selected || status.error) throw Error(status.error ?? "未找到可用的 PowerShell 7");
         verified = validated(await (this.options.probe ?? probe)(status.selected.path));
       }

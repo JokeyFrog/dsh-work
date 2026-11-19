@@ -28,8 +28,8 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>;
 };
 
-export async function codexExecutable() {
-  return findCodex();
+export async function codexExecutable(managedRoot?: string) {
+  return findCodex({ managedRoot });
 }
 
 export interface CodexHarnessInput {
@@ -78,11 +78,29 @@ export class CodexHarness {
       initial = { ...initial, thread: initial.thread ?? cached.thread() };
       cached.dispose();
     }
-    const launch = await codexLaunch();
+    const launch = await codexLaunch({ managedRoot: initial.root });
     const lifetime = new AbortController();
     const relay = await codexRelay(initial.model, lifetime.signal, (thread, turn, metric) => {
       const observer = turn ? observers.get(turn) ?? input.notification : input.notification;
       try { observer?.({ method: "amr/responseMetric", params: { threadId: thread ?? threadId, turnId: turn, metric } }); } catch {}
+    }, (thread, turn) => {
+      const runtime = this.options.runtime;
+      if (!runtime?.retry.enabled) return;
+      const parent = thread === threadId && (!turn || !turnId || turn === turnId);
+      const owner = input, nativeTurn = turn ?? turnId;
+      const observer = observers.get(nativeTurn) ?? owner.notification;
+      return {
+        disabled: runtime.retry.disabled,
+        turnSignal: parent ? abort.signal : undefined,
+        intervalSeconds: () => runtime.retry.intervalSeconds,
+        stop() {
+          if (parent && input === owner) cancel();
+          else if (thread && nativeTurn) void request("turn/interrupt", {threadId: thread, turnId: nativeTurn}).catch(() => {});
+        },
+        report(waiting) {
+          try { observer?.({ method: "amr/retry503", params: { threadId: thread, turnId: nativeTurn, waiting } }); } catch {}
+        },
+      };
     });
     const config: Record<string, unknown> = {
       model_provider: "amr_dsh", model: initial.model.model,

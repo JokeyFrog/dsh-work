@@ -187,7 +187,7 @@ export class DshCodexBridge {
     else if (!this.sdk?.emitAgentEvent || !this.sdk?.appendRecord) reason = "当前 DSH SDK 不支持 Codex CLI，请更新 DSH";
     else if (!codexProfile(this.ctx, this.model(id, project).provider)) reason = "当前对话模型不支持 Codex CLI，请在模型菜单中选择 Responses 协议模型";
     else {
-      try { await codexExecutable(); available.push("codex"); }
+      try { await codexExecutable(this.root); available.push("codex"); }
       catch { reason = "DSH 主机未找到 Codex CLI，请安装后重试"; }
     }
     return { harness: running ? this.executing.get(id) ?? selection.harness : selection.harness, source, running, available, ...(reason ? { reason } : {}) };
@@ -211,7 +211,7 @@ export class DshCodexBridge {
       if (harness === "codex") {
         if (!this.sdk?.emitAgentEvent || !this.sdk?.appendRecord) throw Error("当前 DSH SDK 不支持 Codex CLI");
         if (!codexProfile(this.ctx, this.model(id, project).provider)) throw Error("当前对话模型不支持 Codex CLI，请在模型菜单中选择 Responses 协议模型");
-        await codexExecutable();
+        await codexExecutable(this.root);
       }
       if (this.ctx.agents.get(id)?.status === "running" || this.ctx.agents.get(id)?.phase?.kind === "maintenance" || this.active.has(id)) throw Error("对话正在运行，请结束当前回合后切换 CLI");
       const agent = this.ctx.agents.get(id);

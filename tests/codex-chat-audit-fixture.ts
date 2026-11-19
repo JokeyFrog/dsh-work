@@ -24,6 +24,8 @@ const cases:any={
  'image-generation':[completed({id:'image-generation',type:'imageGeneration',status:'completed',result:png,revisedPrompt:'AUDIT_GENERATED_IMAGE'})],
  'native-error':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_ERROR',codexErrorInfo:'contextWindowExceeded'},willRetry:false}}],
  'native-recovered':[{method:'error',params:{threadId:'audit-thread',turnId:'recovery-turn',error:{message:'AUDIT_NATIVE_RECOVERED'},willRetry:true}},{method:'turn/completed',params:{threadId:'audit-thread',turn:{id:'recovery-turn',status:'completed'}}}],
+ 'relay-wait':[{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:true}}],
+ 'relay-continues':[{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:true}},{method:'amr/retry503',params:{threadId:'audit-thread',turnId:'audit-turn',waiting:false}}],
  'native-retry':[{method:'error',params:{threadId:'audit-thread',error:{message:'AUDIT_NATIVE_RETRY'},willRetry:true}}],
  'plan-stream':[started({id:'plan',type:'plan',text:''}),{method:'item/plan/delta',params:{threadId:'audit-thread',turnId:'audit-turn',itemId:'plan',delta:'AUDIT_PLAN_DRAFT'}}],
  'plan-complete':[completed({id:'plan',type:'plan',text:'AUDIT_PLAN_DRAFT'})],
