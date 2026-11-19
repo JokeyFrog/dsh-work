@@ -3341,6 +3341,24 @@ test('retrying a mixed text batch can finish the independent entries individuall
   assert.ok(contextState(p).messageRetries!['requires-evidence']);
 });
 
+test('a rich message cannot pull a retrying plain text source back into its batch', async t => {
+  const {w,p,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const retry = {...message('retry-text'),imType:'text',seq:1,time:Date.now()-18000};
+  w.s.messages = [retry];
+  host.control = async () => {throw Error('暂时失败');};
+  await assert.rejects(w.controller.run(),/暂时失败/);
+  contextState(p).messageRetries![retry.id]!.nextAttemptAt = 0;
+  const rich = {...message('new-quote'),imType:'quote_message',seq:2,time:Date.now()-10000};
+  w.s.messages.push(rich);
+  host.control = async (_a,json) => {
+    assert.deepEqual(JSON.parse(json).newMessages.map((m:Message)=>m.id),[rich.id]);
+    return empty();
+  };
+  await w.controller.run();
+  assert.deepEqual(w.s.triaged,[rich.id]);
+});
+
 test('private speech cannot silently acknowledge an omitted constituent message', async t => {
   const {w,host}=await fixture(t);w.s.chats[0]!.kind='direct';
   w.s.messages=[{...message('part-a'),time:Date.now()-5000,seq:1},{...message('part-b'),time:Date.now()-4000,seq:2}];

@@ -405,12 +405,11 @@ export class Controller {
       })
       .sort((a, b) => b.time - a.time || b.seq - a.seq || a.id.localeCompare(b.id));
     // Three recent inputs, then the oldest eligible input: priority without starvation.
-    const eligible = new Set(rows.map(m => m.id));
+    const batchableIds = new Set(rows.filter(m => !state.messageRetries?.[m.id] || !plainTurnText(m)).map(m => m.id));
     // A slow failed newest input may be retry-ready before the next slot. Give
     // unattempted inputs the recent slots so that retry cannot starve the runner-up.
     const fresh = rows.filter(m => !state.messageRetries?.[m.id]);
     const recent = [...fresh, ...rows.filter(m => state.messageRetries?.[m.id])];
-    const freshIds = new Set(fresh.map(m => m.id));
     const focused=(state.messagePriority ?? []).flatMap(id=>rows.filter(m=>m.id===id));
     const ordered = (selectionCount ?? state.selectionCount ?? 0) % 4 === 3 ? rows.toReversed() : recent;
     // Rotate chats across batches as well as within one concurrent batch.
@@ -421,7 +420,7 @@ export class Controller {
       // Retry plain text individually so one unresolved decision cannot keep
       // otherwise independent messages in the same failed batch.
       if (plainTurnText(seed) && state.messageRetries?.[seed.id]) return [seed];
-      const messages = messageTurn(this.w.s, seed, plainTurnText(seed) ? freshIds : eligible, this.sessions.count);
+      const messages = messageTurn(this.w.s, seed, batchableIds, this.sessions.count);
       if (messages.length) return messages;
     }
     return [];
