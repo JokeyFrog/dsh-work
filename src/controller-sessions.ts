@@ -1,5 +1,5 @@
 import { redactLogin } from "./controller-credentials.js";
-import { isBotMessage, controllerMessagePolicy, canCreateControllerTodo } from "./message-context.js";
+import { isBotMessage, controllerMessagePolicies, canCreateControllerTodo } from "./message-context.js";
 import { randomUUID } from "node:crypto";
 import type { Workbench } from "./workbench.js";
 import type { Assistant, Message, WorkProject } from "./types.js";
@@ -19,7 +19,7 @@ export class ControllerSessions {
     return this.w.host.countTokens(value);
   };
   allocation(query: string, evidence: unknown, ceiling: number, messages: Message[] = []) {
-    const linked = new Set(messages.flatMap(m => controllerMessagePolicy(this.w.s, m, this.p.id).updateTodoIds));
+    const linked = new Set(controllerMessagePolicies(this.w.s, messages, this.p.id).flatMap(m => m.updateTodoIds));
     const tasks = this.w.s.todos.filter(t => linked.has(t.id) || relevance(JSON.stringify(t), query) > 0);
     return allocateTokens(ceiling, contextComplexity(query, tasks), this.count({ evidence, tasks, preferences: this.p.controller!.preferences }));
   }

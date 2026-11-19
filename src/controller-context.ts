@@ -5,7 +5,7 @@ import { replyHistory } from "./reply-feedback.js";
 import { digest } from "./digest.js";
 import { awaitsMergeReview, matchesMergeTarget } from "./merge-state.js";
 import type { HikBotInput, Message, State, WorkProject } from "./types.js";
-import { controllerMessagePolicy, isTodoBlocked } from "./message-context.js";
+import { controllerMessagePolicies, isTodoBlocked } from "./message-context.js";
 import { fitText, type TokenCounter, type ContextComplexity } from "./context-budget.js";
 
 export { digest } from "./digest.js";
@@ -138,7 +138,7 @@ function hikbotHistory(s: State, p: WorkProject, scope: HikBotInput) {
 export function assembleContext(s: State, p: WorkProject, messages: Message[], history: Message[], conversation: NativeEntry[], budget: { limit: number; ceiling: number; complexity: ContextComplexity; count: TokenCounter }, queryOverride?: string, projects?: { id: string; name: string; description?: string }[], styleSamples: Message[] = [], hikbot?: HikBotInput) {
   const { limit, count } = budget;
   const c = p.controller!, query = queryOverride || messages.map(m => m.text).join("\n") || conversation.slice(-3).map(e => e.text).join("\n");
-  const policies=messages.map(m=>controllerMessagePolicy(s,m,p.id));
+  const policies=controllerMessagePolicies(s, messages, p.id);
   const linkedIds=new Set(policies.flatMap(policy=>[...policy.updateTodoIds, ...(policy.quotedTodoIds ?? [])]));
   const sources = new Map(s.messages.map(m => [m.id, m]));
   const visible = s.todos.filter(t => !isTodoBlocked(s, t));

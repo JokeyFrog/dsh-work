@@ -3323,6 +3323,24 @@ test('independent private requests with the same display title keep both topics 
   assert.equal(matchingTodo(w.s.todos,{...draft(rows[1]!,rows[1]!.text),title:'核对权限'},rows[1])?.id,w.s.todos[1]!.id);
 });
 
+for (const distinct of [true,false]) test(`same-title decisions from a single entry use the actual task identity: distinct=${distinct}`, async t => {
+  const {w,host} = await fixture(t);
+  w.s.chats[0]!.kind = 'direct';
+  const source = {...message('two-requests'),imType:'text',time:Date.now()-12000,text:'核对仓库访问权限，另外核对会议室预订权限'};
+  w.s.messages = [source];
+  const topics = distinct ? ['repository','room'] : ['repository','repository'];
+  host.control = async () => ({...empty(),items:topics.map(topic=>({...draft(source,topic),title:'核对权限'}))});
+  if (distinct) {
+    await w.controller.run();
+    assert.deepEqual(w.s.todos.map(t=>[t.topic,t.messageIds]),topics.map(topic=>[topic,[source.id]]));
+    assert.deepEqual(w.s.triaged,[source.id]);
+  } else {
+    await assert.rejects(w.controller.run(),/多项结论指向同一待办/);
+    assert.deepEqual(w.s.todos,[]);
+    assert.deepEqual(w.s.triaged,[]);
+  }
+});
+
 for (const sameRun of [true,false]) test(`a private update to a previous run checks the specific batch before writing: same=${sameRun}`, async t => {
   const {w,p,host} = await fixture(t);
   w.s.chats[0]!.kind = 'direct';

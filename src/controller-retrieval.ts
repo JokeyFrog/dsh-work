@@ -19,7 +19,7 @@ import { controllerFormatFeedback, contextRequestSchema, controllerResultSchema,
 import { ControllerArchive } from "./controller-archive.js";
 import { ControllerSessions } from "./controller-sessions.js";
 import { activeMemories, communicationStyle, contextState, digest, relevance } from "./controller-context.js";
-import { controllerMessagePolicy, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage, plainTurnText } from "./message-context.js";
+import { controllerMessagePolicies, canCreateControllerTodo, groupMessageCutoff, isBotMessage, originalMessage, plainTurnText } from "./message-context.js";
 import { availableProjects } from "./controller-progression.js";
 import { readControllerImages } from "./controller-images.js";
 import {projectActivityContext,projectEvidenceIndex,addProjectEvidence} from "./project-context.js";
@@ -137,7 +137,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     communicationStyle: communicationStyle(controller.memories),
     newMessages: messages, history: [] as Message[], conversation: [],
     replyHistory: replyHistory(w.s, [chatId]),
-    messagePolicies: messages.map(m => controllerMessagePolicy(w.s, m, p.id)),
+    messagePolicies: controllerMessagePolicies(w.s, messages, p.id),
     existingTodos: [] as Todo[], todoCandidates: [] as object[],
     projects: [] as { id: string; name: string; preview?: string; description?: string; sources?: string[]; linkedToChat?: boolean }[],
     omittedProjectCandidates: 0,
@@ -148,15 +148,15 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
     retrieval: { remainingRounds: expansionLimit, responses: [] as { id: string; request: ContextRequest; count: number; nextOffset?: number; projectIds?: string[]; issue?: string }[] },
   };
   const privateText = !event && input.chats[0]?.kind === "direct" && messages.every(plainTurnText);
+  const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
   if (!event) {
-    if(w.s.chats.some(c=>c.id===chatId && c.kind==="direct")){
+    if (input.chats[0]?.kind === "direct") {
       const recent=w.s.todos.filter(t=>t.controllerId===p.id && t.chatId!==chatId && t.state==="pending" && !t.feedbackOnly &&
         t.autoAdvance!==false && ["answer","summarize"].includes(t.action) && !w.isTodoBlocked(t) &&
         t.createdAt>=Date.now()-7*86400000 && w.s.chats.some(c=>c.id===t.chatId && c.kind==="direct"));
       input.todoCandidates.push(...recent.sort((a,b)=>b.createdAt-a.createdAt).slice(0,16)
         .map(({id,title,chatId,senderName})=>({id,title,chatId,senderName})));
     }
-    const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
     input.todoCandidates.push(...w.s.todos.filter(t => t.feedbackOnly && linked.has(t.id)).map(t =>
       ({ id: t.id, title: t.title, feedbackOnly: true })));
   }
@@ -411,7 +411,6 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   // Supply nearby speech before the first model decision. Stop at a rich
   // message so an answer to an image or quote cannot lose its referent.
   if (privateText) {
-    const linked = new Set(input.messagePolicies.flatMap(policy => policy.updateTodoIds));
     const query = messages.map(m => m.text).join("\n");
     const candidates = w.s.todos.filter(t => t.controllerId === p.id && t.chatId === chatId && linked.has(t.id) && !t.feedbackOnly)
       .map(t => ({todo: t, score: relevance(t.title + "\n" + (t.topic ?? ""), query)}))
@@ -446,6 +445,34 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
   const plans = state.retrievalPlans ??= {};
   for (const [key,plan] of Object.entries(plans)) if (Date.now()-plan.at > 86400000) delete plans[key];
   const clearRetrieval = () => { delete plans[planKey]; };
+  const entryIds = new Set(messages.map(m => m.id));
+  const validateMessageDecisions = (result: ControllerResult, round: number) => {
+    const work = [...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply ? [result.automaticReply] : [])];
+    const noWork = privateText && !work.length && !result.deferred;
+    checkPreviews = noWork && round === 0;
+    const decisions = result.messageDecisions ?? [];
+    if (messages.length > 1 || noWork) {
+      const decided = new Set(decisions.map(d => d.messageId));
+      if (decisions.length !== messages.length || decided.size !== messages.length || decisions.some(d => !entryIds.has(d.messageId)))
+        throw Error("连续私聊必须逐条说明处理结论");
+      if (decisions.some(d => d.status === "deferred")) throw Error("连续私聊仍有未解决的消息，整轮保留待处理");
+      const handled = new Set(work.flatMap(row => row.messageIds));
+      if (decisions.some(d => d.status === "handled" && !handled.has(d.messageId))) throw Error("连续私聊处理结论缺少对应事项或记忆来源");
+    }
+    if (!privateText) return;
+    for (const {messageId, status, noAction: basis} of decisions) {
+      if (status !== "no_action") continue;
+      if (!basis) throw Error("纯文字的无需动作结论须说明 noAction 依据，未兑现的请求应继续跟进");
+      if (basis.kind === "resolved") {
+        const matchesReceipt = (m: Message) => m.id === basis.messageId && m.chatId === chatId;
+        const receipt = messages.find(matchesReceipt) ?? input.history.find(matchesReceipt);
+        if (!receipt?.text.includes(basis.quote)) throw Error("已办妥的判断必须引用本会话实读消息中的结果原话");
+      }
+      if (basis.kind === "tracked" && (!versions.has(basis.todoId) ||
+          !input.messagePolicies.find(m => m.messageId === messageId)?.updateTodoIds.includes(basis.todoId)))
+        throw Error("仍待处理的请求须读取并引用与此入口关联的完整待办，或保存新的跟进事项");
+    }
+  };
   const previous = plans[planKey];
   const selectors: ContextRequest[] = [];
   const selectorLimit = expansionLimit * 3;
@@ -462,7 +489,22 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
       throw error;
     }
   }
-  const identityDecisions = new Map<string, boolean>();
+  const reviewIdentity = async (key: string, current: Todo, item: ControllerResult["items"][number],
+    evidence: Iterable<Message>, entryMessageIds?: string[]) => {
+    const cached = input.todoIdentityReviews.find(review => review.key === key);
+    if (cached) return cached;
+    if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
+    const ids = new Set([...current.messageIds, ...item.messageIds]);
+    const sources = new Map<string, Message>();
+    for (const m of evidence) if (ids.has(m.id)) sources.set(m.id, m);
+    const verdict = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
+      JSON.stringify({currentTodo: current, proposedItem: item, messages: [...sources.values()], entryMessageIds}), signal));
+    assertCurrent();
+    const review = {todoId: current.id, key, ...verdict};
+    input.todoIdentityReviews.push(review);
+    checkBudget();
+    return review;
+  };
   const identityRejected = new Set<string>();
   let correctedEvidence = false;
   let correctedFormat = false, correctedCoverage = false;
@@ -603,18 +645,8 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
           for (const candidate of overlaps) {
             if (!versions.has(candidate.id)) await request({ kind: 'todo', id: candidate.id });
             const current = input.existingTodos.find(t => t.id === candidate.id)!;
-            const key = digest(['new-item', current, item]);
-            let sameTodo = identityDecisions.get(key);
-            if (sameTodo === undefined) {
-              if (!w.host.reviewTodoIdentity) throw Error('缺少独立事项关联复核，保留原待办与消息入口');
-              const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-              const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
-                JSON.stringify({currentTodo:current,proposedItem:item,messages:[...evidence.values()].filter(m=>sourceIds.has(m.id))}),signal));
-              assertCurrent(); sameTodo=review.sameTodo;
-              identityDecisions.set(key,sameTodo);
-              input.todoIdentityReviews.push({todoId:current.id,key,...review}); checkBudget();
-            }
-            if (sameTodo) {
+            const review = await reviewIdentity(digest(['new-item', current, item]), current, item, evidence.values());
+            if (review.sameTodo) {
               if (round >= expansionLimit) throw Error('新建事项与原待办重复，保留原事项等待正确接续');
               identityFeedback = `新建事项与原待办重复：${current.id}（${current.title}）。已补读完整原事项，请使用该 todoId 接续，保留原请求、验收条件和授权，不创建另一张卡片。`;
               break;
@@ -636,7 +668,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const newPrivateEvidence = privateText && current.chatId === chatId &&
           item.messageIds.some(id => !current.messageIds.includes(id));
         if (newPrivateEvidence && item.messageIds.some(id => !current.messageIds.includes(id) &&
-            !messages.some(m => m.id === id) && !w.s.triaged.includes(id))) {
+            !entryIds.has(id) && !w.s.triaged.includes(id))) {
           identityFeedback = "其他待整理消息只作为背景，其新增来源在各自回合核对。请按本轮入口与原待办核对同一交付，保留原统计口径，独立事项分别整理。";
           if (input.validationFeedback.includes(identityFeedback) || round >= expansionLimit) throw Error(identityFeedback);
           break;
@@ -645,25 +677,15 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         const needsReview = messages.some(message => item.messageIds.includes(message.id) && canCreateControllerTodo(w.s,message,p.id) &&
           (foreign || newPrivateEvidence || (group && !current.messageIds.includes(message.id))));
         if (!needsReview) continue;
-        const key = digest([versions.get(current.id),item]);
-        let sameTodo = identityDecisions.get(key);
-        let reason = "此前已独立核对为其他事项";
-        if (sameTodo === undefined) {
-          if (!w.host.reviewTodoIdentity) throw Error("缺少独立事项关联复核，保留原待办与消息入口");
-          const sourceIds = new Set([...current.messageIds,...item.messageIds]);
-          const sources = [...new Map((foreign ? [...input.history,...messages] : [...evidence.values()]).filter(message=>sourceIds.has(message.id)).map(m=>[m.id,m])).values()];
-            if(foreign && !sources.some(m=>m.chatId===chatId && m.own && m.senderId===owner)){
-              identityFeedback="跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
-              if(round>=expansionLimit)throw Error(identityFeedback);
-              break;
-            }
-          const review = todoIdentityReviewSchema.parse(await w.host.reviewTodoIdentity(assistant,
-            JSON.stringify({currentTodo:current,proposedItem:item,messages:sources,
-              ...(newPrivateEvidence && {entryMessageIds:messages.map(m=>m.id)})}),signal));
-          assertCurrent(); sameTodo=review.sameTodo; reason=review.reason;
-          identityDecisions.set(key,sameTodo);
-          input.todoIdentityReviews.push({todoId:current.id,key,sameTodo,reason}); checkBudget();
+        const coordination = foreign ? [...input.history, ...messages] : undefined;
+        if (coordination && !coordination.some(m => m.chatId === chatId && m.own && m.senderId === owner &&
+            (current.messageIds.includes(m.id) || item.messageIds.includes(m.id)))) {
+          identityFeedback = "跨会话协调缺少当前会话中本人协调的原话；请读取前后文并引用相关本人消息，独立新诉求另行整理。";
+          if (round >= expansionLimit) throw Error(identityFeedback);
+          break;
         }
+        const {sameTodo, reason} = await reviewIdentity(digest([versions.get(current.id), item]), current, item,
+          coordination ?? evidence.values(), newPrivateEvidence ? messages.map(m => m.id) : undefined);
         if (!sameTodo) {
           if (identityRejected.has(current.id) || round >= expansionLimit) throw Error("独立事项关联复核拒绝覆盖原待办："+reason);
           identityRejected.add(current.id);
@@ -741,29 +763,7 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
             }
           }
         } else if (result.lifecycleReview) throw new Error("消息入口不能提交事项复核结果");
-        const textWithoutWork = privateText && !result.items.length && !result.memories.length &&
-          !result.todoTransitions?.length && !result.automaticReply && !result.deferred;
-        checkPreviews = textWithoutWork && round === 0;
-        if (messages.length > 1 || textWithoutWork) {
-          const decisions = result.messageDecisions ?? [];
-          if (decisions.length !== messages.length || new Set(decisions.map(d => d.messageId)).size !== messages.length ||
-              decisions.some(d => !messages.some(m => m.id === d.messageId))) throw new Error("连续私聊必须逐条说明处理结论");
-          if (decisions.some(d => d.status === "deferred")) throw new Error("连续私聊仍有未解决的消息，整轮保留待处理");
-          if (decisions.some(d => d.status === "handled" && ![...result.items, ...result.memories, ...(result.todoTransitions ?? []), ...(result.automaticReply?[result.automaticReply]:[])].some(item => item.messageIds.includes(d.messageId))))
-            throw new Error("连续私聊处理结论缺少对应事项或记忆来源");
-        }
-        if (privateText) for (const decision of result.messageDecisions ?? []) {
-          if (decision.status !== "no_action") continue;
-          const basis = decision.noAction;
-          if (!basis) throw Error("纯文字的无需动作结论须说明 noAction 依据，未兑现的请求应继续跟进");
-          if (basis.kind === "resolved") {
-            const receipt = [...messages, ...input.history].find(m => m.id === basis.messageId && m.chatId === chatId);
-            if (!receipt?.text.includes(basis.quote)) throw Error("已办妥的判断必须引用本会话实读消息中的结果原话");
-          } else if (basis.kind === "tracked" && (!versions.has(basis.todoId) ||
-              !input.messagePolicies.find(m => m.messageId === decision.messageId)?.updateTodoIds.includes(basis.todoId))) {
-            throw Error("仍待处理的请求须读取并引用与此入口关联的完整待办，或保存新的跟进事项");
-          }
-        }
+        validateMessageDecisions(result, round);
         for (const item of result.items) {
           if (item.todoId && !versions.has(item.todoId)) throw new Error("更新待办前必须读取其完整状态");
           if (item.projectMatches?.some(match => !input.projects.some(p => p.id === match.projectId && p.description))) throw new Error("项目评分前必须读取项目资料");
