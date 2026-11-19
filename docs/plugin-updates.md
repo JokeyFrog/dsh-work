@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-18
+updated: 2026-11-19
 ---
 # 插件安装识别与更新发布
 
@@ -34,7 +34,7 @@ updated: 2026-11-18
 
 0.3.4 包含 [Windows Codex 环境与运行统计](project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装的 PowerShell 7+ 或手动选择路径，Codex 对话显示原生轮数、步骤、速度、累计 token、缓存与上下文。其余包含 0.3.3 发布后已合入的消息附件下载及打开改进。版本来源、发布及 Windows 桌面验收以[发布验证](verification/2026-11-17-workbench-034-release.md)实际回执为准。
 
-工作台 0.3.0 引入 GitLab 更新。首版仍需按 [README](../README.md#安装)安装一次；后续在 Work 用户名右侧默认显示当前运行版本号，发现更新时显示带下载图标的“新版本”。入口为 28px 紧凑尺寸，与账号行的退出图标按钮等高，见[账号行验收](verification/2026-11-17-sidebar-account-row.md)。点击即下载、校验并准备新版本，窗口展示版本对照、下载百分比及安装进度，完成后显示带边框的“知道了”和“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。界面与[更新窗口验证](verification/2026-11-16-project-upgrade-ui.md)同步，已发布包的界面仍以对应 Release 为准。
+工作台 0.3.0 引入 GitLab 更新。首版按 [README](../README.md#安装) 安装一次。当前源码在 Work 用户名右侧显示运行版本，发现更新时显示下载图标和目标版本号，例如“更新至 v0.3.10”。入口为 28px 紧凑尺寸，与账号行的退出图标按钮等高，见[账号行验收](verification/2026-11-17-sidebar-account-row.md)。点击版本入口会立即重新检查 GitLab，直接下载、校验并准备最新稳定版的完整包，窗口展示版本对照、下载百分比及安装进度，完成后显示带边框的“知道了”和“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。界面与[更新窗口验证](verification/2026-11-16-project-upgrade-ui.md)同步，已发布包的界面仍以对应 Release 为准。
 
 ## 0.3.5 历史稳定分发（2026-11-17）
 
@@ -68,7 +68,7 @@ Codex 检查 PATH、Mac 常用位置、Windows npm/pnpm 目录与用户 `.local/
 
 ## 版本来源和包
 
-固定仓库为公司 GitLab 的 chenzhijie5/amr-test-work（项目 ID 9123）。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定 Release，按数值版本选取，忽略投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台至多每十五分钟检查一次，失败保留现有工作台。
+固定仓库为公司 GitLab 的 chenzhijie5/amr-test-work（项目 ID 9123）。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定 Release，按数值版本选取，忽略投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台每十五分钟可自动检查一次。用户点击版本入口会立即检查，即使页面仍显示上次的结果。一次操作只下载一个 ZIP。若已有待重启版本，新检查只考虑比它更高的版本。新包通过校验后替换已准备的安装，正常重启一次即可加载。检查或安装失败会保留原安装入口。
 
 Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes 和 sha256。ZIP 不超过 100 MB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证包身份、版本、提交、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
 
@@ -85,7 +85,7 @@ Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<�
 | GET navigation | 无 | 附加 update 状态；触发到期版本检查，不等待网络 |
 | GET updates/status | 无 | currentVersion、phase，以及可选 latestVersion、downloadedBytes、totalBytes、error、checkedAt |
 | POST updates/check | 空对象 | 明确刷新版本检查后返回状态 |
-| POST updates/install | version | 只接受当前已校验的目标版本，立即返回任务状态；后续由 navigation/status 读取 |
+| POST updates/install | 空对象，兼容旧客户端的可选 version | 立即返回任务状态。后台重新检查 Release 并安装最高稳定版本，重复点击共用进行中的任务。旧客户端提交的 version 须与服务端展示的版本一致，实际目标由这次检查决定 |
 
 phase 为 idle、checking、available、downloading、installing、ready 或 error。ready 表示安装入口已切换、需要重启，当前进程仍运行 currentVersion；只有新进程实际加载新包后 currentVersion 才变化。客户端不提交下载地址或安装路径。
 
@@ -120,4 +120,4 @@ node scripts/verify-windows.mjs
 
 该入口使用真实 Codex CLI 和隔离的合成 Responses 服务，不访问业务模型或现有会话。验证实际安装识别、原生命令完成/退出码、中文/空格路径、文件读写及读取 stdout、skill、同线程续聊、停止，以及临时 profile 的 Windows junction 切换与失败回滚。默认为 `workspace-write` / `never`；要单独验证 DSH 完全权限对应的原生路径，显式运行 `node scripts/verify-windows.mjs --full-access`（源码也可用 `npm run test:windows -- --full-access`）。此选项仅将新建临时合成项目设为 `danger-full-access` / `never`，不修改全局 CLI、系统策略或已有会话。报告记录请求权限，受限沙箱失败不能替代完全权限的结论；仍需受限场景时按官方 CLI 提示核对其初始化。结果保存到当前目录 `.runtime/verification/windows/acceptance.json`。
 
-再在 Windows DSH 中检查：选择 Codex 的真实项目对话能执行和续聊；发布高于当前版本的工作台 Release 后，用户名右侧出现“新版本”；点击并等到“待重启”，正常重启 DSH，确认加载新版本且原账号、模型、项目和会话保留。
+再在 Windows DSH 中检查：选择 Codex 的真实项目对话能执行和续聊；发布高于当前版本的工作台 Release 后，用户名右侧出现带目标版本号的更新按钮；点击并等到“待重启”，正常重启 DSH，确认加载新版本且原账号、模型、项目和会话保留。

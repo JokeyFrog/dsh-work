@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-18
+updated: 2026-11-19
 ---
 # 安装识别与插件更新
+
+当前源码在用户点击版本入口时重新检查稳定 Release，更新完整包可跨版本安装。待重启期间可继续准备更高版本，最终重启一次。见[更新契约](../../../docs/plugin-updates.md#版本来源和包)和[跨版本更新验证](../history/20261119-direct-latest-plugin-update.md)。
 
 [0.3.10 已发布](../../../docs/verification/2026-11-18-workbench-0310-release.md)，源码 `908d52368dba23e14248b3d41f264a51873fd24d`。本机通过生产更新器安装并正常重启，Work 和插件页均显示 0.3.10，同步已恢复。实际文件、会话与业务状态保留见[本机安装](../../../docs/verification/2026-11-18-workbench-0310-release.md#本机安装与运行)。
 

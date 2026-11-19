@@ -35,7 +35,7 @@ def verify_sidebar_appearance(page, base, out):
     logout = page.get_by_role('button', name='退出登录', exact=True)
     expect(logout).to_have_text('')
     expect(logout.locator('svg[aria-hidden="true"]')).to_have_count(1)
-    expect(page.get_by_label('工作台当前版本 0.3.3', exact=True)).to_be_visible()
+    expect(page.get_by_label('工作台当前版本 0.3.3，检查并更新到最新版', exact=True)).to_be_visible()
     themes = [
         ('light', '#ffffff', '#0f1115', '#61666b', '#d5d9df', '#e9edf3'),
         ('dark', '#26282c', '#f5f5f5', '#c4c6ca', '#57595d', '#36383c'),

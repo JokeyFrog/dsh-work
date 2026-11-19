@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -8,7 +8,7 @@ import { gitlabBytes, GITLAB_ORIGIN, WORKBENCH_PROJECT, UpdateError } from "./gi
 import { hostPlatform, nodeExecutable } from "./host-platform.js";
 import { extractPlugin } from "./plugin-archive.js";
 import { switchPlugin, updateLock } from "./plugin-installation.js";
-import { compareVersion, MAX_PACKAGE_BYTES, packageUrl, parseRelease, PLUGIN_NAME, RELEASE_PREFIX, stableVersion, type PluginRelease } from "./plugin-release.js";
+import { compareVersion, MAX_PACKAGE_BYTES, packageUrl, parseRelease, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, stableVersion, type PluginRelease } from "./plugin-release.js";
 
 export interface UpdateStatus {
   currentVersion: string;
@@ -23,6 +23,7 @@ type Bytes = typeof gitlabBytes;
 export class PluginUpdates {
   private state: UpdateStatus = { currentVersion: "0.0.0", phase: "idle" };
   private latest?: PluginRelease;
+  private prepared?: { version: string; installed: string };
   private checking?: Promise<void>;
   private installing?: Promise<void>;
   private lastCheck = 0;
@@ -38,17 +39,20 @@ export class PluginUpdates {
     this.state.currentVersion = stableVersion.parse(pkg.version);
     try {
       const installed = JSON.parse(await readFile(join(this.root, "updates", "installed.json"), "utf8"));
-      if (stableVersion.safeParse(installed.version).success && compareVersion(installed.version, pkg.version) > 0)
+      if (stableVersion.safeParse(installed.version).success && compareVersion(installed.version, pkg.version) > 0 &&
+          typeof installed.installed === "string" && await realpath(join(this.profile, "node_modules", PLUGIN_NAME)) === await realpath(installed.installed)) {
+        this.prepared = { version: installed.version, installed: installed.installed };
         this.state = { ...this.state, phase: "ready", latestVersion: installed.version };
+      }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.state.error = "上次更新记录无法读取，请检查安装状态。"; }
   }
   snapshot() {
-    if (!this.abort.signal.aborted && !this.installing && this.state.phase !== "ready" && Date.now() - this.lastCheck >= 15 * 60_000)
+    if (!this.abort.signal.aborted && !this.installing && Date.now() - this.lastCheck >= 15 * 60_000)
       void this.check().catch(() => {});
     return { ...this.state };
   }
   async check(force = false) {
-    if (this.installing || this.state.phase === "ready" || this.abort.signal.aborted) return;
+    if (this.installing || this.abort.signal.aborted) return;
     if (this.checking) return this.checking;
     if (!force && Date.now() - this.lastCheck < 15 * 60_000) return;
     this.lastCheck = Date.now();
@@ -74,37 +78,43 @@ export class PluginUpdates {
       }
       const selected = versions.sort((a,b) => compareVersion(b.version,a.version))[0];
       const version = selected?.version;
-      this.latest = undefined;
-      this.state.latestVersion = undefined;
-      if (version && compareVersion(version, this.state.currentVersion) > 0) {
-        const data = JSON.parse((await download(packageUrl(version, "dsh-amr-test-work-manifest.json"), 64 * 1024, this.abort.signal)).toString());
-        this.latest = parseRelease(data, version, this.options.target ?? `${hostPlatform.platform}-${hostPlatform.arch}`);
-        if (this.latest.commit !== selected.commit) { this.latest = undefined; throw new UpdateError("UPDATE_MANIFEST", "发布清单与 GitLab Release 提交不一致，未准备更新。"); }
-        this.state.latestVersion = version;
+      let latest: PluginRelease | undefined;
+      if (version && compareVersion(version, this.prepared?.version ?? this.state.currentVersion) > 0) {
+        const data = JSON.parse((await download(packageUrl(version, RELEASE_MANIFEST), 64 * 1024, this.abort.signal)).toString());
+        latest = parseRelease(data, version, this.options.target ?? `${hostPlatform.platform}-${hostPlatform.arch}`);
+        if (latest.commit !== selected.commit) throw new UpdateError("UPDATE_MANIFEST", "发布清单与 GitLab Release 提交不一致，未准备更新。");
       }
-      this.state.phase = this.latest ? "available" : "idle";
-      this.state.checkedAt = Date.now();
+      this.latest = latest;
+      this.state = { currentVersion: this.state.currentVersion, checkedAt: Date.now(),
+        latestVersion: latest?.version ?? this.prepared?.version, phase: latest ? "available" : this.prepared ? "ready" : "idle" };
     } catch (error) {
-      this.state.phase = "error";
+      this.latest = undefined;
+      this.state.latestVersion = this.prepared?.version;
+      this.state.phase = this.prepared ? "ready" : "error";
       this.state.error = error instanceof UpdateError ? error.message : "版本检查未完成，请稍后重试。";
       throw error;
     }
   }
-  begin(version: string) {
+  begin(version?: string) {
     if (this.installing) return this.snapshot();
-    if (this.state.phase === "ready") return this.snapshot();
-    if (this.checking || this.abort.signal.aborted) throw new UpdateError("UPDATE_BUSY", "版本检查尚未完成，请稍后重试。");
-    if (!this.latest || this.latest.version !== version) throw new UpdateError("UPDATE_VERSION", "可更新版本已变化，请重新检查更新。");
-    const release = this.latest;
-    this.state = { ...this.state, phase: "downloading", error: undefined, downloadedBytes: 0, totalBytes: release.bytes };
-    const work = this.install(release).catch(error => {
+    if (this.abort.signal.aborted) throw new UpdateError("UPDATE_BUSY", "插件更新服务已停止。");
+    if (version !== undefined && version !== this.state.latestVersion)
+      throw new UpdateError("UPDATE_VERSION", "可更新版本已变化，请重新检查更新。");
+    const work = this.installLatest().catch(error => {
       this.state.phase = "error";
       this.state.error = error instanceof UpdateError ? error.message : "更新未完成，原插件与数据已保留，请重试。";
+      if (this.prepared) this.state.error += ` 上次已准备的版本为 ${this.prepared.version}。`;
     }).finally(() => { if (this.installing === work) this.installing = undefined; });
     this.installing = work;
     return this.snapshot();
   }
+  private async installLatest() {
+    try { await this.check(true); }
+    catch { return; } // checkLatest already published the error and retained any prepared package.
+    if (this.latest) await this.install(this.latest);
+  }
   private async install(release: PluginRelease) {
+    this.state = { ...this.state, phase: "downloading", error: undefined, downloadedBytes: 0, totalBytes: release.bytes };
     const updates = join(this.root, "updates");
     await updateLock(updates, async () => {
       const bytes = await this.download(packageUrl(release.version, release.file), MAX_PACKAGE_BYTES, this.abort.signal, count => { this.state.downloadedBytes = count; });
@@ -131,12 +141,14 @@ export class PluginUpdates {
         await rename(staging, installed);
         installationRoot = installed;
         const backup = join(updates, `backup-${Date.now()}`);
-        await switchPlugin(this.profile, this.packageRoot, installed, backup, async () => {
+        const previous = this.prepared?.installed ?? this.packageRoot;
+        await switchPlugin(this.profile, previous, installed, backup, async () => {
           const receipt = join(updates, "installed.json");
-          await writeFile(receipt + ".new", JSON.stringify({ version: release.version, commit: release.commit, previous: this.packageRoot, installed, backup }) + "\n", { mode: 0o600 });
+          await writeFile(receipt + ".new", JSON.stringify({ version: release.version, commit: release.commit, previous, installed, backup }) + "\n", { mode: 0o600 });
           await rename(receipt + ".new", receipt);
         });
         activated = true;
+        this.prepared = { version: release.version, installed };
         this.state.phase = "ready";
       } catch (error) {
         // A failed recovery must retain the new directory as well as the backup.

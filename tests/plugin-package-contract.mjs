@@ -37,7 +37,7 @@ try {
   assert.equal(updates.snapshot().phase,"available");assert.equal(updates.snapshot().latestVersion,manifest.version);
   updates.begin(manifest.version);
   const deadline=Date.now()+120_000;
-  while(["downloading","installing"].includes(updates.snapshot().phase)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));
+  while(["checking","downloading","installing"].includes(updates.snapshot().phase)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));
   assert.equal(updates.snapshot().phase,"ready",JSON.stringify(updates.snapshot()));
   const installed=await realpath(join(profile,"node_modules",PLUGIN_NAME));
   const pkg=JSON.parse(await readFile(join(installed,"package.json"),"utf8"));

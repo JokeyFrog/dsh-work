@@ -255,20 +255,23 @@ window.__ModuleLoader__.load({
           h("iframe",{src:"amr-test-work/?embedded=1&createProject=1",title:"新建项目配置"}));
       }
       const installUpdate = async () => {
-        if(!state.update?.latestVersion)return;
-        publish({updateOpen:true});
-        if (["downloading","installing","ready"].includes(state.update?.phase)) return;
-        try { publish({update:await api("updates/install",{version:state.update.latestVersion})}); }
+        if(!state.update?.currentVersion)return;
+        if (["downloading","installing"].includes(state.update.phase)) { publish({updateOpen:true}); return; }
+        publish({updateOpen:true,update:{...state.update,phase:"checking",error:undefined}});
+        try { publish({update:await api("updates/install",{})}); }
         catch (error) { publish({update:{...state.update,phase:"error",error:error.message}}); }
       };
       function UpdateButton() {
         const {update}=useMode();
         if(!update?.currentVersion)return null;
-        if(!update.latestVersion)return h("span",{className:"amr-update-button",title:"工作台当前版本 "+update.currentVersion,"aria-label":"工作台当前版本 "+update.currentVersion},"v"+update.currentVersion);
         const busy=["downloading","installing"].includes(update.phase);
-        return h(Button,{variant:"outline",className:"amr-update-button","data-available":true,title:"工作台 "+update.currentVersion+" → "+update.latestVersion,
-          "aria-label":update.phase==="ready" ? "工作台已更新，重启后生效" : "更新工作台至 "+update.latestVersion,disabled:busy,onClick:()=>void installUpdate()},
-          h(UpdateIcon,{size:14}),h("span",null,update.phase==="ready" ? "待重启" : busy ? "更新中" : update.phase==="error" ? "重试更新" : "新版本"));
+        const label=update.phase==="ready" ? "待重启" : update.phase==="checking" ? "检查中" : busy ? "更新中" : update.phase==="error" ? "重试更新"
+          : update.latestVersion ? "更新至 v"+update.latestVersion : "v"+update.currentVersion;
+        const action=update.phase==="ready" ? "已准备 v"+update.latestVersion+"，重启后生效，点击检查并更新到最新版" : update.latestVersion ? "更新工作台至 "+update.latestVersion
+          : "工作台当前版本 "+update.currentVersion+"，检查并更新到最新版";
+        return h(Button,{variant:"outline",className:"amr-update-button","data-available":!!update.latestVersion,
+          title:action,"aria-label":action,disabled:busy,onClick:()=>void installUpdate()},
+          update.latestVersion && h(UpdateIcon,{size:14}),h("span",null,label));
       }
       function UpdateDialog() {
         const {updateOpen,update} = useMode(), dialog=React.useRef(null);
@@ -279,27 +282,29 @@ window.__ModuleLoader__.load({
           return ()=>{node.close();if(previous?.isConnected)previous.focus();};
         },[updateOpen]);
         if(!updateOpen || !update)return null;
-        const busy=["downloading","installing"].includes(update.phase), ready=update.phase==="ready";
+        const checking=update.phase==="checking", busy=checking || ["downloading","installing"].includes(update.phase);
+        const ready=update.phase==="ready", idle=update.phase==="idle";
         const total=update.totalBytes, downloaded=update.downloadedBytes??0;
         const percent=total>0 ? Math.min(100,Math.floor(downloaded/total*100)) : undefined;
-        const status=ready ? "更新完成" : update.phase==="error" ? "更新未完成" : "正在更新";
+        const status=idle ? "检查完成" : ready ? "更新完成" : update.phase==="error" ? "更新未完成" : "正在更新";
         return h("dialog",{ref:dialog,tabIndex:-1,className:"amr-update-dialog","aria-labelledby":"amr-update-title","aria-describedby":"amr-update-description",onCancel:event=>{event.preventDefault();publish({updateOpen:false});}},
           h("div",{className:"amr-update-heading"},
             h("span",{className:"amr-update-symbol","data-ready":ready},ready ? navigationGlyph({size:22},[h("path",{key:"check",d:"m5 12 4 4L19 6"})]) : h(UpdateIcon,{size:22})),
             h("div",null,h("h2",{id:"amr-update-title"},"工作台更新"),h("span",{className:"amr-update-caption"},status))),
-          h("div",{className:"amr-update-version"},h("span",null,"v"+update.currentVersion),h("span",{"aria-hidden":true},"→"),h("strong",null,"v"+update.latestVersion)),
+          h("div",{className:"amr-update-version"},h("span",null,"v"+update.currentVersion),!checking && update.latestVersion && h(React.Fragment,null,h("span",{"aria-hidden":true},"→"),h("strong",null,"v"+update.latestVersion))),
           h("p",{id:"amr-update-description",role:"status","aria-live":"polite"},ready
             ? "已更新至 "+update.latestVersion+"，重启 DSH 后生效。"
+            : checking ? "正在检查最新版本…" : idle ? "当前已是最新稳定版。"
             : update.phase==="downloading" ? "正在下载 "+update.latestVersion+"…"
             : update.phase==="installing" ? "正在校验并安装 "+update.latestVersion+"…"
-            : "新版本 "+update.latestVersion),
-          busy && h("div",{className:"amr-update-progress"},
+            : update.latestVersion ? "新版本 "+update.latestVersion : "请重试更新。"),
+          busy && !checking && h("div",{className:"amr-update-progress"},
             h("progress",{"aria-label":update.phase==="installing" ? "正在校验并安装" : "更新包下载进度",value:update.phase==="downloading" && total>0 ? downloaded : undefined,max:total>0 ? total : 1}),
             h("span",{className:"amr-update-caption"},update.phase==="installing" ? "正在准备新版本" : percent===undefined ? "正在下载更新包" : "已下载 "+percent+"%")),
           update.error && h("p",{role:"alert"},update.error),
           h("div",{className:"amr-update-actions"},
-            h(Button,{variant:"outline",onClick:()=>publish({updateOpen:false})},ready ? "知道了" : busy ? "后台更新" : "关闭"),
-            !busy && !ready && h(Button,{variant:"primary","data-primary":true,onClick:()=>void installUpdate()},"重试更新")));
+            h(Button,{variant:"outline",onClick:()=>publish({updateOpen:false})},ready || idle ? "知道了" : busy ? "后台更新" : "关闭"),
+            update.phase==="error" && h(Button,{variant:"primary","data-primary":true,onClick:()=>void installUpdate()},"重试更新")));
       }
       function Overlay() {
         return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h(UpdateDialog),h(ProjectDialog),h("style",null,`
