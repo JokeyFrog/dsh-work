@@ -66,3 +66,5 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 2026-11-19，Codex 对话支持按设置等待第三方 HTTP 503，在同一模型请求恢复。开关默认关闭。设置页展示实际 CLI 入口并支持 Windows、macOS 的本机安装。运行与停止语义见[执行契约](../../../docs/project-harness.md)，验证见[开发记录](../history/20261119-codex-503-and-install.md)。
 
 2026-11-19，模型等待支持退避、单请求停止和显式服务商去重。主控可临时释放执行名额，插件专用 CLI 完成版本检查后再切换。见[执行契约](../../../docs/project-harness.md)和[验证记录](../history/20261119-model-wait-recovery.md)。
+
+2026-11-19，含模型等待恢复的工作台 0.3.11 已在本机加载；真实第三方故障场景沿用[合成 CLI 回归](../history/20261119-model-wait-recovery.md)，本机部署范围见[发布验收](../../../docs/verification/2026-11-19-workbench-0311-release.md)。

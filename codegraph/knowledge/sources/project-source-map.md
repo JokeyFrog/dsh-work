@@ -254,3 +254,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 2026-11-19，模型等待的调度依据[主控推进](../../../docs/controller-progression.md)，请求恢复、CLI 修复与本机验证依据[开发记录](../history/20261119-model-wait-recovery.md)。
 
 2026-11-19，0.3.11 的更新器安装状态与发布准备见[更新契约](../../../docs/plugin-updates.md)和[准备记录](../history/20261119-workbench-0311-preparation.md)。
+
+2026-11-19，工作台 0.3.11 发布、本机加载、数据保留与重启影响依据[发布验收](../../../docs/verification/2026-11-19-workbench-0311-release.md)。
