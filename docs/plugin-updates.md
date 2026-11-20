@@ -4,6 +4,10 @@ updated: 2026-11-20
 ---
 # 插件安装识别与更新发布
 
+## 0.3.13 版本内容（2026-11-20）
+
+DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时允许必需 MCP 完成握手。Windows 用户同步 Home 与项目仓库、更新插件并重启 DSH 后，从项目目录新建会话，即可用 `deployment_transfer(plan)` 验证传输工具。[启动故障与本地验证](../codegraph/knowledge/history/20261120-windows-transfer-mcp.md)
+
 ## 0.3.12 版本内容（2026-11-20）
 
 本版包含私聊消息整理的连续文字合批、事项归属核对和重复扫描优化，以及消息图片批量发送与预览、HikBot 欢迎信息命令补全。消息整理的固定样本和真实模型回放边界见[验证记录](verification/2026-11-19-controller-throughput.md)。[0.3.12 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.12)并在本机 DSH 加载，发布源码、数据保留及草稿变化见[发布验收](verification/2026-11-20-workbench-0312-release.md)。Windows 桌面实机待验。
