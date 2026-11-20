@@ -35,12 +35,18 @@ export class InboxScanner {
   constructor(private cli: HiklinkPort) {}
   async sync(s: State) {
     if (!s.account) return;
-    if (s.inboxScanVersion !== 4) {
+    if ((s.inboxScanVersion ?? 0) < 4) {
       // Rebuild group entries under personal and broadcast mention admission.
       for (const chat of s.chats)
         if (chat.kind === "group") delete s.inboxScans[chat.id];
       s.inbox = s.inbox.filter(i => s.chats.some(c => c.id === i.chatId && c.kind === "direct"));
-      s.inboxScanVersion = 4;
+    }
+    if ((s.inboxScanVersion ?? 0) < 5) {
+      for (const item of s.inbox) {
+        if (item.preview.includes("\uFFFD") || item.senderName.includes("\uFFFD"))
+          delete s.inboxScans[item.chatId];
+      }
+      s.inboxScanVersion = 5;
     }
     const owner = s.account.username,
       cutoff = messageCutoff();

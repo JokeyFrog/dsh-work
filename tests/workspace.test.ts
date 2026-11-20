@@ -680,6 +680,44 @@ test("inbox rescans completed legacy groups for restored broadcast mentions only
   assert.equal(reads, 1, "completed broadcast-aware scans survive restart");
 });
 
+test("inbox refreshes only damaged legacy previews and preserves upstream replacement characters", async t => {
+  const { w, cli, calls } = await fixture(t);
+  w.s.inboxScanVersion = 4;
+  for (const chat of w.s.chats) {
+    w.s.inboxScans[chat.id] = {observedTime: chat.lastTime, beforeSeq: 0, complete: true, scannedAt: chat.lastTime};
+    w.s.inbox.push({chatId: chat.id, messageId: chat.id + ":1", seq: 1, time: chat.lastTime,
+      senderName: "同事", kind: "mention", preview: chat.id === "one" ? "@测��员5 原文�" : "完整"});
+  }
+  w.cli.call = async args => {
+    calls.push(args);
+    assert.equal(args[3], "one");
+    if (args[1] === "detail") return {data: {msgCurrSeq: 1}};
+    return {data: [{seqId: 1, senderUid: "peer", content: "@测试员5 原文�", atWho: "owner", gmtCreated: Date.now()}]};
+  };
+  const scanner = new InboxScanner(cli);
+  await scanner.sync(w.s);
+  assert.equal(w.s.inbox.find(i => i.chatId === "one")?.preview, "@测试员5 原文�");
+  await scanner.sync(w.s);
+  assert.deepEqual(calls.map(args => args[1]), ["detail", "messages"]);
+});
+
+test("opening history restores a damaged cached message from the matching source", async t => {
+  const { w } = await fixture(t);
+  const row = {seqId: 1, content: "@测试员5 原文�", senderName: "测试同事", senderUid: "peer"};
+  const [source] = normalizeMessages([row], "one", "owner");
+  const cached = {...source!, text: "@测��员5 原文�", senderName: "测��同事"};
+  const other = {...cached, id: "two:1", chatId: "two"};
+  w.s.messages.push(cached, other);
+  await w.store.save();
+  w.cli.call = async args => args[1] === "detail" ? {data: {msgCurrSeq: 1}} : {data: [row]};
+  await w.history("one", undefined, undefined, true);
+  const restored = new Store(w.store.root);
+  await restored.load();
+  assert.deepEqual(restored.state.messages.map(m => [m.id, m.text, m.senderName]), [
+    ["one:1", row.content, row.senderName], ["two:1", "@测��员5 原文�", "测��同事"],
+  ]);
+});
+
 test("project creation keeps independent model settings without a workspace; invalid models cannot create a project", async (t) => {
   const { w, host } = await fixture(t);
   host.renameWorkspace = async () => assert.fail("model settings must not rename a target workspace");
