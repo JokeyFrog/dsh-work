@@ -1,5 +1,6 @@
 // @ts-nocheck -- imports refer to the externally installed SDK, resolved by native-chat-fixture.mjs.
 import React,{useRef,useState} from "react";
+const SessionReferenceCase = React.lazy(() => import("./session-reference-fixture").then(module => ({ default: module.SessionReferenceCase })));
 import {createRoot} from "react-dom/client";
 import {Context} from "@deepseek-ai/cordis";
 import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
@@ -46,9 +47,9 @@ const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegist
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);installControllerRecordChat(events);
 let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
 installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}}, async (route, data) => { const response = await fetch("/amr-test-work/api/"+route, {method:"POST", headers:{"Content-Type":"application/json","x-hikwork-client":"1"},body:JSON.stringify(data)}); return response.json(); });
-const dataset=await(await fetch("/native-codex-evidence.json")).json();
 const audit=new URLSearchParams(location.search).get("audit");
-const data=audit&&!["questions","form","cli","metrics"].includes(audit)?dataset.auditCases[audit]:dataset;
+const dataset=audit==="session-reference"?{}:await(await fetch("/native-codex-evidence.json")).json();
+const data=audit&&!["questions","form","cli","metrics","session-reference"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
 const dictionary={"number.thousand":"{value}K","number.million":"{value}M",...chatLocale,...toolLocale,...questionLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
@@ -175,4 +176,4 @@ function FormCase(){
  return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
   useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay","controller-record"]).map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="session-reference"?<SessionReferenceCase/>:audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay","controller-record"]).map(name=><Case key={name} name={name}/>)}</main>);
