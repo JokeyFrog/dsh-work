@@ -83,6 +83,9 @@ export interface Chat {
   preview: string;
   unread: number;
 }
+export function canSendChatMessage(chat: Chat) {
+  return chat.kind === "direct" || chat.kind === "group" || chat.kind === "file-helper";
+}
 export interface Binding {
   chatId: string;
   target: Target;

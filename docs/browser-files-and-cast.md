@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-17
+updated: 2026-11-20
 ---
 # 网页目录、文件与独立投屏
 
@@ -17,7 +17,7 @@ Work 项目目录从原生 useWorkspaces 快照读取已打开本地目标的当
 | 接口 | 内容与边界 |
 |---|---|
 | GET files/content?key=… | 要求 OA 登录，只接受当前账号已登记的附件 key。复用内部下载缓存，返回原始字节、Content-Length、UTF-8 Content-Disposition 附件名；Content-Type 按实际返回文件名通过 mime 4.1.0 解析，未知类型保留 application/octet-stream。100 MB 上限，完成前重验账号。既有 files/download 和 files/preview 保留内部缓存/读图语义。 |
-| POST messages/send-file | 浏览器选择、粘贴或拖入的 File 作为原始请求体；既有幂等、顺序发送和未知回执规则保持。 |
+| POST messages/send-file | 接受当前账号的私聊、群聊和文件传输助手。浏览器选择、粘贴或拖入的 File 作为原始请求体。附件按顺序确认送达，未确认时保留待核对项。 |
 | POST files/upload?folder=…&name=… | 从浏览器选择文件，官方 CLI 使用按账号的临时副本上传，完成后删除临时副本。 |
 
 嵌入 Work 页面通过 `amr-test-work/download-file` 请求父客户端保存，只传 request id、附件 key 和建议名称。父客户端验证同源、当前 Work iframe 身份和请求长度，按 key 读取固定接口，使用原生 `ctx.fileActions.save`；普通浏览器走其浏览器下载分支，桌面走当前窗口的原生保存。父端返回 `amr-test-work/download-result`，包含同一 id、requested/saved/cancelled 和 canReveal 或错误。独立预览采用浏览器 Blob 下载。浏览器 requested 不等于已写入某个路径；界面不再调用宿主 files/open。

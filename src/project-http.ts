@@ -362,7 +362,7 @@ export async function binaryRoute(
     const requestId = z.uuid().parse(url.searchParams.get("requestId"));
     const name = text.max(200).parse(url.searchParams.get("name"));
     const kind = z.enum(["file", "image"]).parse(url.searchParams.get("kind") ?? "file");
-    if (!w.s.chats.some(c=>c.id===chatId && ["direct","group"].includes(c.kind))) throw new Error("请选择当前账号的私聊或群聊");
+    w.requireSendableChat(chatId);
     const result = await w.files.withLocalCopy(req, owner, name,
       (path,digest) => w.sendMessage(owner,chatId,requestId,{path,digest,kind}));
     res.end(JSON.stringify(result));

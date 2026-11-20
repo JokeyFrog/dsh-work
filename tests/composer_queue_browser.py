@@ -149,6 +149,13 @@ def verify_composer_queue(page, goto, shot, checks):
     expect(page.locator('.quoted-bubble').filter(has_text='按这项再核对一次')).to_contain_text('引用 · 测试用户')
     page.get_by_role('button',name='全部会话',exact=False).first.click()
     page.locator('.chat-choice').filter(has_text='文件传输助手').click()
+    composer = page.get_by_role('form', name='发送到 文件传输助手')
+    expect(composer).to_be_visible()
+    field.fill('留给自己的备忘')
+    composer.get_by_role('button', name='发送', exact=True).click()
+    expect(page.locator('.message.own').get_by_text('留给自己的备忘', exact=True)).to_be_visible()
+    expect(field).to_have_value('')
+    checks.append('file helper opens with a composer and shows an unquoted text message in its history')
     photo = page.locator('.message-history article').filter(has_text='测试截图.png').first
     photo.get_by_role('button',name='引用这条消息').click()
     expect(selected.locator('img')).to_be_visible()

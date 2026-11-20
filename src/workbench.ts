@@ -35,6 +35,7 @@ import {
   type HiklinkPort,
 } from "./hiklink.js";
 import type { Cloud, CloudCatalog } from "./cloud.js";
+import { canSendChatMessage } from "./types.js";
 import type {
   Target,
   Harness,
@@ -1926,15 +1927,18 @@ export class Workbench {
     // Independent publication must not hold up message intake or other receipts.
     await Promise.race([Promise.allSettled([...this.deliveries.values()]),new Promise<void>(r=>{const timer=setTimeout(r,1000);timer.unref?.();})]);
   }
+  requireSendableChat(chatId: string) {
+    const chat = this.s.chats.find(c => c.id === chatId);
+    if (!chat || !canSendChatMessage(chat)) throw new Error("请选择当前账号的私聊、群聊或文件传输助手");
+    return chat;
+  }
   async sendMessage(owner: string, chatId: string, requestId: string,
     content: {text: string; reply?: {id:string; text:string}; quote?: {chatId:string; seq:number}} | {path: string; digest: string; kind?: "file" | "image"}) {
     return this.serial(async () => {
       this.requireLogin();
       if (this.s.account!.username !== owner) throw new Error("账号已变化，请重新发送");
-      const chat = this.s.chats.find(c => c.id === chatId);
+      const chat = this.requireSendableChat(chatId);
       const quote = "text" in content ? content.quote : undefined;
-      if (!chat || (!["direct", "group"].includes(chat.kind) && !(quote && chat.kind === "file-helper")))
-        throw new Error("请选择当前账号的私聊或群聊，文件传输助手可发送引用回复");
       if (quote && (quote.chatId !== chatId || !Number.isSafeInteger(quote.seq) || quote.seq < 1))
         throw new Error("引用必须来自当前会话");
       if (quote && "text" in content && content.reply) throw new Error("请选择引用回复或采用建议草稿");
