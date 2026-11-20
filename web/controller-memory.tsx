@@ -1,3 +1,4 @@
+import { canLinkMemory, matchProjectMemories, projectKey, sameRepository } from "../src/project-memory-match.js";
 import React, { useEffect, useState } from "react";
 import { ChevronRight, Folder, MessagesSquare, Play, RefreshCw, Search, Square, X } from "lucide-react";
 import type { MemoryQuery, MemoryResult } from "../src/controller-memory-browser.js";
@@ -74,7 +75,14 @@ function Projects({ projects, s, ...source }: Source & { projects: Data<"index">
     finally { setLinking(false); }
   }
   if (!project) return <p className="memory-feedback">暂无项目记忆。</p>;
-  const mapped = targets.find(t => (t.memorySourceKey ?? JSON.stringify(["local", t.id])) === project.key);
+  const { matches } = matchProjectMemories(s.projects, projects);
+  const mapped = targets.find(t => matches.get(t.id)?.key === project.key);
+  const cloudRepo = project.repository;
+  const ambiguous = !mapped && cloudRepo && targets.some(t => t.repository && canLinkMemory(t, project) && sameRepository(t.repository, cloudRepo));
+  const changed = targets.some(t => t.repositoryChanged && projectKey(t) === project.key);
+  const choices = targets.filter(t => canLinkMemory(t, project) && (!mapped || t === mapped));
+  const repo = project.repository ?? mapped?.repository;
+  const byRepository = !!project.repository && !!mapped?.repository && sameRepository(mapped.repository, project.repository);
   function choose(key: string) { setSelected(key); setLinkError(""); }
   return <div className="cloud-projects">
     <nav className="memory-project-list" aria-label="云端项目">
@@ -88,15 +96,17 @@ function Projects({ projects, s, ...source }: Source & { projects: Data<"index">
     </label>
     <article key={project.key} className="cloud-project-detail" aria-label={project.name}>
       <h3>{project.name}</h3>
+      {repo && <p className="cloud-repo-identity">{project.repository ? "仓库" : "本机仓库"} · {repo.host}/{repo.path}{repo.directory && " · " + repo.directory}</p>}
       {s.handoff?.phase === "standby" && project.key.startsWith('["local",') && <details className="cloud-project-binding">
-        <summary>本地项目关联</summary>
+        <summary>本地项目关联{mapped ? " · " + (byRepository ? "仓库匹配" : "已关联") + " · " + mapped.name : ambiguous ? " · 请选择对应项目" : ""}</summary>
         <label className="memory-link-project">接管时恢复到
           <select aria-label={"关联 " + project.name} value={linked?.key === project.key ? linked.id : mapped?.id ?? ""}
-            disabled={linking || !targets.length} onChange={e => void link(project.key, e.target.value)}>
-            <option value="" disabled>{targets.length ? "选择本地项目" : "暂无本地项目"}</option>
-            {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            disabled={linking || !choices.length} onChange={e => void link(project.key, e.target.value)}>
+            <option value="" disabled>{choices.length ? "选择本地项目" : "没有可关联的本地项目"}</option>
+            {choices.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </label>
+        {changed && <p>本机项目的仓库或子目录已变化，请核对工作目录后再恢复。</p>}
         {linkError && <p role="alert">{linkError}</p>}
       </details>}
       <div className="cloud-reading-area" role="region" aria-label="项目记忆正文" tabIndex={0}>

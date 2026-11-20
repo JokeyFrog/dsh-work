@@ -291,6 +291,11 @@ const seed = () => {
       {id:controllerId,name:"主控 Agent",target,assistant,policies:[],botMessages:[],memory:"",createdAt:now,chatSessionId:"controller-empty-0",
         controller:{enabled:false,intervalSeconds:60,maxWorkers:3,preferences:"",rules:[],memories:[],since:now,phase:"idle",context:{sessions:[{id:"controller-history-0",startedAt:now-1000,archivedAt:now},{id:"controller-empty-0",startedAt:now}]}}}
     ];
+    if (browserMemory) {
+      const repository = { host: "gitlab.example.test", path: "quality/devices", directory: "integration" };
+      browserMemory.projects[7]!.repository = repository;
+      state.projects[0]!.repository = repository;
+    }
     state.todos[1]!.projectId = workerId;
     if (process.env.FIXTURE_MERGE === "1") {
       const todo=state.todos[1]!;

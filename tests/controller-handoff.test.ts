@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import {
   encodeCheckpoint,
   decodeCheckpoint,
   captureCheckpoint,
+  restoreCheckpoint,
   projectKey,
 } from "../src/controller-checkpoint.js";
 import { contextState } from "../src/controller-context.js";
@@ -148,6 +150,45 @@ test("standby rejects native and scheduled work, connection failure leaves the t
   await assert.rejects(w.controller.run("离线后输入"), /手动启动/);
 });
 
+test("legacy snapshots are enriched by the source and manual linking restores only the selected target on the same base", async t => {
+  const a = await terminal(t), b = await terminal(t);
+  const legacy = await captureCheckpoint(a.w.s, a.controller);
+  legacy.memories.push({fact:"范围事实",scope:a.local.id,messageIds:[]});
+  a.local.repository = { host: "example.test", path: "team/repo", directory: "" };
+  const enriched = await captureCheckpoint(a.w.s, a.controller, legacy);
+  assert.equal(enriched.projects.length, 1);
+  assert.equal(enriched.projects[0]?.key, legacy.projects[0]?.key);
+  assert.deepEqual(enriched.projects[0]?.repository?.path, "team/repo");
+  assert.equal(legacy.projects[0]?.repository, undefined);
+  b.w.memory.panel = async path => path.endsWith("/status") ? {revision:1,active:false} :
+    {revision:1,data:encodeCheckpoint(legacy)};
+  await b.w.handoff!.refresh();
+  await restoreCheckpoint(b.w.s, b.controller, legacy);
+  assert.equal(b.local.memorySourceKey, undefined);
+  b.local.memory = "模板";
+  b.controller.controller!.preferences = "尚未上传的习惯";
+  await projectRoute(b.w, "controller/link-memory", false, {targetId:b.local.id, key:projectKey(a.local)});
+  assert.equal((await captureCheckpoint(b.w.s,b.controller,legacy)).projects[0]?.memory, a.local.memory);
+  await restoreCheckpoint(b.w.s, b.controller, legacy, true);
+  assert.equal(b.local.memory, a.local.memory);
+  assert.equal(b.local.memoryRestorePending, undefined);
+  assert.equal(b.controller.controller!.preferences, "尚未上传的习惯");
+  assert.equal(b.controller.controller!.memories[0]?.scope,b.local.id);
+});
+
+test("an origin change cannot publish local edits over the previous repository or its scoped facts", async t => {
+  const {w, controller, local} = await terminal(t);
+  local.repository = {host:"gitlab.example.test", path:"team/repo", directory:""};
+  controller.controller!.memories = [{fact:"原仓库事实",scope:local.id,messageIds:[]}];
+  const saved = await captureCheckpoint(w.s,controller);
+  local.repositoryChanged = true;
+  local.memory = "另一个仓库的正文";
+  controller.controller!.memories = [{fact:"其他事实",scope:local.id,messageIds:[]}];
+  const after = await captureCheckpoint(w.s,controller,saved);
+  assert.deepEqual(after.projects,saved.projects);
+  assert.deepEqual(after.memories,saved.memories);
+});
+
 // The integration fixture exposes only synthetic identities on loopback and uses a fresh PostgreSQL schema.
 test(
   "two independent Work directories exchange memories through the real Panel and file node",
@@ -170,15 +211,22 @@ test(
         expiresAt: Date.now() + 60000,
       });
     }
+    // Independent registrations use different names, paths, workspace IDs and Git transports.
+    for (const [terminal, origin] of [[a, "git@gitlab.example.test:team/tools.git"], [b, "https://gitlab.example.test/team/tools.git"]] as const) {
+      execFileSync("git", ["init", "-q", terminal.w.store.root]);
+      execFileSync("git", ["-C", terminal.w.store.root, "remote", "add", "origin", origin]);
+    }
     await projectRoute(a.w, "controller/start", false, {});
     assert.equal(a.w.handoff!.status.phase, "running");
-    await b.w.handoff!.refresh();
+    b.w.s.projects = b.w.s.projects.filter(p => p !== b.local);
+    const workspace = { id: randomUUID(), name: "终端乙的工作目录", path: b.w.store.root };
+    b.w.host.projects = async () => [workspace];
+    b.local = await b.w.createProject({ id: randomUUID(), provider: "test", model: "test", chatIds: [],
+      target: { kind: "local", workspaceId: workspace.id, name: workspace.name, path: workspace.path } });
     assert.equal(b.w.handoff!.view?.preferences, "先列证据");
     assert.equal(b.w.controllerSignal.aborted, true);
-    await projectRoute(b.w, "controller/link-memory", false, {
-      targetId: b.local.id,
-      key: projectKey(a.local),
-    });
+    assert.equal(b.local.memorySourceKey, projectKey(a.local));
+    assert.equal(await readFile(join(b.local.assistant.path, "MEMORY.md"), "utf8"), a.local.memory);
     const old = a.w.controllerSignal;
     a.w.s.triaged.push("chat:15");
     a.local.memory = "已核对的项目资料";
@@ -218,6 +266,8 @@ test(
       "已核对的项目资料",
     );
     assert.equal(b.controller.controller!.memories[0]?.scope, b.local.id);
+    assert.equal(b.w.handoff!.view?.projects.length, 1);
+    assert.equal(b.w.handoff!.view?.projects[0]?.id, a.local.id);
     assert.ok(b.w.s.triaged.includes("chat:15"));
     assert.equal(b.w.handoff!.view?.rounds[0]?.summary, "回归完成");
     assert.equal(contextState(b.controller).summaryProgress?.offset, 1);

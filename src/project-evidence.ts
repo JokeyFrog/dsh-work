@@ -1,25 +1,16 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { readProjectCommand } from "./project-command.js";
 import { open, readdir, realpath } from "node:fs/promises";
-import { delimiter, isAbsolute, join, relative, posix } from "node:path";
-import { homedir } from "node:os";
+import { isAbsolute, join, relative, posix } from "node:path";
 import { mergedGitLabCandidates, readLinkedRequests, recentRequests, includesRevision } from "./pull-request-tracking.js";
 import { repository } from "./code-delivery.js";
 import type { Todo, WorkProject } from "./types.js";
 import { digest } from "./controller-context.js";
-import { commandLaunch } from "./host-platform.js";
 import { availableEvidence, fullRevision, type ActivitySource, type MergeDiff, type ProjectActivity, type ProjectEvidence } from "./project-activity.js";
 
-const exec = promisify(execFile);
 const privateSourcePath=/(?:^|\/)(?:\.[^/]+|[^/]*(?:credential|secret|password)[^/]*|[^/]+\.(?:pem|key|p12|env))(?:\/|$)/i;
 const privateSourceText=/(?:password|passwd|credential|api[_-]?key|access[_-]?token|authorization|bearer\s|private key|密码|口令|密钥)/i;
 function projectCommand(cwd: string, signal: AbortSignal) {
-  const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin")].filter(Boolean).join(delimiter);
-  const env = { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
-  return async (cmd: string, args: string[]) => {
-    const launch = await commandLaunch(cmd, { env, cwd });
-    return (await exec(launch.command, [...launch.args, ...args], { cwd, signal, timeout: 8000, maxBuffer: 1024 * 1024, env: launch.env })).stdout.trim();
-  };
+  return async (cmd: string, args: string[]) => (await readProjectCommand(cwd, cmd, args, 8000, signal)).trim();
 }
 
 function repositoryApi(repo: ReturnType<typeof repository> | undefined, run: ReturnType<typeof projectCommand>) {

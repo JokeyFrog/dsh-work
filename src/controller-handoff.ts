@@ -1,3 +1,5 @@
+import { inspectProjectRepositories } from "./project-repository.js";
+import { matchProjectMemories, projectKey } from "./project-memory-match.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -271,16 +273,23 @@ export class ControllerHandoff {
         this.assert(s);
         if (this.phase !== "restoring" || this.w.controller.project !== p)
           throw Error("主控配置已变化");
+        await inspectProjectRepositories(this.w.s.projects, true);
+        this.assert(s);
         const local = p.controller!.cloudCheckpoint;
         const hash = row.value && digest(row.value);
         // A restart from the same base keeps newer durable local work. A different
         // remote head wins on takeover; preserve the previous local memory first.
-        if (
-          row.value &&
-          !(local?.revision === row.revision && local.hash === hash)
-        ) {
-          await preserveCheckpoint(this.w.s, p);
-          await restoreCheckpoint(this.w.s, p, row.value);
+        if (row.value) {
+          const sameBase = local?.revision === row.revision && local.hash === hash;
+          const { matches } = matchProjectMemories(this.w.s.projects, row.value.projects);
+          const newBinding = this.w.s.projects.some(item => {
+            const matched = matches.get(item.id);
+            return matched && (matched.key !== projectKey(item) || item.memoryRestorePending);
+          });
+          if (!sameBase || newBinding) {
+            await preserveCheckpoint(this.w.s, p);
+            await restoreCheckpoint(this.w.s, p, row.value, sameBase);
+          }
         }
         this.assert(s);
         this.cached = row.value;
@@ -362,6 +371,8 @@ export class ControllerHandoff {
       };
       if (s.pending) await publish();
       const value = await this.w.serial(async () => {
+        this.assert(s);
+        await inspectProjectRepositories(this.w.s.projects, false);
         this.assert(s);
         return captureCheckpoint(
           this.w.s,

@@ -1,3 +1,5 @@
+import { inspectProjectRepositories } from "./project-repository.js";
+import { matchProjectMemories, projectKey } from "./project-memory-match.js";
 import { restoreImageReading } from "./controller-checkpoint.js";
 import type { ControllerHandoff } from "./controller-handoff.js";
 import { ControllerWorkerWaits } from "./controller-worker-waits.js";
@@ -219,6 +221,7 @@ export class Workbench {
   }
   async init() {
     await this.store.load();
+    if (this.s.account && await inspectProjectRepositories(this.s.projects, true)) await this.store.save();
     this.bindControllerHistory();
     await this.cloud.load();
     await this.files.load();
@@ -444,6 +447,7 @@ export class Workbench {
         restored.inboxScans ??= {};
         this.store.state = migrateState(restored);
       }
+      await inspectProjectRepositories(this.s.projects, true);
       this.s.owner = username;
       this.s.account = { username, network, status: "verified" };
       await this.syncAssistantNames();
@@ -597,8 +601,12 @@ export class Workbench {
     reasoningEffort?: string;
     harness?: Harness;
   }) {
+    const owner = this.s.account?.username;
+    if (owner && this.handoff && !this.s.projects.some(p => p.id === input.id))
+      await this.handoff.refresh().catch(() => {});
     return this.serial(async () => {
       this.requireLogin();
+      if (this.s.account?.username !== owner) throw Error("登录账号已切换");
       const existing = this.s.projects.find((p) => p.id === input.id);
       if (existing) return existing;
       const { projectName, targetName } = await this.validateTarget(input.target);
@@ -624,7 +632,6 @@ export class Workbench {
       const path = join(this.store.root, "projects", account, input.id);
       await mkdir(path, { recursive: true, mode: 0o700 });
       const memory = `# ${projectName}\n\n执行目标：${targetName}\n\n仅记录本项目已确认的事实、待办和执行回执。\n`;
-      await writeFile(join(path, "MEMORY.md"), memory, { mode: 0o600 });
       const p: WorkProject = {
         harness: input.harness ?? "dsh",
         id: input.id,
@@ -643,6 +650,18 @@ export class Workbench {
         botMessages: [],
         memory,
       };
+      await inspectProjectRepositories([p], true);
+      const snapshot = this.handoff?.view;
+      const remote = snapshot && matchProjectMemories([...this.s.projects, p], snapshot.projects).matches.get(p.id);
+      if (remote) {
+        p.memory = remote.memory;
+        if (p.target.kind === "local" && remote.key !== projectKey(p)) p.memorySourceKey = remote.key;
+      }
+      await writeFile(join(path, "MEMORY.md"), p.memory, { mode: 0o600 });
+      if (remote) {
+        for (const fact of this.controller.project?.controller?.memories ?? [])
+          if (fact.scope === remote.id) fact.scope = p.id;
+      }
       this.s.projects.push(p);
       await refreshProjectProfiles(this);
       this.associateInternal(p, input.chatIds);

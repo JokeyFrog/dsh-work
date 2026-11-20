@@ -1,5 +1,6 @@
 import { browseMemory, memoryQuery } from "./controller-memory-browser.js";
-import { projectKey } from "./controller-checkpoint.js";
+import { canLinkMemory, matchProjectMemories, projectKey } from "./project-memory-match.js";
+import { inspectProjectRepositories } from "./project-repository.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
 import { readRemoteCommitEvidence } from "./project-evidence.js";
@@ -31,11 +32,16 @@ export async function projectRoute(
     const {targetId,key}=z.object({targetId:text,key:z.string().max(1024)}).strict().parse(input);
     return w.serial(async()=>{
       const cloud=w.handoff, target=w.s.projects.find(p=>p.id===targetId && !p.controller && p.target.kind==="local");
-      if (!cloud || cloud.status.phase!=="standby" || !target || !cloud.view?.projects.some(p=>p.key===key && p.key.startsWith('["local",'))) throw Error("请在主控停止时选择云端记忆和本地项目");
-      if (w.s.projects.some(p=>!p.controller && p!==target && projectKey(p)===key)) throw Error("这份记忆已关联其他项目");
-      target.memorySourceKey=key;
-      const controller=w.controller.project?.controller;
-      if(controller) delete controller.cloudCheckpoint;
+      const row = cloud?.view?.projects.find(p => p.key === key);
+      if (!cloud || cloud.status.phase !== "standby" || !target || !row) throw Error("请在主控停止时选择云端记忆和本地项目");
+      await inspectProjectRepositories([target], true);
+      if (cloud.status.phase !== "standby" || cloud.view?.projects.find(p => p.key === key) !== row)
+        throw Error("云端主控或记忆已变化，请刷新后重试");
+      if (!canLinkMemory(target, row)) throw Error("仓库或项目子目录不一致，无法关联这份记忆");
+      const { matches } = matchProjectMemories(w.s.projects, cloud.view.projects);
+      if (w.s.projects.some(p => !p.controller && p !== target && (projectKey(p) === key || matches.get(p.id)?.key === key))) throw Error("这份记忆已关联其他项目");
+      target.memorySourceKey = key;
+      target.memoryRestorePending = true;
       await w.store.save();
       return {ok:true};
     });
