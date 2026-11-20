@@ -24,6 +24,7 @@ export class MemoryTools {
   private agents = new Map<string, { key: string; dispose: (() => void)[] }>();
   constructor(private w: Workbench, private ctx: any) {}
   private controller(agent: any) {
+    this.w.handoff?.signal.throwIfAborted();
     if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心查询仅能由当前主控对话执行');
   }
   private clear(id: string) {

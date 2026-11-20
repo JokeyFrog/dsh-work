@@ -189,6 +189,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
                 avatarAvailable: Boolean(avatarUrl || b.avatarId),
               }))
             : [],
+          handoff: workbench.s.account ? workbench.handoff?.status : undefined,
           hostAvailable: workbench.host.available,
           cloudConnected: Boolean(workbench.s.account && workbench.cloud.base),
           mode: "live",

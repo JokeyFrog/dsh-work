@@ -475,7 +475,7 @@ function App() {
               {view === "memory" && <MemoryCenterPanel key={s.account?.username} s={s} />}
               {view === "controller" && (
                 <ControllerPanel
-                  key={s.projects.find((p) => p.controller)?.id ?? "setup"}
+                  key={JSON.stringify([s.account?.username,s.projects.find((p) => p.controller)?.id])}
                   s={s}
                   catalog={catalog}
                   run={run}

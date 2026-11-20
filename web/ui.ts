@@ -1,6 +1,7 @@
 import type { State, Model } from "../src/types.js";
 import type { WorkProgress } from "../src/work-progress.js";
 export type Snapshot = State & {
+  handoff?: import("../src/controller-handoff.js").ControllerHandoff["status"];
   controllerWorkerCount?: number;
   controllerHistoryCount?: number;
   backgroundActivity?: import("../src/controller.js").Controller["backgroundActivity"];

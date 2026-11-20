@@ -273,7 +273,12 @@ export class Controller {
       return p;
     });
   }
+  async settled() {
+    await Promise.allSettled([this.tail,this.conversationTail,this.messageBatch,this.reviewBatch,this.advancing,
+      this.catalogWork,this.supervising,this.maintenance,this.unanswered.completion]);
+  }
   async initialize() {
+    if(this.w.controllerSignal.aborted) return;
     const p = this.project, owner = this.w.s.account?.username;
     if (!owner || !p?.controller) return;
     const signal = this.w.controllerSignal;
@@ -446,6 +451,7 @@ export class Controller {
     return task;
   }
   refreshCatalog() {
+    if(this.w.controllerSignal.aborted) return Promise.resolve();
     if (this.catalogWork) { void this.assessCatalog().catch(() => {}); return this.catalogWork; }
     const w = this.w, p = this.project, signal = w.controllerSignal;
     if (!p?.controller?.enabled || p.controller.pendingConfiguration || !w.s.account || w.s.paused || signal.aborted) return Promise.resolve();
@@ -532,6 +538,7 @@ export class Controller {
     return this.supervising;
   }
   drain() {
+    if(this.w.controllerSignal.aborted) return Promise.resolve();
     this.messagePool.wake(); this.reviewPool.wake();
     if (this.draining && this.messageDrain && this.reviewDrain) return this.draining;
     const messages = this.messageDrain ??= this.drainTurns(false).finally(() => { this.messageDrain = undefined; });
@@ -620,6 +627,7 @@ export class Controller {
     });
   }
   run(text?: string, channel?: ControllerChannel, sourceId?: string, event?: LifecycleEvent): Promise<string | undefined> {
+    if(this.w.controllerSignal.aborted) return Promise.reject(this.w.controllerSignal.reason);
     if (event) return this.runReviews([event]);
     if (!text && (this.queued || this.conversationQueued || this.messageBatch)) return Promise.resolve(undefined);
     const owner = this.w.s.account?.username, signal = this.w.controllerSignal;
@@ -1338,7 +1346,7 @@ export class Controller {
     }
   }
   advance() {
-    this.w.controllerSignal.throwIfAborted();
+    if(this.w.controllerSignal.aborted) return Promise.resolve();
     // Handoff must not keep the UI busy behind a slow extraction request.
     // Dispatch rechecks current identity, pause and capacity under w.serial.
     if (this.advancing) { this.advancementPool.wake(); return this.advancing; }

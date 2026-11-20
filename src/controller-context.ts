@@ -39,6 +39,7 @@ export interface ContextCheckpoint {
   createdAt: number;
 }
 export interface ControllerContextState {
+  remoteRounds?: import("./controller-checkpoint.js").ControllerCheckpoint["rounds"];
   retrievalPlans?: Record<string, {at:number; requests:import("./controller-schema.js").ContextRequest[]}>;
   lifecycle?: import("./controller-lifecycle.js").LifecycleState;
   messageRetries?: Record<string, import("./controller-retries.js").EvidenceRetry>;
@@ -180,6 +181,9 @@ export function assembleContext(s: State, p: WorkProject, messages: Message[], h
       if (count(input) > limit - 512 || count(input) - before > quota) { target.pop(); input.omitted[key] = (input.omitted[key] ?? 0) + 1; }
     }
   };
+  const remoteRounds = contextState(p).remoteRounds ?? [];
+  add("workHistory", remoteRounds.filter(row => !s.blockedChatIds?.includes(row.chatId) && row.time >= (s.chatResumedAt?.[row.chatId] ?? 0) && relevance(row.summary,query)>0)
+    .sort((a,b)=>relevance(b.summary,query)-relevance(a.summary,query) || b.time-a.time).slice(0,12));
   const todos = visible
     .map(t => ({ answers:t.answers, questionResolutions:t.questionResolutions, id: t.id, chatId: t.chatId, latestEvidenceAt: Math.max(0, ...t.messageIds.map(id => sources.get(id)?.time ?? 0)), title: t.title, topic: t.topic, state: t.state, closure: t.closure, transitions: t.transitions, projectId: t.projectId, detail: t.detail, steps: t.steps, suggestion: t.suggestion, questions: t.questions, sourceQuestions: t.sourceQuestions, sourceClarification:t.sourceClarification, autoAdvance: t.autoAdvance, feedbackOnly: t.feedbackOnly, deploymentNoticeHistory:t.deploymentNoticeHistory, followupAction: t.followupAction, confirmedProject: t.confirmedProject, clarificationHistory: s.replies.filter(r => r.clarification?.todoId === t.id).slice(-5).map(r => ({ state:r.state, text:r.text, sentAt:r.sentAt, review:r.clarification?.review })), acceptance: t.acceptance, contextComplexity: t.contextComplexity, progression: t.progression, needsClarification: t.needsClarification, messageIds: t.messageIds }));
   // Identity and current content of tracked work are mandatory. The caller can

@@ -146,6 +146,7 @@ export interface ControllerConfiguration {
   rules: DispatchRule[];
 }
 export interface ControllerState {
+  cloudCheckpoint?: {revision:number; hash:string};
   autoReplyEnabled?: boolean;
   workModels?: ControllerModels;
   replyReview?: { manualSources?: string[]; checked: Record<string, { version: string; retryAt?: number; error?: string; checkedAt?:number;
@@ -175,6 +176,7 @@ export interface ControllerState {
   context?: ControllerContextState;
 }
 export interface WorkProject {
+  memorySourceKey?: string;
   harness?: Harness;
   sshLogin?: import("./controller-credentials.js").ProjectLogin;
   activity?: import("./project-activity.js").ProjectActivity;
@@ -432,6 +434,7 @@ export interface WorkerImage {
   sourceId: string;
 }
 export interface Host {
+  stopControllerTurns?(): Promise<void>;
   available: boolean;
   projects(): Promise<{ id: string; name: string; path: string }[]>;
   projectConversations?(target: Extract<Target, { kind: "local" }>, signal: AbortSignal): Promise<{ id: string; title: string; running: boolean }[]>;

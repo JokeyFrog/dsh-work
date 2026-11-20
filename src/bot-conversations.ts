@@ -34,7 +34,7 @@ export class BotConversations {
       await this.w.store.save();
       return "已解除对话关联，后续普通消息由项目助理处理。";
     });
-    const rows = await this.w.host.projectConversations(target, this.w.controllerSignal);
+    const rows = await this.w.host.projectConversations(target, (this.w.accountSignal ?? this.w.controllerSignal));
     if (!current()) throw Error("通道关联已变化，请重新操作。");
     if (!selector) {
       const selected = binding.conversation;
@@ -67,7 +67,7 @@ export class BotConversations {
     const existing = p.botMessages.find(m => m.id === message.id);
     if (existing?.conversation && (existing.conversation.selectionId !== selected.selectionId || existing.conversation.textHash !== digest(message.text.trim())))
       return "这条消息的原关联对话已变化，请确认当前对话后重新发送。";
-    const rows = await this.w.host.projectConversations(target, this.w.controllerSignal);
+    const rows = await this.w.host.projectConversations(target, (this.w.accountSignal ?? this.w.controllerSignal));
     if (!current()) throw Error("通道或关联对话已变化，已停止投递。");
     if (!rows.some(row => row.id === selected.sessionId)) return "关联对话已归档、移除或不属于当前项目，请使用 /switch 重新选择。";
     const receipt = await this.w.serial(async () => {
@@ -81,7 +81,7 @@ export class BotConversations {
     });
     let answer: string;
     try {
-      answer = await this.w.host.promptProjectConversation(target, receipt.conversation!.sessionId, redactLogin(message.text.trim()), receipt.conversation!.requestId, this.w.controllerSignal);
+      answer = await this.w.host.promptProjectConversation(target, receipt.conversation!.sessionId, redactLogin(message.text.trim()), receipt.conversation!.requestId, (this.w.accountSignal ?? this.w.controllerSignal));
     } catch (error) {
       if (!current()) throw Error("通道或关联对话已变化，已停止回复。");
       answer = error instanceof Error ? error.message : "未取得确定的对话回执，请在 DSH 原对话核对后再发送。";

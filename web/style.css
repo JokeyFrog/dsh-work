@@ -3057,3 +3057,6 @@ dialog::backdrop {
 .platform-connection-editor form>button { justify-self:start;min-height:32px;font-size:13px }
 .platform-connection-error { color:var(--danger);font-size:13px;line-height:21px;margin:0 0 12px }
 @media(max-width:760px) { .platform-connections .memory-platforms { grid-template-columns:minmax(0,1fr) }.account-sync-details { grid-template-columns:minmax(0,1fr);gap:14px }.account-profile-row { align-items:flex-start }.preferences-page .settings-logout { margin-left:0 } }
+
+.controller-cloud-memory pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.controller-cloud-memory details { margin-block: .4rem; }

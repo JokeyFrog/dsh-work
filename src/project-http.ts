@@ -1,3 +1,4 @@
+import { projectKey } from "./controller-checkpoint.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
 import { readRemoteCommitEvidence } from "./project-evidence.js";
@@ -24,6 +25,35 @@ export async function projectRoute(
   read: boolean,
   input: unknown,
 ) {
+  if (!read && route==="controller/link-memory") {
+    w.requireLogin();
+    const {targetId,key}=z.object({targetId:text,key:z.string().max(1024)}).strict().parse(input);
+    return w.serial(async()=>{
+      const cloud=w.handoff, target=w.s.projects.find(p=>p.id===targetId && !p.controller && p.target.kind==="local");
+      if (!cloud || cloud.status.phase!=="standby" || !target || !cloud.view?.projects.some(p=>p.key===key && p.key.startsWith('["local",'))) throw Error("请在主控停止时选择云端记忆和本地项目");
+      if (w.s.projects.some(p=>!p.controller && p!==target && projectKey(p)===key)) throw Error("这份记忆已关联其他项目");
+      target.memorySourceKey=key;
+      const controller=w.controller.project?.controller;
+      if(controller) delete controller.cloudCheckpoint;
+      await w.store.save();
+      return {ok:true};
+    });
+  }
+  if (!read && ["controller/start","controller/stop","controller/cloud-memory"].includes(route)) {
+    w.requireLogin();
+    z.object({}).strict().parse(input);
+    if (!w.handoff) throw Error("当前工作台未连接主控协调服务");
+    if (route === "controller/cloud-memory") {
+      await w.handoff.refresh();
+      const data=w.handoff.view;
+      if(!data) return null;
+      return {preferences:data.preferences,memories:data.memories,projects:data.projects,rounds:data.rounds,
+        completed:data.triaged.length,partial:data.partial && {offset:data.partial.offset,total:data.partial.total}};
+    }
+    if (route === "controller/start") await w.handoff.start();
+    else await w.handoff.stop();
+    return w.handoff.status;
+  }
   if (!read && route === "sessions/harness") {
     const { sessionId } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/) }).strict().parse(input);
     return { selection: await w.host.conversationHarness?.(sessionId) ?? null };

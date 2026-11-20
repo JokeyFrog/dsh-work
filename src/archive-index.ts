@@ -62,8 +62,14 @@ export class ArchiveIndex {
       } catch(error) { db.exec("ROLLBACK"); throw error; }
     });
   }
+  roundSummaries() {
+    return this.query("rounds", []);
+  }
   async search(kind: "messages" | "rounds", words: string[], chatId?:string) {
     if (!words.length) return [];
+    return this.query(kind, words, chatId);
+  }
+  private async query(kind: "messages" | "rounds", words: string[], chatId?:string) {
     return this.database(async db => {
       const directory = join(this.root,"context",kind);
       let info;
@@ -106,9 +112,9 @@ export class ArchiveIndex {
           db.exec("COMMIT");
         } catch(error) { db.exec("ROLLBACK"); throw error; }
       }
-      return db.prepare(`SELECT value FROM documents WHERE kind=? AND (? IS NULL OR json_extract(value,'$.chatId')=?) AND EXISTS
-        (SELECT 1 FROM json_each(?) AS term WHERE instr(documents.text,term.value)>0) ORDER BY file,id`)
-        .all(kind,chatId??null,chatId??null,JSON.stringify([...new Set(words)])).map(row=>JSON.parse(row.value as string));
+      return db.prepare(`SELECT value FROM documents WHERE kind=? AND (? IS NULL OR json_extract(value,'$.chatId')=?) AND (? OR EXISTS
+        (SELECT 1 FROM json_each(?) AS term WHERE instr(documents.text,term.value)>0)) ORDER BY file,id`)
+        .all(kind,chatId??null,chatId??null,Number(!words.length),JSON.stringify([...new Set(words)])).map(row=>JSON.parse(row.value as string));
     });
   }
 }

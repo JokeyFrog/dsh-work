@@ -55,3 +55,7 @@ Work 待办下的记忆中心使用插件原生界面，通过 `http://10.43.104
 本轮主控安装残留清理见[清理验证](verification/2026-11-13-memory-install-controller-cleanup.md)。新链路实际检查见[原生页面与项目安装验证](verification/2026-11-13-memory-native-resources.md)，紧凑卡片布局见[界面验证](verification/2026-11-13-memory-center-layout.md)。先前嵌入页面和主控交接的记录仅说明当时实现，不能作为当前需求验收。
 
 当前主控在暂停状态下恢复时，宿主会预先登记知识库和技能查询。DSH 每次构建模型请求、工作台每次执行工具时各自核对当前主控、账号与暂停状态。恢复同步后的第一轮便可查询。验证见[主控恢复验收](verification/2026-11-18-controller-session-recovery.md)。
+
+## 跨终端主控记忆
+
+同一 OA 用户的多个终端共用文件服务内的私有检查点。插件经现有中心 SSO 连接调用固定的主控接口，Work 页支持只读查看和手动接管。同步字段、项目匹配、停机及恢复见[主控跨终端记忆与接管](controller-handoff.md)。

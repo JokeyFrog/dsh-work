@@ -1,3 +1,5 @@
+import { restoreImageReading } from "./controller-checkpoint.js";
+import type { ControllerHandoff } from "./controller-handoff.js";
 import { ControllerWorkerWaits } from "./controller-worker-waits.js";
 import { ControllerOutbox } from "./controller-outbox.js";
 import { PeriodicTask } from "./periodic-task.js";
@@ -105,6 +107,14 @@ export function matchingPolicy(
   );
 }
 export class Workbench {
+  handoff?: ControllerHandoff;
+  get accountSignal() { return this.abort.signal; }
+  private bindControllerHistory() {
+    const p=this.controller.project;
+    if (!p || !this.handoff) return;
+    const ids=new Set([p.chatSessionId,...(p.controller?.context?.sessions ?? []).map(row=>row.id)]);
+    for(const id of ids) if(id)this.controller.sessions.bind(id);
+  }
   readonly workerWaits = new ControllerWorkerWaits(() => this.s, () => this.controllerSignal, () => {
     if (this.started && !this.stopped && !this.controllerSignal.aborted) void this.controller.advance().catch(() => {});
   });
@@ -158,7 +168,7 @@ export class Workbench {
   controller = new Controller(this);
   credentials = new ControllerCredentials(this);
   get controllerSignal() {
-    return this.abort.signal;
+    return this.handoff?.signal ?? this.abort.signal;
   }
   files: FileTransfers;
   bots: BotClient;
@@ -187,6 +197,7 @@ export class Workbench {
     host.onControllerInput?.(async (sessionId, text, sourceId) => {
       if (!this.s.account || this.s.paused || sessionId !== this.controller.project?.chatSessionId)
         return redactLogin(text);
+      this.controllerSignal.throwIfAborted();
       return this.credentials.prepare(text, sourceId);
     });
     host.onControllerRecord?.(id => {
@@ -208,6 +219,7 @@ export class Workbench {
   }
   async init() {
     await this.store.load();
+    this.bindControllerHistory();
     await this.cloud.load();
     await this.files.load();
     await this.bots.load();
@@ -231,6 +243,7 @@ export class Workbench {
     if (this.started || this.stopped) return;
     this.started = true;
     this.memory.start();
+    this.handoff?.observe();
     this.synchronization.start(1000);
     this.supervision.start(1000);
     this.notificationDelivery.start(1000);
@@ -258,8 +271,8 @@ export class Workbench {
           }
         });
   }
-  stop() {
-    this.memory.stop();
+  async stop() {
+    const closed = this.handoff?.close();
     this.stopped = true;
     this.synchronization.stop();
     this.supervision.stop();
@@ -268,7 +281,7 @@ export class Workbench {
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
-    return Promise.all([castStopped, this.store.dispose()]).then(() => undefined);
+    try { await closed; } finally { this.memory.stop(); await Promise.all([castStopped, this.store.dispose()]); }
   }
   serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.mutation.catch(() => {}).then(fn);
@@ -299,7 +312,7 @@ export class Workbench {
   syncControllerConversation(changedId?: string, reconnect = false) {
     const next = this.conversationSync.catch(() => {}).then(async () => {
       const p = this.controller.project, b = p?.bot, sessionId = p?.chatSessionId;
-      if (this.stopped || !this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
+      if (this.controllerSignal.aborted || this.stopped || !this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
       const owner = this.s.account.username, generation = b.generation;
       const cursor = p.controllerSync;
       const initial = cursor?.generation !== generation;
@@ -317,7 +330,8 @@ export class Workbench {
       const ids = full ? new Set([...segments.map(s => s.id), sessionId]) : [changedId ?? sessionId];
       // Metadata is an optimization. An unavailable listing must not block record recovery.
       const revisions = full ? await this.host.controllerHistoryVersions?.([...ids]).catch(() => undefined) : undefined;
-      const current = () => !this.stopped && this.controller.project === p && p.bot === b && b.generation === generation &&
+      const admission = this.controllerSignal;
+      const current = () => !admission.aborted && !this.stopped && this.controller.project === p && p.bot === b && b.generation === generation &&
         this.s.account?.username === owner && (!this.s.paused || initial);
       if (!current()) return;
       const cursors = !initial ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
@@ -441,17 +455,23 @@ export class Workbench {
       this.abort = new AbortController();
       await this.store.save();
     }).then(async () => {
+      this.bindControllerHistory();
+      this.handoff?.observe();
       this.memory.associate();
       await this.host.refreshProjectSessions?.();
       return this.credentials.importConfirmed();
     });
   }
   async logout() {
+    if (this.s.runs.some((r) => r.state === "running" || r.state === "queued"))
+      throw Error("存在执行中的任务，请等待结束后退出");
+    if (this.handoff) await this.handoff.stop();
     return this.serial(async () => {
       if (
         this.s.runs.some((r) => r.state === "running" || r.state === "queued")
       )
         throw new Error("存在执行中的任务，请等待结束后退出");
+      this.handoff?.reset();
       this.abort.abort();
       for (const gateway of this.gateways.values()) gateway.stop();
       this.gateways.clear();
@@ -845,7 +865,20 @@ export class Workbench {
   async reconnectGateways() {
     for (const p of this.s.projects) if (p.bot?.mode === "local" && p.bot.generation) await this.startGateway(p);
   }
+  async connectControllerGateway() {
+    const p=this.controller.project;
+    if (p?.bot?.mode === "local" && p.bot.generation) await this.startGateway(p);
+  }
+  async suspendController() {
+    const p=this.controller.project;
+    if (!p) return;
+    this.gateways.get(p.id)?.stop();
+    this.gateways.delete(p.id);
+    if (p.bot?.mode==="local") p.bot.state="offline";
+    await this.host.stopControllerTurns?.();
+  }
   private async startGateway(p: WorkProject) {
+    if (p.controller && this.handoff?.signal.aborted) return;
     if (!this.s.account || p.bot?.mode !== "local" || this.stopped) return;
     const binding = p.bot;
     if (!binding.generation) throw new Error("此通道仍是旧直连配置，请连接平台后重新关联；已停止直连");
@@ -887,6 +920,8 @@ export class Workbench {
   async onBotMessage(projectId: string, message: BotInbound, receivedAt = Date.now()) {
     const p = this.project(projectId);
     const gateway = this.gateways.get(projectId);
+    const admission = p.controller ? this.controllerSignal : this.accountSignal;
+    admission.throwIfAborted();
     if (!gateway || p.bot?.mode !== "local") return;
     const binding = p.bot,
       owner = this.s.account!.username;
@@ -899,7 +934,7 @@ export class Workbench {
     const legacyId = binding.appId + ":" + message.id;
     if (confirmation && !p.botMessages.some(m => m.id === legacyId)) {
       const id = "hikbot-merge:" + digest([p.id, binding.appId, binding.generation, message.id]);
-      const current = () => p.bot === binding && this.gateways.get(projectId) === gateway &&
+      const current = () => !admission.aborted && p.bot === binding && this.gateways.get(projectId) === gateway &&
         this.s.account?.username === owner && this.s.projects.includes(p);
       const receipt = await this.serial(async () => {
         if (!current()) throw Error("通道关联已变化");
@@ -1154,7 +1189,7 @@ export class Workbench {
   async sync() {
     if (this.busy || !this.s.account || this.stopped) return;
     this.busy = true;
-    const state = this.s, account = state.account!, signal = this.controllerSignal;
+    const state = this.s, account = state.account!, signal = this.accountSignal;
     const initialRecovery = state.authRecovery;
     let synced = false, recovering = !!state.paused && !!initialRecovery;
     const current = () => this.s === state && state.account === account && !signal.aborted && !this.stopped;
@@ -1236,6 +1271,8 @@ export class Workbench {
                     m.seq <= begin || m.seq > end || ids.has(m.id)) continue;
                 if (state.chats.some(c => c.id === m.chatId && c.kind === "group") &&
                     !isGroupMention(m, account.username) && !isClarificationReply(state, m)) continue;
+                const checkpoint=this.handoff?.view;
+                if(checkpoint) restoreImageReading(m,checkpoint);
                 state.messages.push(m); ids.add(m.id); added++; state.lastSyncAdded = added;
               }
               state.cursors[binding.chatId] = end;
@@ -1272,7 +1309,7 @@ export class Workbench {
         const preserved = retained(), archived = new Set(expiring.map(m => m.id));
         state.messages = state.messages.filter(m => !archived.has(m.id) || preserved.has(m.id));
         const present = new Set(state.messages.map(m => m.id));
-        state.triaged = state.triaged.filter(id => present.has(id));
+        state.triaged = [...new Set([...state.triaged.filter(id => present.has(id)),...(this.handoff?.view?.triaged ?? [])])];
         pruneReplyRecommendations(state);
         state.lastSync = Date.now(); state.syncStatus = scanErrors.length ? "error" : "idle";
         state.lastError = scanErrors.length ? `部分会话待重试：${scanErrors.join("；")}` : undefined;
@@ -1592,7 +1629,8 @@ export class Workbench {
     targets: Record<string, string> = {},
   ) {
     this.requireLogin();
-    const state = this.s, account = state.account, signal = this.controllerSignal;
+    const state = this.s, account = state.account, signal = (automatic || dispatch) ? this.controllerSignal : this.accountSignal;
+    signal.throwIfAborted();
     if (this.s.paused) throw new Error("工作台已暂停");
     if (!ids.length) throw new Error("请选择待办");
     if (Object.keys(targets).some(id => !ids.includes(id))) throw new Error("执行目标包含未选择的待办");
@@ -1900,6 +1938,7 @@ export class Workbench {
     return holdControllerReplies(this.s);
   }
   async flushSourceClarifications() {
+    if(this.controllerSignal.aborted) return;
     const drafts=this.s.replies.filter(r=>r.clarification && r.state==="draft").toReversed();
     for (const recipient of new Set(drafts.map(r=>r.at[0]))) {
       if (!recipient || this.sourceClarificationChecks.has(recipient)) continue;
@@ -1924,6 +1963,7 @@ export class Workbench {
     })]);
   }
   async flushAutomaticReplies() {
+    if(this.controllerSignal.aborted) return;
     if (holdControllerReplies(this.s)) await this.store.save();
     for(const reply of this.s.replies.filter(r=>r.automatic && r.state==="draft")) {
       if(!currentAutomaticReply(this,reply))continue;
@@ -2042,7 +2082,8 @@ export class Workbench {
   }
   private async sendInternal(id: string, text: string, automatic = false) {
     this.requireLogin();
-    const state = this.s, account = state.account, signal = this.controllerSignal;
+    const state = this.s, account = state.account, signal = automatic ? this.controllerSignal : this.accountSignal;
+    signal.throwIfAborted();
     const generation = this.automaticReplyGeneration;
     const r = state.replies.find((r) => r.id === id);
     if (!r || r.state !== "draft")

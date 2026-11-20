@@ -364,7 +364,10 @@ async function readRound(w: Workbench, p: WorkProject, messages: Message[], sign
         projectIds = rows.map(row => row.id);
         for (const row of rows) includeProfile(row);
       } else if (q.scope === "rounds") {
-        const rows = (await archive.searchRounds(q.query)).filter(r => (w.s.triaged.includes(r.sourceId) || contextState(p).lifecycle?.completed.includes(r.sourceId)) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
+        const local = (await archive.searchRounds(q.query)).filter(r => (w.s.triaged.includes(r.sourceId) || contextState(p).lifecycle?.completed.includes(r.sourceId)) && !w.s.blockedChatIds?.includes(r.chatId) && (!q.chatId || r.chatId === q.chatId));
+        const remote = (contextState(p).remoteRounds ?? []).filter(row=>relevance(row.summary,q.query)>0 &&
+          !w.s.blockedChatIds?.includes(row.chatId) && row.time >= (w.s.chatResumedAt?.[row.chatId] ?? 0) && (!q.chatId || row.chatId===q.chatId));
+        const rows=[...new Map([...remote,...local].map(row=>[row.sourceId,row])).values()].sort((a,b)=>relevance(b.summary,q.query)-relevance(a.summary,q.query) || b.time-a.time);
         for (const row of page(rows)) { resumes.set(row.chatId, w.s.chatResumedAt?.[row.chatId]); input.roundSummaries.push(row); }
       } else {
         input.memories.push(...page(rank(activeMemories(controller.memories).filter(m => !m.style))));
