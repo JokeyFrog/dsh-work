@@ -2365,6 +2365,8 @@ with sync_playwright() as p:
             from composer_queue_browser import verify_composer_queue
             verify_composer_queue(page, goto, shot, checks)
         goto('messages')
+        page.get_by_role('button', name=re.compile('全部会话')).click()
+        page.locator('.chat-choice').filter(has_text='文件传输助手').click()
         field = page.get_by_role('textbox', name='消息内容', exact=True)
         expect(field).to_be_visible()
         image = base64.b64encode(Path('assets/bot-avatars/2.png').read_bytes()).decode()
@@ -2392,7 +2394,7 @@ with sync_playwright() as p:
             shot('image-composer-uncertain')
         else:
             expect(preview).to_have_count(0)
-            card = page.locator('.message.own .attachment-card.image')
+            card = page.locator('.message.own .attachment-card.image').filter(has_text='image.png')
             expect(card).to_have_count(1)
             thumb = card.get_by_role('button', name=re.compile('查看原图'))
             expect(thumb.locator('img')).to_be_visible()
@@ -2408,13 +2410,16 @@ with sync_playwright() as p:
             card.get_by_role('button', name='下载', exact=True).wait_for()
             checks.append('sent image opens from history without saving a file and returns keyboard focus on close')
             # Picking a normal file must keep file semantics.
-            page.get_by_label('选择文件副本').set_input_files({'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'fixture document'})
+            with page.expect_file_chooser() as chooser:
+                page.get_by_role('button', name='添加文件副本').click()
+            chooser.value.set_files({'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'fixture document'})
             expect(preview).to_have_count(0)
             with page.expect_request('**/messages/send-file?*') as sent_file:
                 send.click()
             assert 'kind=file' in sent_file.value.url
             expect(page.locator('.composer-attachment')).to_have_count(0)
-            expect(page.locator('.message.own .attachment-card.file')).to_have_count(2)
+            expect(page.locator('.message.own .attachment-card.file').filter(has_text='notes.txt')).to_be_visible()
+            checks.append('file helper shows the pasted clipboard image and the selected file as separate message types')
             # Dropping a PNG uses the same image path and remove releases its preview.
             field.evaluate("""(field, data) => {
               const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));

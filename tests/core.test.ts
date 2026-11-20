@@ -790,7 +790,10 @@ test('manual chat text delivery is literal, account scoped, and deduplicated acr
   await w.sendMessage('owner','chat-1',id,{text:content});
   assert.equal(calls.filter(a=>a[1]==='send').length,1);
   await assert.rejects(w.sendMessage('other','chat-1',randomUUID(),{text:'bad'}),/账号已变化/);
-  await assert.rejects(w.sendMessage('owner','unknown',randomUUID(),{text:'bad'}),/私聊或群聊/);
+  w.s.chats.push({...w.s.chats[0]!,id:'service',kind:'service'});
+  for (const chatId of ['unknown','service']) {
+    await assert.rejects(w.sendMessage('owner',chatId,randomUUID(),{text:'bad'}),/请选择当前账号/);
+  }
   await assert.rejects(w.sendMessage('owner','chat-1',id,{text:'different'}),/其他内容/);
 });
 

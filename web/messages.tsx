@@ -15,7 +15,7 @@ import {
   Copy,
   Check,
 } from "lucide-react";
-import type { Chat, Message, InboxItem } from "../src/types.js";
+import { canSendChatMessage, type Chat, type Message, type InboxItem } from "../src/types.js";
 import { api, type Snapshot, type RunAction } from "./ui.js";
 import { chatDisplayName } from "../src/chat-display.js";
 import { QuotedBubble } from "./message-quote.js";
@@ -342,7 +342,7 @@ export function Messages({
                         ) : m.mentions?.includes(s.account!.username) && (
                           <span className="mention-label">@ 我</span>
                         )}
-                        {["direct","group","file-helper"].includes(chat.kind) && m.chatId === chat.id &&
+                        {canSendChatMessage(chat) && m.chatId === chat.id &&
                           (m.imType ? ["text","image","quote_message"].includes(m.imType) : (!!m.text || m.attachment?.kind === "image")) &&
                           <button type="button" className="icon message-copy" aria-label="引用这条消息" title="引用这条消息"
                             disabled={s.account?.status === "expired" || drafts[chat.id]?.sending || drafts[chat.id]?.uncertain || !!drafts[chat.id]?.attachments?.length}
@@ -361,8 +361,8 @@ export function Messages({
                   </Fragment>
                 ))}
               </div>
-              {(["direct","group"].includes(chat.kind) || (chat.kind === "file-helper" && (drafts[chat.id]?.quote || drafts[chat.id]?.text))) && <MessageComposer
-                key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)} quoteRequired={chat.kind === "file-helper"}
+              {canSendChatMessage(chat) && <MessageComposer
+                key={s.account?.username+":"+chat.id} chatId={chat.id} chatName={displayName(chat)}
                 draft={drafts[chat.id] ?? {text:""}} onChange={value=>setDrafts(old=>({...old,[chat.id]:value}))} disabled={s.account?.status === "expired"}
                 replies={pending.filter(r=>r.chatId===chat.id)}
                 onSent={()=>{onRefresh();if(activeChat.current===chat.id){setFocus(undefined);setSentVersion(v=>v+1);}}}/>}
