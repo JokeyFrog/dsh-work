@@ -14,6 +14,8 @@ updated: 2026-11-20
 
 ## 发布来源
 
+2026-11-20，本机已从 0.3.15 更新到 0.3.16。Work 在主控待命时可读账号的云端记忆，接管、数据保留及限速记录见[本次验收](../../codegraph/knowledge/history/20261120-controller-memory-handoff.md#正式发布与本机验收)。
+
 2026-11-20，本机 DeepSeek Harness 0.2.2-rc.5 已加载工作台 0.3.15，Work 侧栏显示新版，账号验证和消息同步已恢复。发布源码、备份及数据保留结果见[本次升级记录](../../codegraph/knowledge/history/20261120-workbench-0315-release.md)。
 
 2026-11-20，工作台 0.3.12 从 develop 的 `49ced07d6a18966f0871fb603e71362076046046` 发布并在本机加载。9,523 个安装文件与发布包一致，6,028 个会话文件前缀保留，账号、同步和后台整理已恢复。两条到期消息归档及一条系统生成草稿撤下待复核的情况见[发布验收](../verification/2026-11-20-workbench-0312-release.md)。Windows 实机待验。

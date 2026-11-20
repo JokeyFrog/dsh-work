@@ -9,3 +9,11 @@
 复现时，在记忆中心 MemoryPanel 目录配置隔离的 FILE_SERVICE_TEST_DATABASE_URL 后执行 `node --import tsx tests/controller-handoff-server.ts`。该进程输出本机临时地址并创建独立测试 schema。在工作台设置 HANDOFF_TEST_PANEL 为该地址，再运行 `node --import tsx --test tests/controller-handoff.test.ts`。浏览器使用相同地址及 FIXTURE_CONTROLLER=1 启动项目测试服务，运行 tests/work_surface_browser.py 的 --controller-handoff-only。停止测试服务后清理隔离数据。
 
 工作台构建及类型检查通过。配置上述地址后，工作台全量 1,214 项中 1,213 项通过，1 项已安装 DSH 编解码器检查按环境跳过。联调通过正式工作台 HTTP 客户端读取身份和快照；另外模拟续租请求一直无响应，验证旧端在本地有效期结束后取消原生回合、拒绝新输入。浏览器通过启动、查看和停止操作。
+
+## 正式发布与本机验收
+
+同日按后续升级请求发布 [0.3.16](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.16)，源码为 develop 合并提交 `16b3bbe27727e52cb3d33df794cf1062d2e780c8`。ZIP 为 58,531,552 字节，SHA-256 为 `5a68e03122db966be873ef4e3cb9ccaa39db0d0b0f0a17b12e02ffdfc89f4c2d`。ZIP 和清单串行上传并回读，发布器上限为每秒 1,000,000 字节，记忆中心部署包在此之前完成传输。
+
+本机 macOS 正常退出后备份，使用工作台更新器从 0.3.15 升级并重启。9,525 个安装文件与发布包逐项一致，6,250 个会话文件的既有字节前缀一致。9 个项目、285 个待办、140 个执行记录、5,546 条消息、39 条回复的原有标识全部保留。原账号验证和消息同步恢复，当前配置只启用一个工作台实例。
+
+使用真实 OA 身份连接记忆中心 revision 87，在本机两个独立数据目录中验证首次上传、待机读取、手动接管、原端停止及旧令牌写入被拒。数据源为本机工作台记忆，验收期间关闭模型和业务派发。桌面 Work 的「主控配置」实读云端版本 1，包含 8 个业务项目、11 条习惯与事实、11,038 份摘要和 3,094 条消息整理标记。验收后主控处于待命。其他物理终端的安装状态与 Windows 实机未核验。停机备份和回滚版本保留，详细记录在忽略目录 `.runtime/environment-operations/workbench-0316/` 与 `.runtime/handoff/release/`。
