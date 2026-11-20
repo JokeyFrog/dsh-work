@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
     const menuIcons = {memory:MemoryIcon, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular,
       cast:CastIcon, settings:IconSettingsOutlineRegular};
-    const workPanels = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["cast","会议室投屏"],["settings","设置"]];
+    const workPanels = [["messages","小游戏工作台"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["cast","会议室投屏"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "todos", projects: [], account: undefined }, previous;
@@ -735,8 +735,15 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/studio-navigate"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
+          if (event.data.type === "amr-test-work/studio-navigate") {
+            if (state.mode !== "amr" || state.view !== "messages") return;
+            const {view,projectId}=event.data;
+            if (view === "controller") showPage("controller");
+            if (view === "todos" && typeof projectId === "string" && /^[\w-]{1,200}$/.test(projectId)) showPage("todos",projectId,"pending");
+            return;
+          }
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }

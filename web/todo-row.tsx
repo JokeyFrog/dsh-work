@@ -9,6 +9,7 @@ import { TodoSummary } from "./todo-summary.js";
 import { TodoProgression } from "./todo-progression.js";
 import { ownerAction, todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
+import { GameOrigin } from "./game-origin.js";
 
 export function TodoMore({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -75,7 +76,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary title={t.title} status={attention ? { ...status, reason: attention } : status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
         showReason={!!attention || !!t.coordinationReceipt || t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
-        source={`${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
+        source={t.gameLibraryOrigin ? `小游戏工作台 · ${t.gameLibraryOrigin.sources.length} 个来源` : `${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>
         {t.consolidatedInto && <p>已归入「{s.todos.find(item=>item.id===t.consolidatedInto)?.title ?? t.consolidatedInto}」</p>}
@@ -88,6 +89,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
         <details className="todo-evidence"><summary>来源与执行记录</summary>
+          {t.gameLibraryOrigin?.sources.map(source=><blockquote key={source.id}><strong>{source.title}</strong><p>{source.excerpt}</p><GameOrigin source={source}/></blockquote>)}
           {s.messages.filter(m => t.messageIds.includes(m.id)).sort((a,b)=>a.time-b.time || a.seq-b.seq).map(m => <blockquote key={m.id}>
             {(t.coordinationMerges?.length || t.coordinationUpdates?.length) ? <small>{new Date(m.time).toLocaleString()} · {s.chats.find(c=>c.id===m.chatId)?.name ?? m.chatId} · </small> : null}
             {m.senderName}：{m.text}</blockquote>)}

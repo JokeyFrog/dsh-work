@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { clientBundle } from "./client-bundle.mjs";
+import { buildStudioExamples, buildStudioKit } from "./studio-kits.mjs";
 await mkdir("lib", { recursive: true });
 await rm("lib/hiklink-keychain", { force: true });
 await rm("lib/cloud-login", { force: true });
@@ -27,6 +28,9 @@ await build({
   minify: true,
 });
 await copyFile("web/index.html", "dist/index.html");
+await buildStudioKit('templates/wechat-minigame','dist/wechat-minigame.zip',['game.js','game.json','project.config.json','README.md']);
+await buildStudioKit('studio-engine','dist/studio-engine.zip',['cli.mjs','README.md','LICENSE','vendor/three.LICENSE.txt']);
+await buildStudioExamples('dist');
 await writeFile("lib/client.js", await clientBundle());
 const castManifest=JSON.parse(await readFile("src/cast-portable-manifest.json","utf8"));
 try {

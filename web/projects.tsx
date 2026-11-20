@@ -77,7 +77,8 @@ export function ProjectSettings({ p, catalog, run }: {
   );
 }
 
-export function ProjectBinding({ s, catalog, onClose, onComplete }: {
+export function ProjectBinding({ s, catalog, onClose, onComplete, localOnly = false }: {
+  localOnly?: boolean;
   s: Snapshot;
   catalog: Catalog;
   onClose: () => void;
@@ -137,14 +138,14 @@ export function ProjectBinding({ s, catalog, onClose, onComplete }: {
     <form className="modal-body" onSubmit={e => { e.preventDefault(); void save(); }}>
       {error && <p role="alert" className="inline-error">{created ? "项目已创建，打开失败：" : ""}{error}</p>}
       <fieldset disabled={saving || created}>
-        <div className="segmented">
+        {!localOnly && <div className="segmented">
           <button type="button" className={kind === "local" ? "active" : ""} onClick={() => { setKind("local"); setError(""); }}>
             <FolderOpen size={14} aria-hidden="true" /> DSH 本地
           </button>
           <button type="button" className={kind === "cloud" ? "active" : ""} onClick={() => setKind("cloud")}>
             <Cloud size={14} aria-hidden="true" /> 云端 Agent
           </button>
-        </div>
+        </div>}
         {kind === "local" ? <>
           <HarnessChoice value={harness} onChange={setHarness} />
           <label>已打开的项目

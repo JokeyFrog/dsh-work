@@ -1,5 +1,7 @@
 import { hostPlatform } from "./host-platform.js";
 import { memoryRoute } from "./memory-http.js";
+import { gameLibraryRoute } from "./game-library.js";
+import { studioDownload, studioExample, studioOperation } from "./game-studio-http.js";
 import { unseenTodoCount } from "./work-progress.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
@@ -78,6 +80,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       res.end("Origin rejected");
       return;
     }
+    if (req.method === 'GET' && path.startsWith('/hikwork/examples/') && await studioExample(path, packageRoot, res)) return;
     if (!path.startsWith("/hikwork/api/")) {
       const asset =
         path === "/hikwork/" || path === "/hikwork"
@@ -119,6 +122,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       const route = path.slice("/hikwork/api/".length);
       const read = req.method === "GET";
       if (!read && req.method !== "POST") throw new Error("不支持的操作");
+      if (read && await studioDownload(workbench, packageRoot, route, res)) return;
       if (await binaryRoute(workbench, route, req, res, packageRoot)) return;
       const readInput = () => body(req);
       if (route.startsWith("codex-runtime/")) {
@@ -161,8 +165,10 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         result = { projects: await workbench.localProjects(), models: await workbench.host.models() };
       } else {
         workbench.requireLogin();
-        const advanced = route.startsWith("memory/") || route === "platforms"
-          ? await memoryRoute(workbench, route, read, read ? {} : await readInput())
+        const advanced = route.startsWith("game-library/")
+          ? await gameLibraryRoute(workbench, route, read, readInput)
+          : !read && route.startsWith("game-studio/") ? await studioOperation(workbench, route, readInput)
+          : route.startsWith("memory/") || route === "platforms" ? await memoryRoute(workbench, route, read, read ? {} : await readInput())
           : await projectRoute(workbench, route, read, readInput);
         if (advanced !== undefined) result = advanced;
         else if (!read && route === "execute") {

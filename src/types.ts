@@ -237,6 +237,7 @@ export interface DeploymentNotice extends MessageQuote {
 }
 
 export interface Todo {
+  gameLibraryOrigin?: import("./game-library-types.js").GameLibraryOrigin;
   coordinationReceipt?: {messageId:string;confirmationId:string;reason:string};
   coordinationUpdates?: {chatId:string;messageIds:string[];summary:string}[];
   consolidatedInto?: string;
@@ -374,6 +375,7 @@ export interface ChannelNotice {
   createdAt: number;
 }
 export interface State {
+  gameLibraries?: import("./game-library-types.js").GameLibrarySnapshot[];
   channelNotices?: ChannelNotice[];
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];

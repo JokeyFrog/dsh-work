@@ -39,7 +39,7 @@ import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
-import { Messages } from "./messages.js";
+import { GameStudio } from "./messages.js";
 followHostTheme();
 type View =
   | "memory"
@@ -211,7 +211,7 @@ function App() {
   }, [creatingProject, !!s]);
   const nav: [View, string][] = [
     ["controller", "主控配置"],
-    ["messages", "消息"],
+    ["messages", "小游戏工作台"],
     ["todos", "待办事项"],
     ["memory", "记忆中心"],
     ["runs", "执行记录"],
@@ -219,12 +219,14 @@ function App() {
   ];
   const embedded = new URLSearchParams(location.search).get("embedded") === "1";
   if (view === "messages" && !creatingProject) return <div className="app">
-    <div className={"shell messages-shell" + (embedded ? " embedded" : "")}>
+    <div className={"shell studio-shell" + (embedded ? " embedded" : "")}>
       {!embedded && <aside className="nav"><div className="nav-label">工作空间</div><nav>
         {nav.map(([id, title]) => <button key={id} className={id === "messages" ? "selected" : ""}
           onClick={() => { if (id === "todos") openTodos(); else { setProjectId(undefined); setView(id); } }}>{title}</button>)}
       </nav></aside>}
-      <div className="workspace"><main aria-label="消息" className="content messages-content"><Messages /></main></div>
+      <div className="workspace"><main aria-label="小游戏工作台" className="content studio-content"><GameStudio initialProject={projectId}
+        onTodos={id=>{if(embedded && window.parent!==window) window.parent.postMessage({type:"amr-test-work/studio-navigate",view:"todos",projectId:id},location.origin);else openTodos(id,"pending");}}
+        onController={()=>{if(embedded && window.parent!==window) window.parent.postMessage({type:"amr-test-work/studio-navigate",view:"controller"},location.origin);else {setProjectId(undefined);setView("controller");}}}/></main></div>
     </div>
   </div>;
   if (!s)
@@ -341,7 +343,8 @@ function App() {
                   run={run}
                 />
               )}
-              {view === "todos" && (
+              {view === "todos" && projectId && !project && <div className="studio-welcome" role="status"><h2>原项目已不可用</h2><p>没有显示其他项目的待办。请从工作台重新选择项目。</p><button onClick={()=>{setProjectId(undefined);setView("messages");}}>返回小游戏工作台</button></div>}
+              {view === "todos" && (!projectId || project) && (
                 <Todos
                   key={(project?.id ?? "all") + ":" + todoOpening}
                   initialFilter={todoFilter}

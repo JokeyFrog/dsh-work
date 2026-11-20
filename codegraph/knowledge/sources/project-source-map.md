@@ -6,6 +6,7 @@ updated: 2026-11-20
 
 > 当前仓库、Issue 和 Release 位于 GitHub；OA、HikLink CLI 与消息功能已退役（见[清理记录](../history/20261121-retire-oa-hiklink-gitlab.md)）。旧 GitLab 发布及认证验收均属于各自版本的历史记录。
 
+小游戏案例、主控建议确认与双端引擎的当前边界见[小游戏工作台](../../../docs/game-studio.md)和[开发记录](../history/20261121-wechat-game-workbench.md)。旧消息通道仍退役，不影响手工收录素材。
 
 2026-11-20，工作台 0.3.12 发布、本机加载、数据保留及草稿变化以[发布验收](../../../docs/verification/2026-11-20-workbench-0312-release.md)和[开发记录](../history/20261120-workbench-0312-release.md)为准。
 

@@ -6,10 +6,11 @@ import json
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
-from messages_placeholder_browser import expect_message_placeholder, verify_messages_placeholder
+from messages_placeholder_browser import expect_game_studio, verify_game_studio, install_studio_browser_fixture
 
 
-BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
+BROWSER_VIEWPORT = next((json.loads(rule.read_text()) for root in Path(__file__).resolve().parents
+                         if (rule := root / '.agents/rules/browser-viewport.json').is_file()), {'width': 1920, 'height': 1080})
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--sidebar-appearance-only', action='store_true')
@@ -22,7 +23,7 @@ parser.add_argument('--codex-runtime-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
-parser.add_argument('--messages-placeholder-only', action='store_true')
+parser.add_argument('--game-studio-only', '--messages-placeholder-only', dest='game_studio_only', action='store_true')
 parser.add_argument('--controller-layout-only', action='store_true')
 parser.add_argument('--controller-handoff-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
@@ -67,8 +68,9 @@ with sync_playwright() as p:
     # Refuse to operate unless this is the explicit isolated fixture service.
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
-    if args.messages_placeholder_only:
-        verify_messages_placeholder(page, base, out, checks)
+    install_studio_browser_fixture(page)
+    if args.game_studio_only:
+        verify_game_studio(page, base, out, checks)
         assert not errors, errors
         print(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False))
         browser.close()
@@ -85,7 +87,7 @@ with sync_playwright() as p:
     if args.project_dialog_only:
         page.goto(base + '/shell')
         page.wait_for_load_state('networkidle')
-        page.get_by_role('button', name='消息', exact=True).click()
+        page.get_by_role('button', name='小游戏工作台', exact=True).click()
         content = page.locator('main > div > iframe')
         expect(content).to_be_visible()
         original = content.get_attribute('src')
@@ -424,14 +426,14 @@ with sync_playwright() as p:
         expect(titles).to_have_count(0)
         expect(filters.get_by_role('button', name='待处理（5）', exact=True)).to_be_visible()
         expect(filters.get_by_role('button', name='执行中（1）', exact=True)).to_be_visible()
-        page.locator('nav').get_by_role('button', name='消息', exact=True).click()
+        page.locator('nav').get_by_role('button', name='小游戏工作台', exact=True).click()
         page.locator('nav').get_by_role('button', name='待办事项', exact=True).click()
         active('需我处理')
         expect(page.get_by_label('按事项时间筛选')).to_have_value('all')
         visit('?view=todos&todoFilter=pending')
         active('待处理'); expect(titles).to_have_count(5)
         visit('?view=messages')
-        expect_message_placeholder(page)
+        expect_game_studio(page)
         visit('?embedded=1&view=todos')
         active('需我处理')
         expect(titles).to_have_count(3)
@@ -504,7 +506,7 @@ with sync_playwright() as p:
         page.add_init_script("window.dshDesktop = {fileActions:{}};")
         cast_calls, pending_downloads, pending_starts, native_dialogs = [], [], [], []
         cast_status = {'installed': False, 'supported': True, 'platform': 'win32', 'arch': 'x64', 'downloadAvailable': True,
-                       'downloadUrl': 'https://gitlab.example/fixture.zip', 'releaseUrl': 'https://gitlab.example/releases'}
+                       'downloadUrl': 'https://github.com/example/fixture/releases/download/v1/fixture.zip', 'releaseUrl': 'https://github.com/example/fixture/releases/tag/v1'}
         scenario = {'download': 'hold', 'start': 'ok'}
 
         def cast_route(route):
@@ -520,7 +522,7 @@ with sync_playwright() as p:
             elif endpoint == 'download-online' and scenario['download'] == 'hold':
                 pending_downloads.append(route)
             elif endpoint == 'download-online' and scenario['download'] == 'error':
-                route.fulfill(status=502, json={'error': 'GitLab 暂时不可用，请重试', 'code': 'DOWNLOAD_FAILED'})
+                route.fulfill(status=502, json={'error': 'GitHub 暂时不可用，请重试', 'code': 'DOWNLOAD_FAILED'})
             elif endpoint in ('start', 'download-online'):
                 route.fulfill(json={'ok': True})
             else:
@@ -564,7 +566,7 @@ with sync_playwright() as p:
         expect(download).to_have_css('outline-style', 'none')
         expect(download).to_have_css('box-shadow', 'none')
         expect(modal).to_have_attribute('aria-modal', 'true')
-        expect(modal).to_contain_text('GitLab')
+        expect(modal).to_contain_text('GitHub')
         page.keyboard.press('Shift+Tab')
         expect(modal.get_by_role('button', name='取消', exact=True)).to_be_focused()
         page.keyboard.press('Tab')
@@ -609,7 +611,7 @@ with sync_playwright() as p:
         scenario['download'] = 'error'
         open_cast()
         modal.get_by_role('button', name='下载并投屏', exact=True).click()
-        expect(modal.get_by_role('alert')).to_contain_text('GitLab 暂时不可用')
+        expect(modal.get_by_role('alert')).to_contain_text('GitHub 暂时不可用')
         page.screenshot(path=str(out / 'cast-download-error.png'), full_page=True)
         scenario['download'] = 'ok'
         modal.get_by_role('button', name='重试下载并投屏', exact=True).click()
@@ -765,7 +767,7 @@ with sync_playwright() as p:
         page.goto(base + '/amr-test-work/?embedded=1&view=' + view)
         page.wait_for_load_state('networkidle')
         if view == 'messages':
-            expect_message_placeholder(page)
+            expect_game_studio(page)
         else:
             expect(page.locator('.fixture-label')).to_be_visible()
         page.evaluate('window.scrollTo(0, 0)')
@@ -1061,8 +1063,8 @@ with sync_playwright() as p:
         checks.append('iframe follows host light/dark theme, font changes, token overrides and removal without reload')
         page.get_by_role('tab', name='DSH', exact=True).click()
         page.get_by_role('tab', name='Work', exact=True).click()
-        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
-        expect_message_placeholder(page.frame_locator('iframe'))
+        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='小游戏工作台', exact=True).click()
+        expect_game_studio(page.frame_locator('iframe'))
         expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
         assert page.get_by_role('tab', name='Work', exact=True).evaluate('e=>getComputedStyle(e).fontSize') == '14px'
         mode_tabs = page.get_by_role('tablist', name='工作模式')
@@ -1631,7 +1633,7 @@ with sync_playwright() as p:
             navigation = page.get_by_role('navigation', name='工作导航')
             expect(page.get_by_role('tab', name='Work', exact=True)).to_have_attribute('aria-selected', 'true')
             expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
-            expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
+            expect(navigation.get_by_role('button', name='小游戏工作台', exact=True)).to_be_visible()
             expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
             expect(navigation.get_by_role('button', name='插件', exact=True)).to_have_count(0)
             for _ in range(3):
@@ -1639,15 +1641,15 @@ with sync_playwright() as p:
                 expect(navigation.get_by_role('button', name='插件', exact=True)).to_be_visible()
                 page.get_by_role('tab', name='Work', exact=True).click()
                 expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
-                expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
+                expect(navigation.get_by_role('button', name='小游戏工作台', exact=True)).to_be_visible()
                 expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
-            page.get_by_role('button', name='消息', exact=True).click()
-            expect_message_placeholder(page.frame_locator('iframe'))
+            page.get_by_role('button', name='小游戏工作台', exact=True).click()
+            expect_game_studio(page.frame_locator('iframe'))
             checks.append('cold mount %s: cached sidebar takes over without collapse; 3 mode round trips and message navigation pass' % restart)
-        for label in ['消息', '待办事项', '记忆中心']:
+        for label in ['小游戏工作台', '待办事项', '记忆中心']:
             icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
             expect(icon).to_be_visible()
-            expect(icon).to_have_attribute('data-amr-navigation-icon', {'消息':'messages','待办事项':'todos','记忆中心':'memory'}[label])
+            expect(icon).to_have_attribute('data-amr-navigation-icon', {'小游戏工作台':'messages','待办事项':'todos','记忆中心':'memory'}[label])
             assert icon.bounding_box()['width'] == 16
             expect(icon).to_have_attribute('aria-hidden', 'true')
         controller = page.locator('.amr-controller')
@@ -1674,10 +1676,10 @@ with sync_playwright() as p:
         expect(badge).to_be_visible(timeout=10000)
         expect(navigation.get_by_role('button', name='待办事项', exact=True).locator('svg')).to_be_visible()
         page.get_by_role('button', name='收起或展开侧栏').click()
-        for label in ['消息', '待办事项', '记忆中心']:
+        for label in ['小游戏工作台', '待办事项', '记忆中心']:
             icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
             expect(icon).to_be_visible()
-            expect(icon).to_have_attribute('data-amr-navigation-icon', {'消息':'messages','待办事项':'todos','记忆中心':'memory'}[label])
+            expect(icon).to_have_attribute('data-amr-navigation-icon', {'小游戏工作台':'messages','待办事项':'todos','记忆中心':'memory'}[label])
             assert icon.bounding_box()['width'] == 18
         expect(badge).to_be_visible()
         shot('sidebar-icons-collapsed')
@@ -1749,7 +1751,7 @@ with sync_playwright() as p:
     todo_alignment(str(width) + ' expanded long titles')
     checks.append('long titles wrap fully; keyboard selection and expansion work on desktop')
     page.unroute('**/api/state', long_todos)
-    verify_messages_placeholder(page, base, out, checks)
+    verify_game_studio(page, base, out, checks)
     for view in ['controller', 'todos', 'runs', 'memory', 'settings']:
         goto(view)
         fits(str(width) + ' ' + view)
@@ -1761,7 +1763,7 @@ with sync_playwright() as p:
     expect(tabs).to_have_count(1)
     before = tabs.bounding_box()
     navigation = page.get_by_role('navigation', name='工作导航')
-    assert navigation.get_by_role('button').all_text_contents() == ['消息', '待办事项', '记忆中心', '更多']
+    assert navigation.get_by_role('button').all_text_contents() == ['小游戏工作台', '待办事项', '记忆中心', '更多']
     expect(page.get_by_role('button', name='项目管理', exact=True)).to_have_count(0)
     navigation.get_by_role('button', name='更多', exact=True).click()
     assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','会议室投屏','设置']
@@ -1780,11 +1782,11 @@ with sync_playwright() as p:
         expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(1)
         page.get_by_role('tab', name='Work', exact=True).click()
         assert tabs.bounding_box() == before
-    page.get_by_role('button', name='消息', exact=True).click()
-    expect_message_placeholder(page.frame_locator('iframe'))
+    page.get_by_role('button', name='小游戏工作台', exact=True).click()
+    expect_game_studio(page.frame_locator('iframe'))
     page.get_by_role('button', name='收起或展开侧栏').click()
     assert tabs.bounding_box() == before
-    expect(navigation.get_by_role('button', name='消息', exact=True).locator('svg')).to_be_visible()
+    expect(navigation.get_by_role('button', name='小游戏工作台', exact=True).locator('svg')).to_be_visible()
     page.get_by_role('button', name='收起或展开侧栏').click()
     assert tabs.bounding_box() == before
     shot('host-shell-messages')
