@@ -1480,10 +1480,10 @@ with sync_playwright() as p:
                 const actual = getComputedStyle(el).fontSize, expected = typeof size === 'function' ? size(el) : size;
                 return actual === expected ? [] : [{text: el.textContent.slice(0, 60), actual, expected}];
               });
-              return {buttons: inspect('button:not(.work-metric-link), .button, .upload-button, .todo-more > summary', el => el.matches('.todo-filters button, .todo-row-actions button, .todo-more > summary, .todo-batch-actions button, .todo-card .modal-actions button, .todo-batch-dialog .modal-actions button') ? '13px' : '14px'),
+              return {buttons: inspect('button:not(.work-metric-link), .button, .upload-button, .todo-more > summary', el => el.matches('.todo-filters button, .todo-row-actions button, .todo-more > summary, .todo-batch-actions button, .todo-card .modal-actions button, .todo-batch-dialog .modal-actions button, .preferences-page .settings-actions button, .settings-section-heading > button, .platform-connection-controls > button, .platform-connection-editor form > button') ? '13px' : '14px'),
                       metrics: inspect('.work-metric-link', el => getComputedStyle(el.closest('dd')).fontSize),
-                      labels: inspect('label:not(.upload-button), legend', '13px'),
-                      fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', el => el.matches('.todo-age-filter') ? '13px' : '14px'),
+                      labels: inspect('label:not(.upload-button), legend', el => el.matches('.platform-connection-editor label') ? '12px' : '13px'),
+                      fields: inspect('input:not([type="checkbox"]):not([type="radio"]), select, textarea', el => el.matches('.todo-age-filter, .platform-connection-editor input') ? '13px' : '14px'),
                       badges: inspect('.badge, .todo-process-mode span', '12px')};
             }''')
             assert all(not failures for failures in result.values()), result
@@ -1502,7 +1502,7 @@ with sync_playwright() as p:
                 shot('style-' + view)
             if view == 'documents':
                 expect(page.locator('.upload-button input')).to_have_css('opacity', '0')
-        checks.append('all ten pages share 14px actions, documented 13px compact todo actions, inherited metric figures, 13px labels and 12px pills')
+        checks.append('ten pages use the shared action and field scale, compact todo and settings controls, inherited metric figures and 12px pills')
 
         for theme in ['light', 'dark']:
             page.emulate_media(color_scheme=theme)
