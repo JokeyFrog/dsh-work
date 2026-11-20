@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-19
+updated: 2026-11-20
 ---
 # 安装识别与插件更新
+
+2026-11-20，0.3.12 已从 develop 的 `49ced07d6a18966f0871fb603e71362076046046` 发布并在本机 DSH 加载；远端包回读、实际运行、数据保留及草稿变化见[发布验收](../../../docs/verification/2026-11-20-workbench-0312-release.md)。Windows 桌面实机待验。
 
 2026-11-19，0.3.11 已发布并在本机 DSH 加载，发布源为 `c47199152b91ee4afacc8a0c613260cac9f3802d`。运行状态、会话保留和中断影响见[发布验收](../../../docs/verification/2026-11-19-workbench-0311-release.md)。
 

@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-19
+updated: 2026-11-20
 ---
 # 项目源映射
+
+2026-11-20，工作台 0.3.12 发布、本机加载、数据保留及草稿变化以[发布验收](../../../docs/verification/2026-11-20-workbench-0312-release.md)和[开发记录](../history/20261120-workbench-0312-release.md)为准。
 
 主控旧分段的 V4 格式错误与进展事件修正见[消息轮次契约](../../../docs/controller-message-turn.md#主控进展与原生会话恢复)、[恢复验收](../../../docs/verification/2026-11-18-controller-session-recovery.md)及[开发记录](../history/20261118-controller-session-recovery.md)。
 
