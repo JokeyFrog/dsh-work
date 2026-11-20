@@ -1,3 +1,5 @@
+import { Cloud, Monitor, MessagesSquare, SlidersHorizontal, Play, Square } from "lucide-react";
+import { ControllerMemory, HabitText } from "./controller-memory.js";
 import { newRequestId } from "./request-id.js";
 import { controllerConcurrency, MAX_CONTROLLER_CONCURRENCY } from "../src/controller-concurrency.js";
 import { useModelChoice } from "./model-choice.js";
@@ -71,17 +73,31 @@ export function ControllerPanel({
   const [draft, setDraft] = useState<DispatchRule>();
   const memories = c?.memories.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > Date.now())) ?? [];
   const targets = s.projects.filter((x) => !x.controller);
-  const [cloudMemory,setCloudMemory]=useState<Pick<import("../src/controller-checkpoint.js").ControllerCheckpoint,"preferences"|"memories"|"projects"|"rounds"> & {completed:number;partial?:{offset:number;total:number}} | null>();
-  const [acting,setActing]=useState(false);
-  const [roundLimit,setRoundLimit]=useState(25);
+  const [showMemory, setShowMemory] = useState(false);
+  const [acting, setActing] = useState(false);
   const cloud = s.handoff;
-  const control = (route:string) => run(async()=>{
+  const running = cloud?.phase === "running";
+  const transitioning = cloud && ["waiting", "restoring", "stopping"].includes(cloud.phase);
+  const phaseLabel = cloud && {
+    standby: cloud.otherActive ? "其他终端持有主控权" : "本机主控已停止",
+    waiting: "等待其他终端交接", restoring: "正在恢复云端记忆",
+    running: "本机持有主控权", stopping: "正在保存并停止主控",
+  }[cloud.phase];
+  const scheduler = s.paused ? "工作台已暂停" : c?.phase === "running" ? "正在整理" :
+    c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" :
+    !c ? "待配置" : c.enabled ? "定时整理已启用" : "定时整理已关闭";
+  const control = () => run(async () => {
     setActing(true);
-    try {
-      if(route==="cloud-memory") setCloudMemory(await api("controller/cloud-memory",{}));
-      else await api("controller/"+route,{});
-    } finally {setActing(false);}
+    try { await api(running ? "controller/stop" : "controller/start", {}); }
+    finally { setActing(false); }
   });
+  const invalidField = [
+    { name: "整理间隔", value: interval, min: 30, max: 3600, section: "消息整理" },
+    { name: "消息处理并行上限", value: messageConcurrency, min: 1, max: MAX_CONTROLLER_CONCURRENCY, section: "消息整理" },
+    { name: "待办复核并行上限", value: reviewConcurrency, min: 1, max: MAX_CONTROLLER_CONCURRENCY, section: "事项回顾" },
+    { name: "推荐回复并发数", value: replyConcurrency, min: 1, max: MAX_CONTROLLER_CONCURRENCY, section: "推荐回复" },
+    { name: "任务执行并行上限", value: maxWorkers, min: 1, max: 10, section: "通用设置" },
+  ].find(f => !Number.isInteger(f.value) || f.value < f.min || f.value > f.max);
   const save = () =>
     run(async () => {
       if (!ready) throw new Error("请为三类工作选择可用模型");
@@ -106,47 +122,46 @@ export function ControllerPanel({
     });
   return (
     <div className="controller-page">
-      {cloud && <section className="controller-cloud-memory" aria-label="跨终端主控">
-        <p role="status">{{standby:cloud.otherActive?"其他终端持有主控权":"本机主控已停止",waiting:"等待其他终端交接",restoring:"正在恢复云端记忆",running:"本机持有主控权",stopping:"正在保存并停止主控"}[cloud.phase]} · 云端版本 {cloud.revision}{cloud.message && " · "+cloud.message}</p>
-        {cloudMemory!==undefined && <details open><summary>云端记忆</summary>
-          {cloudMemory ? <><p>已整理 {cloudMemory.completed} 条消息 · {cloudMemory.rounds.length} 份整理摘要{cloudMemory.partial && ` · 分段总结进度 ${cloudMemory.partial.offset}/${cloudMemory.partial.total}`}</p>
-            <p>{cloudMemory.preferences}</p>
-            <details><summary>习惯记录（{cloudMemory.memories.length}）</summary>{cloudMemory.memories.map((m,i)=><p key={i}>{m.fact}</p>)}</details>
-            {cloudMemory.projects.map(p=><details key={p.key}><summary>{p.name}</summary><pre>{p.memory}</pre>
-              {cloud.phase==="standby" && p.key.startsWith('["local",') && <label>接管时恢复到本地项目
-                <select aria-label={"关联 "+p.name} value={targets.find(t=>t.target.kind==="local" && (t.memorySourceKey ?? JSON.stringify(["local",t.id]))===p.key)?.id ?? ""}
-                  onChange={e=>{const targetId=e.target.value; if(targetId)run(async()=>{await api("controller/link-memory",{targetId,key:p.key});});}}>
-                  <option value="" disabled>选择项目</option>{targets.filter(t=>t.target.kind==="local").map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
-                </select></label>}
-            </details>)}
-            <details><summary>已整理的对话</summary>{cloudMemory.rounds.slice(0,roundLimit).map(r=><p key={r.sourceId}>{r.summary}</p>)}{cloudMemory.rounds.length>roundLimit && <button onClick={()=>setRoundLimit(n=>n+25)}>更多摘要</button>}</details>
-          </> : <p>当前账号还没有云端记忆。</p>}
-          <button onClick={()=>setCloudMemory(undefined)}>关闭记忆</button>
-        </details>}
+      {cloud && <section className="controller-overview" aria-label="跨终端主控">
+        <div className="controller-overview-item">
+          <div className="controller-fact">
+            <Monitor size={17} aria-hidden="true"/><div><h2>主控运行</h2>
+              <strong role="status" className="controller-phase" data-phase={cloud.phase}>{phaseLabel}</strong>
+            </div>
+          </div>
+          <div className="controller-commands">
+            <button className={running ? "" : "primary"} disabled={acting || !p || s.paused && !running || transitioning}
+              onClick={control}>{running ? <Square size={13}/> : <Play size={14}/>}
+              {running ? "停止本机主控" : transitioning ? phaseLabel : cloud.otherActive ? "接管到本机" : "在本机启动主控"}</button>
+            {p?.chatSessionId && running && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}><MessagesSquare size={15}/>打开主控对话</button>}
+          </div>
+        </div>
+        <div className="controller-overview-item">
+          <div className="controller-fact"><Cloud size={17}/><div><h2>云端记忆</h2>
+            <strong>{cloud.revision ? "云端版本 " + cloud.revision.toLocaleString("zh-CN") : "暂无已确认版本"}</strong></div></div>
+          <button aria-haspopup="dialog" onClick={() => setShowMemory(true)}>查看云端记忆</button>
+        </div>
+        {cloud.otherActive && cloud.phase === "standby" && <p className="controller-note">接管后，其他终端的主控将停止。</p>}
+        {(!p || s.paused) && !running && <p className="controller-note">{!p ? "保存主控配置后可启动。" : "工作台已暂停，恢复后可启动主控。"}</p>}
+        {cloud.message && <p className="controller-note" role="status">{cloud.message}</p>}
       </section>}
-      <div className="page-heading controller-heading">
-        <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : cloud && cloud.phase!=="running" && c ? "主控已配置" : c?.enabled ? "定时整理已启用" : c ? "定时整理已关闭" : "待配置"}</span>
-        <div className="action-group">
-          {cloud && <>
-            <button disabled={acting} onClick={()=>control("cloud-memory")}>查看云端记忆</button>
-            <button disabled={acting || !p || s.paused && cloud.phase!=="running" || ["restoring","waiting","stopping"].includes(cloud.phase)}
-              onClick={()=>control(cloud.phase==="running"?"stop":"start")}>{cloud.phase==="running"?"停止本机主控":"在本机启动主控"}</button>
-          </>}
-          {p?.chatSessionId && <button disabled={!!cloud && cloud.phase!=="running"} onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
-          {p && <button onClick={onChannelSettings}>通道设置</button>}
-          <button className="primary" disabled={!ready || saving} onClick={save}>{saving ? "正在保存…" : "保存配置"}</button>
+      {showMemory && cloud && <ControllerMemory s={s} onClose={() => setShowMemory(false)}/>}
+      <div className="controller-settings-heading">
+        <h2>主控配置</h2>
+        <div className="controller-commands">
+          {!cloud && p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
+          {p && <button onClick={onChannelSettings}><SlidersHorizontal size={15}/>通道设置</button>}
+          <button className="primary" disabled={!ready || saving || !!invalidField || !!draft} onClick={save}>{saving ? "正在保存…" : "保存配置"}</button>
         </div>
       </div>
       {(saved || c?.pendingConfiguration) && <p className="section-description" role="status">
         {c?.pendingConfiguration ? "已保存，主动答复开关立即生效，其他配置下次任务生效" : "配置已保存"}
       </p>}
-      {c?.error && (
-        <p className="inline-error">
-          {c.error}
-        </p>
-      )}
+      {invalidField && <p className="inline-error" role="alert">{invalidField.section}的{invalidField.name}须为 {invalidField.min} 至 {invalidField.max} 的整数。</p>}
+      {draft && <p className="section-description">先将编辑中的派发规则加入配置，或取消编辑。</p>}
+      {c?.error && <p className="inline-error" role="alert">{c.error}</p>}
       {c?.noticeError && <p className="section-description">通知未送达：{c.noticeError}</p>}
-      <div className="project-preferences controller-settings">
+      <div className="project-preferences controller-settings" onChange={() => setSaved(false)}>
         <nav className="project-preference-nav" aria-label="主控配置分类">
           {["消息整理", "事项回顾", "推荐回复", "通用设置", "派发规则"].map(name=><button key={name}
             aria-current={section === name ? "page" : undefined} onClick={()=>setSection(name)}>{name}</button>)}
@@ -154,7 +169,7 @@ export function ControllerPanel({
         <div className="project-preference-panel">
         {section === "消息整理" && <section className="project-preference-group" aria-label="消息整理">
           <div className="controller-config-group"><h2>模型配置</h2>{messageModel.fields}</div>
-          <div className="controller-config-group"><h2>工作配置</h2>
+          <div className="controller-config-group"><div className="schedule-heading"><h2>工作配置</h2><small className="schedule-state">{scheduler}</small></div>
             <label>整理间隔（秒）<input type="number" min={30} max={3600} value={interval} onChange={e=>setInterval(Number(e.target.value))}/></label>
             <label>消息处理并行上限<input type="number" min={1} max={MAX_CONTROLLER_CONCURRENCY} value={messageConcurrency} onChange={e=>setMessageConcurrency(Number(e.target.value))}/></label>
             <label className="check-label controller-toggle">定时整理所有新消息<input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/></label>
@@ -187,9 +202,10 @@ export function ControllerPanel({
                 placeholder="常用项目、处理顺序、汇报习惯"
               />
             </label>
+            {cloud && cloud.revision > 0 && !running && <p className="section-description">接管到本机后可修改工作习惯。</p>}
             <details>
               <summary>已记住的习惯（{memories.length}）</summary>
-              {memories.map((m, i) => <p key={m.id ?? i} title={m.messageIds.join(", ")}>{m.fact}</p>)}
+              {memories.map((m, i) => <div className="controller-habit" key={m.id ?? i} title={m.messageIds.join(", ")}><HabitText text={m.fact}/></div>)}
               <details><summary>记忆变更与来源</summary>
                 {c?.memories.map((m,i) => <p key={m.id ?? i} style={{overflowWrap:"anywhere"}}>
                   {m.fact} · {m.status === "superseded" ? "已替代" : m.status === "forgotten" ? "已停用" : m.expiresAt && m.expiresAt <= Date.now() ? "已过期" : "有效"}
@@ -205,16 +221,12 @@ export function ControllerPanel({
             {!rules.length && <div className="rules-empty"><span>暂无规则</span></div>}
             {rules.map((r) => (
               <div className="linked-chat" key={r.id}>
-                <span>
-                  {r.name} ·{" "}
-                  {targets.find((p) => p.id === r.targetProjectId)?.name} ·{" "}
-                  {r.enabled ? "启用" : "停用"}
-                </span>
+                <div className="rule-identity"><strong>{r.name}</strong><small>{targets.find(p => p.id === r.targetProjectId)?.name ?? "目标项目不可用"} · {r.enabled ? "启用" : "停用"}</small></div>
                 <button onClick={() => setDraft(structuredClone(r))}>
                   编辑
                 </button>
                 <button
-                  onClick={() => setRules(rules.filter((x) => x.id !== r.id))}
+                  onClick={() => { setRules(rules.filter(x => x.id !== r.id)); setSaved(false); }}
                 >
                   移除
                 </button>
@@ -242,6 +254,7 @@ export function ControllerPanel({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  setSaved(false);
                   setRules([...rules.filter((x) => x.id !== draft.id), draft]);
                   setDraft(undefined);
                 }}

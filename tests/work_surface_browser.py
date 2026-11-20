@@ -25,6 +25,7 @@ parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--controller-layout-only', action='store_true')
 parser.add_argument('--controller-handoff-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
 parser.add_argument('--message-activity-only', action='store_true')
@@ -326,6 +327,14 @@ with sync_playwright() as p:
         print('PASS: ' + '; '.join(checks))
         sys.exit(0)
 
+    if args.controller_layout_only:
+        from controller_layout_browser import verify_controller_layout
+        verify_controller_layout(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print("PASS controller layout, search, paging, focus, themes, narrow panel and recovery")
+        sys.exit(0)
+
     if args.controller_handoff_only:
         page.goto(base + '/amr-test-work/?view=controller')
         status=page.get_by_role('region',name='跨终端主控')
@@ -333,9 +342,10 @@ with sync_playwright() as p:
         page.get_by_role('button',name='在本机启动主控').click()
         expect(status).to_contain_text('本机持有主控权', timeout=20000)
         page.get_by_role('button',name='查看云端记忆').click()
-        expect(status).to_contain_text('份整理摘要')
+        dialog=page.get_by_role('dialog',name='云端记忆')
+        expect(dialog.get_by_role('button',name='对话摘要')).to_be_visible()
         page.screenshot(path=str(out/'controller-handoff.png'))
-        page.get_by_role('button',name='关闭记忆').click()
+        dialog.get_by_role('button',name='关闭',exact=True).click()
         page.get_by_role('button',name='停止本机主控').click()
         expect(status).to_contain_text('本机主控已停止',timeout=20000)
         assert not errors,errors
