@@ -14,6 +14,8 @@ updated: 2026-11-20
 
 ## 发布来源
 
+2026-11-20，本机 DSH 已由 0.3.17 更新至 0.3.18。Work 的「主控配置 → 云端设置」实测页内读取项目记忆，在其他配置与云端之间切换后仍保留摘要页码。[部署与桌面验收](../../codegraph/knowledge/history/20261120-controller-cloud-settings.md#发布与桌面验收)
+
 2026-11-20，本机 DSH 已由 0.3.16 升至 0.3.17。主控待命时实测云端目录、摘要翻页和返回配置。发布包、限速、业务数据和会话核对见[主控布局验收](../../codegraph/knowledge/history/20261120-controller-layout.md#发布与本机验收)。
 
 2026-11-20，本机已从 0.3.15 更新到 0.3.16。Work 在主控待命时可读账号的云端记忆，接管、数据保留及限速记录见[本次验收](../../codegraph/knowledge/history/20261120-controller-memory-handoff.md#正式发布与本机验收)。
