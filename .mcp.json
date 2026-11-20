@@ -10,12 +10,8 @@
       "args": ["scripts/codegraph/knowledge.mjs", "serve"]
     },
     "environment-transfer": {
-      "command": "uv",
-      "args": [
-        "run", "--with-requirements", ".agents/skills/environment-operations/requirements.txt",
-        "python", ".agents/skills/environment-operations/scripts/transfer_server.py",
-        "--repo-root", "."
-      ]
+      "command": "node",
+      "args": [".agents/skills/environment-operations/scripts/start-transfer.mjs"]
     }
   }
 }

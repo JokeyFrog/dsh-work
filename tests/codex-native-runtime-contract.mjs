@@ -18,12 +18,14 @@ const skill = join(cwd,".agents/skills/fixture-native-skill/SKILL.md");
 await mkdir(join(cwd,".agents/skills/fixture-native-skill"),{recursive:true});
 await writeFile(skill,"---\nname: fixture-native-skill\ndescription: Local native-harness contract fixture.\n---\nNATIVE_SKILL_BODY_MARKER\n");
 const mcp = join(root,"mcp.mjs"), mcpLog = join(root,"mcp.log");
+const startupDelay = process.argv.includes("--slow-mcp") ? 32_000 : 0;
 await writeFile(mcp,`import {createInterface} from 'node:readline';import {appendFileSync} from 'node:fs';
 process.on('uncaughtException',error=>{appendFileSync(${JSON.stringify(mcpLog)},error.stack+'\\n');process.exit(1);});
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');let pendingCall,requestId=0;
 const toolResult=()=>({content:[{type:'text',text:'NATIVE_MCP_RESULT_MARKER MCP_MULTI_FORM_VALUES_OK'},{type:'image',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg=='}]});
-createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);appendFileSync(${JSON.stringify(mcpLog)},JSON.stringify(m)+'\\n');
+createInterface({input:process.stdin}).on('line',async line=>{const m=JSON.parse(line);appendFileSync(${JSON.stringify(mcpLog)},JSON.stringify(m)+'\\n');
 if(m.id===undefined)return;
+if(m.method==='initialize')await new Promise(resolve=>setTimeout(resolve,${startupDelay}));
 if(m.id==='form-'+requestId&&m.result){
  const content=m.result.content;
  if(m.result.action!=='accept'||JSON.stringify(content?.scopes)!==JSON.stringify(['read','write'])||Object.hasOwn(content,'optionalScopes'))throw Error('MCP array form response corrupted');
@@ -36,7 +38,7 @@ const result=m.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:
 m.method==='tools/list'?{tools:[{name:'native_ping',description:'Return NATIVE_MCP_RESULT_MARKER',inputSchema:{type:'object',properties:{}}}]}:
 {};
 send({jsonrpc:'2.0',id:m.id,result});});`);
-await writeFile(join(home,"config.toml"),`model_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\napproval_policy = "on-request"\n[mcp_servers.fixture]\ncommand = "node"\nargs = [${JSON.stringify(mcp)}]\n`);
+await writeFile(join(home,"config.toml"),`model_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\napproval_policy = "on-request"\n[mcp_servers.fixture]\nrequired = true\nstartup_timeout_sec = 120\ncommand = "node"\nargs = [${JSON.stringify(mcp)}]\n`);
 const requests=[],notifications=[],interactions=[];
 let stage=0, terminalSession, proxiedCatalog,baselineCatalog,savedDefaultEffort;
 let baseline=false;
@@ -55,6 +57,7 @@ const server=createServer(async(req,res)=>{
   else if(stage===0){
    assert.equal(body.reasoning.effort,"medium");
    proxiedCatalog=body.tools;
+   assert.ok(JSON.stringify(proxiedCatalog).includes("native_ping"), "required MCP missing from first turn");
    assert.ok(names.includes("exec_command"),"native exec_command must remain available");
    assert.ok(JSON.stringify(body.input).includes("NATIVE_SKILL_BODY_MARKER"),"native CLI must load the explicit skill body");
    output=[call("exec_command",{cmd:"node -e 'process.stdout.write(\"BACKGROUND_READY\\n\");setTimeout(()=>process.stdout.write(\"BACKGROUND_DONE\\n\"),1600)'",yield_time_ms:100,max_output_tokens:200})];

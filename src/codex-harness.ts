@@ -142,10 +142,10 @@ export class CodexHarness {
     const interactions = new Map<string | number, AbortController>();
     const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
     const send = (value: unknown) => { if (!closed) child.stdin.write(JSON.stringify(value) + "\n"); };
-    const request = (method: string, params: unknown) => new Promise<any>((resolve, reject) => {
+    const request = (method: string, params: unknown, timeoutMs = 30_000) => new Promise<any>((resolve, reject) => {
       if (closed) { reject(Error("Codex CLI 已退出")); return; }
       const id = nextId++;
-      const timer = setTimeout(() => { pending.delete(id); reject(Error("Codex CLI 接口响应超时")); }, 30000);
+      const timer = setTimeout(() => { pending.delete(id); reject(Error(`Codex CLI ${method} 接口响应超时`)); }, timeoutMs);
       pending.set(id, {resolve, reject, timer});
       send({id, method, params});
     });
@@ -344,6 +344,7 @@ export class CodexHarness {
         throw error;
       }
     };
+    initial.signal?.addEventListener("abort", stop, {once:true});
     try {
       initial.signal?.throwIfAborted();
       const initialized = await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:packageInfo.version},capabilities:{experimentalApi:true}});
@@ -351,12 +352,15 @@ export class CodexHarness {
       initial.signal?.throwIfAborted();
       send({method:"initialized",params:{}});
       const method=initial.thread ? initial.thread.fork?"thread/fork":"thread/resume" : "thread/start";
+      // Thread start, resume and fork wait for the project MCP startup budget (120 s).
       const created=await request(method,{
         model:initial.model.model,cwd:initial.cwd,
         ...codexThreadPolicy(initial.policy),
         modelProvider:"amr_dsh",
         ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
-      });
+      }, 150_000);
+      initial.signal?.removeEventListener("abort", stop);
+      initial.signal?.throwIfAborted();
       threadId=created.thread.id;
       defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;
       currentEffort=created.reasoningEffort ?? null;
@@ -364,6 +368,7 @@ export class CodexHarness {
       if(key)this.clients.set(key,{begin,dispose,fingerprint,idle:()=>terminal && !disposing,thread:()=>({id:threadId,defaultEffort,lastTurnId:turnId || undefined})});
       return await begin(initial);
     } catch(error) {
+      initial.signal?.removeEventListener("abort", stop);
       if(!finishing)await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
       stop();
       throw error;
