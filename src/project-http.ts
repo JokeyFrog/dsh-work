@@ -1,3 +1,4 @@
+import { browseMemory, memoryQuery } from "./controller-memory-browser.js";
 import { projectKey } from "./controller-checkpoint.js";
 import { canClarifyTodo, canResumeInvestigation, settledInvestigation } from "./todo-tracking.js";
 import { randomUUID } from "node:crypto";
@@ -38,6 +39,16 @@ export async function projectRoute(
       await w.store.save();
       return {ok:true};
     });
+  }
+  if (!read && route === "controller/memory-browse") {
+    w.requireLogin();
+    const { owner, query } = z.object({ owner: text, query: memoryQuery }).strict().parse(input);
+    const handoff = w.handoff;
+    if (!handoff) throw Error("当前工作台未连接主控协调服务");
+    if (w.s.account?.username !== owner) throw Error("登录账号已切换");
+    if (query.part === "index" || !handoff.view) await handoff.refresh();
+    if (w.s.account?.username !== owner || handoff !== w.handoff) throw Error("登录账号已切换");
+    return handoff.view ? browseMemory(handoff.view, query, handoff.status.revision) : null;
   }
   if (!read && ["controller/start","controller/stop","controller/cloud-memory"].includes(route)) {
     w.requireLogin();

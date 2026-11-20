@@ -18,6 +18,9 @@ import { attention } from "../src/inbox.js";
 import { projectRoute, binaryRoute } from "../src/project-http.js";
 import type { Target, State, Host, Model } from "../src/types.js";
 import { build } from "esbuild";
+import { browseMemory, memoryQuery } from "../src/controller-memory-browser.js";
+import { controllerBrowserMemory } from "./fixtures/controller-memory.js";
+const browserMemory = process.env.FIXTURE_MEMORY_BROWSER === "1" ? controllerBrowserMemory() : undefined;
 const shellBundle = await build({ entryPoints: ["tests/browser-shell.tsx"], bundle: true, write: false, format: "esm", platform: "browser" });
 const target: Target = {
   kind: "local",
@@ -486,7 +489,7 @@ const server = createServer(async (req, res) => {
       output = {
         ...workSnapshot(state,String(req.headers["x-hikwork-view"] ?? "todos")),
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
-        handoff: controllerWorkbench.handoff?.status,
+        handoff: browserMemory ? { phase: "standby", revision: 1, otherActive: false, message: "" } : controllerWorkbench.handoff?.status,
         backgroundActivity: controllerWorkbench.controller.backgroundActivity,
         controllerActivities: controllerWorkbench.controller.currentActivities,
         replyActivity:controllerWorkbench.controller.unanswered.activity,
@@ -498,7 +501,11 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
-    else if (["controller/start","controller/stop","controller/cloud-memory","controller/link-memory"].includes(route) && controllerWorkbench.handoff) {
+    else if (route === "controller/memory-browse" && browserMemory) {
+      if (input.owner !== state.account?.username) throw Error("fixture owner mismatch");
+      output = browseMemory(browserMemory, memoryQuery.parse(input.query), 1);
+    }
+    else if (["controller/start","controller/stop","controller/cloud-memory","controller/memory-browse","controller/link-memory"].includes(route) && controllerWorkbench.handoff) {
       controllerWorkbench.store.state=state;
       output=await projectRoute(controllerWorkbench,route,false,input);
     }

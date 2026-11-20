@@ -30,7 +30,7 @@ export type RunAction = (fn: () => Promise<void>) => void;
 export class WorkbenchConnectionError extends Error {}
 
 async function request<T>(route: string, init: RequestInit, decode: (response: Response) => Promise<T>) {
-  const readOnly = init.method === "GET" || ["history","controller/segments","controller/transcript"].includes(route);
+  const readOnly = init.method === "GET" || ["history","controller/segments","controller/transcript","controller/memory-browse"].includes(route);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch("./api/" + route, {...init,signal:init.signal ?? (readOnly ? AbortSignal.timeout(15000) : undefined)});

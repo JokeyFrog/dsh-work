@@ -1,4 +1,5 @@
 @import "./theme.css";
+@import "./controller.css";
 
 @layer pages {
 .mark {
@@ -2693,7 +2694,6 @@ dialog::backdrop {
   gap: 8px;
 }
 .controller-page { width: 100%; }
-.controller-heading { gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 .controller-settings .controller-config-group + .controller-config-group { margin-top: 28px; }
 .controller-settings .controller-config-group > label,
 .controller-settings .project-preference-group > label:not(.check-label) {
@@ -2707,9 +2707,6 @@ dialog::backdrop {
 .controller-settings .linked-chat { border-radius: 0; background: transparent; }
 .todo-guidance, .todo-evidence { margin-top: 8px; font-size: var(--work-font-caption); color: var(--text-secondary); }
 .todo-guidance summary, .todo-evidence summary { cursor: pointer; padding: 3px 0; }
-@media (max-width: 620px) {
-  .controller-heading > .action-group { justify-content: flex-start; }
-}
 
 .message-composer { flex-shrink: 0; border-top: 1px solid var(--line); padding: 8px 12px; background: var(--surface-card); }
 .composer-surface { border: 1px solid var(--control-line); border-radius: var(--work-control-radius); padding: 4px; background: var(--surface-card); }
@@ -3057,6 +3054,3 @@ dialog::backdrop {
 .platform-connection-editor form>button { justify-self:start;min-height:32px;font-size:13px }
 .platform-connection-error { color:var(--danger);font-size:13px;line-height:21px;margin:0 0 12px }
 @media(max-width:760px) { .platform-connections .memory-platforms { grid-template-columns:minmax(0,1fr) }.account-sync-details { grid-template-columns:minmax(0,1fr);gap:14px }.account-profile-row { align-items:flex-start }.preferences-page .settings-logout { margin-left:0 } }
-
-.controller-cloud-memory pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.controller-cloud-memory details { margin-block: .4rem; }
