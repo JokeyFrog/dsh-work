@@ -6,7 +6,7 @@ updated: 2026-11-20
 
 ## 0.3.12 版本内容（2026-11-20）
 
-本版包含私聊消息整理的连续文字合批、事项归属核对和重复扫描优化，以及消息图片批量发送与预览、HikBot 欢迎信息命令补全。消息整理的固定样本和真实模型回放边界见[验证记录](verification/2026-11-19-controller-throughput.md)。发布与本机生效以实际回执为准。
+本版包含私聊消息整理的连续文字合批、事项归属核对和重复扫描优化，以及消息图片批量发送与预览、HikBot 欢迎信息命令补全。消息整理的固定样本和真实模型回放边界见[验证记录](verification/2026-11-19-controller-throughput.md)。[0.3.12 已发布](https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/workbench-v0.3.12)并在本机 DSH 加载，发布源码、数据保留及草稿变化见[发布验收](verification/2026-11-20-workbench-0312-release.md)。Windows 桌面实机待验。
 
 ## 0.3.11 版本内容（2026-11-19）
 
