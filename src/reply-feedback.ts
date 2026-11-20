@@ -55,11 +55,18 @@ export function latestRecommendationRequest(s: State, chatId: string) {
 
 // Routing refresh times and unrelated work are not evidence supplied to this reply.
 export function replyContextTodos(s: State, chatId: string, sourceIds?: string[]) {
-  const peer=s.messages.find(m=>sourceIds?.includes(m.id))?.senderId;
+  const ids = new Set(sourceIds);
+  const peer = sourceIds && s.messages.find(m => ids.has(m.id))?.senderId;
+  const cutoff = Math.max(replyContextCutoff(s,chatId), s.chatResumedAt?.[chatId] ?? 0);
+  let recent: Set<string> | undefined;
+  const hasRecentSource = (messageIds: string[]) => {
+    const recentIds = recent ??= new Set(s.messages.filter(m => m.time >= cutoff).map(m => m.id));
+    return messageIds.some(id => recentIds.has(id));
+  };
   return s.todos.filter(t=>t.chatId===chatId && !isTodoBlocked(s,t) && !["closed","dismissed"].includes(t.state) &&
     (!sourceIds || sourceIds.some(id=>t.messageIds.includes(id)) || t.autoAdvance!==false &&
       ["pending","tracking","failed","running"].includes(t.state) && todoReplyCounterpart(s,t)===peer &&
-      t.messageIds.some(id=>s.messages.some(m=>m.id===id && m.time>=Math.max(replyContextCutoff(s,chatId),s.chatResumedAt?.[chatId]??0)))))
+      hasRecentSource(t.messageIds)))
     .map(({routingCheckedAt,catalogReview,...todo})=>todo);
 }
 export function replyClarificationHistory(s: State, chatId: string) {

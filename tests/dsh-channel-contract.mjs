@@ -134,6 +134,7 @@ try {
   assert.deepEqual(records.records.map(r=>[r.role,r.text]),[['record','主控执行完成：实际记录']]);
   assert.equal((await host.controllerRecords(session.id,records.afterSeq)).records.length,0);
   const restored=Session.create(session.id,session.snapshotEvents(),session.header);
+  ctx.sessions.get=()=>restored;
   ctx.sessionController.agents.resolveAgent=async()=>({agent:{session:restored}});
   assert.equal((await host.controllerRecords(session.id,-1)).records.length,1);
   assert.equal(flushed,2);

@@ -88,7 +88,9 @@ export class UnansweredReplies {
   private candidates(includeChatId?: string) {
     const w=this.w,p=w.controller.project,c=p?.controller,owner=w.s.account?.username;
     if(!p || !c?.enabled || !owner || w.s.paused || w.controllerSignal.aborted)return [];
-    const requests=w.s.chats.map(chat=>latestRecommendationRequest(w.s,chat.id)).filter((m):m is Message=>m!==undefined);
+    const chats=includeChatId ? w.s.chats.filter(chat=>chat.id===includeChatId) : w.s.chats;
+    const requests=chats.map(chat=>latestRecommendationRequest(w.s,chat.id)).filter((m):m is Message=>m!==undefined);
+    const priorities = new Map<string, number>();
     return requests.filter(m=>{
       const chat=w.s.chats.find(chat=>chat.id===m.chatId);
       const sources=this.sources(m);
@@ -102,18 +104,16 @@ export class UnansweredReplies {
       if(w.s.outgoingMessages?.some(receipt=>receipt.chatId===m.chatId && receipt.createdAt>=m.time &&
         (receipt.state!=="sent" || !w.s.messages.some(own=>own.chatId===m.chatId && own.own && own.time>=receipt.createdAt))))return false;
       const checked=c.replyReview?.checked[m.id];
-      const draft=this.draft(m);
-      if(!checked)return !draft || Date.now()-(draft.unanswered?.verifiedAt??draft.recommendation?.verifiedAt??0)>=DRAFT_REVIEW_INTERVAL;
-      if(checked.version!==this.version(m))return true;
+      if (!checked || checked.version !== this.version(m)) {
+        priorities.set(m.id, this.followup(m) ? 1 : 0);
+        if (checked) return true;
+        const draft = this.draft(m);
+        return !draft || Date.now()-(draft.unanswered?.verifiedAt??draft.recommendation?.verifiedAt??0)>=DRAFT_REVIEW_INTERVAL;
+      }
       if(checked.retryAt)return checked.retryAt<=Date.now();
-      return Date.now()-(checked.checkedAt??0)>=(draft?DRAFT_REVIEW_INTERVAL:QUIET_REVIEW_INTERVAL);
+      return Date.now()-(checked.checkedAt??0)>=(this.draft(m)?DRAFT_REVIEW_INTERVAL:QUIET_REVIEW_INTERVAL);
     }).sort((a,b)=>{
-      const priority=(m:Message)=>{
-        const checked=c.replyReview?.checked[m.id];
-        if(!checked || checked.version!==this.version(m))return this.followup(m)?1:0;
-        return 2;
-      };
-      return priority(a)-priority(b) || (c.replyReview?.checked[a.id]?.checkedAt??0)-(c.replyReview?.checked[b.id]?.checkedAt??0) || b.time-a.time || b.seq-a.seq || a.id.localeCompare(b.id);
+      return (priorities.get(a.id) ?? 2) - (priorities.get(b.id) ?? 2) || (c.replyReview?.checked[a.id]?.checkedAt??0)-(c.replyReview?.checked[b.id]?.checkedAt??0) || b.time-a.time || b.seq-a.seq || a.id.localeCompare(b.id);
     });
   }
   private version(m: Message) {

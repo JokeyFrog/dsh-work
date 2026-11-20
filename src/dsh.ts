@@ -854,9 +854,17 @@ export class DshHost implements Host {
   }
   onControllerRecord(listener: (id: string) => void) { this.recordListener = listener; }
   async controllerRecords(id: string, afterSeq: number) {
-    const resolved = await this.ctx.sessionController.agents.resolveAgent(id);
-    if ("error" in resolved) throw resolved.error;
-    const events = resolved.agent.session.snapshotEvents(afterSeq + 1);
+    const live = this.ctx.sessions.get(id);
+    let events;
+    if (live) {
+      events = live.snapshotEvents(afterSeq + 1);
+    } else {
+      // A history read must not attach an executor or take the session's write lock.
+      const signal = AbortSignal.timeout(ASSISTANT_TIMEOUT_MS);
+      const handle = await this.ctx.sessionPersistence.open(id, "read", {signal});
+      try { events = (await handle.read(afterSeq + 1, undefined, {signal})).events; }
+      finally { await handle.close(); }
+    }
     const records: { seq: number; role: "assistant" | "record"; text: string }[] = [];
     for (const raw of events) {
       const event = controllerDisplayEvent(raw);
