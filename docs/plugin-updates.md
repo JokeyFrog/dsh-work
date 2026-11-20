@@ -6,7 +6,7 @@ updated: 2026-11-20
 
 ## 0.3.13 版本内容（2026-11-20）
 
-DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时允许必需 MCP 完成握手。Windows 用户同步 Home 与项目仓库、更新插件并重启 DSH 后，从项目目录新建会话，即可用 `deployment_transfer(plan)` 验证传输工具。[启动故障与本地验证](../codegraph/knowledge/history/20261120-windows-transfer-mcp.md)
+DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时允许必需 MCP 完成握手。[启动故障与本地验证](../codegraph/knowledge/history/20261120-windows-transfer-mcp.md)
 
 ## 0.3.12 版本内容（2026-11-20）
 
