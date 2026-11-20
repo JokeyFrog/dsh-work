@@ -261,9 +261,10 @@ export class Hiklink implements HiklinkPort {
           detached: !hostPlatform.windows,
         },
       );
-      let out = "",
-        err = "",
-        size = 0;
+      const output: Buffer[] = [];
+      const maxOutputBytes = 8 * 1024 * 1024;
+      let err = "";
+      let size = 0;
       let timedOut = false;
       const terminate = () => {
         try {
@@ -285,10 +286,10 @@ export class Hiklink implements HiklinkPort {
       );
       child.stdout.on("data", (d: Buffer) => {
         size += d.length;
-        if (size > 8 * 1024 * 1024) terminate();
-        else out += d;
+        if (size > maxOutputBytes) terminate();
+        else output.push(d);
       });
-      child.stderr.on("data", (d: Buffer) => {
+      child.stderr.setEncoding("utf8").on("data", (d: string) => {
         if (err.length < 4000) err += d;
       });
       child.once("error", () => {
@@ -306,6 +307,9 @@ export class Hiklink implements HiklinkPort {
           return reject(
             new IntegrationError("HikLink 请求超时，稍后重试", "network"),
           );
+        if (size > maxOutputBytes)
+          return reject(new IntegrationError("HikLink 返回的内容超过 8 MiB"));
+        const out = Buffer.concat(output, size).toString("utf8");
         let payload: any;
         try {
           payload = JSON.parse(out);

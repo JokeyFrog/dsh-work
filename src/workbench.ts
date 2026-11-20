@@ -1357,7 +1357,27 @@ export class Workbench {
       "--end-seq", String(end),
     ]);
     assertOwner();
-    return normalizeMessages(response,chatId,account.username);
+    const messages = normalizeMessages(response, chatId, account.username);
+    if (observeHead) {
+      const byId = new Map(messages.map(m => [m.id, m]));
+      const damaged = state.messages.filter(m => byId.has(m.id) &&
+        (m.text.includes("\uFFFD") || m.senderName.includes("\uFFFD")));
+      if (damaged.length) await this.serial(async () => {
+        assertOwner();
+        let changed = false;
+        for (const cached of damaged) {
+          const source = byId.get(cached.id)!;
+          for (const field of ["text", "senderName"] as const) {
+            if (cached[field].includes("\uFFFD") && cached[field] !== source[field]) {
+              cached[field] = source[field];
+              changed = true;
+            }
+          }
+        }
+        if (changed) await this.store.save();
+      });
+    }
+    return messages;
   }
   async triage() {
     if (!this.s.account || this.s.paused) return;
