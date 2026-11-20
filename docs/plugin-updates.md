@@ -4,6 +4,10 @@ updated: 2026-11-20
 ---
 # 插件安装识别与更新发布
 
+## 0.3.14 版本内容（2026-11-20）
+
+从“消息 → 全部会话”打开文件传输助手，即可输入文字、选取或拖入文件，也可以粘贴截图并预览后发送。[功能与验证](../codegraph/knowledge/history/20261120-file-helper-compose.md)
+
 ## 0.3.13 版本内容（2026-11-20）
 
 DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时允许必需 MCP 完成握手。[启动故障与本地验证](../codegraph/knowledge/history/20261120-windows-transfer-mcp.md)
