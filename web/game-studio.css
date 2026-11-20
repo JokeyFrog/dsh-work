@@ -1,3 +1,6 @@
+/* Preserve icon clearance above the shared form-control padding. */
+.studio-search input[type="search"] { padding-inline-start: 36px; }
+
 @layer pages {
   .shell.studio-shell:not(.embedded) { grid-template-columns: minmax(152px,200px) minmax(0,1fr); }
   .content.studio-content { max-width: 1320px; padding: clamp(16px, 2.4vw, 36px); }

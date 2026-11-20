@@ -527,7 +527,7 @@
     blip(won ? 660 : 220, 0.5, won ? 'triangle' : 'sawtooth', 0.06, won ? 990 : 110);
     setPhase(won ? 'won' : 'lost');
   }
-  function canRestart() { return performance.now() - endedAt > 600; }
+  function canRestart() { return phase === 'title' || performance.now() - endedAt > 600; }
 
   /* 9. INPUT — screen-aligned: right is +x, up is -z (the camera never turns). */
   var keys = {};

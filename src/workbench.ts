@@ -1866,8 +1866,8 @@ export class Workbench {
           recommendation: ["先查看工作台执行对话，核对最后成功的步骤和错误回执，再确定重试范围。"],
           action: "请确认需要重试的范围，或说明可以结束本次处理。", reason: result.state === "unknown" ? "任务已派发，本轮未取得确定结果，需要先核对执行对话。" : "任务已派发，但本轮执行未完成，具体错误见工作台的执行回执。" }));
       this.recordControllerProgress(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
-      await this.store.save();
     }
+    if (controllerTodo || !this.legacyMessages || result.state === "unknown") await this.store.save();
     if (!this.legacyMessages || result.state === "unknown") return;
     const todoGroups = new Map<string, Todo[]>();
     for (const t of this.s.todos.filter((t) => t.runId === run.id))

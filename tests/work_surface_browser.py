@@ -9,7 +9,8 @@ from playwright.sync_api import sync_playwright, expect
 from messages_placeholder_browser import expect_game_studio, verify_game_studio, install_studio_browser_fixture
 
 
-BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
+BROWSER_VIEWPORT = next((json.loads(rule.read_text()) for root in Path(__file__).resolve().parents
+                         if (rule := root / '.agents/rules/browser-viewport.json').is_file()), {'width': 1920, 'height': 1080})
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--sidebar-appearance-only', action='store_true')

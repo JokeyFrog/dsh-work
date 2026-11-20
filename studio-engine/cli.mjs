@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { mkdir, open, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { create, guardProject, loadManifest } from './lib/project.mjs'
-import { buildProject } from './lib/build.mjs'
-import { listVersions, restoreFiles } from './lib/versions.mjs'
-import { exportWechat } from './lib/wechat.mjs'
-import { playtest } from './lib/playtest.mjs'
-import { StudioError, writeJson } from './lib/util.mjs'
+import { create, guardProject, loadManifest } from './core/project.mjs'
+import { buildProject } from './core/build.mjs'
+import { listVersions, restoreFiles } from './core/versions.mjs'
+import { exportWechat } from './core/wechat.mjs'
+import { playtest } from './core/playtest.mjs'
+import { StudioError, writeJson } from './core/util.mjs'
 
 const help = `Studio Engine · 本地小游戏工具包（Node.js 20+）
   node cli.mjs create <新目录> [--template collector|voxel] [--title 名称] [--orientation portrait|landscape]

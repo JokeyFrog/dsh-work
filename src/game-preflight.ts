@@ -22,6 +22,8 @@ async function checked(root: string, ...parts: string[]) {
 }
 async function regular(root: string, parts: string[], limit: number) {
   const path = await checked(root, ...parts);
+  const infoBeforeOpen = await lstat(path);
+  if (!infoBeforeOpen.isFile() || infoBeforeOpen.size > limit) throw Error('预期普通文件且文件须在大小上限内：' + parts.join('/'));
   const handle = await open(path, 'r');
   try {
     const info = await handle.stat();
