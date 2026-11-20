@@ -65,11 +65,23 @@ export function ControllerPanel({
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(settings?.autoReplyEnabled === true);
   const [preferences, setPreferences] = useState(settings?.preferences ?? ""),
     [rules, setRules] = useState<DispatchRule[]>(settings?.rules ?? []);
+  useEffect(()=>{setPreferences(settings?.preferences ?? "");},[settings?.preferences]);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
   const [section, setSection] = useState("消息整理");
   const [draft, setDraft] = useState<DispatchRule>();
   const memories = c?.memories.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > Date.now())) ?? [];
   const targets = s.projects.filter((x) => !x.controller);
+  const [cloudMemory,setCloudMemory]=useState<Pick<import("../src/controller-checkpoint.js").ControllerCheckpoint,"preferences"|"memories"|"projects"|"rounds"> & {completed:number;partial?:{offset:number;total:number}} | null>();
+  const [acting,setActing]=useState(false);
+  const [roundLimit,setRoundLimit]=useState(25);
+  const cloud = s.handoff;
+  const control = (route:string) => run(async()=>{
+    setActing(true);
+    try {
+      if(route==="cloud-memory") setCloudMemory(await api("controller/cloud-memory",{}));
+      else await api("controller/"+route,{});
+    } finally {setActing(false);}
+  });
   const save = () =>
     run(async () => {
       if (!ready) throw new Error("请为三类工作选择可用模型");
@@ -94,10 +106,33 @@ export function ControllerPanel({
     });
   return (
     <div className="controller-page">
+      {cloud && <section className="controller-cloud-memory" aria-label="跨终端主控">
+        <p role="status">{{standby:cloud.otherActive?"其他终端持有主控权":"本机主控已停止",waiting:"等待其他终端交接",restoring:"正在恢复云端记忆",running:"本机持有主控权",stopping:"正在保存并停止主控"}[cloud.phase]} · 云端版本 {cloud.revision}{cloud.message && " · "+cloud.message}</p>
+        {cloudMemory!==undefined && <details open><summary>云端记忆</summary>
+          {cloudMemory ? <><p>已整理 {cloudMemory.completed} 条消息 · {cloudMemory.rounds.length} 份整理摘要{cloudMemory.partial && ` · 分段总结进度 ${cloudMemory.partial.offset}/${cloudMemory.partial.total}`}</p>
+            <p>{cloudMemory.preferences}</p>
+            <details><summary>习惯记录（{cloudMemory.memories.length}）</summary>{cloudMemory.memories.map((m,i)=><p key={i}>{m.fact}</p>)}</details>
+            {cloudMemory.projects.map(p=><details key={p.key}><summary>{p.name}</summary><pre>{p.memory}</pre>
+              {cloud.phase==="standby" && p.key.startsWith('["local",') && <label>接管时恢复到本地项目
+                <select aria-label={"关联 "+p.name} value={targets.find(t=>t.target.kind==="local" && (t.memorySourceKey ?? JSON.stringify(["local",t.id]))===p.key)?.id ?? ""}
+                  onChange={e=>{const targetId=e.target.value; if(targetId)run(async()=>{await api("controller/link-memory",{targetId,key:p.key});});}}>
+                  <option value="" disabled>选择项目</option>{targets.filter(t=>t.target.kind==="local").map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+                </select></label>}
+            </details>)}
+            <details><summary>已整理的对话</summary>{cloudMemory.rounds.slice(0,roundLimit).map(r=><p key={r.sourceId}>{r.summary}</p>)}{cloudMemory.rounds.length>roundLimit && <button onClick={()=>setRoundLimit(n=>n+25)}>更多摘要</button>}</details>
+          </> : <p>当前账号还没有云端记忆。</p>}
+          <button onClick={()=>setCloudMemory(undefined)}>关闭记忆</button>
+        </details>}
+      </section>}
       <div className="page-heading controller-heading">
-        <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : c?.enabled ? "定时整理已启用" : "已暂停 / 待配置"}</span>
+        <span className="badge">{c?.phase === "running" ? "整理中" : s.paused ? "工作台已暂停" : c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" : cloud && cloud.phase!=="running" && c ? "主控已配置" : c?.enabled ? "定时整理已启用" : c ? "定时整理已关闭" : "待配置"}</span>
         <div className="action-group">
-          {p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
+          {cloud && <>
+            <button disabled={acting} onClick={()=>control("cloud-memory")}>查看云端记忆</button>
+            <button disabled={acting || !p || s.paused && cloud.phase!=="running" || ["restoring","waiting","stopping"].includes(cloud.phase)}
+              onClick={()=>control(cloud.phase==="running"?"stop":"start")}>{cloud.phase==="running"?"停止本机主控":"在本机启动主控"}</button>
+          </>}
+          {p?.chatSessionId && <button disabled={!!cloud && cloud.phase!=="running"} onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}>通道设置</button>}
           <button className="primary" disabled={!ready || saving} onClick={save}>{saving ? "正在保存…" : "保存配置"}</button>
         </div>
@@ -146,6 +181,7 @@ export function ControllerPanel({
               我的工作习惯
               <textarea
                 rows={4}
+                disabled={!!cloud && cloud.revision>0 && cloud.phase!=="running"}
                 value={preferences}
                 onChange={(e) => setPreferences(e.target.value)}
                 placeholder="常用项目、处理顺序、汇报习惯"

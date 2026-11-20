@@ -906,6 +906,11 @@ export class DshHost implements Host {
       const limits=await this.modelLimits(assistant,bounded);bounded.throwIfAborted();return limits.inputTokens;
     });
   }
+  async stopControllerTurns() {
+    const agents = [...this.controllerSessions].map(id => this.ctx.agents.get(id)).filter(Boolean);
+    for (const agent of agents) agent.cancel({kind:"user"},{keepInbox:true});
+    await Promise.all(agents.map(agent=>agent.whenIdle()));
+  }
   bindControllerContext(id: string, provider: ContextProvider) {
     this.controllerSessions.add(id);
     this.contextProviders.set(id, provider);

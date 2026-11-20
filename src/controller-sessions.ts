@@ -28,6 +28,7 @@ export class ControllerSessions {
     const state = contextState(this.p);
     if (!state.sessions.some(s => s.id === id)) state.sessions.push({ id, startedAt: Date.now() });
     this.w.host.bindControllerContext?.(id, async (query, available) => {
+      this.w.handoff?.signal.throwIfAborted();
       if (owner !== this.w.s.account?.username || memoryPaused(this.w.s)) throw new Error("账号或主控状态已变化");
       const limit = available?.limit ?? await this.budget();
       const entries = await this.history(false);
@@ -40,6 +41,7 @@ export class ControllerSessions {
       const plan = this.allocation(query, { query, history, recent: entries.slice(-12) }, limit - 1024);
       if (available?.remaining !== undefined) plan.limit = Math.min(plan.limit, available.remaining - 128);
       const input = assembleContext(this.w.s, this.p, [], history, entries, { ...plan, count: this.count }, query, undefined, [], available?.hikbot);
+      this.w.handoff?.signal.throwIfAborted();
       return { text: JSON.stringify(input), limit };
     });
   }

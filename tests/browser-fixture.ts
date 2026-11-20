@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { readFile, writeFile, mkdtemp, mkdir } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { emptyState, Store } from "../src/store.js";
+import { ControllerHandoff } from "../src/controller-handoff.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
 import { workProgress } from "../src/work-progress.js";
@@ -111,6 +112,17 @@ const controllerWorkbench = new Workbench(
   new Cloud(controllerRoot),
   resolve("."),
 );
+if (process.env.HANDOFF_TEST_PANEL) {
+  const base=new URL(process.env.HANDOFF_TEST_PANEL);
+  if(base.hostname!=="127.0.0.1") throw Error("主控联调只连接本机合成服务");
+  controllerWorkbench.handoff=new ControllerHandoff(controllerWorkbench);
+  controllerWorkbench.memory.panel=async(path,body)=>{
+    const response=await fetch(new URL("/api/v1"+path,base),{method:body===undefined?"GET":"POST",
+      headers:{"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    if(!response.ok) throw Error("联调记忆请求失败 "+response.status);
+    return response.json();
+  };
+}
 await controllerWorkbench.init();
 controllerWorkbench.cli.call=async args=>{
   if (args[0] === "im" && args[1] === "download") {
@@ -474,6 +486,7 @@ const server = createServer(async (req, res) => {
       output = {
         ...workSnapshot(state,String(req.headers["x-hikwork-view"] ?? "todos")),
         workProgress: controllerWorkbench.controller.activity ? controllerWorkbench.progress : workProgress(state),
+        handoff: controllerWorkbench.handoff?.status,
         backgroundActivity: controllerWorkbench.controller.backgroundActivity,
         controllerActivities: controllerWorkbench.controller.currentActivities,
         replyActivity:controllerWorkbench.controller.unanswered.activity,
@@ -485,6 +498,10 @@ const server = createServer(async (req, res) => {
         platform: "darwin",
         arch: "arm64",
       };
+    else if (["controller/start","controller/stop","controller/cloud-memory","controller/link-memory"].includes(route) && controllerWorkbench.handoff) {
+      controllerWorkbench.store.state=state;
+      output=await projectRoute(controllerWorkbench,route,false,input);
+    }
     else if (route === "navigation") output = {projects:navigationProjects(state),account:state.account,botAuthenticated:!!state.account,newTodos:workProgress(state).newTodos};
     else if (route === "fixture/controller-start" && process.env.FIXTURE_MESSAGE_EXPERIENCE === "1") {
       controllerWorkbench.store.state=state;

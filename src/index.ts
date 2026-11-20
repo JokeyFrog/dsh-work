@@ -1,3 +1,4 @@
+import { ControllerHandoff } from "./controller-handoff.js";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -80,6 +81,7 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
   ctx.effect(() => () => host.memoryTools?.dispose());
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
+  workbench.handoff = new ControllerHandoff(workbench);
   await workbench.init();
   await host.ready();
   if (disposed) return;

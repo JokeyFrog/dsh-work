@@ -25,6 +25,7 @@ parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
 parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--controller-handoff-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
 parser.add_argument('--message-activity-only', action='store_true')
 
@@ -323,6 +324,23 @@ with sync_playwright() as p:
         (out / 'checks.json').write_text(json.dumps({'viewport':BROWSER_VIEWPORT,'checks':checks,'errors':errors},ensure_ascii=False,indent=2))
         browser.close()
         print('PASS: ' + '; '.join(checks))
+        sys.exit(0)
+
+    if args.controller_handoff_only:
+        page.goto(base + '/amr-test-work/?view=controller')
+        status=page.get_by_role('region',name='跨终端主控')
+        expect(status).to_contain_text('本机主控已停止')
+        page.get_by_role('button',name='在本机启动主控').click()
+        expect(status).to_contain_text('本机持有主控权', timeout=20000)
+        page.get_by_role('button',name='查看云端记忆').click()
+        expect(status).to_contain_text('份整理摘要')
+        page.screenshot(path=str(out/'controller-handoff.png'))
+        page.get_by_role('button',name='关闭记忆').click()
+        page.get_by_role('button',name='停止本机主控').click()
+        expect(status).to_contain_text('本机主控已停止',timeout=20000)
+        assert not errors,errors
+        browser.close()
+        print('PASS controller manual start, cloud memory, stop')
         sys.exit(0)
 
     if args.controller_settings_only:
