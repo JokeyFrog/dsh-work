@@ -332,20 +332,19 @@ with sync_playwright() as p:
         verify_controller_layout(page, base, out)
         assert not errors, errors
         browser.close()
-        print("PASS controller layout, search, paging, focus, themes, narrow panel and recovery")
+        print("PASS cloud settings navigation, direct reading, search, state retention, narrow panel and recovery")
         sys.exit(0)
 
     if args.controller_handoff_only:
         page.goto(base + '/amr-test-work/?view=controller')
+        page.get_by_role("navigation", name="主控配置分类").get_by_role("button", name="云端设置").click()
         status=page.get_by_role('region',name='跨终端主控')
         expect(status).to_contain_text('本机主控已停止')
         page.get_by_role('button',name='在本机启动主控').click()
         expect(status).to_contain_text('本机持有主控权', timeout=20000)
-        page.get_by_role('button',name='查看云端记忆').click()
-        dialog=page.get_by_role('dialog',name='云端记忆')
-        expect(dialog.get_by_role('button',name='对话摘要')).to_be_visible()
+        memory = page.get_by_role('region', name='云端记忆')
+        expect(memory.get_by_role('button',name='对话摘要')).to_be_visible()
         page.screenshot(path=str(out/'controller-handoff.png'))
-        dialog.get_by_role('button',name='关闭',exact=True).click()
         page.get_by_role('button',name='停止本机主控').click()
         expect(status).to_contain_text('本机主控已停止',timeout=20000)
         assert not errors,errors
@@ -363,10 +362,12 @@ with sync_playwright() as p:
         def region(name):
             return page.get_by_role('region', name=name, exact=True)
         expect(page.locator('.controller-page .settings-card')).to_have_count(0)
-        assert nav.get_by_role('button').all_text_contents() == ['消息整理','事项回顾','推荐回复','通用设置','派发规则']
+        assert nav.get_by_role('button').all_text_contents() == ['消息整理','事项回顾','推荐回复','通用设置','派发规则','云端设置']
         expect(page.get_by_text('每轮结束后计算整理间隔', exact=False)).to_have_count(0)
         expect(page.get_by_text('主控默认匹配已打开项目', exact=False)).to_have_count(0)
         expect(page.get_by_role('status')).to_have_count(0)
+        category('云端设置')
+        expect(region('云端设置')).to_contain_text('当前工作台未连接主控协调服务')
         for name in ['消息整理','事项回顾','推荐回复']:
             category(name)
             expect(region(name).get_by_role('heading', name='模型配置', exact=True)).to_be_visible()
@@ -457,7 +458,7 @@ with sync_playwright() as p:
         page.get_by_role('menuitem', name='主控配置', exact=True).click()
         expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
         assert not errors, errors
-        checks.append('automatic replies default off; keyboard toggles on, saves and reloads; off persists after another save and reload; three models, five categories, both themes and renamed menu pass at 1920x1080')
+        checks.append('automatic replies default off; keyboard toggles on, saves and reloads; off persists after another save and reload; three models, six settings categories, both themes and renamed menu pass at 1920x1080')
         result = {'checks':checks,'errors':errors,'viewport':page.viewport_size}
         (out / 'controller-settings-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False)); browser.close(); sys.exit(0)

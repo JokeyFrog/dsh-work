@@ -1,5 +1,5 @@
-import { Cloud, Monitor, MessagesSquare, SlidersHorizontal, Play, Square } from "lucide-react";
-import { ControllerMemory, HabitText } from "./controller-memory.js";
+import { SlidersHorizontal } from "lucide-react";
+import { CloudSettings, HabitText } from "./controller-memory.js";
 import { newRequestId } from "./request-id.js";
 import { controllerConcurrency, MAX_CONTROLLER_CONCURRENCY } from "../src/controller-concurrency.js";
 import { useModelChoice } from "./model-choice.js";
@@ -73,24 +73,12 @@ export function ControllerPanel({
   const [draft, setDraft] = useState<DispatchRule>();
   const memories = c?.memories.filter(m => (!m.status || m.status === "active") && (!m.expiresAt || m.expiresAt > Date.now())) ?? [];
   const targets = s.projects.filter((x) => !x.controller);
-  const [showMemory, setShowMemory] = useState(false);
-  const [acting, setActing] = useState(false);
   const cloud = s.handoff;
   const running = cloud?.phase === "running";
-  const transitioning = cloud && ["waiting", "restoring", "stopping"].includes(cloud.phase);
-  const phaseLabel = cloud && {
-    standby: cloud.otherActive ? "其他终端持有主控权" : "本机主控已停止",
-    waiting: "等待其他终端交接", restoring: "正在恢复云端记忆",
-    running: "本机持有主控权", stopping: "正在保存并停止主控",
-  }[cloud.phase];
+  const cloudPage = section === "云端设置";
   const scheduler = s.paused ? "工作台已暂停" : c?.phase === "running" ? "正在整理" :
     c?.phase === "error" ? c.enabled ? "等待自动重试" : "整理未完成" :
     !c ? "待配置" : c.enabled ? "定时整理已启用" : "定时整理已关闭";
-  const control = () => run(async () => {
-    setActing(true);
-    try { await api(running ? "controller/stop" : "controller/start", {}); }
-    finally { setActing(false); }
-  });
   const invalidField = [
     { name: "整理间隔", value: interval, min: 30, max: 3600, section: "消息整理" },
     { name: "消息处理并行上限", value: messageConcurrency, min: 1, max: MAX_CONTROLLER_CONCURRENCY, section: "消息整理" },
@@ -122,54 +110,34 @@ export function ControllerPanel({
     });
   return (
     <div className="controller-page">
-      {cloud && <section className="controller-overview" aria-label="跨终端主控">
-        <div className="controller-overview-item">
-          <div className="controller-fact">
-            <Monitor size={17} aria-hidden="true"/><div><h2>主控运行</h2>
-              <strong role="status" className="controller-phase" data-phase={cloud.phase}>{phaseLabel}</strong>
-            </div>
-          </div>
-          <div className="controller-commands">
-            <button className={running ? "" : "primary"} disabled={acting || !p || s.paused && !running || transitioning}
-              onClick={control}>{running ? <Square size={13}/> : <Play size={14}/>}
-              {running ? "停止本机主控" : transitioning ? phaseLabel : cloud.otherActive ? "接管到本机" : "在本机启动主控"}</button>
-            {p?.chatSessionId && running && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}><MessagesSquare size={15}/>打开主控对话</button>}
-          </div>
-        </div>
-        <div className="controller-overview-item">
-          <div className="controller-fact"><Cloud size={17}/><div><h2>云端记忆</h2>
-            <strong>{cloud.revision ? "云端版本 " + cloud.revision.toLocaleString("zh-CN") : "暂无已确认版本"}</strong></div></div>
-          <button aria-haspopup="dialog" onClick={() => setShowMemory(true)}>查看云端记忆</button>
-        </div>
-        {cloud.otherActive && cloud.phase === "standby" && <p className="controller-note">接管后，其他终端的主控将停止。</p>}
-        {(!p || s.paused) && !running && <p className="controller-note">{!p ? "保存主控配置后可启动。" : "工作台已暂停，恢复后可启动主控。"}</p>}
-        {cloud.message && <p className="controller-note" role="status">{cloud.message}</p>}
-      </section>}
-      {showMemory && cloud && <ControllerMemory s={s} onClose={() => setShowMemory(false)}/>}
       <div className="controller-settings-heading">
         <h2>主控配置</h2>
-        <div className="controller-commands">
+        {!cloudPage && <div className="controller-commands">
           {!cloud && p?.chatSessionId && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}>打开主控对话</button>}
           {p && <button onClick={onChannelSettings}><SlidersHorizontal size={15}/>通道设置</button>}
           <button className="primary" disabled={!ready || saving || !!invalidField || !!draft} onClick={save}>{saving ? "正在保存…" : "保存配置"}</button>
-        </div>
+        </div>}
       </div>
-      {(saved || c?.pendingConfiguration) && <p className="section-description" role="status">
+      {!cloudPage && (saved || c?.pendingConfiguration) && <p className="section-description" role="status">
         {c?.pendingConfiguration ? "已保存，主动答复开关立即生效，其他配置下次任务生效" : "配置已保存"}
       </p>}
-      {invalidField && <p className="inline-error" role="alert">{invalidField.section}的{invalidField.name}须为 {invalidField.min} 至 {invalidField.max} 的整数。</p>}
-      {draft && <p className="section-description">先将编辑中的派发规则加入配置，或取消编辑。</p>}
-      {c?.error && <p className="inline-error" role="alert">{c.error}</p>}
-      {c?.noticeError && <p className="section-description">通知未送达：{c.noticeError}</p>}
-      <div className="project-preferences controller-settings" onChange={() => setSaved(false)}>
+      {!cloudPage && invalidField && <p className="inline-error" role="alert">{invalidField.section}的{invalidField.name}须为 {invalidField.min} 至 {invalidField.max} 的整数。</p>}
+      {!cloudPage && draft && <p className="section-description">先将编辑中的派发规则加入配置，或取消编辑。</p>}
+      <div className="project-preferences controller-settings">
         <nav className="project-preference-nav" aria-label="主控配置分类">
-          {["消息整理", "事项回顾", "推荐回复", "通用设置", "派发规则"].map(name=><button key={name}
+          {["消息整理", "事项回顾", "推荐回复", "通用设置", "派发规则", "云端设置"].map(name=><button key={name}
             aria-current={section === name ? "page" : undefined} onClick={()=>setSection(name)}>{name}</button>)}
         </nav>
-        <div className="project-preference-panel">
+        <div className="project-preference-panel" onChange={cloudPage ? undefined : () => setSaved(false)}>
+        <section hidden={!cloudPage} className="cloud-settings" aria-label="云端设置">
+          {cloud && s.account ? <CloudSettings s={s} active={cloudPage} run={run}/> :
+            <p className="memory-feedback">当前工作台未连接主控协调服务。</p>}
+        </section>
         {section === "消息整理" && <section className="project-preference-group" aria-label="消息整理">
           <div className="controller-config-group"><h2>模型配置</h2>{messageModel.fields}</div>
           <div className="controller-config-group"><div className="schedule-heading"><h2>工作配置</h2><small className="schedule-state">{scheduler}</small></div>
+            {!cloud && c?.error && <p className="inline-error" role="alert">{c.error}</p>}
+            {!cloud && c?.noticeError && <p className="section-description">通知未送达：{c.noticeError}</p>}
             <label>整理间隔（秒）<input type="number" min={30} max={3600} value={interval} onChange={e=>setInterval(Number(e.target.value))}/></label>
             <label>消息处理并行上限<input type="number" min={1} max={MAX_CONTROLLER_CONCURRENCY} value={messageConcurrency} onChange={e=>setMessageConcurrency(Number(e.target.value))}/></label>
             <label className="check-label controller-toggle">定时整理所有新消息<input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/></label>

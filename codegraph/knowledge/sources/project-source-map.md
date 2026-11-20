@@ -261,4 +261,4 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 
 2026-11-20，HikLink 中文消息分块解码与旧预览修复见[消息文字](../current/work-surface.md#hiklink-消息文字2026-11-20)及[回读验证](../history/20261120-hiklink-message-utf8.md)。
 
-主控配置的状态布局和记忆阅读入口见[当前交接契约](../../../docs/controller-handoff.md#在-work-查阅记忆)与[界面验收](../history/20261120-controller-layout.md)。
+主控配置的状态布局和记忆阅读入口见[当前交接契约](../../../docs/controller-handoff.md#在-work-查阅记忆)与[子菜单与页内阅读验收](../history/20261120-controller-cloud-settings.md)。
