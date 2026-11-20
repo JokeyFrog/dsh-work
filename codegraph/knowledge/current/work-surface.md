@@ -280,3 +280,7 @@ Work 页面和宿主中的插件控件取消蓝色聚焦矩形、聚焦阴影及
 从“全部会话”打开文件传输助手即可发送文字、文件和剪贴板图片。发送内容及回执规则见[文件接口](../../../docs/browser-files-and-cast.md#文件接口与保存)和[开发记录](../history/20261120-file-helper-compose.md)。
 
 2026-11-20，待办读取按页面省去回复队列统计，侧栏直接计算未读事项；主控通道的分段增量与补读见[通道契约](../../../docs/hikbot-platform-gateway.md)。本机副本的 48 路读取与原版差分见[性能记录](../history/20261120-local-workbench-latency.md)。
+
+## 从侧栏引用整个对话（2026-11-20）
+
+DSH 与 Work 项目列表可将已有对话拖为当前草稿的原生会话引用。DSH 与 Codex CLI 发送时使用同一宿主服务取得有长度限制的对话快照，快照作为背景材料。见[界面契约](../../../docs/ui-style.md#从侧栏引用对话)和[开发记录](../history/20261120-drag-session-reference.md)。

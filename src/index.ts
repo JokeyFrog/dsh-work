@@ -56,6 +56,10 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
     const agent=await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-agent")).href);
     if (typeof agent.emitAgentEvent === "function") codexSdk = { ...llm, appendRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
+  if (codexSdk) try {
+    const references = await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session-reference")).href);
+    codexSdk.parseSessionReferenceText = references.parseSessionReferenceText;
+  } catch { /* Older SDKs can still run Codex conversations without references. */ }
   await ctx.sessionProjections.register(codexMetricsProjection);
   await ctx.sessionProjections.register(conversationHarnessProjection);
   const codexRuntime = new CodexRuntime(root);

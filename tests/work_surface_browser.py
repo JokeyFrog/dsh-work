@@ -18,6 +18,7 @@ parser.add_argument('--channel-commands-only', action='store_true')
 parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--project-dialog-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
+parser.add_argument('--session-reference-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
 parser.add_argument('--codex-runtime-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
@@ -210,6 +211,14 @@ with sync_playwright() as p:
         assert not errors, errors
         browser.close()
         print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
+
+    if args.session_reference_only:
+        from session_reference_browser import verify_session_reference
+        verify_session_reference(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print("PASS sidebar conversation drag, native draft and submission")
         sys.exit(0)
 
     if args.native_chat_only:

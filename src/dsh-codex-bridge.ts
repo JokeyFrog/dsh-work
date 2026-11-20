@@ -313,9 +313,9 @@ export class DshCodexBridge {
     ) };
   }
   private sessionKey(agent: any) { return `${agent.id}:${agent.session.header.createdAt}`; }
-  private input(route: any, messages: any[], signal: AbortSignal) {
+  private input(agent: any, route: any, messages: any[], signal: AbortSignal) {
     if (!this.sdk && messages.some(m => m.content?.some((b: any) => b.type === "file" || b.type === "image"))) throw Error("当前 DSH SDK 缺少 Codex 附件投影接口");
-    return codexInput(this.ctx, messages, route, signal);
+    return codexInput(this.ctx, messages, route, signal, { agent, parse: this.sdk?.parseSessionReferenceText });
   }
   private steer(run: Active) {
     const control=run.control;
@@ -325,7 +325,7 @@ export class DshCodexBridge {
       const messages = [...run.agent.inbox.nextStep].filter(codexUserMessage);
       if (!messages.length) return;
       try {
-        const input = await this.input(run.route, messages, run.signal);
+        const input = await this.input(run.agent, run.route, messages, run.signal);
         if (input.images.length && !run.supportsImages) throw Error("DSH 项目模型未声明读图能力");
         await control.steer(input.prompt, input.images, input.orderedInputs);
         if(run.signal.aborted)return;
@@ -382,7 +382,7 @@ export class DshCodexBridge {
     const cursor = log.findLast((e: any) => e.type === "turn/start")?.seq ?? -1;
     const messages = request.messages ?? log.filter((e: any) => e.type === "user/message" && e.seq > cursor).map((e: any) => e.data);
     const route={provider:request.provider,model:request.model};
-    const input = await this.input(route, messages, signal);
+    const input = await this.input(agent, route, messages, signal);
     if (input.images.length && !model.inputModalities?.includes("image")) throw Error("DSH 项目模型未声明读图能力");
     const events: any[] = [];
     let wake: (() => void) | undefined, finished = false;
