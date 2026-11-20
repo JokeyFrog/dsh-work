@@ -1,3 +1,5 @@
+import { matchProjectMemories, projectKey } from "./project-memory-match.js";
+export { projectKey } from "./project-memory-match.js";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,7 +32,13 @@ const memory = z.object({
     })
     .optional(),
 });
-const project = z.object({ id: text, name: text, key: text, memory: text });
+const repository = z.object({
+  host: z.string().max(320).regex(/^(?:(?:https?|ssh):\/\/)?[a-z0-9.-]+(?::[0-9]+)?$/),
+  path: z.string().max(4096).regex(/^[\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)+$/u),
+  directory: z.string().max(4096).refine(s => !/[\\\x00-\x1f]/.test(s) && (!s || s.split("/").every(p => p && p !== "." && p !== ".."))),
+  providerId: z.string().regex(/^(github|gitlab):[1-9]\d{0,18}$/).optional(),
+});
+const project = z.object({ id: text, name: text, key: text, memory: text, repository: repository.optional() });
 const round = z.object({
   sourceId: text,
   chatId: text,
@@ -77,12 +85,6 @@ const schema = z
   .strict();
 export type ControllerCheckpoint = z.infer<typeof schema>;
 
-export function projectKey(p: WorkProject) {
-  return p.target.kind === "cloud"
-    ? JSON.stringify(["cloud", p.target.projectId, p.target.agentId])
-    : (p.memorySourceKey ?? JSON.stringify(["local", p.id]));
-}
-
 async function summaryInProgress(p: WorkProject) {
   const progress = contextState(p).summaryProgress;
   if (!progress) return;
@@ -113,20 +115,34 @@ export async function captureCheckpoint(
   s: State,
   p: WorkProject,
   prior?: ControllerCheckpoint,
+  localBackup = false,
 ) {
   const c = p.controller!,
     context = contextState(p);
   const projects = new Map(prior?.projects.map((row) => [row.key, row]));
   const scopes = new Map<string, string>();
+  const { matches, blocked } = matchProjectMemories(s.projects, prior?.projects ?? []);
+  const protectedScopes = new Set<string>();
+  const unrestored = new Set<string>();
   for (const item of s.projects.filter((row) => !row.controller)) {
     const key = projectKey(item);
-    const id = projects.get(key)?.id ?? item.id;
+    const remote = matches.get(item.id);
+    // Preserve the prior row when there is no unambiguous binding or a new clone
+    // hasn't restored its memory yet. Its local template is never authoritative.
+    if (!localBackup && (blocked.has(item.id) || (remote && (remote.key !== key || item.memoryRestorePending)))) {
+      unrestored.add(item.id);
+      const saved = remote ?? projects.get(key);
+      if (saved) protectedScopes.add(saved.id);
+      continue;
+    }
+    const id = remote?.id ?? item.id;
     scopes.set(item.id, id);
     projects.set(key, {
       id,
       name: item.name,
       key,
       memory: redactLogin(item.memory),
+      repository: item.repository ? { ...item.repository, providerId: item.repository.providerId ?? remote?.repository?.providerId } : remote?.repository,
     });
   }
   const rounds = new Map(prior?.rounds.map((row) => [row.sourceId, row]));
@@ -169,11 +185,15 @@ export async function captureCheckpoint(
     partial: await summaryInProgress(p),
     owner: s.account!.username,
     preferences: redactLogin(c.preferences),
-    memories: c.memories.map((f) => ({
-      ...f,
-      scope: f.scope && (scopes.get(f.scope) ?? f.scope),
-      fact: redactLogin(f.fact),
-    })),
+    memories: [
+      ...c.memories.flatMap(f => {
+        if (f.scope && unrestored.has(f.scope)) return [];
+        const scope = f.scope && (scopes.get(f.scope) ?? f.scope);
+        if (scope && protectedScopes.has(scope)) return [];
+        return [{ ...f, scope, fact: redactLogin(f.fact) }];
+      }),
+      ...(prior?.memories.filter(f => f.scope && protectedScopes.has(f.scope)) ?? []),
+    ],
     projects: [...projects.values()],
     rounds: [...rounds.values()],
     triaged: [...new Set([...(prior?.triaged ?? []), ...s.triaged])],
@@ -208,7 +228,7 @@ export function decodeCheckpoint(data: string, owner: string) {
   return value;
 }
 export async function preserveCheckpoint(s: State, p: WorkProject) {
-  const local = await captureCheckpoint(s, p);
+  const local = await captureCheckpoint(s, p, undefined, true);
   const directory = join(p.assistant.path, "context", "before-cloud-restore");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, digest(local) + ".json.gz");
@@ -255,16 +275,38 @@ export async function restoreCheckpoint(
   s: State,
   p: WorkProject,
   data: ControllerCheckpoint,
+  newBindingsOnly = false,
 ) {
   if (s.account?.username !== data.owner) throw Error("主控记忆账号不匹配");
   const c = p.controller!,
     ctx = contextState(p);
   const scopes = new Map<string, string>();
-  for (const item of s.projects.filter((row) => !row.controller)) {
-    const remote = data.projects.find((row) => row.key === projectKey(item));
-    if (remote) scopes.set(remote.id, item.id);
-    if (remote && item.memory !== remote.memory)
-      await saveMarkdown(item, remote.memory);
+  const { matches } = matchProjectMemories(s.projects, data.projects);
+  const adopted: [WorkProject, string][] = [];
+  for (const item of s.projects) {
+    const remote = matches.get(item.id);
+    if (!remote || (newBindingsOnly && remote.key === projectKey(item) && !item.memoryRestorePending)) continue;
+    scopes.set(remote.id, item.id);
+    if (item.memory !== remote.memory) await saveMarkdown(item, remote.memory);
+    adopted.push([item, remote.key]);
+  }
+  function recordBindings() {
+    for (const [item, key] of adopted) {
+      if (item.target.kind === "local" && key !== projectKey(item)) item.memorySourceKey = key;
+      delete item.memoryRestorePending;
+    }
+  }
+  if (newBindingsOnly) {
+    const targets = new Set(scopes.values());
+    c.memories = [
+      ...c.memories.filter(f => !f.scope || (!targets.has(f.scope) && !scopes.has(f.scope))),
+      ...data.memories.flatMap(f => {
+        const scope = f.scope && scopes.get(f.scope);
+        return scope ? [{ ...f, scope }] : [];
+      }),
+    ];
+    recordBindings();
+    return;
   }
   const memories = data.memories.map((f) => ({
     ...f,
@@ -298,4 +340,5 @@ export async function restoreCheckpoint(
   // Remote summaries are recall evidence. Keep local full-fidelity round archives intact.
   ctx.remoteRounds = data.rounds;
   for (const m of s.messages) restoreImageReading(m, data);
+  recordBindings();
 }

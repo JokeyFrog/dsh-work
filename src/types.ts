@@ -175,8 +175,18 @@ export interface ControllerState {
   memories: MemoryFact[];
   context?: ControllerContextState;
 }
+export interface ProjectRepository {
+  host: string;
+  path: string;
+  directory: string;
+  providerId?: string;
+}
+
 export interface WorkProject {
+  repository?: ProjectRepository;
+  repositoryChanged?: true;
   memorySourceKey?: string;
+  memoryRestorePending?: true;
   harness?: Harness;
   sshLogin?: import("./controller-credentials.js").ProjectLogin;
   activity?: import("./project-activity.js").ProjectActivity;

@@ -20,7 +20,7 @@ function preview(summary: string, needle: string) {
 export function browseMemory(data: ControllerCheckpoint, query: z.infer<typeof memoryQuery>, revision: number) {
   switch (query.part) {
     case "index":
-      return { part: query.part, revision, projects: data.projects.map(({ key, name }) => ({ key, name })),
+      return { part: query.part, revision, projects: data.projects.map(({ key, name, repository }) => repository ? { key, name, repository } : { key, name }),
         habits: data.memories.length, rounds: data.rounds.length, completed: data.triaged.length,
         partial: data.partial && { offset: data.partial.offset, total: data.partial.total } };
     case "project":

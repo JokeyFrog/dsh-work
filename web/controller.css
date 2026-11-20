@@ -107,3 +107,5 @@
 .habit-text p { white-space: pre-wrap; }
 .memory-page-jump { display: flex; flex-direction: row; align-items: center; gap: 4px; margin: 0; }
 .memory-page-jump input { width: 5em; height: 30px; text-align: center; font: inherit; padding: 0 4px; }
+
+.cloud-repo-identity { margin: 0 0 8px; color: var(--text-secondary); font-size: var(--work-font-caption); overflow-wrap: anywhere; }
