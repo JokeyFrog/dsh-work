@@ -13,11 +13,8 @@ args = ["scripts/codegraph/knowledge.mjs", "serve"]
 startup_timeout_sec = 120
 
 [mcp_servers.environment-transfer]
-command = "uv"
-args = [
-  "run", "--with-requirements", ".agents/skills/environment-operations/requirements.txt",
-  "python", ".agents/skills/environment-operations/scripts/transfer_server.py",
-  "--repo-root", ".",
-]
+required = true
+command = "node"
+args = [".agents/skills/environment-operations/scripts/start-transfer.mjs"]
 startup_timeout_sec = 120
 tool_timeout_sec = 3600
