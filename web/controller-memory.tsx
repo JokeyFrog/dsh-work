@@ -1,37 +1,39 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ChevronRight, Cloud, Folder, Search, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ChevronRight, Folder, MessagesSquare, Play, RefreshCw, Search, Square, X } from "lucide-react";
 import type { MemoryQuery, MemoryResult } from "../src/controller-memory-browser.js";
 import { MemoryDocument } from "./memory-document.js";
-import { Modal } from "./modal.js";
-import { api, type Snapshot } from "./ui.js";
+import { api, type RunAction, type Snapshot } from "./ui.js";
 
 type Part = MemoryQuery["part"];
 type Query<P extends Part> = Extract<MemoryQuery, { part: P }>;
 type Data<P extends Part> = Extract<MemoryResult, { part: P }>;
 const number = (value: number) => value.toLocaleString("zh-CN");
 
-function useMemory<P extends Part>(owner: string, query: Query<P>, revision: number) {
+function useMemory<P extends Part>(owner: string, query: Query<P>, revision: number, active: boolean) {
   const request = JSON.stringify({ owner, query });
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{ request: string; attempt: number; data?: Data<P> | null; error?: string }>();
   useEffect(() => {
-    let active = true;
+    if (!active) return;
+    let current = true;
     api<Data<P> | null>("controller/memory-browse", JSON.parse(request)).then(
-      data => { if (active) setResult({ request, attempt, data }); },
-      error => { if (active) setResult({ request, attempt, error: error.message }); },
+      data => { if (current) setResult({ request, attempt, data }); },
+      error => { if (current) setResult(last => ({ request, attempt, data: last?.request === request ? last.data : undefined, error: error.message })); },
     );
-    return () => { active = false; };
-  }, [request, revision, attempt]);
-  const current = result?.request === request && result.attempt === attempt ? result : undefined;
-  return { data: current?.data, feedback: !current ? <p className="memory-feedback" role="status">正在读取云端记忆…</p> :
-    current.error ? <div className="memory-feedback" role="alert">{current.error} <button onClick={() => retry(n => n + 1)}>重试</button></div> :
+    return () => { current = false; };
+  }, [request, revision, attempt, active]);
+  const current = result?.request === request ? result : undefined;
+  const refresh = () => retry(n => n + 1);
+  const pending = current?.attempt !== attempt;
+  return { data: current?.data, refresh, pending, feedback: !active ? null : !current ? <p className="memory-feedback" role="status">正在读取云端记忆…</p> :
+    current.error ? <div className="memory-feedback" role="alert">{current.error} <button disabled={pending} onClick={refresh}>重试</button></div> :
     current.data === null ? <p className="memory-feedback">当前账号还没有云端记忆。</p> : null };
 }
 
-type Source = { owner: string; revision: number };
+type Source = { owner: string; revision: number; active: boolean };
 
-function TextDetail({ owner, revision, query }: Source & { query: Query<"project"> | Query<"round"> }) {
-  const { data, feedback } = useMemory<"project" | "round">(owner, query, revision);
+function TextDetail({ owner, revision, active, query }: Source & { query: Query<"project"> | Query<"round"> }) {
+  const { data, feedback } = useMemory<"project" | "round">(owner, query, revision, active);
   return feedback ?? (data?.text ? <MemoryDocument content={data.text}/> : <p className="memory-feedback">暂无正文。</p>);
 }
 
@@ -40,8 +42,8 @@ export function HabitText({ text }: { text: string }) {
   return <details className="habit-text"><summary>{text.slice(0, 84).trimEnd()}…</summary><p>{text}</p></details>;
 }
 
-function Habits({ owner, revision }: Source) {
-  const { data, feedback } = useMemory<"habits">(owner, { part: "habits" }, revision);
+function Habits({ owner, revision, active }: Source) {
+  const { data, feedback } = useMemory<"habits">(owner, { part: "habits" }, revision, active);
   const [showPreferences, setShowPreferences] = useState(false);
   if (!data) return feedback;
   return <>
@@ -58,57 +60,57 @@ function Habits({ owner, revision }: Source) {
 
 function Projects({ projects, s, ...source }: Source & { projects: Data<"index">["projects"]; s: Snapshot }) {
   const [selected, setSelected] = useState("");
-  const last = useRef("");
-  const navigation = useRef<HTMLButtonElement>(null);
-  const directory = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (selected) {
-      last.current = selected;
-      navigation.current?.focus();
-    } else if (last.current) {
-      Array.from(directory.current?.querySelectorAll("button") ?? [])
-        .find(button => button.dataset.key === last.current)?.focus();
-    }
-  }, [selected]);
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState("");
   const [linked, setLinked] = useState<{ id: string; key: string }>();
   const targets = s.projects.filter(t => !t.controller && t.target.kind === "local");
-  const project = projects.find(p => p.key === selected);
-  async function link(targetId: string) {
+  const project = projects.find(p => p.key === selected) ?? projects[0];
+  async function link(key: string, targetId: string) {
     setLinking(true); setLinkError("");
     try {
-      await api("controller/link-memory", { targetId, key: selected });
-      setLinked({ id: targetId, key: selected });
+      await api("controller/link-memory", { targetId, key });
+      setLinked({ id: targetId, key });
     } catch (error) { setLinkError((error as Error).message); }
     finally { setLinking(false); }
   }
-  if (!projects.length) return <p className="memory-feedback">暂无项目记忆。</p>;
-  if (project) {
-    const mapped = targets.find(t => (t.memorySourceKey ?? JSON.stringify(["local", t.id])) === selected);
-    return <>
-      <button ref={navigation} className="memory-back" disabled={linking} onClick={() => { setSelected(""); setLinkError(""); }}>返回项目列表</button>
-      <h3 className="memory-list-title">{project.name}</h3>
-      {s.handoff?.phase === "standby" && project.key.startsWith('["local",') && <label className="memory-link-project">接管时恢复到本地项目
-        <select aria-label={"关联 " + project.name} value={linked?.key === selected ? linked.id : mapped?.id ?? ""}
-          disabled={linking || !targets.length} onChange={e => void link(e.target.value)}>
-          <option value="" disabled>{targets.length ? "选择项目" : "暂无本地项目"}</option>
-          {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select></label>}
-      {linkError && <p role="alert">{linkError}</p>}
-      <TextDetail {...source} query={{ part: "project", key: selected }}/>
-    </>;
-  }
-  return <ul ref={directory} className="memory-project-list">{projects.map(p => <li key={p.key}>
-    <button data-key={p.key} onClick={() => setSelected(p.key)}><Folder size={16}/><span>{p.name}</span><ChevronRight size={15}/></button>
-  </li>)}</ul>;
+  if (!project) return <p className="memory-feedback">暂无项目记忆。</p>;
+  const mapped = targets.find(t => (t.memorySourceKey ?? JSON.stringify(["local", t.id])) === project.key);
+  function choose(key: string) { setSelected(key); setLinkError(""); }
+  return <div className="cloud-projects">
+    <nav className="memory-project-list" aria-label="云端项目">
+      {projects.map(p => <button key={p.key} disabled={linking} aria-current={p === project ? "page" : undefined}
+        onClick={() => choose(p.key)}><Folder size={15} aria-hidden="true"/><span>{p.name}</span></button>)}
+    </nav>
+    <label className="cloud-project-picker">选择项目
+      <select value={project.key} disabled={linking} onChange={e => choose(e.target.value)}>
+        {projects.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
+      </select>
+    </label>
+    <article key={project.key} className="cloud-project-detail" aria-label={project.name}>
+      <h3>{project.name}</h3>
+      {s.handoff?.phase === "standby" && project.key.startsWith('["local",') && <details className="cloud-project-binding">
+        <summary>本地项目关联</summary>
+        <label className="memory-link-project">接管时恢复到
+          <select aria-label={"关联 " + project.name} value={linked?.key === project.key ? linked.id : mapped?.id ?? ""}
+            disabled={linking || !targets.length} onChange={e => void link(project.key, e.target.value)}>
+            <option value="" disabled>{targets.length ? "选择本地项目" : "暂无本地项目"}</option>
+            {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        {linkError && <p role="alert">{linkError}</p>}
+      </details>}
+      <div className="cloud-reading-area" role="region" aria-label="项目记忆正文" tabIndex={0}>
+        <TextDetail {...source} query={{ part: "project", key: project.key }}/>
+      </div>
+    </article>
+  </div>;
 }
 
 function PageJump({ current, total, select }: { current: number; total: number; select: (page: number) => void }) {
   const [value, setValue] = useState(String(current));
   function jump() {
     const page = Number(value);
-    if (Number.isInteger(page) && page >= 1 && page <= total) select(page);
+    if (Number.isInteger(page) && page >= 1 && page <= total && page !== current) select(page);
     else setValue(String(current));
   }
   return <form onSubmit={e => { e.preventDefault(); jump(); }}>
@@ -124,15 +126,13 @@ function SummaryDate({ time }: { time: number }) {
   return Number.isFinite(date.valueOf()) ? <time dateTime={date.toISOString()}>{dateFormat.format(date)}</time> : <small>日期未知</small>;
 }
 
-function Rounds({ owner, revision }: Source) {
+function Rounds({ owner, revision, active }: Source) {
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState("");
-  const list = useRef<HTMLDivElement>(null);
-  const { data, feedback } = useMemory<"rounds">(owner, { part: "rounds", page, search }, revision);
+  const { data, feedback } = useMemory<"rounds">(owner, { part: "rounds", page, search }, revision, active);
   function filter(value: string) { setSearch(value.trim()); setPage(1); setSelected(""); }
-  useEffect(() => { list.current?.closest(".memory-reader-body")?.scrollTo(0, 0); }, [page, search]);
   return <>
     <form className="memory-search" onSubmit={e => { e.preventDefault(); filter(input); }}>
       <label><Search size={16}/><input aria-label="搜索对话摘要" placeholder="搜索摘要内容" value={input}
@@ -141,8 +141,8 @@ function Rounds({ owner, revision }: Source) {
       <button type="submit">搜索</button>
     </form>
     {feedback}
-    {data && <div ref={list}>
-      <div className="memory-pagination">
+    {data && <div>
+      <div className="cloud-pagination">
         <span aria-live="polite">{number(data.total)} 份摘要</span>
         {data.pages > 1 && <nav aria-label="摘要分页">
           <button disabled={data.page <= 1} onClick={() => { setPage(data.page - 1); setSelected(""); }}>上一页</button>
@@ -150,38 +150,77 @@ function Rounds({ owner, revision }: Source) {
           <button disabled={data.page >= data.pages} onClick={() => { setPage(data.page + 1); setSelected(""); }}>下一页</button>
         </nav>}
       </div>
-      {data.rows.length ? data.rows.map(row => <div className="memory-round" key={row.key}>
+      {data.rows.length ? <div className="cloud-reading-area" key={JSON.stringify([data.page, search])} role="region" aria-label="摘要结果">{data.rows.map(row => <div className="memory-round" key={row.key}>
         <button aria-expanded={selected === row.key} onClick={() => setSelected(selected === row.key ? "" : row.key)}>
           <SummaryDate time={row.time}/>
           <span>{row.preview || "查看摘要"}</span><ChevronRight size={15}/>
         </button>
-        {selected === row.key && <TextDetail owner={owner} revision={revision} query={{ part: "round", key: row.key }}/>}
-      </div>) : <p className="memory-feedback">{search ? "没有匹配的摘要。" : "暂无对话摘要。"}</p>}
+        {selected === row.key && <TextDetail owner={owner} revision={revision} active={active} query={{ part: "round", key: row.key }}/>}
+      </div>)}</div> : <p className="memory-feedback">{search ? "没有匹配的摘要。" : "暂无对话摘要。"}</p>}
     </div>}
   </>;
 }
 
-export function ControllerMemory({ s, onClose }: { s: Snapshot; onClose: () => void }) {
-  const source = { owner: s.account!.username, revision: s.handoff!.revision };
-  const { data, feedback } = useMemory<"index">(source.owner, { part: "index" }, source.revision);
-  const [section, setSection] = useState<"projects" | "habits" | "rounds">("projects");
-  const body = useRef<HTMLDivElement>(null);
-  useEffect(() => { body.current?.scrollTo(0, 0); }, [section]);
-  return <Modal title="云端记忆" onClose={onClose} className="memory-reader">
-    {feedback}
-    {data && <>
-      <div className="memory-reader-meta"><span><Cloud size={15}/> 云端版本 {number(data.revision)}</span>
-        <span>已整理 <strong>{number(data.completed)}</strong> 条消息</span>
-        {data.partial && <span>分段进度 {number(data.partial.offset)} / {number(data.partial.total)}</span>}</div>
-      <nav className="memory-categories" aria-label="云端记忆分类">
-        {([["projects", "项目记忆", data.projects.length], ["habits", "工作习惯", data.habits], ["rounds", "对话摘要", data.rounds]] as const).map(([key, name, count]) =>
-          <button key={key} aria-current={section === key ? "page" : undefined} onClick={() => setSection(key)}>{name}<small>{number(count)}</small></button>)}
-      </nav>
-      <div className="memory-reader-body" ref={body}>
-        {section === "projects" && <Projects {...source} projects={data.projects} s={s}/>}
-        {section === "habits" && <Habits {...source}/>}
-        {section === "rounds" && <Rounds {...source}/>}
+function ControllerRuntime({ s, run }: { s: Snapshot; run: RunAction }) {
+  const [acting, setActing] = useState(false);
+  const cloud = s.handoff!;
+  const project = s.projects.find(p => p.controller);
+  const running = cloud.phase === "running";
+  const transitioning = ["waiting", "restoring", "stopping"].includes(cloud.phase);
+  const phaseLabel = {
+    standby: cloud.otherActive ? "其他终端持有主控权" : "本机主控已停止",
+    waiting: "等待其他终端交接", restoring: "正在恢复云端记忆",
+    running: "本机持有主控权", stopping: "正在保存并停止主控",
+  }[cloud.phase];
+  function control() {
+    run(async () => {
+      setActing(true);
+      try { await api(running ? "controller/stop" : "controller/start", {}); }
+      finally { setActing(false); }
+    });
+  }
+  return <section className="cloud-runtime" aria-label="跨终端主控">
+    <div className="cloud-runtime-row">
+      <div><h2>主控运行</h2><span role="status" className="controller-phase" data-phase={cloud.phase}>{phaseLabel}</span></div>
+      <div className="controller-commands">
+        {project?.chatSessionId && running && <button onClick={() => window.parent.postMessage({type:"amr-test-work/open-controller"},window.location.origin)}><MessagesSquare size={15}/>打开主控对话</button>}
+        <button disabled={acting || !project || s.paused && !running || transitioning} onClick={control}>
+          {running ? <Square size={13}/> : <Play size={14}/>}
+          {running ? "停止本机主控" : transitioning ? "交接中…" : cloud.otherActive ? "接管到本机" : "在本机启动主控"}</button>
       </div>
-    </>}
-  </Modal>;
+    </div>
+    {cloud.otherActive && cloud.phase === "standby" && <p className="controller-note">接管后，其他终端的主控将停止。</p>}
+    {(!project || s.paused) && !running && <p className="controller-note">{!project ? "保存主控配置后可启动。" : "工作台已暂停，恢复后可启动主控。"}</p>}
+    {cloud.message && <p className="controller-note" role="status">{cloud.message}</p>}
+    {project?.controller?.error && <p className="controller-note" role={running ? "alert" : undefined}>最近一次整理异常：{project.controller.error}</p>}
+    {project?.controller?.noticeError && <p className="controller-note">通知未送达：{project.controller.noticeError}</p>}
+  </section>;
+}
+
+export function CloudSettings({ s, active, run }: { s: Snapshot; active: boolean; run: RunAction }) {
+  const owner = s.account!.username;
+  const { data, feedback, pending, refresh } = useMemory<"index">(owner, { part: "index" }, s.handoff!.revision, active);
+  const [section, setSection] = useState<"projects" | "habits" | "rounds">("projects");
+  return <>
+    <ControllerRuntime s={s} run={run}/>
+    <section className="cloud-memory-reader" aria-label="云端记忆">
+      <header className="cloud-memory-reader-heading"><h2>云端记忆</h2>
+        <button onClick={refresh} disabled={pending} aria-label="刷新云端记忆"><RefreshCw size={14} aria-hidden="true"/>刷新</button>
+      </header>
+      {feedback}
+      {data && <>
+        <dl className="memory-stats"><div><dt>云端版本</dt><dd>{number(data.revision)}</dd></div>
+          <div><dt>已整理消息</dt><dd>{number(data.completed)} <small>条</small></dd></div>
+          {data.partial && <div><dt>分段进度</dt><dd>{number(data.partial.offset)} / {number(data.partial.total)}</dd></div>}
+        </dl>
+        <nav className="memory-categories" aria-label="云端记忆分类">
+          {([["projects", "项目记忆", data.projects.length], ["habits", "工作习惯", data.habits], ["rounds", "对话摘要", data.rounds]] as const).map(([key, name, count]) =>
+            <button key={key} aria-current={section === key ? "page" : undefined} onClick={() => setSection(key)}>{name}<small>{number(count)}</small></button>)}
+        </nav>
+        <div hidden={section !== "projects"}><Projects owner={owner} revision={data.revision} active={active && section === "projects"} projects={data.projects} s={s}/></div>
+        <div className="cloud-reading-area" role="region" aria-label="云端工作习惯" tabIndex={0} hidden={section !== "habits"}><Habits owner={owner} revision={data.revision} active={active && section === "habits"}/></div>
+        <div hidden={section !== "rounds"}><Rounds owner={owner} revision={data.revision} active={active && section === "rounds"}/></div>
+      </>}
+    </section>
+  </>;
 }
