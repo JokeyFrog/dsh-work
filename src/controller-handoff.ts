@@ -55,11 +55,14 @@ export class ControllerHandoff {
   private refreshTimer?: NodeJS.Timeout;
   private lastUpload = 0;
   constructor(private w: Workbench) {}
+  private get owner(): string | undefined {
+    return this.w instanceof Object && Reflect.has(this.w, "memoryOwner") ? this.w.memoryOwner : this.w.s.account?.username;
+  }
   get signal() {
     const s = this.session;
     if (
       s?.ready &&
-      s.owner === this.w.s.account?.username &&
+      s.owner === this.owner &&
       performance.now() < s.deadline &&
       Date.now() < s.wallDeadline
     )
@@ -75,14 +78,14 @@ export class ControllerHandoff {
     };
   }
   get view() {
-    return this.viewer === this.w.s.account?.username ? this.cached : undefined;
+    return this.viewer === this.owner ? this.cached : undefined;
   }
   private otherActive = false;
   private call(path: string, body?: unknown) {
     return this.w.memory.panel(base + path, body);
   }
   private current(s: Session) {
-    return this.session === s && this.w.s.account?.username === s.owner;
+    return this.session === s && this.owner === s.owner;
   }
   private assert(s: Session) {
     if (!this.current(s)) throw Error("主控接管已取消");
@@ -108,11 +111,11 @@ export class ControllerHandoff {
   }
   observe() {
     clearTimeout(this.refreshTimer);
-    if (!this.w.s.account) return;
+    if (!this.owner) return;
     void this.refresh()
       .catch(() => {})
       .finally(() => {
-        if (!this.w.s.account || this.closed) return;
+        if (!this.owner || this.closed) return;
         clearTimeout(this.refreshTimer);
         this.refreshTimer = setTimeout(() => this.observe(), 30000);
         this.refreshTimer.unref();
@@ -129,7 +132,7 @@ export class ControllerHandoff {
   }
   refresh() {
     if (this.reader) return this.reader;
-    const owner = this.w.s.account?.username;
+    const owner = this.owner;
     if (!owner || this.session || this.closed) return Promise.resolve();
     const reading = Promise.resolve()
       .then(async () => {
@@ -139,7 +142,7 @@ export class ControllerHandoff {
         if (
           this.reader !== reading ||
           this.session ||
-          this.w.s.account?.username !== owner
+          this.owner !== owner
         )
           return;
         this.otherActive = head.active;
@@ -151,7 +154,7 @@ export class ControllerHandoff {
           !row ||
           this.reader !== reading ||
           this.session ||
-          this.w.s.account?.username !== owner
+          this.owner !== owner
         )
           return;
         this.cached = row.value;
@@ -163,7 +166,7 @@ export class ControllerHandoff {
         if (
           this.reader === reading &&
           !this.session &&
-          this.w.s.account?.username === owner
+          this.owner === owner
         )
           this.message = "读取云端记忆失败";
         throw error;
@@ -235,13 +238,13 @@ export class ControllerHandoff {
   }
   async start() {
     this.w.requireLogin();
-    if (this.closed || this.w.s.paused) throw Error("请先恢复工作台同步");
+    if (this.closed || this.w.s.paused || !this.owner) throw Error("请先连接主控协调平台");
     const p = this.w.controller.project;
     if (!p?.controller) throw Error("请先保存主控配置");
     if (this.session) throw Error("本机已在运行或正在接管");
     this.reader = undefined;
     const s: Session = {
-      owner: this.w.s.account!.username,
+      owner: this.owner!,
       token: randomUUID(),
       deadline: 0,
       wallDeadline: 0,
@@ -288,7 +291,7 @@ export class ControllerHandoff {
           });
           if (!sameBase || newBinding) {
             await preserveCheckpoint(this.w.s, p);
-            await restoreCheckpoint(this.w.s, p, row.value, sameBase);
+            await restoreCheckpoint(this.w.s, p, row.value, sameBase, s.owner);
           }
         }
         this.assert(s);
@@ -378,6 +381,8 @@ export class ControllerHandoff {
           this.w.s,
           this.w.controller.project!,
           this.cached,
+          false,
+          s.owner,
         );
       });
       this.assert(s);

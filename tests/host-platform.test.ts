@@ -41,11 +41,9 @@ test("Mac PATH and fallback locations keep working; overrides do not fall back s
   await assert.rejects(findCodex({...options,env:{AMR_CODEX_BIN:"/missing/codex"}}),/未找到 Codex/);
 });
 test("platform capabilities distinguish host functionality without conflating Windows architectures", () => {
-  assert.equal(platformInfo("darwin","arm64").cloudLogin,true);
   assert.equal(platformInfo("win32","x64").cast,true);
   assert.equal(platformInfo("win32","arm64").cast,false);
   assert.equal(platformInfo("win32").directoryLink,"junction");
-  assert.equal(platformInfo("linux","x64").cloudLogin,false);
 });
 
 test("command launch honors PATH directory order and native priority within a directory", async () => {

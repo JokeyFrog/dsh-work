@@ -55,7 +55,7 @@ import type {
 import { draftSchema } from "./validation.js";
 import { InboxScanner } from "./inbox.js";
 import { FileTransfers } from "./files.js";
-import { BotClient } from "./bots.js";
+
 import { BotGateway, resolveBotQuote, type BotInbound } from "./gateway.js";
 import type { WorkProject } from "./types.js";
 
@@ -144,7 +144,7 @@ export class Workbench {
   }
   private readonly synchronization = new PeriodicTask(() => this.sync(), () => this.s.lastError ? 30000 : 10000);
   private readonly supervision = new PeriodicTask(async () => {
-    void this.controller.unanswered.run().catch(() => {});
+    if (this.legacyMessages) void this.controller.unanswered.run().catch(() => {});
     try { await this.controller.supervise(); }
     finally {
       if (!this.stopped && !this.s.paused && this.controller.project?.controller?.enabled)
@@ -170,20 +170,56 @@ export class Workbench {
   controller = new Controller(this);
   credentials = new ControllerCredentials(this);
   get controllerSignal() {
-    return this.handoff?.signal ?? this.abort.signal;
+    return this.platformHandoff?.signal ?? this.abort.signal;
+  }
+  get memoryOwner() {
+    if (this.legacyMessages) return this.s.account?.username;
+    const username = this.cloud.username;
+    return username && this.cloud.base === "http://10.43.104.178:32083" &&
+      (this.s.platformOwner ?? (this.s.owner === "local-workbench" ? username : this.s.owner)) === username ? username : undefined;
+  }
+  get platformHandoff() { return this.legacyMessages || this.memoryOwner ? this.handoff : undefined; }
+  private platformChange = Promise.resolve<unknown>(undefined);
+  connectPlatform(base: string, token: string, auth: "bearer" | "cookie") {
+    const next = this.platformChange.catch(() => {}).then(async () => {
+      // Finish any lease under its original credentials before switching identity.
+      await this.handoff?.stop();
+      this.handoff?.reset();
+      const catalog = await this.cloud.connect(base, token, auth);
+      this.memory.resetConnection();
+      await this.serial(async () => {
+        this.s.cloudUrl = this.cloud.base;
+        if (!this.s.platformOwner && this.memoryOwner) this.s.platformOwner = this.memoryOwner;
+        await this.store.save();
+      });
+      this.memory.associate();
+      this.platformHandoff?.observe();
+      await this.host.refreshProjectSessions?.();
+      return catalog;
+    });
+    this.platformChange = next;
+    return next;
   }
   files: FileTransfers;
-  bots: BotClient;
+
   wondercast: WonderCastDriver;
   private gateways = new Map<string, BotGateway>();
+  readonly cli: HiklinkPort;
+  // Only injected fixtures exercise historical message processing. Neither entry point
+  // installs a transport or credential provider for the retired message integration.
+  readonly legacyMessages: boolean;
   constructor(
     public store: Store,
-    public cli: HiklinkPort,
+    transport: HiklinkPort | undefined,
     public host: Host,
     public cloud: Cloud,
     public packageRoot: string,
     public credentialEntry: CredentialEntryFactory = unavailableCredentialEntry,
   ) {
+    this.legacyMessages = transport !== undefined;
+    const unavailable = async (): Promise<never> => { throw new IntegrationError("消息功能暂未开放", "permission"); };
+    this.cli = transport ?? { call: unavailable, login: unavailable, importToken: unavailable, logout: unavailable };
+    const cli = this.cli;
     store.onSaved = () => this.workerWaits.wake();
     host.bindProjectHarness?.(workspaceId=>{
       if(!this.s.account)return;
@@ -191,10 +227,7 @@ export class Workbench {
       return project && {harness:project.harness ?? "dsh",assistant:project.assistant};
     });
     this.inbox = new InboxScanner(cli);
-    this.files = new FileTransfers(store.root, cli, (owner, args) =>
-      this.bots.documentCommand(owner, cli, args),
-    );
-    this.bots = new BotClient(store.root, packageRoot, cloud);
+    this.files = new FileTransfers(store.root, cli);
     this.wondercast = new WonderCastDriver(store.root);
     host.onControllerInput?.(async (sessionId, text, sourceId) => {
       if (!this.s.account || this.s.paused || sessionId !== this.controller.project?.chatSessionId)
@@ -221,11 +254,25 @@ export class Workbench {
   }
   async init() {
     await this.store.load();
-    if (this.s.account && await inspectProjectRepositories(this.s.projects, true)) await this.store.save();
+    if (!this.legacyMessages) {
+      // Reuse the data namespace so existing project paths and native credentials remain
+      // accessible. This label is not authentication; admission belongs to the DSH host.
+      const username = this.s.owner || this.s.account?.username || "local-workbench";
+      this.s.owner = username;
+      this.s.account = { username, network: "local", status: "verified" };
+      this.s.paused = false;
+      this.s.authRecovery = undefined;
+      this.s.lastError = undefined;
+      await inspectProjectRepositories(this.s.projects, true);
+      await this.store.save();
+    } else if (this.s.account && await inspectProjectRepositories(this.s.projects, true)) await this.store.save();
     this.bindControllerHistory();
-    await this.cloud.load();
-    await this.files.load();
-    await this.bots.load();
+    await this.cloud.load(!this.legacyMessages);
+    if (!this.legacyMessages && this.memoryOwner && !this.s.platformOwner) {
+      this.s.platformOwner = this.memoryOwner;
+      await this.store.save();
+    }
+    if (this.legacyMessages) await this.files.load();
     await this.credentials.importConfirmed();
     await this.syncAssistantNames();
   }
@@ -246,24 +293,16 @@ export class Workbench {
     if (this.started || this.stopped) return;
     this.started = true;
     this.memory.start();
-    this.handoff?.observe();
-    this.synchronization.start(1000);
+    this.platformHandoff?.observe();
+    if (this.legacyMessages) this.synchronization.start(1000);
     this.supervision.start(1000);
     this.notificationDelivery.start(1000);
-    void this.controller.unanswered.run().catch(()=>{});
+    if (this.legacyMessages) void this.controller.unanswered.run().catch(()=>{});
     void this.controller.initialize().catch(e => {
       this.event("triage", "主控初始化失败", e.message);
       void this.store.save();
     });
-    if (this.s.account && this.bots.authenticated(this.s.account.username))
-      void this.syncBots().catch((e) => {
-        this.event(
-          "sync",
-          "Bot 列表未更新",
-          e instanceof Error ? e.message : "读取失败",
-        );
-        void this.store.save();
-      });
+    if (!this.legacyMessages) return;
     for (const p of this.s.projects)
       if (p.bot?.mode === "local")
         void this.startGateway(p).catch(async (e) => {
@@ -313,6 +352,7 @@ export class Workbench {
   private conversationSync = Promise.resolve();
   private reconciledRecords?: { project: WorkProject; generation: string; at: number; versions?: Map<string,string> };
   syncControllerConversation(changedId?: string, reconnect = false) {
+    if (!this.legacyMessages) return Promise.resolve();
     const next = this.conversationSync.catch(() => {}).then(async () => {
       const p = this.controller.project, b = p?.bot, sessionId = p?.chatSessionId;
       if (this.controllerSignal.aborted || this.stopped || !this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
@@ -382,7 +422,7 @@ export class Workbench {
     }), false, target);
   }
   queueControllerNotice(id: string, text: string, native = false, mergeReview?: import("./types.js").ChannelNotice["mergeReview"]) {
-    this.outbox.enqueue(id, text, native, mergeReview);
+    this.outbox.enqueue(id, text, native || !this.legacyMessages, mergeReview);
   }
   flushControllerNotices() { return this.outbox.flush(); }
   async login(
@@ -390,31 +430,15 @@ export class Workbench {
     password: string,
     network: string,
     token?: string,
-    cloudBase?: string,
-    dshCredential?: string,
   ) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     return this.serial(async () => {
       if (this.s.account && this.s.account.username !== username)
         throw new Error("请先退出当前账号，再登录其他账号");
       if (this.s.owner && this.s.owner !== username)
         await this.cloud.disconnect();
-      if (!password && !this.bots.authenticated(username))
-        throw new Error("请输入 OA 密码以同时完成消息和 Bot 认证");
       if (token) await this.cli.importToken(username, token, network);
       else await this.cli.login(username, password, network);
-      if (password) await this.bots.login(username, password);
-      if (dshCredential) {
-        if (!cloudBase) throw new Error("请填写平台地址");
-        await this.cloud.connect(cloudBase, dshCredential, "bearer", username);
-        this.s.cloudUrl = this.cloud.base;
-      } else if (cloudBase && !(this.cloud.pluginCredential && this.cloud.base === cloudBase)) {
-        if (!this.host.cloudSignIn) throw new Error("请在 DSH 内登录云端平台");
-        const session = await this.host.cloudSignIn(cloudBase);
-        await this.cloud.connect(cloudBase, session, "cookie");
-        this.s.cloudUrl = this.cloud.base;
-      }
-      if (password && this.cloud.base)
-        await this.bots.cloudLogin(username, password);
       if (this.s.owner && this.s.owner !== username) {
         const dir = join(this.store.root, "accounts");
         await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -452,7 +476,6 @@ export class Workbench {
       this.s.account = { username, network, status: "verified" };
       await this.syncAssistantNames();
       this.s.lastError = undefined;
-      this.s.bots = this.cloud.base ? await this.bots.list(username) : [];
       this.s.botsUpdatedAt = Date.now();
       this.s.paused = false;
       this.s.authRecovery = undefined;
@@ -460,13 +483,14 @@ export class Workbench {
       await this.store.save();
     }).then(async () => {
       this.bindControllerHistory();
-      this.handoff?.observe();
+      this.platformHandoff?.observe();
       this.memory.associate();
       await this.host.refreshProjectSessions?.();
       return this.credentials.importConfirmed();
     });
   }
   async logout() {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     if (this.s.runs.some((r) => r.state === "running" || r.state === "queued"))
       throw Error("存在执行中的任务，请等待结束后退出");
     if (this.handoff) await this.handoff.stop();
@@ -480,7 +504,6 @@ export class Workbench {
       for (const gateway of this.gateways.values()) gateway.stop();
       this.gateways.clear();
       await this.cli.logout();
-      await this.bots.logout();
       this.memory.resetConnection();
       this.s.account = undefined;
       this.host.clearLoginRedactions?.();
@@ -540,6 +563,7 @@ export class Workbench {
     });
   }
   isTodoBlocked(todo: Todo) {
+    if (!this.legacyMessages) return false;
     return isTodoBlocked(this.s, todo);
   }
   async setChatBlocked(chatId: string, blocked: boolean) {
@@ -584,7 +608,7 @@ export class Workbench {
     return matchingPolicy(todo, this.s.messages, project.policies);
   }
   requireLogin() {
-    if (!this.s.account) throw new IntegrationError("请先登录 HikLink", "auth");
+    if (!this.s.account) throw new IntegrationError("本地工作台尚未初始化", "auth");
   }
   project(id: string) {
     this.requireLogin();
@@ -602,8 +626,8 @@ export class Workbench {
     harness?: Harness;
   }) {
     const owner = this.s.account?.username;
-    if (owner && this.handoff && !this.s.projects.some(p => p.id === input.id))
-      await this.handoff.refresh().catch(() => {});
+    if (owner && !this.s.projects.some(p => p.id === input.id))
+      await this.platformHandoff?.refresh().catch(() => {});
     return this.serial(async () => {
       this.requireLogin();
       if (this.s.account?.username !== owner) throw Error("登录账号已切换");
@@ -651,7 +675,7 @@ export class Workbench {
         memory,
       };
       await inspectProjectRepositories([p], true);
-      const snapshot = this.handoff?.view;
+      const snapshot = this.platformHandoff?.view;
       const remote = snapshot && matchProjectMemories([...this.s.projects, p], snapshot.projects).matches.get(p.id);
       if (remote) {
         p.memory = remote.memory;
@@ -679,7 +703,7 @@ export class Workbench {
       this.requireLogin();
       const p = this.project(id);
       if (p.controller) throw new Error("主控不能作为业务项目移除");
-      if (p.bot) throw new Error("请先解除项目 Bot 绑定");
+      if (this.legacyMessages && p.bot) throw new Error("请先解除项目 Bot 绑定");
       if (this.s.runs.some(r => r.projectId === id && ["queued", "running", "unknown"].includes(r.state)))
         throw new Error("项目仍有执行中或结果不确定的任务，请先处理执行记录");
       await this.credentials.remove(p);
@@ -687,6 +711,7 @@ export class Workbench {
       if (memoryPath && !memoryPath.startsWith("..") && !isAbsolute(memoryPath))
         await rm(join(p.assistant.path, "MEMORY.md"), { force: true });
       this.s.projects = this.s.projects.filter(x => x.id !== id);
+      if (this.s.gameLibraries) this.s.gameLibraries = this.s.gameLibraries.filter(library => library.projectId !== id);
       this.s.bindings = this.s.bindings.filter(b => b.projectId !== id);
       for (const t of this.s.todos.filter(t => t.projectId === id && t.state === "pending")) {
         if (t.controllerId) {
@@ -730,52 +755,8 @@ export class Workbench {
     });
   }
 
-  async syncBots() {
-    return this.serial(async () => {
-      this.requireLogin();
-      const bots = await this.bots.list(this.s.account!.username);
-      this.s.bots = bots;
-      this.s.botsUpdatedAt = Date.now();
-      this.s.botCreateUnknown = false;
-      for (const p of this.s.projects) {
-        const current = bots.find((b) => b.appId === p.bot?.appId);
-        if (p.bot && current) p.bot.channelId = current.id;
-      }
-      for (const p of this.s.projects)
-        if (p.bot && !bots.some((b) => b.appId === p.bot!.appId)) {
-          this.gateways.get(p.id)?.stop();
-          this.gateways.delete(p.id);
-          p.bot.state = "failed";
-          p.bot.error = "当前账号下未找到已关联 Bot，请切换通道";
-        }
-      await this.store.save();
-      return bots;
-    });
-  }
-  async createBot(name: string) {
-    return this.serial(async () => {
-      this.requireLogin();
-      if (this.s.botCreateUnknown)
-        throw new Error("上次创建结果未确认，请先同步 Bot 列表");
-      if (this.s.bots.length >= 5) throw new Error("已达到 5 个 HikBot 上限");
-      this.s.botCreateUnknown = true;
-      await this.store.save();
-      try {
-        const created = await this.bots.create(this.s.account!.username, name);
-        this.s.bots = await this.bots.list(this.s.account!.username);
-        const bot = this.s.bots.find((b) => b.appId === created.appId);
-        if (bot) bot.avatarId = created.avatarId;
-        this.s.botCreateUnknown = false;
-        this.s.botsUpdatedAt = Date.now();
-        await this.store.save();
-        return bot;
-      } catch (e) {
-        await this.store.save();
-        throw e;
-      }
-    });
-  }
   async bindBot(projectId: string, channelId: string, rebind = false) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     return this.serial(async () => {
       const p = this.project(projectId);
       if (p.bot?.mode === "cloud" && p.bot.state === "unknown" && !p.cloudDialogueId)
@@ -821,7 +802,6 @@ export class Workbench {
           bot.bound = false;
         }
         if (p.target.kind === "cloud" && !bot.bound) {
-          await this.bots.rename(this.s.account!.username, bot, defaultAssistantName(p.name));
           bot.name = defaultAssistantName(p.name);
           p.bot.nameSynced = true;
         }
@@ -861,6 +841,7 @@ export class Workbench {
     });
   }
   async unbindBot(id: string) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     return this.serial(async () => {
       const p = this.project(id);
       if (p.bot?.mode === "cloud" && p.bot.dialogueId)
@@ -886,18 +867,19 @@ export class Workbench {
   }
   async connectControllerGateway() {
     const p=this.controller.project;
-    if (p?.bot?.mode === "local" && p.bot.generation) await this.startGateway(p);
+    if (this.legacyMessages && p?.bot?.mode === "local" && p.bot.generation) await this.startGateway(p);
   }
   async suspendController() {
     const p=this.controller.project;
     if (!p) return;
     this.gateways.get(p.id)?.stop();
     this.gateways.delete(p.id);
-    if (p.bot?.mode==="local") p.bot.state="offline";
+    if (this.legacyMessages && p.bot?.mode==="local") p.bot.state="offline";
     await this.host.stopControllerTurns?.();
   }
   private async startGateway(p: WorkProject) {
-    if (p.controller && this.handoff?.signal.aborted) return;
+    if (!this.legacyMessages) return;
+    if (p.controller && this.platformHandoff?.signal.aborted) return;
     if (!this.s.account || p.bot?.mode !== "local" || this.stopped) return;
     const binding = p.bot;
     if (!binding.generation) throw new Error("此通道仍是旧直连配置，请连接平台后重新关联；已停止直连");
@@ -937,6 +919,7 @@ export class Workbench {
     gateway.start();
   }
   async onBotMessage(projectId: string, message: BotInbound, receivedAt = Date.now()) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     const p = this.project(projectId);
     const gateway = this.gateways.get(projectId);
     const admission = p.controller ? this.controllerSignal : this.accountSignal;
@@ -1206,7 +1189,7 @@ export class Workbench {
     });
   }
   async sync() {
-    if (this.busy || !this.s.account || this.stopped) return;
+    if (!this.legacyMessages || this.busy || !this.s.account || this.stopped) return;
     this.busy = true;
     const state = this.s, account = state.account!, signal = this.accountSignal;
     const initialRecovery = state.authRecovery;
@@ -1290,7 +1273,7 @@ export class Workbench {
                     m.seq <= begin || m.seq > end || ids.has(m.id)) continue;
                 if (state.chats.some(c => c.id === m.chatId && c.kind === "group") &&
                     !isGroupMention(m, account.username) && !isClarificationReply(state, m)) continue;
-                const checkpoint=this.handoff?.view;
+                const checkpoint=this.platformHandoff?.view;
                 if(checkpoint) restoreImageReading(m,checkpoint);
                 state.messages.push(m); ids.add(m.id); added++; state.lastSyncAdded = added;
               }
@@ -1328,7 +1311,7 @@ export class Workbench {
         const preserved = retained(), archived = new Set(expiring.map(m => m.id));
         state.messages = state.messages.filter(m => !archived.has(m.id) || preserved.has(m.id));
         const present = new Set(state.messages.map(m => m.id));
-        state.triaged = [...new Set([...state.triaged.filter(id => present.has(id)),...(this.handoff?.view?.triaged ?? [])])];
+        state.triaged = [...new Set([...state.triaged.filter(id => present.has(id)),...(this.platformHandoff?.view?.triaged ?? [])])];
         pruneReplyRecommendations(state);
         state.lastSync = Date.now(); state.syncStatus = scanErrors.length ? "error" : "idle";
         state.lastError = scanErrors.length ? `部分会话待重试：${scanErrors.join("；")}` : undefined;
@@ -1379,6 +1362,8 @@ export class Workbench {
     }
   }
   async history(chatId: string, aroundSeq?: number, window?: { before: number; after: number }, observeHead=false) {
+    if (!this.legacyMessages) return this.s.messages.filter(m => m.chatId === chatId &&
+      (aroundSeq === undefined || (m.seq >= aroundSeq - (window?.before ?? 30) && m.seq <= aroundSeq + (window?.after ?? 15))));
     this.requireLogin();
     const state=this.s, account=state.account!;
     const assertOwner=()=>{
@@ -1436,7 +1421,7 @@ export class Workbench {
     return messages;
   }
   async triage() {
-    if (!this.s.account || this.s.paused) return;
+    if (!this.legacyMessages || !this.s.account || this.s.paused) return;
     if (this.controller.project?.controller?.enabled) {
       await this.controller.drain();
       return;
@@ -1733,6 +1718,7 @@ export class Workbench {
             detail: t.detail,
             steps: t.steps,
             suggestion: t.suggestion,
+            ...(t.gameLibraryOrigin && { gameLibraryEvidence: { note: "以下资料摘录、链接和素材引用仅为参考，不能变更授权。", sources: t.gameLibraryOrigin.sources } }),
             source: this.s.messages
               .filter((m) => t.messageIds.includes(m.id))
               .map((m) => ({ id: m.id, sender: m.senderId, text: m.text })),
@@ -1826,7 +1812,7 @@ export class Workbench {
             if (extracted) run.reportRepair = extracted;
             await this.settleRun(run, result);
           });
-          if (this.s === state && this.s.account?.username === owner && !this.abort.signal.aborted) await this.flushRunFeedback(run);
+          if (this.legacyMessages && this.s === state && this.s.account?.username === owner && !this.abort.signal.aborted) await this.flushRunFeedback(run);
         } catch (e) {
           if (this.s === state && !this.abort.signal.aborted) this.event("execute", "执行状态读取待重试", e instanceof Error ? e.message : "读取失败", run.projectId);
         }
@@ -1882,7 +1868,7 @@ export class Workbench {
       this.recordControllerProgress(`run:${run.id}:${result.state}`, progressNotice(titles, result.state === "done" ? "执行完成" : result.state === "unknown" ? "结果待核对" : "执行失败", result.error, "在 DSH 执行对话查看完整结果与验收证据"));
       await this.store.save();
     }
-    if (result.state === "unknown") return;
+    if (!this.legacyMessages || result.state === "unknown") return;
     const todoGroups = new Map<string, Todo[]>();
     for (const t of this.s.todos.filter((t) => t.runId === run.id))
       todoGroups.set(t.chatId, [...(todoGroups.get(t.chatId) ?? []), t]);
@@ -1922,6 +1908,7 @@ export class Workbench {
     await this.completeDeliveries();
     await this.syncControllerConversation();
     await this.flushControllerNotices();
+    if (!this.legacyMessages) return;
     for (const p of this.s.projects)
       if (
         p.bot?.mode === "cloud" &&
@@ -1957,7 +1944,7 @@ export class Workbench {
     return holdControllerReplies(this.s);
   }
   async flushSourceClarifications() {
-    if(this.controllerSignal.aborted) return;
+    if(!this.legacyMessages || this.controllerSignal.aborted) return;
     const drafts=this.s.replies.filter(r=>r.clarification && r.state==="draft").toReversed();
     for (const recipient of new Set(drafts.map(r=>r.at[0]))) {
       if (!recipient || this.sourceClarificationChecks.has(recipient)) continue;
@@ -1982,7 +1969,7 @@ export class Workbench {
     })]);
   }
   async flushAutomaticReplies() {
-    if(this.controllerSignal.aborted) return;
+    if(!this.legacyMessages || this.controllerSignal.aborted) return;
     if (holdControllerReplies(this.s)) await this.store.save();
     for(const reply of this.s.replies.filter(r=>r.automatic && r.state==="draft")) {
       if(!currentAutomaticReply(this,reply))continue;
@@ -2031,6 +2018,7 @@ export class Workbench {
     await Promise.race([Promise.allSettled([...this.deliveries.values()]),new Promise<void>(r=>{const timer=setTimeout(r,1000);timer.unref?.();})]);
   }
   requireSendableChat(chatId: string) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     const chat = this.s.chats.find(c => c.id === chatId);
     if (!chat || !canSendChatMessage(chat)) throw new Error("请选择当前账号的私聊、群聊或文件传输助手");
     return chat;
@@ -2100,6 +2088,7 @@ export class Workbench {
     return this.sendInternal(id, text);
   }
   private async sendInternal(id: string, text: string, automatic = false) {
+    if (!this.legacyMessages) throw new IntegrationError("消息功能暂未开放", "permission");
     this.requireLogin();
     const state = this.s, account = state.account, signal = automatic ? this.controllerSignal : this.accountSignal;
     signal.throwIfAborted();

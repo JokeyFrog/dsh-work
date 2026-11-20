@@ -15,7 +15,6 @@
     ".agents/skills/code-review": ".agents/skills/code-review",
     ".agents/skills/codebase-design": ".agents/skills/codebase-design",
     ".agents/skills/codegraph": ".agents/skills/codegraph",
-    ".agents/skills/dev-environment-bootstrap": ".agents/skills/dev-environment-bootstrap",
     ".agents/skills/diagnosing-bugs": ".agents/skills/diagnosing-bugs",
     ".agents/skills/doc-coauthoring": ".agents/skills/doc-coauthoring",
     ".agents/skills/docx": ".agents/skills/docx",
@@ -25,7 +24,6 @@
     ".agents/skills/forms.md": ".agents/skills/forms.md",
     ".agents/skills/frontend-design": ".agents/skills/frontend-design",
     ".agents/skills/git-guardrails-claude-code": ".agents/skills/git-guardrails-claude-code",
-    ".agents/skills/gitlab-skill-hub": ".agents/skills/gitlab-skill-hub",
     ".agents/skills/grill-me": ".agents/skills/grill-me",
     ".agents/skills/grill-with-docs": ".agents/skills/grill-with-docs",
     ".agents/skills/grilling": ".agents/skills/grilling",
@@ -39,7 +37,6 @@
     ".agents/skills/pdf": ".agents/skills/pdf",
     ".agents/skills/pptx": ".agents/skills/pptx",
     ".agents/skills/pptxgenjs.md": ".agents/skills/pptxgenjs.md",
-    ".agents/skills/pr": ".agents/skills/pr",
     ".agents/skills/prototype": ".agents/skills/prototype",
     ".agents/skills/reference.md": ".agents/skills/reference.md",
     ".agents/skills/references": ".agents/skills/references",
@@ -47,7 +44,6 @@
     ".agents/skills/research": ".agents/skills/research",
     ".agents/skills/retro": ".agents/skills/retro",
     ".agents/skills/scripts": ".agents/skills/scripts",
-    ".agents/skills/setup-matt-pocock-skills": ".agents/skills/setup-matt-pocock-skills",
     ".agents/skills/setup-pre-commit": ".agents/skills/setup-pre-commit",
     ".agents/skills/setup-ts-deep-modules": ".agents/skills/setup-ts-deep-modules",
     ".agents/skills/tdd": ".agents/skills/tdd",
@@ -70,6 +66,13 @@
     ".agents/skills/xlsx": ".agents/skills/xlsx"
   },
   "project_skills": [
+    "github-pr",
     "release-dsh-workbench"
+  ],
+  "excluded_home_skills": [
+    "dev-environment-bootstrap",
+    "gitlab-skill-hub",
+    "pr",
+    "setup-matt-pocock-skills"
   ]
 }

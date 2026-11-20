@@ -35,7 +35,7 @@ Work 项目目录从原生 useWorkspaces 快照读取已打开本地目标的当
 | 接口 | 内容与边界 |
 |---|---|
 | GET cast/portable-status | available、version、fileName、bytes、platform、architectures，仅说明 Windows 分发程序，与 DSH 主机平台无关。 |
-| GET cast/portable-download | 只提供清单固定的 EXE。优先核对并读取随插件分发的文件，再查宿主缓存，最后从固定公司 HTTPS Registry 下载并校验 SHA256。不执行程序。 |
+| GET cast/portable-download | 只提供清单固定的 EXE。优先验证插件内制品或宿主缓存，再从固定私有 GitHub Release 下载并校验 SHA256。不执行程序。 |
 
 网页端依据当前窗口是否有 `window.dshDesktop.fileActions` 分流，不使用服务器 process.platform 判断下载者的系统；保留桌面 cast/status、cast/start、cast/download-online。网页所有投屏操作都是 GET 读取，下载后由用户明确打开。
 
@@ -52,7 +52,7 @@ pnpm run build:cast -- --write-manifest
 pnpm run build
 ```
 
-构建产生 `.runtime/artifacts/AmrMeetingCast.exe` 及摘要清单；`--write-manifest` 显式更新源码发布清单。构建器检查 PE32、内嵌原始包及 SHA256。普通插件 build 在本机存在匹配制品时将其带入 dist，打包后可由已认证的网页直接下载，运行时无需再从 GitLab取包；没有内置制品时按固定清单在线获取。使用新版本号上传私有 Package Registry，禁止覆盖已发布版本。程序本轮未做代码签名。
+构建产生 `.runtime/artifacts/AmrMeetingCast.exe` 及摘要清单；`--write-manifest` 显式更新源码发布清单。构建器检查 PE32、内嵌原始包及 SHA256。普通插件 build 在本机存在匹配制品时将其带入 dist，网页可直接下载。没有内置制品时，DSH 主机按固定清单访问 [JokeyFrog/dsh-work](https://github.com/JokeyFrog/dsh-work) 的 `meeting-cast-v<版本>` release asset；旧版桌面组件及 `build:cast` 原始 ZIP 同样使用本仓 `v2.3.0-cast` 的固定资产。要求仓库已有相符资产及主机读取权限，缺失时提示错误，不回退旧地址。投屏资产另走授权分发，使用新标签、不覆盖已发布版本。程序未做代码签名。
 
 ### Windows 验证
 

@@ -6,7 +6,6 @@ export function platformInfo(platform: string, arch = "") {
     pathDelimiter: windows ? ";" : ":",
     executableSuffix: windows ? ".exe" : "",
     directoryLink: windows ? "junction" as const : "dir" as const,
-    cloudLogin: mac,
     cast: windows && ["ia32", "x64"].includes(arch),
   });
 }

@@ -237,6 +237,7 @@ export interface DeploymentNotice extends MessageQuote {
 }
 
 export interface Todo {
+  gameLibraryOrigin?: import("./game-library-types.js").GameLibraryOrigin;
   coordinationReceipt?: {messageId:string;confirmationId:string;reason:string};
   coordinationUpdates?: {chatId:string;messageIds:string[];summary:string}[];
   consolidatedInto?: string;
@@ -374,6 +375,7 @@ export interface ChannelNotice {
   createdAt: number;
 }
 export interface State {
+  gameLibraries?: import("./game-library-types.js").GameLibrarySnapshot[];
   channelNotices?: ChannelNotice[];
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];
@@ -392,6 +394,7 @@ export interface State {
   inboxError?: string;
   version: 2;
   owner?: string;
+  platformOwner?: string;
   account?: {
     username: string;
     network: string;
@@ -444,6 +447,7 @@ export interface WorkerImage {
   sourceId: string;
 }
 export interface Host {
+  analyzeGameSources?(assistant: Assistant, input: string, signal: AbortSignal): Promise<unknown>;
   stopControllerTurns?(): Promise<void>;
   available: boolean;
   projects(): Promise<{ id: string; name: string; path: string }[]>;
@@ -532,7 +536,6 @@ export interface Host {
     context: string,
     signal: AbortSignal,
   ): Promise<{ state: "read" | "recognition_failed"; detail: string }>;
-  cloudSignIn?(base: string): Promise<string>;
   refreshProjectSessions?(workspaceId?: string): Promise<void>;
   memoryInstallConversation?(assistant: Assistant, project: { id: string; name: string; workspaceId: string; path: string }, sessionId: string,
     text: string, requestId: string, signal: AbortSignal): Promise<void>;

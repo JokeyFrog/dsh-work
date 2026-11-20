@@ -19,6 +19,7 @@ async function fixture() {
   const project = { id: 'project-one', name: '测试项目', target: { kind: 'local', workspaceId: 'workspace-one', path: root } };
   const w = { store: { root }, s: { account: { username: 'tester' }, projects: [project], paused: false }, requireLogin() {},
     localProjects: async () => [{ id: 'workspace-one', path: root }], cloud: { identityProof: () => ({ token: 'proof', auth: 'bearer' }) },
+    controllerSignal: new AbortController().signal,
     controller: { project: { chatSessionId: 'controller-one' } } } as unknown as Workbench;
   let secret = '';
   const center = new MemoryCenter(w, 'http://memory.test', () => ({ getPassword: async () => secret || null, setPassword: async value => { secret = value; } }));

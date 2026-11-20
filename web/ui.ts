@@ -1,26 +1,13 @@
-import type { State, Model } from "../src/types.js";
-import type { WorkProgress } from "../src/work-progress.js";
-export type Snapshot = State & {
+import type { Chat, Message, State, Model } from "../src/types.js";
+export type Snapshot = Pick<State, "version" | "projects" | "todos" | "seenTodoIds" | "runs" | "events" | "paused" | "cloudUrl"> & {
+  account?: { username: string };
+  chats: Pick<Chat, "id" | "name">[];
+  messages: Pick<Message, "id" | "chatId" | "seq" | "senderName" | "time" | "text">[];
   handoff?: import("../src/controller-handoff.js").ControllerHandoff["status"];
   controllerWorkerCount?: number;
   controllerHistoryCount?: number;
-  backgroundActivity?: import("../src/controller.js").Controller["backgroundActivity"];
-  controllerActivities: import("../src/controller.js").ControllerActivity[];
-  replyActivity?: import("../src/unanswered-replies.js").UnansweredReplies["activity"];
-  workProgress: WorkProgress;
   hostAvailable: boolean;
-  cloudConnected: boolean;
-  botAuthenticated: boolean;
   mode: "live" | "fixture";
-  arch: string;
-  downloads: {
-    key: string;
-    name?: string;
-    state: string;
-    error?: string;
-    size: number;
-    downloadedAt?: number;
-  }[];
 };
 export type Catalog = {
   projects: { id: string; name: string; path: string }[];
@@ -30,7 +17,7 @@ export type RunAction = (fn: () => Promise<void>) => void;
 export class WorkbenchConnectionError extends Error {}
 
 async function request<T>(route: string, init: RequestInit, decode: (response: Response) => Promise<T>) {
-  const readOnly = init.method === "GET" || ["history","controller/segments","controller/transcript","controller/memory-browse"].includes(route);
+  const readOnly = init.method === "GET" || ["controller/segments", "controller/transcript", "controller/memory-browse"].includes(route);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch("./api/" + route, {...init,signal:init.signal ?? (readOnly ? AbortSignal.timeout(15000) : undefined)});
@@ -74,12 +61,4 @@ export function api<T = any>(route: string, data?: unknown): Promise<T> {
     headers: { "Content-Type": "application/json", "X-Hikwork-Client": "1" },
     body: data === undefined ? undefined : JSON.stringify(data),
   }, response => response.json());
-}
-export function binary(route: string, body?: File, signal?: AbortSignal) {
-  return request(route, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Hikwork-Client": "1" },
-    body,
-    signal,
-  }, async response => response);
 }

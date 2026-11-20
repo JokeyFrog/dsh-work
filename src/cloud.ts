@@ -3,7 +3,7 @@ import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { cloudBase } from "./validation.js";
 import type { Run, Target } from "./types.js";
-import { IntegrationError } from "./hiklink.js";
+import { IntegrationError } from "./integration-error.js";
 export interface CloudCatalog {
   projects: { id: string; name: string }[];
   agents: {
@@ -17,16 +17,17 @@ export class Cloud {
   private token = "";
   private auth: "bearer" | "cookie" = "bearer";
   base = "";
+  username?: string;
   connectorId = "";
   readonly instanceId = randomUUID();
   get pluginCredential() { return this.auth === "bearer" && this.token.startsWith("hkplug_"); }
   identityProof() {
-    if (!this.base || !this.token) throw Error('请先连接智能测试工作台，记忆中心将自动关联同一 OA 账号');
+    if (!this.base || !this.token || !this.username) throw Error('请先连接智能测试工作台，记忆中心使用已验证的平台账号');
     if (new URL(this.base).origin !== 'http://10.43.104.178:32083') throw Error('当前工作台未登记为记忆中心的身份来源');
-    return { token: this.token, auth: this.auth };
+    return { token: this.token, auth: this.auth, username: this.username };
   }
   constructor(private root: string) {}
-  async load() {
+  async load(verifyAccount = false) {
     const connectorFile = join(this.root, "connector-id");
     try { this.connectorId = (await readFile(connectorFile, "utf8")).trim(); }
     catch (e) {
@@ -45,13 +46,18 @@ export class Cloud {
       this.base = cloudBase(c.base);
       this.token = c.token;
       this.auth = c.auth === "cookie" ? "cookie" : "bearer";
+      if (verifyAccount) await this.verifyAccount(undefined, AbortSignal.timeout(2500));
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if (!verifyAccount && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      this.base = "";
+      this.token = "";
+      this.username = undefined;
     }
   }
   async disconnect() {
     this.base = "";
     this.token = "";
+    this.username = undefined;
     await rm(join(this.root, "cloud-credential.json"), { force: true });
   }
   async connect(
@@ -60,24 +66,25 @@ export class Cloud {
     auth: "bearer" | "cookie" = "bearer",
     expectedOwner?: string,
   ) {
-    const prior = { base: this.base, token: this.token, auth: this.auth };
-    this.base = cloudBase(base);
+    const candidate = new Cloud(this.root);
+    candidate.base = cloudBase(base);
+    candidate.token = token;
+    candidate.auth = auth;
+    await candidate.verifyAccount(expectedOwner);
+    const catalog = await candidate.catalog();
+    await writeFile(join(this.root, "cloud-credential.json"),
+      JSON.stringify({ base: candidate.base, token, auth }), { mode: 0o600 });
+    this.base = candidate.base;
     this.token = token;
     this.auth = auth;
-    try {
-      if (expectedOwner && (await this.request("/auth/me")).username !== expectedOwner)
-        throw new Error("平台凭证必须属于当前 HikLink 账号");
-      const catalog = await this.catalog();
-      await writeFile(
-        join(this.root, "cloud-credential.json"),
-        JSON.stringify({ base: this.base, token, auth }),
-        { mode: 0o600 },
-      );
-      return catalog;
-    } catch (e) {
-      Object.assign(this, prior);
-      throw e;
-    }
+    this.username = candidate.username;
+    return catalog;
+  }
+  private async verifyAccount(expectedOwner?: string, signal?: AbortSignal) {
+    const username = (await this.request("/auth/me", undefined, undefined, undefined, signal))?.username;
+    if (typeof username !== "string" || !username.trim()) throw new IntegrationError("平台未返回有效的账号", "auth");
+    if (expectedOwner && username !== expectedOwner) throw new IntegrationError("平台账号与本工作台已绑定的平台身份不一致", "auth");
+    this.username = username;
   }
   async request(
     path: string,

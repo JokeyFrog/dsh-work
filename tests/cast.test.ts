@@ -6,10 +6,10 @@ import { mkdtemp, mkdir, writeFile, rm, readFile, readdir } from "node:fs/promis
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
-import { existsSync } from "node:fs";
 import { WebSocket } from "ws";
 import { WonderCastDriver } from "../src/wondercast.js";
-import { CAST_PACKAGE, CastError, castInstallDir, castSupported, extractCastZip, verifyCastZipChecksum, gitlabCredential } from "../src/cast-package.js";
+import { CAST_PACKAGE, CastError, castInstallDir, castSupported, downloadVerifiedCastFile, extractCastZip, verifyCastZipChecksum } from "../src/cast-package.js";
+import { RELEASE_REPOSITORY_URL } from "../src/github-release-client.js";
 import { createHandler } from "../src/http.js";
 import { Workbench } from "../src/workbench.js";
 import { Cloud } from "../src/cloud.js";
@@ -172,16 +172,12 @@ test("startup timeout closes accepted sockets with incomplete HTTP headers", { t
   await closed; assert.equal(socket?.destroyed, true);
 });
 
-test("credential lookup disables inherited askpass without reading real saved credentials", async t => {
-  const dir = await root(t), marker = join(dir, "askpass-called"), askpass = join(dir, process.platform === "win32" ? "askpass.cmd" : "askpass.sh");
-  await writeFile(askpass, process.platform === "win32" ? `@echo off\r\necho called>"${marker}"\r\necho synthetic\r\n` : `#!/bin/sh\necho called > '${marker}'\necho synthetic\n`, { mode: 0o700 });
-  const values = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "", GIT_CONFIG_KEY_1: "core.askPass", GIT_CONFIG_VALUE_1: askpass, GIT_ASKPASS: askpass, SSH_ASKPASS: askpass };
-  for (const [key, value] of Object.entries(values)) {
-    const previous = process.env[key]; process.env[key] = value;
-    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
-  }
-  assert.deepEqual(await gitlabCredential(AbortSignal.timeout(3000)), {});
-  assert.equal(existsSync(marker), false);
+test("cast downloads accept only pinned artifact names and release tags", async t => {
+  const dir = await root(t), file = join(dir, "cast.zip");
+  assert.equal(CAST_PACKAGE.releaseUrl, `${RELEASE_REPOSITORY_URL}/releases/tag/v2.3.0-cast`);
+  for (const source of [{ ...CAST_PACKAGE, tag: "workbench-v1.0.0" }, { ...CAST_PACKAGE, fileName: "wrong.zip" }, { ...CAST_PACKAGE, maxBytes: Infinity }])
+    await assert.rejects(downloadVerifiedCastFile(source, file), { code: "PACKAGE_SOURCE" });
+  assert.deepEqual(await readdir(dir), []);
 });
 
 test("ZIP extraction accepts the real ./ layout, installs Windows only and checks PE/dependencies", async t => {

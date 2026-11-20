@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { gitlabBytes, GITLAB_ORIGIN, WORKBENCH_PROJECT, UpdateError } from "./gitlab-client.js";
+import { githubAssetId, githubAssetUrl, githubBytes, githubReleaseCommit, githubReleaseListUrl, githubReleaseToken, UpdateError } from "./github-release-client.js";
 import { hostPlatform, nodeExecutable } from "./host-platform.js";
 import { extractPlugin } from "./plugin-archive.js";
 import { switchPlugin, updateLock } from "./plugin-installation.js";
-import { compareVersion, MAX_PACKAGE_BYTES, packageUrl, parseRelease, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, stableVersion, type PluginRelease } from "./plugin-release.js";
+import { compareVersion, MAX_PACKAGE_BYTES, parseRelease, pluginArchiveName, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, stableVersion, type PluginRelease } from "./plugin-release.js";
 
 export interface UpdateStatus {
   currentVersion: string;
@@ -19,21 +19,18 @@ export interface UpdateStatus {
   error?: string;
   checkedAt?: number;
 }
-type Bytes = typeof gitlabBytes;
+type Bytes = (url: string, maxBytes: number, signal?: AbortSignal, progress?: (bytes: number) => void) => Promise<Buffer>;
+type SelectedRelease = PluginRelease & { assetUrl: string };
 export class PluginUpdates {
   private state: UpdateStatus = { currentVersion: "0.0.0", phase: "idle" };
-  private latest?: PluginRelease;
+  private latest?: SelectedRelease;
   private prepared?: { version: string; installed: string };
   private checking?: Promise<void>;
   private installing?: Promise<void>;
   private lastCheck = 0;
   private abort = new AbortController();
   constructor(private root: string, private packageRoot: string, private profile: string,
-    private options: { download?: Bytes; target?: string; smoke?: (root: string) => Promise<void>; verifyCertificate?: boolean } = {}) {}
-  private download(url: string, maxBytes: number, signal?: AbortSignal, progress?: (bytes: number) => void) {
-    return this.options.download ? this.options.download(url, maxBytes, signal, progress)
-      : gitlabBytes(url, maxBytes, signal, progress, { verifyCertificate: this.options.verifyCertificate ?? true });
-  }
+    private options: { download?: Bytes; target?: string; smoke?: (root: string) => Promise<void> } = {}) {}
   async init() {
     const pkg = JSON.parse(await readFile(join(this.packageRoot, "package.json"), "utf8"));
     this.state.currentVersion = stableVersion.parse(pkg.version);
@@ -62,27 +59,34 @@ export class PluginUpdates {
   private async checkLatest() {
     this.state.phase = "checking"; this.state.error = undefined;
     try {
-      const download = this.download.bind(this);
-      const versions: { version: string; commit: string }[] = [];
+      const signal = this.abort.signal;
+      const token = this.options.download ? undefined : (await githubReleaseToken(signal)) ?? null;
+      const download: Bytes = this.options.download ?? ((url, limit, requestSignal, progress) => githubBytes(url, limit, requestSignal, progress, token));
+      const read = (url: string, limit: number) => download(url, limit, signal);
+      const versions: { version: string; tag: string; release: unknown }[] = [];
       for (let page = 1; page <= 10; page++) {
-        const releases = JSON.parse((await download(`${GITLAB_ORIGIN}/api/v4/projects/${WORKBENCH_PROJECT}/releases?per_page=100&page=${page}`, 4 * 1024 * 1024, this.abort.signal)).toString());
-        if (!Array.isArray(releases)) throw new UpdateError("UPDATE_MANIFEST", "GitLab 未返回有效的版本列表。");
+        const releases = JSON.parse((await read(githubReleaseListUrl(page), 4 * 1024 * 1024)).toString());
+        if (!Array.isArray(releases)) throw new UpdateError("UPDATE_MANIFEST", "GitHub 未返回有效的版本列表。");
         for (const release of releases) {
           const tag = release?.tag_name;
-          if (typeof tag === "string" && tag.startsWith(RELEASE_PREFIX) && !release.upcoming_release && (!release.released_at || Date.parse(release.released_at) <= Date.now())) {
+          if (typeof tag === "string" && tag.startsWith(RELEASE_PREFIX) && release.draft === false && release.prerelease === false &&
+              typeof release.published_at === "string" && Date.parse(release.published_at) <= Date.now()) {
             const value = stableVersion.safeParse(tag.slice(RELEASE_PREFIX.length));
-            if (value.success && typeof release.commit?.id === "string" && /^[0-9a-f]{40}$/.test(release.commit.id)) versions.push({ version: value.data, commit: release.commit.id });
+            if (value.success) versions.push({ version: value.data, tag, release });
           }
         }
         if (releases.length < 100) break;
       }
       const selected = versions.sort((a,b) => compareVersion(b.version,a.version))[0];
-      const version = selected?.version;
-      let latest: PluginRelease | undefined;
-      if (version && compareVersion(version, this.prepared?.version ?? this.state.currentVersion) > 0) {
-        const data = JSON.parse((await download(packageUrl(version, RELEASE_MANIFEST), 64 * 1024, this.abort.signal)).toString());
-        latest = parseRelease(data, version, this.options.target ?? `${hostPlatform.platform}-${hostPlatform.arch}`);
-        if (latest.commit !== selected.commit) throw new UpdateError("UPDATE_MANIFEST", "发布清单与 GitLab Release 提交不一致，未准备更新。");
+      let latest: SelectedRelease | undefined;
+      if (selected && compareVersion(selected.version, this.prepared?.version ?? this.state.currentVersion) > 0) {
+        const { version, tag, release } = selected;
+        const manifestId = githubAssetId(release, RELEASE_MANIFEST), archiveId = githubAssetId(release, pluginArchiveName(version));
+        if (!manifestId || !archiveId || manifestId === archiveId) throw new UpdateError("UPDATE_MANIFEST", "GitHub Release 缺少有效的发布清单或更新包资产。");
+        const data = JSON.parse((await read(githubAssetUrl(manifestId), 64 * 1024)).toString());
+        const manifest = parseRelease(data, version, this.options.target ?? `${hostPlatform.platform}-${hostPlatform.arch}`);
+        if (manifest.commit !== await githubReleaseCommit(tag, read)) throw new UpdateError("UPDATE_MANIFEST", "发布清单与 GitHub Release 标签提交不一致，未准备更新。");
+        latest = { ...manifest, assetUrl: githubAssetUrl(archiveId) };
       }
       this.latest = latest;
       this.state = { currentVersion: this.state.currentVersion, checkedAt: Date.now(),
@@ -118,11 +122,12 @@ export class PluginUpdates {
     catch { return; } // checkLatest already published the error and retained any prepared package.
     if (this.latest) await this.install(this.latest);
   }
-  private async install(release: PluginRelease) {
+  private async install(release: SelectedRelease) {
     this.state = { ...this.state, phase: "downloading", error: undefined, downloadedBytes: 0, totalBytes: release.bytes };
     const updates = join(this.root, "updates");
     await updateLock(updates, async () => {
-      const bytes = await this.download(packageUrl(release.version, release.file), MAX_PACKAGE_BYTES, this.abort.signal, count => { this.state.downloadedBytes = count; });
+      const download = this.options.download ?? githubBytes;
+      const bytes = await download(release.assetUrl, MAX_PACKAGE_BYTES, this.abort.signal, count => { this.state.downloadedBytes = count; });
       if (bytes.length !== release.bytes || createHash("sha256").update(bytes).digest("hex") !== release.sha256)
         throw new UpdateError("UPDATE_CHECKSUM", "更新包校验失败，原插件未变更，请重试。");
       this.abort.signal.throwIfAborted();

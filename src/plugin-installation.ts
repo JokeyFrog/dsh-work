@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hostPlatform } from "./host-platform.js";
 import { PLUGIN_NAME } from "./plugin-release.js";
-import { UpdateError } from "./gitlab-client.js";
+import { UpdateError } from "./github-release-client.js";
 
 export async function switchPlugin(profile: string, currentRoot: string, nextRoot: string, backup: string, record?: () => Promise<void>) {
   const link = join(profile, "node_modules", PLUGIN_NAME), manifest = join(profile, "package.json");

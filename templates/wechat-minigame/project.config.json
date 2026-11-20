@@ -1,0 +1,17 @@
+{
+  "projectname": "star-harbor",
+  "description": "星港引航 · 原生 Canvas 微信小游戏",
+  "appid": "touristappid",
+  "compileType": "game",
+  "miniprogramRoot": "./",
+  "setting": {
+    "es6": true,
+    "minified": true
+  },
+  "packOptions": {
+    "ignore": [
+      { "type": "file", "value": "README.md" },
+      { "type": "file", "value": "package.json" }
+    ]
+  }
+}

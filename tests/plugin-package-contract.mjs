@@ -26,11 +26,14 @@ await writeFile(join(profile,"package.json"),JSON.stringify(config));
 await symlink(old,join(profile,"node_modules",PLUGIN_NAME),hostPlatform.directoryLink);
 await writeFile(join(data,"state.json"),"synthetic business data");
 const requests = [];
+const tag = "workbench-v" + manifest.version;
 const updates = new PluginUpdates(data,old,profile,{download:async url => {
   requests.push(url);
-  if(url.includes("/releases?"))return Buffer.from(JSON.stringify([{tag_name:"workbench-v"+manifest.version,commit:{id:manifest.commit}}]));
-  if(url.endsWith(RELEASE_MANIFEST))return Buffer.from(JSON.stringify(manifest));
-  assert.ok(url.endsWith(manifest.file));return archive;
+  if (url.includes("/releases?")) return Buffer.from(JSON.stringify([{tag_name:tag,draft:false,prerelease:false,published_at:"2025-01-01T00:00:00Z",
+    assets:[{id:1,name:RELEASE_MANIFEST,state:"uploaded"},{id:2,name:manifest.file,state:"uploaded"}]}]));
+  if (url.endsWith(`/git/ref/tags/${tag}`)) return Buffer.from(JSON.stringify({ref:`refs/tags/${tag}`, object:{type:"commit",sha:manifest.commit}}));
+  if (url.endsWith("/releases/assets/1")) return Buffer.from(JSON.stringify(manifest));
+  assert.ok(url.endsWith("/releases/assets/2"));return archive;
 }});
 try {
   await updates.init();await updates.check(true);
@@ -46,16 +49,12 @@ try {
   assert.equal(await readFile(join(data,"state.json"),"utf8"),"synthetic business data");
   const after=JSON.parse(await readFile(join(profile,"package.json"),"utf8"));
   assert.equal(after.model,config.model);assert.equal(after.dependencies.other,"preserved");assert.equal(after.dsh.profile.retain,true);
-  assert.equal(requests.filter(url=>url.endsWith(manifest.file)).length,1);
+  assert.equal(requests.filter(url=>url.endsWith("/releases/assets/2")).length,1);
   const castManifest=JSON.parse(await readFile("src/cast-portable-manifest.json","utf8"));
   const cast=await readFile(join(installed,"dist",castManifest.fileName));
   assert.equal(cast.length,castManifest.bytes);assert.equal(createHash("sha256").update(cast).digest("hex"),castManifest.sha256);
   const exec=promisify(execFile);
   await exec(process.execPath,["tests/controller-reply-package-contract.mjs",installed],{timeout:60_000});
   await exec(process.execPath,[join(installed,"scripts/verify-windows.mjs"),"--help"],{timeout:30_000});
-  if(hostPlatform.mac){
-    const {stdout}=await exec("xcrun",["lipo","-archs",join(installed,"lib/cloud-login")]);
-    assert.match(stdout,/arm64/);assert.match(stdout,/x86_64/);
-  }
-  console.log(JSON.stringify({result:"PASS",version:manifest.version,commit:manifest.commit,sha256:manifest.sha256,targets:manifest.targets,checks:["production updater and host smoke","isolated profile/data retention","packaged controller defaults","Windows cast checksum and acceptance help",...(hostPlatform.mac?["Mac universal helper"]:[])]}));
+  console.log(JSON.stringify({result:"PASS",version:manifest.version,commit:manifest.commit,sha256:manifest.sha256,targets:manifest.targets,checks:["production updater and host smoke","isolated profile/data retention","packaged controller defaults","Windows cast checksum and acceptance help"]}));
 } finally {await updates.stop();await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});}

@@ -1,22 +1,19 @@
 import { platformInfo } from "./platform.js";
-import { gitlabCredential } from "./gitlab-client.js";
-export { gitlabCredential } from "./gitlab-client.js";
+import { githubReleaseAssetByTag, RELEASE_REPOSITORY_URL, UpdateError } from "./github-release-client.js";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { request } from "node:https";
 import { dirname, join } from "node:path";
-import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { getCACertificates } from "node:tls";
 import * as yauzl from "yauzl";
 
-// The existing release contains a macOS README placeholder, NOT a Mac executable.
-// Pin its exact bytes and install only the verified Windows subtree.
+// Pin the original component bytes and install only their verified Windows subtree.
+const tag = "v2.3.0-cast";
+const fileName = "wondercast-multiplatform-kit.zip";
 export const CAST_PACKAGE = Object.freeze({
-  version: "2.3.0",
-  url: "https://iris.hikvision.com.cn/api/v4/projects/9123/packages/generic/wondercast-kit/2.3.0/wondercast-multiplatform-kit.zip",
-  releaseUrl: "https://iris.hikvision.com.cn/chenzhijie5/amr-test-work/-/releases/v2.3.0-cast",
+  version: "2.3.0", tag, fileName,
+  url: `${RELEASE_REPOSITORY_URL}/releases/download/${tag}/${fileName}`,
+  releaseUrl: `${RELEASE_REPOSITORY_URL}/releases/tag/${tag}`,
   sha256: "b505e1d6cf35638eb7ce277b9450f397ac03141e472184852d3a84077e2be76f",
   maxBytes: 80 * 1024 * 1024,
 });
@@ -28,61 +25,29 @@ export function castSupported(platform: string, arch: string) {
   return platformInfo(platform, arch).cast;
 }
 
-/** Fixed HTTPS origin, no redirects, trusted system CA + Node CA, bounded streaming. */
+/** Verify the pinned cast asset before writing its owned temporary file. */
 export async function downloadCastPackage(destination: string, signal?: AbortSignal): Promise<void> {
   return downloadVerifiedCastFile(CAST_PACKAGE, destination, signal);
 }
-export async function downloadVerifiedCastFile(release: {url:string;sha256:string;maxBytes:number}, destination: string, signal?: AbortSignal): Promise<void> {
-  const source=new URL(release.url);
-  if(source.origin!=="https://iris.hikvision.com.cn" || !/^[a-f0-9]{64}$/.test(release.sha256) || !Number.isSafeInteger(release.maxBytes) || release.maxBytes<=0 || release.maxBytes>80*1024*1024)
-    throw new CastError("PACKAGE_SOURCE","投屏程序发布信息无效。");
-  const abort = AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]);
-  const headers = await gitlabCredential(abort);
-  let ca: string[];
-  try { ca = [...getCACertificates("default"), ...getCACertificates("system")]; }
-  catch { throw new CastError("CERTIFICATE", "无法加载系统受信任证书，请检查 DSH 的 Node.js 版本和公司 CA 配置。"); }
+export async function downloadVerifiedCastFile(release: { tag: string; fileName: string; sha256: string; maxBytes: number }, destination: string, signal?: AbortSignal): Promise<void> {
+  if (!((release.tag === tag && release.fileName === fileName) ||
+      (/^meeting-cast-v[0-9][0-9.a-z-]*$/.test(release.tag) && release.fileName === "AmrMeetingCast.exe")) ||
+      !/^[a-f0-9]{64}$/.test(release.sha256) || !Number.isSafeInteger(release.maxBytes) || release.maxBytes <= 0 || release.maxBytes > 80 * 1024 * 1024)
+    throw new CastError("PACKAGE_SOURCE", "投屏程序发布信息无效。");
   try {
-    await new Promise<void>((resolve, reject) => {
-      const req = request(release.url, {
-        method: "GET", headers, ca, rejectUnauthorized: true, signal: abort,
-      }, res => {
-        if (res.statusCode !== 200) {
-          res.destroy();
-          const status = res.statusCode;
-          reject(new CastError(status === 401 || status === 403 || status === 404 ? "GITLAB_AUTH" : "DOWNLOAD_FAILED",
-            status === 401 || status === 403 || status === 404
-              ? "GitLab 私有包需要读取权限。请先使用当前系统的 Git 凭据管理器登录公司 GitLab，再点击重试；无需复制令牌到工作台。"
-              : `GitLab 下载失败（HTTP ${status}），请稍后重试。`));
-          return;
-        }
-        const length = Number(res.headers["content-length"]);
-        if (length > release.maxBytes) {
-          res.destroy(); reject(new CastError("PACKAGE_SIZE", "投屏组件包超过允许大小。")); return;
-        }
-        const hash = createHash("sha256");
-        let size = 0;
-        const verify = new Transform({ transform(chunk: Buffer, _encoding, cb) {
-          size += chunk.length;
-          if (size > release.maxBytes) return cb(new CastError("PACKAGE_SIZE", "投屏组件包超过允许大小。"));
-          hash.update(chunk); cb(null, chunk);
-        } });
-        void pipeline(res, verify, createWriteStream(destination, { flags: "wx", mode: 0o600 }), { signal: abort })
-          .then(() => {
-            if (!size || hash.digest("hex") !== release.sha256)
-              throw new CastError("CHECKSUM", "投屏组件校验失败，未安装。请稍后重新下载或联系管理员核实发布包。");
-          }).then(resolve, reject);
-      });
-      req.on("error", reject);
-      req.setTimeout(30_000, () => req.destroy(new Error("下载连接超时")));
-      req.end();
-    });
+    const bytes = await githubReleaseAssetByTag(release.tag, release.fileName, release.maxBytes, signal);
+    if (!bytes.length || createHash("sha256").update(bytes).digest("hex") !== release.sha256)
+      throw new CastError("CHECKSUM", "投屏组件校验失败，未安装。请稍后重新下载或联系管理员核实发布包。");
+    await writeFile(destination, bytes, { flag: "wx", mode: 0o600, signal });
   } catch (error) {
     if (error instanceof CastError) throw error;
-    if (abort.aborted) throw new CastError("DOWNLOAD_CANCELLED", "投屏组件下载已取消或超时，请重试。");
-    const code = (error as NodeJS.ErrnoException).code ?? "";
-    if (/CERT|SELF_SIGNED|VERIFY|ISSUER/.test(code))
-      throw new CastError("CERTIFICATE", "GitLab HTTPS 证书校验失败，请检查系统是否信任公司 CA；不会绕过证书校验。");
-    throw new CastError("DOWNLOAD_FAILED", "无法下载投屏组件，请检查公司网络和 GitLab 访问权限后重试。");
+    if (signal?.aborted) throw new CastError("DOWNLOAD_CANCELLED", "投屏组件下载已取消，请重试。");
+    if (error instanceof UpdateError) {
+      const codes: Record<string, string> = { GITHUB_READ: "GITHUB_AUTH", GITHUB_AUTH: "GITHUB_AUTH", UPDATE_SIZE: "PACKAGE_SIZE",
+        UPDATE_CERTIFICATE: "CERTIFICATE", UPDATE_SOURCE: "PACKAGE_SOURCE" };
+      throw new CastError(codes[error.code] ?? "DOWNLOAD_FAILED", error.message);
+    }
+    throw new CastError("DOWNLOAD_FAILED", "无法下载或保存投屏组件，请检查 GitHub 访问权限和本地目录后重试。");
   }
 }
 

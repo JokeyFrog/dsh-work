@@ -45,6 +45,7 @@ export class ControllerOutbox {
   private valid(state: State, notice: ChannelNotice) {
     const p = state.projects.find(p => p.id === notice.projectId);
     if (!p || Date.now() - notice.createdAt > retention) return false;
+    if (!notice.native && this.w.legacyMessages === false) return false;
     if (!notice.native && (p.bot?.mode !== "local" || p.bot.appId !== notice.appId || p.bot.generation !== notice.generation)) return false;
     const target = notice.mergeReview, todo = target && state.todos.find(t => t.id === target.todoId);
     return !target || !!(p.controller?.enabled && p.controller.autoProgress !== "off" && todo &&

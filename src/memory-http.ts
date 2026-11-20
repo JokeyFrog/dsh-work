@@ -6,7 +6,7 @@ export async function memoryRoute(w: Workbench, route: string, read: boolean, in
   if (!route.startsWith('memory/') && route !== 'platforms') return;
   if (read && route === 'platforms') return { platforms: [
     { id: 'workbench', name: '智能测试工作台', base: w.cloud.base || 'http://10.43.104.178:32083', connected: Boolean(w.cloud.base),
-      username: w.s.account!.username, capabilities: ['云端项目', '云端 Agent', 'HikBot'] },
+      username: w.cloud.username, capabilities: ['云端项目', '云端 Agent'] },
     { id: 'memory', name: '记忆中心', ...await w.memory.status(), capabilities: ['知识库', 'MCP', '技能', '文件服务'] },
   ] };
   if (read && route === 'memory/status') return w.memory.status();

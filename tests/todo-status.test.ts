@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { todoStatus, ownerAction } from "../web/todo-status.js";
 import { highMatch } from "../src/controller-progression.js";
 import { emptyState } from "../src/store.js";
-import { workProgress } from "../src/work-progress.js";
 import type { Todo, WorkProject } from "../src/types.js";
 import type { Snapshot } from "../web/ui.js";
 
@@ -15,7 +14,7 @@ function fixture() {
   const controller: WorkProject = { ...project, id: "controller", controller: { enabled: true, since: 0, intervalSeconds: 60, maxWorkers: 1, preferences: "", phase: "idle", rules: [], memories: [] } };
   const t: Todo = { id: "todo", title: "核对设备", detail: "设备测试", projectId: "worker", controllerId: "controller", action: "test", chatId: "group", senderId: "sender", senderName: "来源", target: project.target, messageIds: ["message"], state: "pending", createdAt: 1 };
   const state = emptyState();
-  const s: Snapshot = { ...state, projects: [project, controller], todos: [t], controllerActivities: [], workProgress: workProgress(state), hostAvailable: true, cloudConnected: false, botAuthenticated: true, mode: "fixture", arch: "test", downloads: [] };
+  const s: Snapshot = { ...state, projects: [project, controller], todos: [t], hostAvailable: true, mode: "fixture" };
   return { t, s, project, controller };
 }
 
@@ -38,9 +37,9 @@ test("todo row distinguishes current blockers from handoff and an already runnin
   s.runs[0]!.projectId = "elsewhere"; s.runs[0]!.todoIds = [t.id];
   assert.equal(todoStatus(t, s).label, "等待执行名额");
   s.runs = [];
-  s.blockedChatIds = [t.chatId];
-  assert.equal(todoStatus(t, s).label, "来源群已屏蔽");
-  s.blockedChatIds = []; s.paused = true;
+  const historical = { ...s, blockedChatIds: [t.chatId] };
+  assert.equal(todoStatus(t, historical).label, "待主控推进", "保留来源的历史待办不因退役群屏蔽停滞");
+  s.paused = true;
   assert.equal(todoStatus(t, s).label, "工作台已暂停");
   t.state = "running"; t.autoAdvance = false;
   assert.equal(todoStatus(t, s).label, "执行中");

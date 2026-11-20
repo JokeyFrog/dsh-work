@@ -2,7 +2,6 @@ import { ControllerHandoff } from "./controller-handoff.js";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { Store } from "./store.js";
-import { Hiklink } from "./hiklink.js";
 import { Cloud } from "./cloud.js";
 import { standaloneHost } from "./dsh.js";
 import { Workbench } from "./workbench.js";
@@ -13,14 +12,14 @@ const root = resolve(
 );
 const workbench = new Workbench(
   new Store(root),
-  new Hiklink(resolve(root, "hiklink"), packageRoot),
+  undefined,
   standaloneHost,
   new Cloud(root),
   packageRoot,
 );
 workbench.handoff = new ControllerHandoff(workbench);
 await workbench.init();
-workbench.handoff.observe();
+workbench.platformHandoff?.observe();
 const server = createServer(createHandler(workbench, packageRoot));
 server.listen(Number(process.env.PORT ?? 4317), "127.0.0.1", () =>
   console.log(

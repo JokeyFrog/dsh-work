@@ -1,8 +1,10 @@
 ---
-status: current
+status: historical
 updated: 2026-11-13
 ---
 # HikLink 登录恢复能力
+
+> 已退役。下文记录旧版本实现；当前 Work 消息页仅占位，OA/HikLink/HikBot 不再接入。
 
 适用于工作台 0.2.0，宿主依赖 DSH / SDK 0.2.2-rc.2 的原生 credentials 服务。[当前契约](../../../docs/hiklink-auth.md)定义原生 grant 存储和官方加密表单认证：以 OA 密码取得响应的新令牌，通过会话只读验证再提交，并合并并发认证、停止错误密码自动尝试、退避网络故障及防止退出后复活。
 

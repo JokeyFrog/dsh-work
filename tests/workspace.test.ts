@@ -15,7 +15,6 @@ import { randomUUID } from "node:crypto";
 import { Workbench } from "../src/workbench.js";
 import { Store } from "../src/store.js";
 import { Cloud } from "../src/cloud.js";
-import { BotClient } from "../src/bots.js";
 import { BotGateway } from "../src/gateway.js";
 import { FileTransfers, safeFilename } from "../src/files.js";
 import { normalizeMessages } from "../src/hiklink.js";
@@ -95,8 +94,6 @@ async function fixture(t: any) {
     preview: "",
     unread: 0,
   }));
-  w.bots.login = async () => {};
-  w.bots.list = async () => [];
   t.after(() => w.stop());
   return { w, root, cli, host, calls, sessions };
 }
@@ -358,35 +355,6 @@ test("invalid bot model batch is atomic and results after unlink are discarded",
   await assert.rejects(w.botCommand(p, inbound("2", "整理事项")), /状态已变化/);
   assert.equal(w.s.todos.length, 0);
 });
-test("unified login uses the same password for both services and does not expose it in state", async (t) => {
-  const { w, cli } = await fixture(t);
-  const auth: any[] = [];
-  cli.login = async (...args: any[]) => {
-    auth.push(["im", ...args]);
-  };
-  w.bots.login = async (...args: any[]) => {
-    auth.push(["moa", ...args]);
-  };
-  await w.login("owner", "synthetic-only", "blue");
-  assert.equal(auth.length, 2);
-  assert.equal(auth[0][2], auth[1][2]);
-  assert.doesNotMatch(JSON.stringify(w.s), /synthetic-only/);
-});
-test("five-bot limit and unknown create receipts prohibit an accidental sixth bot", async (t) => {
-  const { w } = await fixture(t);
-  let creates = 0;
-  w.bots.create = async () => {
-    creates++;
-    throw new Error("timeout");
-  };
-  w.s.bots = Array.from({ length: 5 }, (_, i) => ({ ...bot, id: "" + i }));
-  await assert.rejects(w.createBot("new"), /5/);
-  assert.equal(creates, 0);
-  w.s.bots = [];
-  await assert.rejects(w.createBot("new"), /timeout/);
-  await assert.rejects(w.createBot("new"), /未确认/);
-  assert.equal(creates, 1);
-});
 test("personal notification and cloud-owned bots cannot start local gateways", async (t) => {
   const { w } = await fixture(t);
   const p = await w.createProject({
@@ -498,18 +466,6 @@ test("download refuses a symlink escape and oversized declared files", async (t)
   });
   await assert.rejects(f.download("owner", "b"), /100 MB/);
 });
-test("bot listing comes only from platform; old bot secrets are removed", async (t) => {
-  const { root } = await fixture(t);
-  await writeFile(join(root, "bot-credentials.json"), "{}");
-  const c = new Cloud(root);
-  const requests: string[] = [];
-  c.request = async (path) => { requests.push(path); return {data:{items:[{id:"bot",app_id:"robot",name:"个人消息",purpose:"personal_notification",environment:"production",bound:false}]}}; };
-  const b = new BotClient(root, resolve("."), c, async () => { throw new Error("direct MOA forbidden"); });
-  await b.load();
-  assert.equal((await b.list("owner"))[0]!.purpose, "personal_notification");
-  assert.deepEqual(requests, ["/hikbot-channels"]);
-  await assert.rejects(readFile(join(root, "bot-credentials.json")), /ENOENT/);
-});
 test("cloud binding uses the established API and does not create another dialogue", async (t) => {
   const { w } = await fixture(t);
   const p = await w.createProject({
@@ -528,9 +484,6 @@ test("cloud binding uses the established API and does not create another dialogu
   p.cloudDialogueId = randomUUID();
   w.s.bots = [{ ...bot, id: randomUUID(), source: "cloud" }];
   const calls: string[] = [];
-  w.bots.rename = async () => {
-    calls.push("rename");
-  };
   w.cloud.bindBot = async (id) => {
     assert.equal(id, p.cloudDialogueId);
     calls.push("bind");
@@ -540,7 +493,7 @@ test("cloud binding uses the established API and does not create another dialogu
     throw new Error("must not create again");
   };
   await w.bindBot(p.id, w.s.bots[0]!.id);
-  assert.deepEqual(calls, ["rename", "bind"]);
+  assert.deepEqual(calls, ["bind"]);
   assert.equal(p.bot!.state, "online");
 });
 
@@ -889,23 +842,4 @@ test("startup migrates the generated assistant title only on its matching host w
   host.projects=async()=>[{id:"legacy-assistant",name:"旧项目助理",path:p.assistant.path}];
   await w.init();
   assert.deepEqual(renames,[[p.assistant.workspaceId,"旧项目 · 助理"]]);
-});
-
-test('first OA login can reach settings without platform SSO; DSH credential connects directly', async t => {
-  const {w,cli}=await fixture(t);
-  cli.login=async()=>{};w.bots.login=async()=>{};
-  w.cloud.base='';
-  w.bots.list=async()=>{assert.fail('not connected yet');};
-  w.host.cloudSignIn=async()=>{assert.fail('DSH credential must bypass SSO');};
-  await w.login('owner','fixture-password','blue');
-  assert.deepEqual(w.s.bots,[]);
-  let connected=false;
-  w.cloud.connect=async(base,token,auth,owner)=>{
-    assert.equal(token,'hkplug_fixture-only');assert.equal(auth,'bearer');assert.equal(owner,'owner');
-    w.cloud.base=base;connected=true;return {projects:[],agents:[]};
-  };
-  w.bots.cloudLogin=async()=>{};w.bots.list=async()=>[];
-  await w.login('owner','fixture-password','blue',undefined,'https://platform.example','hkplug_fixture-only');
-  assert.ok(connected);
-  assert.doesNotMatch(JSON.stringify(w.s),/hkplug_fixture-only|fixture-password/);
 });

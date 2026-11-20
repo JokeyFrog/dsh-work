@@ -341,7 +341,7 @@ export class Controller {
         p.controller!.greeted = true;
         await this.w.store.save();
         await this.w.host.controllerNotice(p.assistant, p.chatSessionId,
-          "你好，我是你的主控 Agent。将分批整理近 15 天可读取的 HikLink 私聊和群聊历史，归并待办、给出建议；历史任务先待确认。你可以通过这个主控入口补充背景和工作习惯，历史会话和交接总结会保留。", signal);
+          this.w.legacyMessages ? "你好，我是你的主控 Agent。将整理已关联的消息和待办。" : "你好，我是你的主控 Agent。你可以在此交办事项、提供背景或核对项目执行进展。历史会话与已有待办仍保留。", signal);
       }
       this.maintain(signal);
     });
@@ -738,7 +738,7 @@ export class Controller {
       const notice = reviewedNotice(todo!, review, round.history, owner!, w.s.replies);
       if (review.deploymentNotice && round.result.todoTransitions?.length) throw Error("登记上线通知后需单独复核关闭");
       let automatic:Awaited<ReturnType<typeof prepareAutomaticReply>>|undefined;
-      if(round.result.automaticReply){
+      if(w.legacyMessages && round.result.automaticReply){
         try{
           automatic=await prepareAutomaticReply(w,round.result.automaticReply,round.history,round.history,signal,"existingTodos" in round.input ? {...round.input,followupTodoId:todo!.id,deploymentNotice:notice} : undefined);
         }catch(error){
@@ -1045,7 +1045,7 @@ export class Controller {
       }, signal);
       let automatic: Awaited<ReturnType<typeof prepareAutomaticReply>> | undefined;
       const proposal = result.automaticReply;
-      if (proposal) {
+      if (w.legacyMessages && proposal) {
         try {
           automatic = await prepareAutomaticReply(w,proposal,newMessages,[...newMessages,...history],signal,round?.input);
         } catch (error) {

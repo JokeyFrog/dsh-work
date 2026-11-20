@@ -9,6 +9,7 @@ import { TodoSummary } from "./todo-summary.js";
 import { TodoProgression } from "./todo-progression.js";
 import { ownerAction, todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
+import { GameOrigin } from "./game-origin.js";
 
 export function TodoMore({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -64,8 +65,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
   const controller = s.projects.find(p => p.controller);
   const mr = t.requestTracking, approving = currentApproval(t);
   const canFollow = !s.paused && controller?.controller?.enabled && controller.controller.autoProgress !== "off" &&
-    controller.id === t.controllerId && t.autoAdvance !== false && status.project?.target.kind === "local" &&
-    !s.blockedChatIds?.some(id => id === t.chatId || s.messages.some(m => m.chatId === id && t.messageIds.includes(m.id)));
+    controller.id === t.controllerId && t.autoAdvance !== false && status.project?.target.kind === "local";
   const canApprove = t.state === "tracking" && mr?.state === "open" && canFollow && canConfirmAgain(t, status.project);
   const sameVersion = approval && matchesMergeTarget(t, approval);
   const result = s.runs.find(r => r.id === t.runId);
@@ -76,7 +76,7 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary title={t.title} status={attention ? { ...status, reason: attention } : status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
         showReason={!!attention || !!t.coordinationReceipt || t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
-        source={`${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
+        source={t.gameLibraryOrigin ? `小游戏工作台 · ${t.gameLibraryOrigin.sources.length} 个来源` : `${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>
         {t.consolidatedInto && <p>已归入「{s.todos.find(item=>item.id===t.consolidatedInto)?.title ?? t.consolidatedInto}」</p>}
@@ -84,14 +84,15 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
         {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
           {t.transitions.map((entry, i) => <p key={i}>{entry.kind === "close" ? "已关闭" : "已重开"} · {entry.actor === "controller" ? "主控" : "本人"} · {new Date(entry.at).toLocaleString()}<br/>{entry.reason}</p>)}
         </details>}
-        {t.controllerId && t.state !== "closed" && <TodoProgression todo={t} projects={s.projects} replies={s.replies}/>}
+        {t.controllerId && t.state !== "closed" && <TodoProgression todo={t} projects={s.projects}/>}
         <details className="todo-guidance"><summary>{t.coordinationReceipt ? "归并前的建议与步骤" : "处理建议与步骤"}</summary>
           <ol>{t.steps?.map((step, i) => <li key={i}>{step}</li>)}</ol><p>{t.suggestion}</p>
         </details>
         <details className="todo-evidence"><summary>来源与执行记录</summary>
+          {t.gameLibraryOrigin?.sources.map(source=><blockquote key={source.id}><strong>{source.title}</strong><p>{source.excerpt}</p><GameOrigin source={source}/></blockquote>)}
           {s.messages.filter(m => t.messageIds.includes(m.id)).sort((a,b)=>a.time-b.time || a.seq-b.seq).map(m => <blockquote key={m.id}>
             {(t.coordinationMerges?.length || t.coordinationUpdates?.length) ? <small>{new Date(m.time).toLocaleString()} · {s.chats.find(c=>c.id===m.chatId)?.name ?? m.chatId} · </small> : null}
-            {m.senderName}：{m.text || m.attachment?.name}</blockquote>)}
+            {m.senderName}：{m.text}</blockquote>)}
           {result && <p>{result.error ?? result.result ?? "等待执行结果"}</p>}
         </details>
       </div>

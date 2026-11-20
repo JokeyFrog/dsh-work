@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as yauzl from "yauzl";
-import { UpdateError } from "./gitlab-client.js";
+import { UpdateError } from "./github-release-client.js";
 
 /** Extract into an owned, empty staging directory; reject links and cross-platform path aliases. */
 export async function extractPlugin(bytes: Buffer, destination: string) {

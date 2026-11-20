@@ -1,8 +1,10 @@
 ---
-status: current
+status: historical
 updated: 2026-11-13
 ---
 # HikLink 独立凭据与自动登录
+
+> 已退役。下文记录旧版本实现；当前 Work 消息页仅占位，OA/HikLink/HikBot 不再接入。
 
 工作台 OA 登录由 DSH 宿主直接调用官方 CLI 1.2.0 使用的认证协议。密码经过 RSA 加密，以表单提交到固定的公司 HTTPS `/hiklinkcliapi/login/cli`，从响应取得 HikLink 令牌；生产与测试环境使用各自公开加密密钥。服务响应的账号必须匹配，令牌还须通过会话列表只读验证，才替换现有登录。
 

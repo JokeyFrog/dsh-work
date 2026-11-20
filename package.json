@@ -1,9 +1,9 @@
 {
   "name": "dsh-amr-test-work",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "private": true,
   "type": "module",
-  "description": "amr-test-work 智能测试工作台 · DSH 本地插件",
+  "description": "微信小游戏开发工作台 · 案例素材、主控待办与双端原型制作",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -13,9 +13,9 @@
   "files": [
     "lib",
     "dist",
+    "studio-engine",
+    "templates/wechat-minigame",
     "agent",
-    "vendor/hiklink-cli",
-    "vendor/PROVENANCE.md",
     "docs",
     "README.md",
     "cordis.patch.yml",

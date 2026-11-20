@@ -1,8 +1,10 @@
 ---
-status: current
+status: historical
 updated: 2026-11-10
 ---
 # 主控消息图片
+
+> 已退役。下文记录旧版本实现；当前 Work 消息页仅占位，OA/HikLink/HikBot 不再接入。
 
 2026-11-10 补齐群推荐的连续图片取证。群同步按提及准入，未带提及的相邻图片可从远端背景补读。推荐构建前读取原图摘要，独立核对带来源原图；群最新序号和活跃时间变化会撤销旧推荐并触发新核对。历史群推荐重新复核。577 项本地回归、八组浏览器检查和安装 SDK 图片契约通过。已合入 develop 并从 df183deeef62 重载真实 DSH，遗漏的 702 号图片已进入本地消息证据；真实图片语义和推荐内容仍待业务复核。当前规则见[主控契约](../../../docs/controller.md#未回复消息独立复核2026-11-10)，故障证据见[验收](../../../docs/verification/2026-11-10-group-reply-images.md)，发布及保留结果见[部署验收](../../../docs/verification/2026-11-10-controller-evidence-deployment.md)。
 

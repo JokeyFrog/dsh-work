@@ -20,7 +20,7 @@ function currentQuestions(w: Workbench, t: Todo) {
 }
 
 export function queueSourceClarification(w: Workbench, t: Todo, run: Run) {
-  if (t.feedbackOnly || clarificationWaiting(w.s, t.chatId, t.senderId)) return;
+  if (!w.legacyMessages || t.feedbackOnly || clarificationWaiting(w.s, t.chatId, t.senderId)) return;
   const questions = currentQuestions(w,t);
   if (t.progression?.phase !== "waiting" || !questions.length || !w.s.account) return;
   const source = w.s.messages.find(m => (t.requestMessageIds ?? t.messageIds).includes(m.id) && m.chatId === t.chatId && m.senderId === t.senderId && !m.own);

@@ -51,16 +51,11 @@ export function todoStatus(t: Todo, s: Snapshot) {
   if (!controller) return status("主控未配置", "请先在主控设置中配置 Agent");
   if (s.paused) return status("工作台已暂停", "恢复工作台后才能继续推进");
   if (!controller.controller?.enabled) return status("主控已停用", "启用主控后继续推进");
-  if (s.blockedChatIds?.some(id => id === t.chatId || s.messages.some(m => m.chatId === id && t.messageIds.includes(m.id))))
-    return status("来源群已屏蔽", "解除来源群屏蔽后才能自动推进");
   if (delegated && t.followupAction !== t.action) return status("需确认新步骤", "事项动作已变化，请重新交办当前步骤", "amber");
   if (t.progression?.phase === "ready" && !t.acceptance?.length) return status("待补充完成条件", "请说明怎样才算完成，主控再继续执行", "amber");
   if (!question && t.progression?.phase === "waiting")
     return status("等待后续反馈", t.progression.nextStep ?? "收到新的来源反馈后继续核对", "blue");
-  if (question) {
-    const clarification = s.replies.find(r => r.runId === t.runId && r.clarification?.todoId === t.id && ["sent", "sending", "unknown"].includes(r.state));
-    return status(clarification?.state === "sent" ? "等待来源回复" : clarification ? "澄清待核对" : t.sourceQuestions?.length ? "等待澄清" : "待补充信息", question ?? t.progression?.nextStep ?? "请补充信息后继续", "amber");
-  }
+  if (question) return status(t.sourceQuestions?.length ? "等待澄清" : "待补充信息", question, "amber");
   if (!target) return status("待确认项目", suggested ? `推荐尚未满足自动匹配条件，请确认项目归属` : "主控尚未匹配项目，可手动关联", "amber");
   if (target.target.kind === "cloud" || controller.controller.autoProgress === "off") return status("待派发规则检查", "当前不使用本地智能推进；可检查派发规则或选择直接执行");
   if (target.profile?.available === false) return status("项目已关闭", "在 DSH 中打开关联项目后继续", "amber");
