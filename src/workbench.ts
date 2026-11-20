@@ -191,7 +191,7 @@ export class Workbench {
     });
     host.onControllerRecord?.(id => {
       if (this.controller.project?.chatSessionId !== id && !this.controller.project?.controller?.context?.sessions.some(s => s.id === id)) return;
-      void this.syncControllerConversation().then(() => this.flushControllerNotices()).catch(e => {
+      void this.syncControllerConversation(id).then(() => this.flushControllerNotices()).catch(e => {
         if (this.controller.project?.controller) this.controller.project.controller.noticeError = e.message;
       });
     });
@@ -295,33 +295,56 @@ export class Workbench {
     this.s.events = this.s.events.slice(0, 200);
   }
   private conversationSync = Promise.resolve();
-  syncControllerConversation() {
+  private reconciledRecords?: { project: WorkProject; generation: string; at: number; versions?: Map<string,string> };
+  syncControllerConversation(changedId?: string, reconnect = false) {
     const next = this.conversationSync.catch(() => {}).then(async () => {
       const p = this.controller.project, b = p?.bot, sessionId = p?.chatSessionId;
-      if (!this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
-      const owner = this.s.account.username;
+      if (this.stopped || !this.s.account || !p || b?.mode !== "local" || !b.generation || !sessionId || !this.host.controllerRecords) return;
+      const owner = this.s.account.username, generation = b.generation;
       const cursor = p.controllerSync;
-      const initial = cursor?.generation !== b.generation;
-      if (this.s.paused && !initial) return;
-      const cursors = cursor?.generation === b.generation ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
-      // Archived segments may finish queued input after rotation, or be reopened by the user.
-      for (const id of new Set([...(p.controller?.context?.sessions.map(s => s.id) ?? []), sessionId])) {
+      const initial = cursor?.generation !== generation;
+      if (this.s.paused && !initial) {
+        this.reconciledRecords = undefined;
+        return;
+      }
+      const segments = p.controller?.context?.sessions ?? [];
+      if (changedId && changedId !== sessionId && !segments.some(s => s.id === changedId)) return;
+      const previous = this.reconciledRecords;
+      const sameBinding = previous?.project === p && previous.generation === generation && !initial;
+      // Record events cover reopened segments. Reconcile the full history on startup,
+      // reconnect and periodically to recover missed events or out-of-process writes.
+      const full = !this.host.onControllerRecord || !sameBinding || reconnect || Date.now() - previous.at >= 300_000;
+      const ids = full ? new Set([...segments.map(s => s.id), sessionId]) : [changedId ?? sessionId];
+      // Metadata is an optimization. An unavailable listing must not block record recovery.
+      const revisions = full ? await this.host.controllerHistoryVersions?.([...ids]).catch(() => undefined) : undefined;
+      const current = () => !this.stopped && this.controller.project === p && p.bot === b && b.generation === generation &&
+        this.s.account?.username === owner && (!this.s.paused || initial);
+      if (!current()) return;
+      const cursors = !initial ? { ...cursor.sessions, [cursor.sessionId]: cursor.afterSeq } : {};
+      let changed = initial || cursor.sessionId !== sessionId;
+      for (const id of ids) {
+        const revision = revisions?.get(id);
+        if (sameBinding && revision !== undefined && previous.versions?.get(id) === revision && cursors[id] !== undefined) continue;
         const result = await this.host.controllerRecords(id, cursors[id] ?? -1);
-        if (p.bot !== b || this.s.account?.username !== owner || (this.s.paused && !initial)) return;
+        if (!current()) return;
         // Every new association starts here; only reconnects replay unseen events.
         for (const record of initial ? [] : result.records) {
           if (record.role !== "assistant") continue;
           const body = record.text.trim().replace(/^(?:(?:主控|\*\*主控\*\*)[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*|$))+/u, "");
-          // Body-only replies use their own key so legacy envelope migration cannot discard a reply.
           this.queueControllerNotice(`assistant-reply:${id}:${record.seq}`, body);
         }
+        if (cursors[id] !== result.afterSeq) changed = true;
         cursors[id] = result.afterSeq;
       }
-      // Commit every segment's baseline together, so an interrupted association
-      // cannot replay an older segment as though it were newly received.
-      p.controllerSync = { generation: b.generation, sessionId, afterSeq: cursors[sessionId] ?? -1, sessions: cursors };
-      await this.store.save();
-    });
+      if (changed) {
+        // Publish all baselines together. A failed save must retry the same cursor.
+        const updated = { generation, sessionId, afterSeq: cursors[sessionId] ?? -1, sessions: cursors };
+        p.controllerSync = updated;
+        try { await this.store.save(); }
+        catch (error) { if (p.controllerSync === updated) p.controllerSync = cursor; throw error; }
+      }
+      if (full) this.reconciledRecords = { project:p, generation, at:Date.now(), versions:revisions };
+    }).catch(error => { this.reconciledRecords = undefined; throw error; });
     this.conversationSync = next;
     return next;
   }
@@ -833,10 +856,11 @@ export class Workbench {
       (state, error) => {
         if (p.bot !== binding) return;
         const connected = state === "online" && binding.state !== "online";
+        const changed = binding.state !== state || binding.error !== error;
         binding.state = state; binding.error = error;
         if (connected) this.outbox.connected(p.id, binding.generation!);
-        void this.store.save();
-        if (state === "online") void (async () => {
+        if (changed) void this.store.save();
+        if (state === "online" && (connected || !binding.introductionQueued)) void (async () => {
           if (!binding.introductionQueued) {
             const introduction = p.controller
               ? "**主控已连接**\n\n这里展示主控回复和工作进展。DSH 中你的输入只保留在本地；你也可以在这里直接与主控对话。\n\n任务执行仍按工作台的交办规则推进。"
@@ -851,7 +875,7 @@ export class Workbench {
             binding.introductionQueued = true;
             await this.store.save();
           }
-          await this.syncControllerConversation();
+          if (p.controller) await this.syncControllerConversation(undefined, connected);
           await this.flushControllerNotices();
         })().catch(e => {
           if (p.controller) p.controller.noticeError = e.message;

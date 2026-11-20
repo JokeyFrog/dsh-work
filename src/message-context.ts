@@ -68,8 +68,8 @@ export function messageTurn(s: State, anchor: Message, eligible: Set<string>, co
 
 export function isClarificationReply(s: State, m: Message): boolean {
   if (m.time < groupMessageCutoff() || isBotMessage(s, m)) return false;
-  return s.todos.some(t => t.autoAdvance !== false && t.controllerId && (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
-    t.chatId === m.chatId && (m.senderId === t.senderId || m.senderId === s.account?.username) &&
+  return s.todos.some(t => t.chatId === m.chatId && (m.senderId === t.senderId || m.senderId === s.account?.username) &&
+    t.autoAdvance !== false && t.controllerId && (["pending","running"].includes(t.state) || canResumeInvestigation(t,s.runs) || t.state === "closed" && m.time > (t.closure?.at ?? Infinity)) &&
     m.time > (t.closure?.at ?? s.replies.filter(r => r.clarification?.todoId === t.id && r.sentAt).at(-1)?.sentAt ?? s.runs.find(r => r.id === t.runId)?.createdAt ?? Date.now()));
 }
 

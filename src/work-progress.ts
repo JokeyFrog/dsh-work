@@ -29,13 +29,17 @@ export function pendingMessages(s: State, scope: { controllerId: string; since: 
   });
 }
 
+export function unseenTodoCount(s: State) {
+  const seen = new Set(s.seenTodoIds);
+  return s.todos.filter(t => !seen.has(t.id)).length;
+}
+
 export function workProgress(s: State, processing: Iterable<string> = []) {
   const controller = s.projects.find(p => p.controller);
   const candidates = controller?.controller?.enabled
     ? pendingMessages(s, { controllerId: controller.id, since: controller.controller.since })
     : s.bindings.filter(b => s.projects.some(p => p.id === b.projectId))
         .flatMap(b => pendingMessages(s, b));
-  const seen = new Set(s.seenTodoIds);
   const present = new Set(s.messages.map(m => m.id));
   const active = new Set([...processing].filter(id => present.has(id)));
   const waiting = new Set(candidates.filter(m => !active.has(m.id)).map(m => m.id));
@@ -45,7 +49,7 @@ export function workProgress(s: State, processing: Iterable<string> = []) {
     syncAdded: s.lastSyncAdded,
     processingMessages: active.size,
     waitingMessages: waiting.size,
-    newTodos: s.todos.filter(t => !seen.has(t.id)).length,
+    newTodos: unseenTodoCount(s),
     pendingTodos: s.todos.filter(isPendingTodo).length,
     runningTodos: s.todos.filter(isRunningTodo).length,
     failedTodos: s.todos.filter(t => t.state === "failed").length,

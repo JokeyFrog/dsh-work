@@ -1,5 +1,6 @@
 import { hostPlatform } from "./host-platform.js";
 import { memoryRoute } from "./memory-http.js";
+import { unseenTodoCount } from "./work-progress.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
 import { documentSpaces, listDocuments } from "./documents.js";
@@ -167,7 +168,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       else if (read && route === "navigation")
         result = {
           account: workbench.s.account ? {username:workbench.s.account.username} : undefined,
-          newTodos: workbench.progress.newTodos,
+          newTodos: workbench.s.account ? unseenTodoCount(workbench.s) : 0,
           botAuthenticated: Boolean(workbench.s.account && workbench.bots.authenticated(workbench.s.account.username)),
           projects: navigationProjects(workbench.s),
           update: updates?.snapshot(),
@@ -179,7 +180,9 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
           workProgress: workbench.progress,
           backgroundActivity: workbench.controller.backgroundActivity,
           controllerActivities: workbench.controller.currentActivities,
-        replyActivity:workbench.controller.unanswered.activity,
+          // Only the messages overview renders the reply queue. Unscoped API callers retain the full status.
+          replyActivity: !req.headers["x-hikwork-view"] || req.headers["x-hikwork-view"] === "messages"
+            ? workbench.controller.unanswered.activity : undefined,
           bots: workbench.s.account
             ? workbench.s.bots.map(({ avatarUrl, ...b }) => ({
                 ...b,

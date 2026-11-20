@@ -1581,13 +1581,18 @@ test('DSH channel projection excludes every user input and internal prompt while
     event(8,'user/message',user('**调查完成**\n\n需要用户确认预期值','amr-record:run:1')),
     event(9,'user/message',user('只有输入，没有回复','ui:private')),
   ];
-  const host=new DshHost({on(){},sessionController:{agents:{resolveAgent:async()=>({agent:{session:{snapshotEvents:(from:number)=>events.filter(e=>e.seq>=from)}}})}}},root,resolve('.'));
+  let closes=0;
+  const host=new DshHost({on(){},sessions:{get:()=>undefined},
+    sessionPersistence:{open:async(id:string,access:string)=>{
+      assert.equal(id,"native"); assert.equal(access,"read");
+      return {read:async(from:number)=>({events:events.filter(e=>e.seq>=from)}),close:async()=>{closes++;}};
+    }}},root,resolve('.'));
   const result=await host.controllerRecords('native',-1);
   assert.deepEqual(result.records.map(r=>[r.role,r.text]),[['assistant','DSH实际回答'],['assistant','通道实际回答'],['assistant','待办建议'],['record','**调查完成**\n\n需要用户确认预期值']]);
   assert.equal(result.afterSeq,9);
   assert.equal((await host.controllerRecords('native',9)).records.length,0);
   const onlyInput=await host.controllerRecords('native',8);
-  assert.equal(onlyInput.afterSeq,9);assert.deepEqual(onlyInput.records,[]);
+  assert.equal(onlyInput.afterSeq,9);assert.deepEqual(onlyInput.records,[]);assert.equal(closes,3);
 });
 
 test('HikLink controller replies use the same native transcript without a second synthetic reply', async t => {
@@ -1829,7 +1834,7 @@ test('merged controller excludes machine context and channel echoes from native 
     {seq:6,type:'turn/end',data:{reason:{kind:'completed'}}}];
   const host=new DshHost({on:(name:string,fn:any)=>handlers.set(name,fn),
     sessionQuery:{observeSession:async()=>({events,[Symbol.dispose](){}})},
-    sessionController:{agents:{resolveAgent:async()=>({agent:{session:{snapshotEvents:()=>events}}})}}},root,resolve('.'));
+    sessions:{get:()=>({snapshotEvents:()=>events})}},root,resolve('.'));
   host.bindControllerContext('session',async()=>({text:'state',limit:48000}));
   const captured:string[]=[];host.onControllerMessage((_id,text)=>captured.push(text));
   for(const event of events) handlers.get('session/event')({id:'session'},event);
@@ -1846,6 +1851,45 @@ test('real-model overlong handoff summaries are rewritten within budget with bou
   assert.equal(calls,2);calls=0;oversized=true;
   await assert.rejects(host.summarizeController(p.assistant,[],new AbortController().signal),/连续超出长度预算/);
   assert.equal(calls,3);
+});
+
+test('steady controller sync reads only changed segments and avoids unchanged state writes', async t => {
+  const {w,host,p}=await fixture(t);
+  p.chatSessionId="current";
+  p.bot={channelId:"channel",appId:"bot",mode:"local",state:"online",generation:"generation"};
+  contextState(p).sessions=Array.from({length:100},(_,i)=>({id:"past-"+i,startedAt:i}));
+  host.onControllerRecord=()=>{};
+  const versions=new Map(contextState(p).sessions.map(s=>[s.id,"first"]));
+  versions.set("current","first");
+  host.controllerHistoryVersions=async()=>new Map(versions);
+  const reads:string[]=[];
+  let latest=0;
+  host.controllerRecords=async(id,after)=>{
+    reads.push(id);
+    const seq=id==="past-17"?latest:0;
+    return {afterSeq:seq,records:after<seq?[{seq,role:"assistant",text:"update"}]:[]};
+  };
+  await w.syncControllerConversation();
+  reads.length=0;
+  let saves=0;
+  const save=w.store.save.bind(w.store);
+  w.store.save=()=>{saves++;return save();};
+  await w.syncControllerConversation();
+  assert.deepEqual(reads,["current"]);
+  assert.equal(saves,0);
+  reads.length=0;latest++;
+  await w.syncControllerConversation("past-17");
+  assert.deepEqual(reads,["past-17"]);
+  assert.equal(p.controllerSync!.sessions!["past-17"],1);
+  assert.equal(w.s.channelNotices!.filter(n=>n.text==="update").length,1);
+  reads.length=0;latest++;versions.set("past-17","updated");
+  await w.syncControllerConversation(undefined,true);
+  assert.deepEqual(reads,["past-17"]);
+  assert.equal(p.controllerSync!.sessions!["past-17"],2);
+  host.controllerHistoryVersions=async()=>{throw Error("listing unavailable");};
+  latest++;
+  await w.syncControllerConversation(undefined,true);
+  assert.equal(p.controllerSync!.sessions!["past-17"],3);
 });
 
 test('conversation mirrors retain per-segment cursors when archived sessions finish after rotation', async t => {
