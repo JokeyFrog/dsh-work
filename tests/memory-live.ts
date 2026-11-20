@@ -12,9 +12,9 @@ import type { Host } from '../src/types.js';
 if (process.env.MEMORY_LIVE_ACCEPTANCE !== '1') throw Error('Set MEMORY_LIVE_ACCEPTANCE=1 for authorized live acceptance');
 const root = resolve('.runtime/memory-center/live-acceptance');
 const project = join(root, 'project'); await mkdir(join(project, '.git'), { recursive: true });
-const cloud = new Cloud(join(homedir(), '.dsh/hikwork')); await cloud.load();
+const cloud = new Cloud(join(homedir(), '.dsh/hikwork')); await cloud.load(true);
 const identity = await cloud.request('/auth/me');
-if (identity.auth_source !== 'robot-sso' || !identity.is_active) throw Error('A real active OA identity is required');
+if (!cloud.username || !identity.is_active) throw Error('An active verified platform identity is required');
 let w: Workbench;
 const host: Host = { available: true, projects: async () => [{ id: 'live-isolated-workspace', name: '记忆中心隔离验收', path: project }],
   models: async () => [], openWorkspace: async () => 'live-isolated-workspace', triage: async () => [], start: async () => '', observe: async () => ({ state: 'unknown' }),
@@ -23,7 +23,6 @@ const host: Host = { available: true, projects: async () => [{ id: 'live-isolate
 w = new Workbench(new Store(root), { call: async () => ({}), login: async () => {}, logout: async () => {}, importToken: async () => {} }, host, cloud, resolve('.'));
 await w.init();
 w.s.account = { username: identity.username, network: 'blue', status: 'verified' };
-w.bots.authenticated = () => true; // Synthetic host login only; all center identity and resource calls remain real.
 const assistant = { name: '隔离验收', provider: 'acceptance', model: 'no-model-call', path: project, workspaceId: 'acceptance-assistant' };
 w.s.projects = [{ id: 'live-project', createdAt: Date.now(), memory: '', name: '记忆中心隔离验收', target: { kind: 'local', name: '记忆中心隔离验收', workspaceId: 'live-isolated-workspace', path: project }, assistant, policies: [], botMessages: [] },
   { id: 'live-controller', createdAt: Date.now(), memory: '', name: '主控隔离验收', target: { kind: 'local', name: '主控隔离验收', workspaceId: 'acceptance-controller', path: root }, assistant,

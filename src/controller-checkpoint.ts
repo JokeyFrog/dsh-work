@@ -116,6 +116,7 @@ export async function captureCheckpoint(
   p: WorkProject,
   prior?: ControllerCheckpoint,
   localBackup = false,
+  owner = s.account!.username,
 ) {
   const c = p.controller!,
     context = contextState(p);
@@ -183,7 +184,7 @@ export async function captureCheckpoint(
     version: 1,
     readImages,
     partial: await summaryInProgress(p),
-    owner: s.account!.username,
+    owner,
     preferences: redactLogin(c.preferences),
     memories: [
       ...c.memories.flatMap(f => {
@@ -276,8 +277,9 @@ export async function restoreCheckpoint(
   p: WorkProject,
   data: ControllerCheckpoint,
   newBindingsOnly = false,
+  owner = s.account?.username,
 ) {
-  if (s.account?.username !== data.owner) throw Error("主控记忆账号不匹配");
+  if (owner !== data.owner) throw Error("主控记忆账号不匹配");
   const c = p.controller!,
     ctx = contextState(p);
   const scopes = new Map<string, string>();

@@ -32,7 +32,7 @@ test("preparing recalled group context keeps source lookups bounded for workbenc
   state.projects = [project];
   let prepare: (query:string, budget:{limit:number})=>Promise<{text:string}> = async()=>{throw Error("context was not bound");};
   const host = {countTokens:()=>1,bindControllerContext:(_id:string,fn:typeof prepare)=>{prepare=fn;}};
-  const manager = new ControllerSessions({s:state,host} as unknown as Workbench,project);
+  const manager = new ControllerSessions({s:state,host,controllerSignal: new AbortController().signal} as unknown as Workbench,project);
   const archive = new ControllerArchive(root);
   t.mock.method(archive,"searchMessages",async()=>state.messages.slice(0,60));
   Object.defineProperty(manager,"archive",{get:()=>archive});

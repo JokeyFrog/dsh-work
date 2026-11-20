@@ -1,35 +1,45 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { State } from "./types.js";
-import { currentUnansweredReply } from "./reply-feedback.js";
-import { chatDisplayName } from "./chat-display.js";
+import type { State, WorkProject } from "./types.js";
+import { sshEndpoint } from "./controller-credentials.js";
 
-// This projection is never written back into the evidence store.
-export function workSnapshot(state: State, view = "todos", waiting?: (run: State["runs"][number]) => boolean): State & {controllerHistoryCount:number} {
-  const {triaged,cursors,inboxScans,chatResumedAt,channelNotices,...visible}=state;
-  const sources=new Set(state.todos.flatMap(t=>t.messageIds));
+export function projectSnapshot({ controllerSync, bot, botMessages, policies, sshLogin, controller, ...project }: WorkProject) {
   return {
-    ...visible,
-    runs: waiting ? state.runs.map(run => waiting(run) ? { ...run, modelWaiting: true } : run) : state.runs,
-    triaged:[],cursors:{},inboxScans:{},
-    replies:state.replies.filter(r=>r.state!=="draft" || !r.unanswered && !r.recommendation || currentUnansweredReply(state,r)),
-    controllerHistoryCount:state.projects.find(p=>p.controller)?.controller?.context?.sessions.length ?? 0,
-    projects:state.projects.map(({controllerSync,botMessages,controller,...project})=>({
-      ...project,botMessages:[],
-      controller:controller && {...controller,
-        savedSshInputs:undefined,maskedLegacySshInputs:undefined,replyReview:undefined,
-        context:controller.context && {
-          sessions:[],checkpoint:controller.context.checkpoint,
-          maintenanceError:controller.context.maintenanceError,lastBudget:controller.context.lastBudget,
-          lifecycle:controller.context.lifecycle,
-        },
+    ...project,
+    sshLogin: sshEndpoint(sshLogin),
+    controller: controller && {
+      ...controller,
+      savedSshInputs: undefined, maskedLegacySshInputs: undefined, replyReview: undefined, noticeError: undefined,
+      context: controller.context && {
+        sessions: [], checkpoint: controller.context.checkpoint,
+        maintenanceError: controller.context.maintenanceError, lastBudget: controller.context.lastBudget,
+        lifecycle: controller.context.lifecycle,
       },
-    })),
-    chats:state.chats.map(chat=>({...chat,name:chatDisplayName(chat,state.inbox,state.messages)})),
-    // IM bodies have a bounded per-chat history request; todos retain their complete sources.
-    messages:view==="todos" ? state.messages.filter(m=>sources.has(m.id)) : [],
-    events:view==="settings" ? state.events.slice(0,15) : [],
-    channelNotices:(channelNotices ?? []).filter(n=>n.state==="pending").map(n=>({...n,text:""})),
+    },
+  };
+}
+
+// Expose Work data, not the persisted integration state. Existing todos keep read-only source evidence.
+export function workSnapshot(state: State, view = "todos", waiting?: (run: State["runs"][number]) => boolean) {
+  const sources = new Set(state.todos.flatMap(t => t.messageIds));
+  const messages = view === "todos" ? state.messages.filter(m => sources.has(m.id)).map(m => ({
+    id: m.id, chatId: m.chatId, seq: m.seq, senderName: m.senderName, senderId: m.senderId,
+    time: m.time, own: m.own, text: m.text || m.attachment?.name || "",
+  })) : [];
+  const sourceChats = new Set(messages.map(m => m.chatId));
+  return {
+    version: state.version,
+    account: state.account && { username: state.account.username },
+    projects: state.projects.map(projectSnapshot),
+    todos: state.todos,
+    seenTodoIds: state.seenTodoIds,
+    cloudUrl: state.cloudUrl,
+    runs: waiting ? state.runs.map(run => waiting(run) ? { ...run, modelWaiting: true } : run) : state.runs,
+    paused: state.paused,
+    messages,
+    chats: state.chats.filter(chat => sourceChats.has(chat.id)).map(({ id, name }) => ({ id, name })),
+    controllerHistoryCount: state.projects.find(p => p.controller)?.controller?.context?.sessions.length ?? 0,
+    events: view === "settings" ? state.events.slice(0, 15) : [],
   };
 }
 

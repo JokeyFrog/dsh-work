@@ -941,20 +941,6 @@ test('unknown recommended project cannot enter saved todos', async t => {
   assert.equal(w.s.todos.length,0);
 });
 
-test('workbench logout removes the current OA identity and bot credentials', async t => {
-  const {w,root}=await fixture(t);
-  const {writeFile}=await import('node:fs/promises');
-  await writeFile(join(root,'moa-credential.json'),JSON.stringify({username:'owner',token:'fixture'}));
-  await writeFile(join(root,'bot-credentials.json'),'{}');
-  await w.bots.load();
-  assert.equal(w.bots.authenticated('owner'),true);
-  await w.logout();
-  assert.equal(w.bots.authenticated('owner'),false);
-  assert.equal(w.s.account,undefined);
-  assert.equal(w.s.paused,true);
-  await assert.rejects(readFile(join(root,'moa-credential.json')), {code:'ENOENT'});
-});
-
 test('overview reports actual controller batches, excludes ineligible messages, and releases failed batches', async t => {
   const { w, host, p } = await fixture(t);
   host.controllerBudget = async () => inputBudget(65536);
@@ -1146,15 +1132,12 @@ test("queued manual input is cancelled on logout even if the same account return
   const oldSignal = w.controllerSignal;
   let calls = 0;
   host.control = async () => { calls++; entered.resolve(); await release.promise; return empty(); };
-  w.bots.logout = async () => {};
   const first = w.controller.run('first');
   const firstRejected = assert.rejects(first, /abort/i);
   await entered.promise;
   const queued = w.controller.run('queued');
   const queuedRejected = assert.rejects(queued, /abort/i);
   await w.logout();
-  w.bots.authenticated = () => true;
-  w.bots.list = async () => [];
   await w.login('owner', '', 'blue', 'fixture-token');
   assert.equal(oldSignal.aborted, true);
   assert.notEqual(w.controllerSignal, oldSignal);
@@ -4725,14 +4708,14 @@ test("explicit message priority is persisted, validated and consumed through the
   const {w,host,p}=await fixture(t);const selected={...message("selected-owner-request"),time:Date.now()-10000};const newest=message("unrelated-newest");w.s.messages.push(selected,newest);
   // Keep this test in control of the drain while exercising the real selection/commit paths.
   w.controller.drain=async()=>{};
-  await assert.rejects(projectRoute(w,"controller/message-priority",false,{ids:["unknown"]}));
+  await assert.rejects(w.controller.prioritizeMessages(["unknown"]));
   assert.equal(contextState(p).messagePriority,undefined);
-  await projectRoute(w,"controller/message-priority",false,{ids:[selected.id]});
+  await w.controller.prioritizeMessages([selected.id]);
   assert.deepEqual(contextState(p).messagePriority,[selected.id]);
   assert.deepEqual(JSON.parse(await readFile(join(w.store.root,"state.json"),"utf8")).projects.find((q:any)=>q.id===p.id).controller.context.messagePriority,[selected.id]);
   host.control=async(_a,prompt)=>{assert.equal(JSON.parse(prompt).newMessages[0].id,selected.id);return {...empty(),items:[draft(selected)]};};
   await w.controller.run();assert.ok(w.s.triaged.includes(selected.id));assert.ok(!w.s.triaged.includes(newest.id));assert.deepEqual(contextState(p).messagePriority,[]);
-  await assert.rejects(projectRoute(w,"controller/message-priority",false,{ids:[selected.id]}));
+  await assert.rejects(w.controller.prioritizeMessages([selected.id]));
 });
 
 test("DSH accepts literal control characters in JSON strings without changing their values",async t=>{
@@ -4775,7 +4758,7 @@ test("a plugin disabled during asynchronous initialization cannot later restart 
 });
 
 test("explicitly selected intake can finish a longer bounded evidence chain",async t=>{
-  const {w,host}=await fixture(t);const m=message("focused-evidence-chain");w.s.messages.push(m);w.controller.drain=async()=>{};await projectRoute(w,"controller/message-priority",false,{ids:[m.id]});let calls=0;
+  const {w,host}=await fixture(t);const m=message("focused-evidence-chain");w.s.messages.push(m);w.controller.drain=async()=>{};await w.controller.prioritizeMessages([m.id]);let calls=0;
   host.control=async()=>{calls++;return calls<=6 ? {...empty(),contextRequests:[{kind:"search",scope:"todos",query:"相关证据"+calls}]} : {...empty(),items:[draft(m)]};};
   await w.controller.run();assert.equal(calls,7);assert.ok(w.s.triaged.includes(m.id));assert.equal(w.s.todos.length,1);
 });

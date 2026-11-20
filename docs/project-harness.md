@@ -20,7 +20,7 @@ updated: 2026-11-20
 
 ## 原生输入边界（2026-11-17）
 
-用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，首次进入 Codex 仅发送当前回合输入；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://iris.hikvision.com.cn/chenzhijie5/czj-home/-/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
+用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，首次进入 Codex 仅发送当前回合输入；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://github.com/JokeyFrog/czj-home/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
 
 ## Windows Shell 与运行统计（2026-11-17）
 

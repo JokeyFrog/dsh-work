@@ -1,20 +1,18 @@
 """UI regression against the configured, synthetic test:browser service only."""
 import argparse
-import base64
 import re
 import sys
 import json
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from messages_placeholder_browser import expect_message_placeholder, verify_messages_placeholder
 
 
 BROWSER_VIEWPORT = json.loads((Path(__file__).resolve().parents[1] / ".agents/rules/browser-viewport.json").read_text())
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--sidebar-appearance-only', action='store_true')
-parser.add_argument('--file-download-only', action='store_true')
-parser.add_argument('--channel-commands-only', action='store_true')
 parser.add_argument('--plugin-updates-only', action='store_true')
 parser.add_argument('--project-dialog-only', action='store_true')
 parser.add_argument('--memory-center-only', action='store_true')
@@ -24,29 +22,21 @@ parser.add_argument('--codex-runtime-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
-parser.add_argument('--message-experience-only', action='store_true')
+parser.add_argument('--messages-placeholder-only', action='store_true')
 parser.add_argument('--controller-layout-only', action='store_true')
 parser.add_argument('--controller-handoff-only', action='store_true')
 parser.add_argument('--controller-settings-only', action='store_true')
-parser.add_argument('--message-activity-only', action='store_true')
 
-parser.add_argument('--message-polish-only', action='store_true')
-parser.add_argument('--message-scroll-only', action='store_true')
 parser.add_argument('--lifecycle-review-only', action='store_true')
 parser.add_argument('--merge-confirmation-only', action='store_true')
 parser.add_argument('--answer-submit-only', action='store_true')
 parser.add_argument('--review-blockers-only', action='store_true')
 parser.add_argument('--connection-only', action='store_true')
 parser.add_argument('--closure-only', action='store_true')
-parser.add_argument('--mentions-only', action='store_true')
-parser.add_argument('--composer-only', action='store_true')
-parser.add_argument('--reply-suggestions-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
-parser.add_argument('--expect-send-failure', action='store_true')
-parser.add_argument('--controller-images-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
 parser.add_argument('--cast-only', action='store_true', help='Verify cast client with intercepted synthetic APIs; never installs a local binary')
-parser.add_argument('--browser-files-only', action='store_true', help='Verify browser-owned files, portable cast download and native directory names')
+parser.add_argument('--browser-files-only', action='store_true', help='Verify portable cast browser download and native directory names')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--worker-report-only', action='store_true')
@@ -77,63 +67,17 @@ with sync_playwright() as p:
     # Refuse to operate unless this is the explicit isolated fixture service.
     state = page.request.get(base + '/amr-test-work/api/state').json()
     assert state['mode'] == 'fixture'
-    page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+    if args.messages_placeholder_only:
+        verify_messages_placeholder(page, base, out, checks)
+        assert not errors, errors
+        print(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False))
+        browser.close()
+        sys.exit(0)
 
     if args.sidebar_appearance_only:
         from sidebar_appearance_browser import verify_sidebar_appearance
         result = verify_sidebar_appearance(page, base, out)
         assert not errors, errors
-        browser.close()
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(0)
-
-    if args.file_download_only:
-        from attachment_download_browser import verify_attachment_download
-        result = verify_attachment_download(page, base, out)
-        assert not errors, errors
-        browser.close()
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(0)
-
-    if args.channel_commands_only:
-        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
-        project = next(p for p in snapshot['projects'] if not p.get('controller'))
-        project.pop('bot', None)
-        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
-        url = base + '/amr-test-work/?view=project-settings&project=' + project['id']
-        page.goto(url)
-        page.wait_for_load_state('networkidle')
-        page.get_by_role('button', name='通道与会话', exact=True).click()
-        commands = page.locator('.project-commands')
-        commands.locator('summary').focus()
-        page.keyboard.press('Enter')
-        expect(commands.locator('code')).to_have_count(6)
-        for text in ['/todos', '/task 事项', '/run 编号', '/status', '/bind [对话编号]', '/switch [对话编号]']:
-            expect(commands.get_by_text(text, exact=True)).to_be_visible()
-        for code in commands.locator('code').all():
-            assert code.evaluate('el => getComputedStyle(el).whiteSpace === "nowrap"')
-        expect(page.get_by_text('当前未关联具体对话，普通消息由项目助理处理。', exact=False)).to_be_visible()
-        page.screenshot(path=str(out / 'channel-conversation-commands.png'), full_page=True)
-        project['bot'] = {'channelId': 'fixture-bot-1', 'appId': 'fixture-app-1', 'mode': 'local', 'state': 'online',
-            'generation': 'fixture', 'conversation': {'sessionId': 'session-selected', 'title': '项目需求讨论', 'selectionId': 'fixture-selection'}}
-        page.reload()
-        page.wait_for_load_state('networkidle')
-        page.get_by_role('button', name='通道与会话', exact=True).click()
-        expect(page.get_by_text('当前关联对话：项目需求讨论。', exact=False)).to_be_visible()
-        expect(page.get_by_text('使用 /bind off 解除关联。', exact=False)).to_be_visible()
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(path=str(out / 'channel-conversation-selected.png'), full_page=True)
-        project['target'] = {'kind': 'cloud', 'projectId': 'cloud', 'agentId': 'agent', 'name': '云端项目'}
-        project['bot']['mode'] = 'cloud'
-        page.reload()
-        page.wait_for_load_state('networkidle')
-        page.get_by_role('button', name='通道与会话', exact=True).click()
-        commands.locator('summary').click()
-        expect(commands.locator('code')).to_have_count(4)
-        assert not errors, errors
-        result = {'viewport': BROWSER_VIEWPORT, 'passed': True, 'checks': ['existing four commands', 'bind and switch',
-            'keyboard expansion', 'single-line commands', 'unbound routing explanation', 'selected conversation', 'unlink instruction', 'cloud commands unchanged', 'no horizontal overflow'], 'pageErrors': errors}
-        (out / 'channel-conversation-results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
         browser.close()
         print(json.dumps(result, ensure_ascii=False))
         sys.exit(0)
@@ -279,48 +223,6 @@ with sync_playwright() as p:
         assert not any('/api/cast/' in r['url'] and r['method'] != 'GET' for r in requests)
         checks.append('portable exe reaches browser on a Mac-host fixture without host launch')
 
-        page.get_by_role('button', name='消息', exact=True).click()
-        frame = page.frame_locator('main iframe')
-        frame.get_by_role('button', name=re.compile('全部会话')).click()
-        frame.get_by_text('文件传输助手', exact=True).click()
-        card = frame.locator('[data-attachment-key="im:fixture-0"]')
-        expect(card).to_be_visible()
-        with page.expect_download() as pending:
-            card.get_by_role('button', name='下载', exact=True).click()
-        download = pending.value
-        assert download.suggested_filename == '对话附件样本.txt'
-        assert Path(download.path()).read_bytes() == b'original browser file bytes'
-        expect(card).to_contain_text('已交给浏览器下载')
-        expect(card.get_by_role('button', name='打开所在文件夹', exact=True)).to_have_count(0)
-        expect(card.get_by_role('button', name=re.compile('^打开文件：'))).to_have_count(0)
-        page.screenshot(path=str(out / 'message-browser-download.png'), full_page=True)
-        checks.append('message original bytes saved by browser through the parent file service')
-
-        frame.locator('.chat-list').get_by_text('测试负责人', exact=True).click()
-        frame.get_by_label('选择文件副本', exact=True).set_input_files({'name':'浏览器对话文件.txt','mimeType':'text/plain','buffer':b'http-browser-message-body'})
-        frame.get_by_role('button',name='发送',exact=True).click()
-        expect(frame.locator('.attachment-card').filter(has_text='浏览器对话文件.txt')).to_be_visible()
-        sent=page.request.post(base+'/amr-test-work/api/history',data={'chatId':'owner'}).json()
-        assert any(message.get('own') and message.get('attachment',{}).get('name')=='浏览器对话文件.txt' and message['attachment']['size']==len(b'http-browser-message-body') for message in sent), sent
-        checks.append('message upload succeeds on LAN HTTP without randomUUID')
-
-        menu('云文档')
-        frame = page.frame_locator('main iframe')
-        card = frame.locator('[data-attachment-key="doc:fixture-doc"]')
-        with page.expect_download() as pending:
-            card.get_by_role('button', name='下载', exact=True).click()
-        assert pending.value.suggested_filename == '云文档样本.txt'
-        assert Path(pending.value.path()).read_bytes() == b'original browser file bytes'
-        checks.append('cloud document uses browser download')
-        frame.locator('.folder-item').filter(has_text='回归测试').click()
-        frame.get_by_label('选择上传文件', exact=True).set_input_files({'name':'浏览器文件.txt','mimeType':'text/plain','buffer':b'browser-upload-body'})
-        frame.get_by_role('button', name='确认上传', exact=True).click()
-        expect(frame.get_by_role('button', name='确认上传', exact=True)).to_have_count(0)
-        uploads=page.request.get(base+'/amr-test-work/api/fixture/uploads').json()
-        assert any(row['name']=='浏览器文件.txt' and base64.b64decode(row['content'])==b'browser-upload-body' for row in uploads), uploads
-        assert not any('/api/files/open' in r['url'] for r in requests)
-        checks.append('cloud upload picks bytes from browser and never opens host files')
-        page.screenshot(path=str(out / 'cloud-browser-files.png'), full_page=True)
         assert not errors, errors
         (out / 'checks.json').write_text(json.dumps({'viewport':BROWSER_VIEWPORT,'checks':checks,'errors':errors},ensure_ascii=False,indent=2))
         browser.close()
@@ -356,86 +258,48 @@ with sync_playwright() as p:
         page.goto(base + '/amr-test-work/?view=controller')
         page.wait_for_load_state('networkidle')
         nav = page.get_by_role('navigation', name='主控配置分类')
+        categories = ['主控对话', '事项回顾', '通用设置', '云端设置']
         def category(name):
             nav.get_by_role('button', name=name, exact=True).click()
             expect(nav.get_by_role('button', name=name, exact=True)).to_have_attribute('aria-current', 'page')
         def region(name):
             return page.get_by_role('region', name=name, exact=True)
+        assert nav.get_by_role('button').all_text_contents() == categories
+        expect(page.get_by_role('button', name='通道设置', exact=True)).to_have_count(0)
         expect(page.locator('.controller-page .settings-card')).to_have_count(0)
-        assert nav.get_by_role('button').all_text_contents() == ['消息整理','事项回顾','推荐回复','通用设置','派发规则','云端设置']
-        expect(page.get_by_text('每轮结束后计算整理间隔', exact=False)).to_have_count(0)
-        expect(page.get_by_text('主控默认匹配已打开项目', exact=False)).to_have_count(0)
-        expect(page.get_by_role('status')).to_have_count(0)
         category('云端设置')
         expect(region('云端设置')).to_contain_text('当前工作台未连接主控协调服务')
-        for name in ['消息整理','事项回顾','推荐回复']:
-            category(name)
-            expect(region(name).get_by_role('heading', name='模型配置', exact=True)).to_be_visible()
-            expect(region(name).get_by_role('heading', name='工作配置', exact=True)).to_be_visible()
-        for name, label in [('消息整理','消息处理并行上限'), ('事项回顾','待办复核并行上限'), ('推荐回复','推荐回复并发数')]:
-            category(name)
-            field = page.get_by_label(label, exact=True)
-            expect(field).to_have_value('1')
-            expect(field).to_have_attribute('min', '1')
-            expect(field).to_have_attribute('max', '2')
-        category('消息整理')
-        page.get_by_label('消息整理模型', exact=True).select_option('["fixture","fixture-model"]')
-        page.get_by_label('消息整理思考等级', exact=True).select_option('low')
-        page.get_by_label('整理间隔（秒）', exact=True).fill('120')
-        page.get_by_label('消息处理并行上限', exact=True).fill('2')
+        category('主控对话')
+        page.get_by_label('主控对话模型', exact=True).select_option('["fixture","fixture-model"]')
+        page.get_by_label('主控对话思考等级', exact=True).select_option('low')
         category('事项回顾')
+        expect(region('事项回顾').get_by_role('heading', name='工作配置', exact=True)).to_be_visible()
+        field = page.get_by_label('待办复核并行上限', exact=True)
+        expect(field).to_have_attribute('min', '1')
+        expect(field).to_have_attribute('max', '2')
+        field.fill('2')
         page.get_by_label('事项回顾模型', exact=True).select_option('["fixture","review-model"]')
         page.get_by_label('事项回顾思考等级', exact=True).select_option('high')
-        page.get_by_label('待办复核并行上限', exact=True).fill('2')
-        category('推荐回复')
-        page.get_by_label('推荐回复模型', exact=True).select_option('["fixture","fixed"]')
-        expect(page.get_by_label('推荐回复思考等级', exact=True)).to_have_count(0)
-        page.get_by_label('推荐回复并发数', exact=True).fill('2')
+        page.get_by_label('复核间隔（秒）', exact=True).fill('120')
         category('通用设置')
-        auto_reply = page.get_by_role('checkbox', name='主动答复', exact=True)
-        expect(auto_reply).not_to_be_checked()
-        expect(page.locator('#controller-auto-reply-description')).to_contain_text('默认关闭')
-        auto_reply.focus(); page.keyboard.press('Space')
-        expect(auto_reply).to_be_checked()
+        expect(page.get_by_role('checkbox', name='主动答复', exact=True)).to_have_count(0)
         page.get_by_label('任务执行并行上限', exact=True).fill('6')
-        category('派发规则')
-        expect(region('派发规则')).to_contain_text('暂无规则')
-        category('消息整理')
-        expect(page.get_by_label('整理间隔（秒）', exact=True)).to_have_value('120')
         page.get_by_role('button', name='保存配置', exact=True).click()
         expect(page.get_by_role('status')).to_have_text('配置已保存')
         saved = page.request.get(base + '/amr-test-work/api/state').json()
-        config = next(row['controller'] for row in saved['projects'] if row.get('controller'))
-        assert config['workModels'] == {
-            'messages': {'provider':'fixture', 'model':'fixture-model', 'reasoningEffort':'low'},
-            'review': {'provider':'fixture', 'model':'review-model', 'reasoningEffort':'high'},
-            'replies': {'provider':'fixture', 'model':'fixed'},
-        }, config
-        assert [config[key] for key in ['intervalSeconds','messageConcurrency','reviewConcurrency','replyConcurrency','maxWorkers']] == [120,2,2,2,6]
-        assert config['autoReplyEnabled'] is True
-        page.reload(); page.wait_for_load_state('networkidle')
-        category('通用设置')
-        expect(auto_reply).to_be_checked()
-        auto_reply.uncheck()
-        page.get_by_role('button', name='保存配置', exact=True).click()
-        expect(page.get_by_role('status')).to_have_text('配置已保存')
-        page.reload(); page.wait_for_load_state('networkidle')
-        category('通用设置')
-        expect(auto_reply).not_to_be_checked()
-        saved = page.request.get(base + '/amr-test-work/api/state').json()
-        assert next(row['controller'] for row in saved['projects'] if row.get('controller'))['autoReplyEnabled'] is False
-        for name, model, label in [('消息整理','fixture-model','消息处理并行上限'), ('事项回顾','review-model','待办复核并行上限'), ('推荐回复','fixed','推荐回复并发数')]:
-            category(name)
-            expect(page.get_by_label(name+'模型', exact=True)).to_have_value('["fixture","'+model+'"]')
-            expect(page.get_by_label(label, exact=True)).to_have_value('2')
+        project = next(row for row in saved['projects'] if row.get('controller'))
+        config = project['controller']
+        assert config['workModels']['review'] == {'provider':'fixture', 'model':'review-model', 'reasoningEffort':'high'}, config
+        assert project['assistant']['reasoningEffort'] == 'low'
+        assert [config[key] for key in ['intervalSeconds','reviewConcurrency','maxWorkers']] == [120,2,6]
+        page.reload(wait_until='networkidle')
         category('事项回顾')
         expect(page.get_by_label('事项回顾思考等级', exact=True)).to_have_value('high')
-        category('消息整理')
-        expect(page.get_by_label('消息整理思考等级', exact=True)).to_have_value('low')
-        expect(page.get_by_role('status')).to_have_count(0)
-        for theme in ['light','dark']:
+        expect(field).to_have_value('2')
+        expect(page.get_by_label('复核间隔（秒）', exact=True)).to_have_value('120')
+        for theme in ['light', 'dark']:
             page.emulate_media(color_scheme=theme)
-            for name in ['消息整理','事项回顾','推荐回复','通用设置','派发规则']:
+            for name in categories[:-1]:
                 category(name)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 panel = page.locator('.controller-settings .project-preference-panel')
@@ -443,22 +307,17 @@ with sync_playwright() as p:
                 expect(region(name)).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
                 expect(region(name)).to_have_css('border-top-width', '0px')
                 expect(region(name)).to_have_css('box-shadow', 'none')
-                if name == '消息整理':
-                    controls = [page.get_by_label(label, exact=True).bounding_box() for label in ['消息整理模型','消息整理思考等级','整理间隔（秒）','消息处理并行上限']]
-                    assert max(row['x'] for row in controls)-min(row['x'] for row in controls) < 2, controls
-                page.screenshot(animations='disabled', path=str(out / ('controller-settings-'+name+'-'+theme+'.png')))
-        category('消息整理')
-        page.get_by_label('消息整理模型', exact=True).focus()
+                page.screenshot(path=str(out / ('controller-settings-' + name + '-' + theme + '.png')))
+        category('主控对话')
+        page.get_by_label('主控对话模型', exact=True).focus()
         page.keyboard.press('Tab')
-        expect(page.get_by_label('消息整理思考等级', exact=True)).to_be_focused()
-        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
+        expect(page.get_by_label('主控对话思考等级', exact=True)).to_be_focused()
+        page.goto(base + '/shell', wait_until='networkidle')
         page.get_by_role('navigation', name='工作导航').get_by_role('button', name='更多', exact=True).click()
-        expect(page.get_by_role('menuitem', name='主控配置', exact=True)).to_be_visible()
-        expect(page.get_by_role('menuitem', name='主控 Agent', exact=True)).to_have_count(0)
         page.get_by_role('menuitem', name='主控配置', exact=True).click()
         expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
         assert not errors, errors
-        checks.append('automatic replies default off; keyboard toggles on, saves and reloads; off persists after another save and reload; three models, six settings categories, both themes and renamed menu pass at 1920x1080')
+        checks.append('local controller and review models, work settings, keyboard navigation and both themes pass')
         result = {'checks':checks,'errors':errors,'viewport':page.viewport_size}
         (out / 'controller-settings-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False)); browser.close(); sys.exit(0)
@@ -545,13 +404,8 @@ with sync_playwright() as p:
         snapshot['todos'] += [todo('未复核缺信息-'+str(i), questions=['需要补充上下文'], needsClarification=True) for i in range(69)]
         snapshot['todos'] += [dict(todo('未复核项目-'+str(i)), projectId=controller['id']) for i in range(38)]
         snapshot['todos'] += [dict(todo('旧失败待复核', questions=['旧问题']), state='failed'), todo('等待来源复核', sourceQuestions=['来源上下文'], questions=['来源上下文'])]
-        visit('?view=messages')
-        expect(page.locator('.pixel-confirm small')).to_have_text('3 项需我处理')
-        page.get_by_role('button', name='用户确认提示', exact=True).click()
-        confirmation = page.get_by_role('dialog', name='用户确认详情')
-        expect(confirmation.locator('.pixel-status-list > div').nth(0)).to_contain_text('2 项')
-        expect(confirmation.locator('.pixel-status-list > div').nth(1)).to_contain_text('1 项')
-        confirmation.get_by_role('button', name='查看需我处理 · 3 项').click()
+        visit('?view=todos')
+        expect(filters.get_by_role('button', name='需我处理（3）', exact=True)).to_be_visible()
         active('需我处理')
         expect(titles).to_have_text(['需确认验收版本', '核对失败结果', '审查并确认合入'])
         page.screenshot(path=str(out / 'owner-with-legacy-backlog.png'), full_page=True)
@@ -577,7 +431,7 @@ with sync_playwright() as p:
         visit('?view=todos&todoFilter=pending')
         active('待处理'); expect(titles).to_have_count(5)
         visit('?view=messages')
-        expect(page.locator('.message-panel')).to_be_visible()
+        expect_message_placeholder(page)
         visit('?embedded=1&view=todos')
         active('需我处理')
         expect(titles).to_have_count(3)
@@ -625,338 +479,6 @@ with sync_playwright() as p:
         assert not errors, errors
         print('PASS: todo default, owner actions, fallback, reentry, explicit pending shortcut, project scope, empty state, desktop')
         browser.close()
-        sys.exit(0)
-
-    if args.message_activity_only:
-        out = Path('.runtime/verification/message-activity')
-        out.mkdir(parents=True, exist_ok=True)
-        snapshot = page.request.get(base + '/amr-test-work/api/state').json()
-        controller = next(row for row in snapshot['projects'] if row.get('controller'))
-        controller['controller'].update(enabled=True, phase='running', messageConcurrency=2)
-        def activity(kind, chat, text, **extra):
-            return dict(kind=kind, title='正在整理对话', model='fixture-model', startedAt=int(time.time()*1000),
-                messages=[dict(id=chat, chatId=chat, chatName='设备回归群' if chat=='a' else '接口协作群', senderName='张工' if chat=='a' else '李工', text=text)],
-                output='正在核对记录', **extra)
-        first = activity('messages', 'a', '核对设备重连回归记录')
-        second = activity('messages', 'b', '请确认接口兼容情况 ' + '较长消息内容。'*50)
-        snapshot['controllerActivities'] = [activity('review', 'r', '复核来源不算消息并行', todoId='pixel-review'), first, second,
-            activity('conversation', 'a', '核对设备重连回归记录')]
-        snapshot['backgroundActivity'] = dict(reviewIds=['pixel-review'], maintenance=False)
-        snapshot['workProgress'].update(processingMessages=3, waitingMessages=12)
-        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
-        page.goto(base + '/amr-test-work/?view=messages')
-        page.wait_for_load_state('networkidle')
-        trigger = page.get_by_role('button', name='助理整理提示', exact=True)
-        trigger.hover()
-        panel = page.get_by_role('dialog', name='助理整理详情', exact=True)
-        expect(panel).to_contain_text('2 个对话处理中 · 12 条待整理')
-        expect(panel).to_contain_text('正在处理的对话 · 2 个')
-        expect(panel).not_to_contain_text('并行上限')
-        expect(panel).to_contain_text('设备回归群')
-        expect(panel).to_contain_text('接口协作群')
-        expect(panel).to_contain_text('张工：核对设备重连回归记录')
-        expect(panel).to_contain_text('李工：请确认接口兼容情况')
-        expect(panel).not_to_contain_text('复核来源不算消息并行')
-        summaries = panel.locator('.pixel-current-message').filter(has=page.locator('strong'))
-        expect(summaries).to_have_count(2)
-        assert len(summaries.nth(1).inner_text()) < 110
-        checks.append('all active conversations shown, same chat deduplicated, review sources excluded, summaries bounded')
-        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-desktop.png'))
-        page.emulate_media(color_scheme='dark')
-        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-dark.png'))
-        page.emulate_media(color_scheme='light')
-        trigger.focus()
-        page.wait_for_function("node => { const b=node.getBoundingClientRect(); return b.left>=12 && b.right<=innerWidth-11 && b.top>=12 && b.bottom<=innerHeight-11; }", arg=panel.element_handle())
-        box = panel.bounding_box()
-        assert box and box['x'] >= 12 and box['x'] + box['width'] <= page.viewport_size['width'] - 11 and box['y'] >= 12 and box['y'] + box['height'] <= page.viewport_size['height'] - 11, box
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(animations='disabled', path=str(out / 'parallel-dialogues-detail.png'))
-        page.keyboard.press('Escape')
-        expect(panel).to_have_count(0)
-        checks.append('light/dark desktop popovers fit viewport; keyboard close works')
-        clock_now = int(time.time()*1000)
-        selected = snapshot['controllerActivities'][-1]
-        selected.update(title='长期处理中的对话', startedAt=clock_now-600000)
-        controller['controller']['lastStartedAt'] = clock_now
-        controller['controller'].setdefault('context', {})['lifecycle'] = dict(pending={
-            'active': dict(todoId='pixel-review', nextAttemptAt=clock_now-1000),
-            'ready': dict(todoId='ready', nextAttemptAt=clock_now-1000),
-            'retry': dict(todoId='retry', nextAttemptAt=clock_now+60000),
-            'blocked': dict(todoId='blocked', blocked=True, nextAttemptAt=clock_now-1000),
-            'blocked-future': dict(todoId='blocked-future', blocked=True, nextAttemptAt=clock_now+60000),
-        })
-        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
-        expect(panel).to_contain_text('长期处理中的对话 · 已用 10 分钟')
-        expect(panel).to_contain_text('1 项复核中 · 1 项排队 · 1 项待重试 · 2 项待新证据')
-        checks.append('activity owns elapsed time; blocked reviews are distinct from ready work and backoff')
-        page.screenshot(animations='disabled', path=str(out / 'queue-clock-desktop.png'))
-        clock_now = int(time.time()*1000)
-        selected['startedAt'] = clock_now-55000
-        snapshot['replyActivity'] = dict(limit=2, waiting=0, running=[dict(messageId='clock-source', chatName='推荐演示', senderName='演示', text='合成资料', stage='构建回复', startedAt=clock_now-55000)])
-        snapshot['backgroundActivity']['cancellationPending'] = True
-        controller['controller']['context']['lifecycle']['pending']['retry']['nextAttemptAt'] = clock_now+2500
-        page.unroute('**/amr-test-work/api/state')
-        def unchanged_state(route):
-            if route.request.headers.get('if-none-match') == '"queue-clock"':
-                route.fulfill(status=304, headers={'ETag':'"queue-clock"'})
-            else:
-                route.fulfill(json=snapshot, headers={'ETag':'"queue-clock"'})
-        page.route('**/amr-test-work/api/state', unchanged_state)
-        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
-        expect(panel).to_contain_text('长期处理中的对话 · 已用 0 分钟')
-        expect(panel).to_contain_text('取消收尾')
-        expect(panel).to_contain_text('部分旧请求尚未结束')
-        expect(panel).to_contain_text('1 项排队 · 1 项待重试 · 2 项待新证据')
-        expect(panel).to_contain_text('2 项排队 · 2 项待新证据', timeout=8000)
-        expect(panel).to_contain_text('长期处理中的对话 · 已用 1 分钟', timeout=8000)
-        expect(panel).to_contain_text(re.compile(r'构建回复\s*· 已用 6\d 秒'))
-        checks.append('elapsed clock and due queues advance while state polls return 304')
-        page.unroute('**/amr-test-work/api/state')
-        page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
-        snapshot['controllerActivities'] = [second]
-        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
-        expect(panel).to_contain_text('1 个对话处理中')
-        expect(panel).not_to_contain_text('设备回归群')
-        snapshot['controllerActivities'] = []
-        snapshot['replyActivity']['running'] = []
-        snapshot['backgroundActivity']['cancellationPending'] = False
-        snapshot['backgroundActivity']['reviewIds'] = []
-        snapshot['workProgress']['processingMessages'] = 0
-        controller['controller']['phase'] = 'idle'
-        page.reload(); page.wait_for_load_state('networkidle'); trigger.focus()
-        expect(panel).to_contain_text('0 个对话处理中')
-        expect(panel).to_contain_text('当前没有正在处理的对话')
-        expect(panel).not_to_contain_text('接口协作群')
-        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'none')
-        checks.append('popover omits concurrency settings; completion removes summaries and stops animation')
-        assert not errors, errors
-        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
-        browser.close()
-        print(f'PASS: {len(checks)} message activity checks')
-        sys.exit(0)
-
-    if args.message_scroll_only:
-        from message_scroll_browser import verify_message_scroll
-        out = Path('.runtime/verification/message-scroll')
-        out.mkdir(parents=True, exist_ok=True)
-        verify_message_scroll(page, base, out, checks)
-        assert not errors, errors
-        (out / 'result.json').write_text(json.dumps({'checks': checks, 'pageErrors': errors}, ensure_ascii=False, indent=2))
-        browser.close()
-        print(f'PASS: {len(checks)} message scroll checks')
-        sys.exit(0)
-
-    if args.message_polish_only:
-        from message_polish_browser import verify_message_polish
-        out = Path('.runtime/verification/message-polish')
-        out.mkdir(parents=True, exist_ok=True)
-        verify_message_polish(page, base, out, checks)
-        assert not errors, errors
-        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
-        browser.close()
-        print(f'PASS: {len(checks)} message polish checks')
-        sys.exit(0)
-
-    if args.message_experience_only:
-        out = Path('.runtime/verification/message-experience')
-        out.mkdir(parents=True, exist_ok=True)
-        def visit(view='messages'):
-            page.goto(base + '/amr-test-work/?view=' + view)
-            page.wait_for_load_state('networkidle')
-        def snapshot():
-            return page.request.get(base + '/amr-test-work/api/state').json()
-        def in_viewport(node):
-            page.wait_for_function("node => { const r=node.getBoundingClientRect(); return r.left>=0 && r.top>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1; }", arg=node.element_handle())
-            box = node.bounding_box()
-            assert box and box['x'] >= 0 and box['y'] >= 0, box
-            assert box['x'] + box['width'] <= page.viewport_size['width'] + 1, box
-            assert box['y'] + box['height'] <= page.viewport_size['height'] + 1, box
-        visit()
-        expect(page.locator('.work-overview-status')).to_have_count(0)
-        expect(page.locator('.work-stages svg.pixel-agent')).to_have_count(5)
-        expect(page.locator('.work-overview-heading')).not_to_contain_text('最近同步')
-        pending = sum(row['state'] in ['pending', 'failed', 'tracking'] for row in snapshot()['todos'])
-        page.get_by_role('button', name='消息同步提示', exact=True).hover()
-        sync = page.get_by_role('dialog', name='消息同步详情', exact=True)
-        expect(sync).to_contain_text('最近同步')
-        expect(sync).to_contain_text('收件箱')
-        in_viewport(sync)
-        page.screenshot(animations="disabled", path=str(out / 'sync-details-desktop.png'))
-        page.get_by_role('button', name='用户确认提示', exact=True).click()
-        owner_count = int(page.locator('.pixel-confirm small').inner_text().split()[0])
-        page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name=f'查看需我处理 · {owner_count} 项').click()
-        expect(page.locator('.todo-card')).to_have_count(owner_count)
-        expect(page.get_by_role('button', name=f'需我处理（{owner_count}）', exact=True)).to_have_attribute('aria-pressed', 'true')
-        checks.append('owner counter and confirmation destination use identical explicit owner actions')
-        visit()
-        page.get_by_role('button', name=f'查看 {pending} 项待处理任务').click()
-        expect(page.locator('.todo-card')).to_have_count(pending)
-        checks.append('metric also navigates directly to all pending todos')
-
-        copy_rows = [
-            {'id':'copy-peer','chatId':'qa','seq':901,'senderId':'peer','senderName':'同事','text':'完整第一行\n第二行 · **原样复制** 😀','time':int(time.time()*1000),'own':False},
-            {'id':'copy-own','chatId':'qa','seq':902,'senderId':'fixture','senderName':'我','text':'本人完整消息','time':int(time.time()*1000),'own':True},
-            {'id':'copy-file','chatId':'qa','seq':903,'senderId':'peer','senderName':'同事','text':'','time':int(time.time()*1000),'own':False,
-             'attachment':{'key':'copy-image','source':'im','kind':'image','name':'示意图.png','size':100,'fileId':'image'}},
-        ]
-        def copy_history(route):
-            route.fulfill(json=copy_rows)
-        page.route('**/api/history', copy_history)
-        visit()
-        for index, expected in enumerate([copy_rows[0]['text'], copy_rows[1]['text'], '[图片] 示意图.png']):
-            row = page.locator('.message-history .message').nth(index)
-            row.get_by_role('button', name='复制消息', exact=True).click()
-            page.wait_for_function('expected => navigator.clipboard.readText().then(value=>value===expected)', arg=expected)
-            expect(row.get_by_role('button', name='已复制消息')).to_be_visible()
-        page.screenshot(animations="disabled", path=str(out / 'message-copy.png'))
-        page.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('fixture clipboard denied')); }")
-        page.locator('.message-history .message').first.get_by_role('button', name='已复制消息', exact=True).click()
-        expect(page.locator('.message-copy-error')).to_contain_text('复制失败，请重试')
-        page.unroute('**/api/history', copy_history)
-        checks.append('copy preserves multiline Unicode, own messages and attachment names; denial is visible')
-
-        def concurrent_work(route):
-            data = route.fetch().json()
-            data['controllerActivities'] = [dict(kind='review', todoId='pixel-review', title='复核事项：设备回归', model='测试模型', startedAt=int(time.time()*1000), messages=[], output='')]
-            data['backgroundActivity'] = dict(supervising=True, catalog=True, advancing=False, maintenance=False, reviewIds=['pixel-review',data['todos'][0]['id']])
-            data['todos'][0]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True,
-                ownerAttention=dict(summary='验收环境待确认。',counterpart='张工',action='请确认目标验收环境。',reason='两个环境版本不同。'))
-            data['todos'][1]['review'] = dict(checkedAt=int(time.time()*1000), needsAttention=True)
-            data['syncStatus'] = 'syncing'
-            data['runs'].append(dict(id='pixel-run', state='running', todoIds=[data['todos'][0]['id']]))
-            route.fulfill(json=data)
-        page.route('**/api/state', concurrent_work)
-        visit()
-        expect(page.locator('.pixel-triage small')).to_have_text('正在复核待办')
-        silhouettes = page.locator('.pixel-agent .pixel-body').evaluate_all("nodes => nodes.map(n => n.querySelector('path').getAttribute('d'))")
-        assert len(set(silhouettes)) == 5
-        scopes = {'消息同步':'收件箱', '助理整理':'复核事项：设备回归', '用户确认':'补充与确认', '项目执行':'巡检 · 项目匹配', '反馈会话':'反馈草稿'}
-        for title, expected in scopes.items():
-            page.get_by_role('button', name=title+'提示', exact=True).click()
-            panel = page.get_by_role('dialog', name=title+'详情', exact=True)
-            expect(panel).to_contain_text(expected)
-            for other, excluded in scopes.items():
-                if title != other:
-                    expect(panel).not_to_contain_text(excluded)
-            if title == '助理整理':
-                expect(panel).to_contain_text('2 项复核中')
-                page.screenshot(animations="disabled", path=str(out / 'parallel-reviews.png'))
-            if title == '项目执行':
-                expect(panel).to_contain_text('1 项运行')
-            expect(page.get_by_role('dialog')).to_have_count(1)
-            in_viewport(panel)
-            if title == '项目执行':
-                page.screenshot(animations="disabled", path=str(out / 'parallel-work.png'))
-            page.keyboard.press('Escape')
-            expect(panel).to_have_count(0)
-        visit('todos')
-        page.get_by_role('button', name='需我处理（1）', exact=True).click()
-        expect(page.locator('.todo-card')).to_have_count(1)
-        expect(page.locator('.todo-card')).to_contain_text('请确认目标验收环境。')
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.screenshot(animations="disabled", path=str(out / 'owner-actions-detail.png'))
-        page.unroute('**/api/state', concurrent_work)
-        checks.append('five different sprites show only role-specific status during concurrent work and close by keyboard')
-
-        response = page.request.post(base + '/amr-test-work/api/fixture/controller-start', data={'enabled':True})
-        assert response.ok
-        visit()
-        page.get_by_role('button', name='助理整理提示', exact=True).hover()
-        triage = page.get_by_role('dialog', name='助理整理详情', exact=True)
-        expect(triage).to_contain_text('请核对设备重连后的回归记录', timeout=10000)
-        expect(triage).to_contain_text('已定位设备重连问题，正在核对回归记录')
-        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'pixel-bob')
-        in_viewport(triage)
-        page.screenshot(animations="disabled", path=str(out / 'live-output-desktop.png'))
-        page.emulate_media(color_scheme='dark')
-        page.screenshot(animations="disabled", path=str(out / 'live-output-dark.png'))
-        page.emulate_media(color_scheme='light', reduced_motion='reduce')
-        expect(page.locator('.pixel-triage .pixel-body')).to_have_css('animation-name', 'none')
-        page.emulate_media(reduced_motion='no-preference')
-        page.get_by_role('button', name='助理整理提示', exact=True).focus()
-        in_viewport(triage)
-        page.screenshot(animations="disabled", path=str(out / 'live-output-detail.png'))
-        page.keyboard.press('Escape')
-        expect(triage).to_have_count(0)
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        checks.append('current conversation and streaming output appear on hover/focus in both themes and fit the viewport; reduced motion honored')
-
-        visit('controller')
-        expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
-        page.locator('.controller-settings select').first.select_option(label='固定模型 · fixture')
-        page.get_by_label('整理间隔（秒）').fill('90')
-        page.get_by_label('定时整理所有新消息').uncheck()
-        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
-        page.get_by_label('我的工作习惯').fill('先核对回归，再汇总')
-        page.get_by_role('button', name='保存配置', exact=True).click()
-        expect(page.get_by_role('status')).to_have_text('已保存，主动答复开关立即生效，其他配置下次任务生效')
-        running = next(row for row in snapshot()['projects'] if row.get('controller'))
-        assert running['assistant']['model'] == 'fixture-model'
-        assert running['controller']['phase'] == 'running'
-        assert running['controller']['pendingConfiguration']['model'] == 'fixed'
-        assert running['controller']['autoReplyEnabled'] is False
-        assert running['controller']['pendingConfiguration']['autoReplyEnabled'] is False
-        page.reload(); page.wait_for_load_state('networkidle')
-        expect(page.locator('.controller-settings select').first).to_have_value('["fixture","fixed"]')
-        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='通用设置', exact=True).click()
-        expect(page.get_by_label('我的工作习惯')).to_have_value('先核对回归，再汇总')
-        page.screenshot(animations="disabled", path=str(out / 'configuration-next-task.png'))
-        result = page.request.post(base + '/amr-test-work/api/fixture/controller-release', data={})
-        assert result.ok, result.text()
-        page.wait_for_function("async () => { const s=await (await fetch('/amr-test-work/api/state')).json(); return s.projects.some(p=>p.controller && !p.controller.pendingConfiguration && p.assistant.model==='fixed'); }")
-        assert page.request.post(base + '/amr-test-work/api/fixture/controller-start', data={'text':'用新配置处理第二次任务'}).ok
-        visit()
-        page.get_by_role('button', name='助理整理提示', exact=True).hover()
-        expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('当前模型 · fixed')
-        result = page.request.post(base + '/amr-test-work/api/fixture/controller-release', data={})
-        assert result.ok
-        calls = result.json()['calls']
-        assert calls[0]['model'] == 'fixture-model', calls
-        assert calls[-1] == {'model':'fixed','preferences':'先核对回归，再汇总'}, calls
-        visit()
-        page.get_by_role('button', name='助理整理提示', exact=True).focus()
-        expect(page.get_by_role('dialog', name='助理整理详情')).not_to_contain_text('已定位设备重连问题')
-        checks.append('running task keeps old model; saved settings survive reload and are used by next actual task; completed output clears')
-
-        page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
-        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
-        frame = page.frame_locator('iframe')
-        frame.locator('.work-metric-link').click()
-        expect(page.locator('iframe')).to_have_attribute('src', re.compile('view=todos(?:&|$)'))
-        expect(frame.locator('.todo-card')).to_have_count(sum(row['state'] in ['pending','failed','tracking'] for row in snapshot()['todos']))
-        checks.append('embedded pending link also updates native navigation and opens an unscoped list')
-        page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
-        frame.get_by_role('button', name='用户确认提示', exact=True).click()
-        frame.get_by_role('button', name=re.compile('^查看需我处理 · ')).click()
-        expect(page.locator('iframe')).to_have_attribute('src', re.compile('todoFilter=owner(?:&|$)'))
-        expect(frame.get_by_role('button', name=re.compile('^需我处理（'))).to_have_attribute('aria-pressed', 'true')
-        checks.append('embedded owner link explicitly opens the owner filter without widening to all pending')
-
-        for platform in ['darwin', 'win32']:
-            page.goto(base + '/shell?platform=' + platform)
-            page.wait_for_load_state('networkidle')
-            page.get_by_role('button', name='打开主控对话', exact=True).click()
-            header = page.locator('[data-native-conversation-header]')
-            expect(header).to_be_visible()
-            tabs = page.get_by_role('tablist', name='工作模式')
-            for collapsed in [False, True]:
-                if collapsed: page.get_by_role('button', name='收起或展开侧栏').click()
-                title_box, switch_box = page.locator('[data-native-conversation-title]').bounding_box(), tabs.bounding_box()
-                assert title_box['y'] >= switch_box['y'] + switch_box['height'] + 4, (platform,title_box,switch_box)
-                expect(page.locator('[data-amr-mac-chrome]')).to_have_count(1 if platform == 'darwin' else 0)
-                assert round(switch_box['height']) == 32
-                page.screenshot(animations="disabled", path=str(out / f'{platform}-header-{width}-{collapsed}.png'))
-            page.get_by_role('button', name='收起或展开侧栏').click()
-            anchor = tabs.bounding_box()
-            page.get_by_role('tab', name='DSH', exact=True).click()
-            assert tabs.bounding_box() == anchor
-            page.get_by_role('tab', name='Work', exact=True).click()
-            assert tabs.bounding_box() == anchor
-        checks.append('macOS reserves a separate switch row; Windows stays native; long titles, sidebars and mode switching do not overlap')
-        assert not errors, errors
-        (out / 'result.json').write_text(json.dumps({'checks':checks,'pageErrors':errors},ensure_ascii=False,indent=2))
-        browser.close()
-        print(f'PASS: {len(checks)} message experience checks')
         sys.exit(0)
 
     if args.worker_report_only:
@@ -1242,7 +764,10 @@ with sync_playwright() as p:
     def goto(view):
         page.goto(base + '/amr-test-work/?embedded=1&view=' + view)
         page.wait_for_load_state('networkidle')
-        expect(page.locator('.fixture-label')).to_be_visible()
+        if view == 'messages':
+            expect_message_placeholder(page)
+        else:
+            expect(page.locator('.fixture-label')).to_be_visible()
         page.evaluate('window.scrollTo(0, 0)')
 
     def fits(label):
@@ -1261,70 +786,6 @@ with sync_playwright() as p:
         result = {'result':'PASS', 'checks':checks, 'pageErrors':errors, 'viewport':BROWSER_VIEWPORT}
         (out / 'project-harness-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
-
-    if args.reply_suggestions_only:
-        from reply_suggestions_browser import verify_reply_suggestions
-        verify_reply_suggestions(page, goto, shot, checks, base)
-        assert not errors, errors
-        result = {'result':'PASS', 'checks':checks, 'pageErrors':errors}
-        (out / 'reply-suggestions-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
-        print(json.dumps(result,ensure_ascii=False));browser.close();sys.exit(0)
-
-    if args.merge_confirmation_only:
-        goto('todos')
-        card = page.locator('.todo-card').filter(has=page.get_by_role('button', name='确认合入', exact=True))
-        todo_id = card.get_attribute('data-todo-id')
-        dialog = page.get_by_role('dialog',name='确认合入')
-        expect(card).to_contain_text('待审查')
-        card.get_by_role('button',name='确认合入',exact=True).click()
-        expect(dialog).to_contain_text('待确认合入')
-        expect(dialog.get_by_role('link',name='查看 MR',exact=True)).to_be_visible()
-        expect(dialog).to_contain_text('codex/work-fixture-excel → develop')
-        expect(dialog).to_contain_text('a' * 40)
-        expect(dialog.get_by_role('region',name='分支改动说明')).to_contain_text('优化 Excel 草稿导入')
-        expect(dialog).to_contain_text('项目下新建对话')
-        expect(dialog).to_contain_text('对话可更新分支、解决冲突并提交必要修改')
-        expect(dialog).to_contain_text('不同合入任务可并行处理')
-        fits('merge dialog desktop'); shot('merge-confirmation-desktop')
-        dialog.get_by_role('button',name='取消').click()
-        def item():
-            return next(t for t in page.request.get(base+'/amr-test-work/api/state').json()['todos'] if t['id']==todo_id)
-        assert not item().get('mergeApprovals')
-        card.get_by_role('button',name='确认合入').click()
-        assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'new-head'}).ok
-        expect(dialog.get_by_role('button',name='同意合入')).to_be_disabled(timeout=12000)
-        dialog.get_by_role('button',name='取消').click()
-        card.get_by_role('button',name='确认合入').click()
-        expect(dialog).to_contain_text('c' * 40)
-        fits('merge dialog'); shot('merge-confirmation-detail')
-        with page.expect_response('**/api/todos/confirm-merge') as saved:
-            dialog.get_by_role('button',name='同意合入').click()
-        assert saved.value.ok
-        expect(dialog).to_have_count(0)
-        page.get_by_role('button',name=re.compile(r'^执行中（\d+）$'),exact=True).click()
-        saved_card=page.locator('[data-todo-id="'+todo_id+'"]')
-        expect(saved_card).to_contain_text('合入执行中',timeout=12000)
-        assert len(item()['mergeApprovals'])==1 and item()['state']=='tracking'
-        assert item()['mergeApprovals'][0]['sessionId']=='fixture-worker-session'
-        fits('merge execution'); shot('merge-execution-detail')
-        fits('merge execution desktop'); shot('merge-execution-desktop')
-        page.get_by_role('button',name=re.compile(r'^待处理（\d+）$'),exact=True).click()
-        expect(saved_card).to_have_count(0)
-        page.get_by_role('button',name=re.compile(r'^执行中（\d+）$'),exact=True).click()
-        expect(saved_card).to_be_visible()
-        page.reload()
-        page.get_by_role('button',name=re.compile(r'^执行中（\d+）$'),exact=True).click()
-        expect(saved_card).to_contain_text('合入执行中')
-        expect(saved_card.get_by_role('button',name='确认合入')).to_have_count(0)
-        assert page.request.post(base+'/amr-test-work/api/fixture/merge-observation',data={'state':'merged'}).ok
-        assert item()['state']=='done' and item()['mergeVerification']['commit']=='d' * 40
-        expect(saved_card).to_have_count(0,timeout=12000)
-        page.get_by_role('button',name='本轮结束',exact=True).click()
-        expect(saved_card).to_contain_text('合入验证通过',timeout=12000)
-        assert not errors,errors
-        print('PASS: change summary, cancel, stale approval, native project conversation, execution category, reload, desktop and verified completion on original todo')
-        browser.close()
-        sys.exit(0)
 
     if args.review_blockers_only:
         goto('todos')
@@ -1489,7 +950,7 @@ with sync_playwright() as p:
             }''')
             assert all(not failures for failures in result.values()), result
 
-        views = ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings',
+        views = ['messages', 'controller', 'todos', 'runs', 'memory', 'settings',
                  'project-settings&project=11111111-1111-4111-8111-111111111111']
         focused_controls = 0
         for view in views:
@@ -1499,56 +960,17 @@ with sync_playwright() as p:
             expect(page.locator('main.content')).to_have_attribute('aria-label', re.compile('.+'))
             expect(page.locator('main.content h1, main.content .page-heading .eyebrow')).to_have_count(0)
             fits('1920 style ' + view)
-            if view in ['messages', 'controller', 'todos', 'documents', 'settings']:
+            if view in ['messages', 'controller', 'todos', 'settings']:
                 shot('style-' + view)
-            if view == 'documents':
-                expect(page.locator('.upload-button input')).to_have_css('opacity', '0')
-        checks.append('ten pages use the shared action and field scale, compact todo and settings controls, inherited metric figures and 12px pills')
+        checks.append('remaining pages use the shared action and field scale and compact controls')
 
         for theme in ['light', 'dark']:
             page.emulate_media(color_scheme=theme)
             for view in views:
                 goto(view)
                 focused_controls += focus_appearance(page)
-            goto('messages')
-            search = page.get_by_placeholder('搜索相关消息')
-            search.click(); search.fill('张工')
-            expect(search).to_have_value('张工')
-            expect(search).to_have_css('outline-style', 'none')
-            shot('focus-search-' + theme)
-            search.fill('')
-            page.locator('.inbox-item').first.click()
-            editor = page.locator('.message-composer textarea')
-            editor.click(); editor.fill('仅本地检查输入样式')
-            expect(editor).to_have_value('仅本地检查输入样式')
-            expect(editor).to_have_css('outline-style', 'none')
-            expect(page.locator('.composer-surface')).to_have_css('outline-style', 'none')
-            shot('focus-composer-' + theme)
-            editor.fill('')
         page.emulate_media(color_scheme='light')
-        checks.append(f'{focused_controls} focused controls across all ten pages in light/dark themes have no outer rectangles; search and composer still accept input')
-
-        def overview_error(route):
-            response = route.fetch()
-            value = response.json()
-            value.update(syncStatus='error', lastError='样式验收：模拟同步异常')
-            route.fulfill(response=response, json=value)
-        page.route('**/api/state', overview_error)
-        goto('messages')
-        error_hint = page.get_by_label('消息同步提示', exact=True)
-        error_hint.hover()
-        tooltip = page.get_by_role('dialog', name='消息同步详情', exact=True)
-        expect(tooltip).to_be_visible()
-        expect(tooltip).to_have_css('font-size', '12px')
-        expect(tooltip).to_have_css('color', page.locator('html').evaluate('e=>getComputedStyle(e).color'))
-        error_hint.focus()
-        page.keyboard.press('Tab'); page.keyboard.press('Shift+Tab')
-        expect(error_hint).to_be_focused()
-        expect(error_hint).to_have_css('outline-style', 'none')
-        expect(error_hint).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
-        shot('style-overview-error-popover')
-        page.unroute('**/api/state', overview_error)
-        checks.append('new overview error popover uses shared 12px text, theme colors and visible keyboard focus')
+        checks.append(f'{focused_controls} focused controls across remaining pages in light and dark themes have no outer rectangles')
 
         goto('todos')
         page.get_by_role('checkbox', name='全选当前可处理事项').check()
@@ -1570,7 +992,7 @@ with sync_playwright() as p:
         page.get_by_role('button', name='返回', exact=True).click()
         checks.append('batch dialog labels/actions share the same scale and keyboard focus remains visible')
 
-        for view in ['messages', 'controller', 'todos', 'documents', 'settings']:
+        for view in ['messages', 'controller', 'todos', 'settings']:
             goto(view)
             typography(page)
             fits(str(width) + ' readable controls ' + view)
@@ -1640,7 +1062,7 @@ with sync_playwright() as p:
         page.get_by_role('tab', name='DSH', exact=True).click()
         page.get_by_role('tab', name='Work', exact=True).click()
         page.get_by_role('navigation', name='工作导航').get_by_role('button', name='消息', exact=True).click()
-        expect(frame.locator('.work-overview')).to_be_visible()
+        expect_message_placeholder(page.frame_locator('iframe'))
         expect(frame.locator('html')).to_have_attribute('data-work-host-theme', '')
         assert page.get_by_role('tab', name='Work', exact=True).evaluate('e=>getComputedStyle(e).fontSize') == '14px'
         mode_tabs = page.get_by_role('tablist', name='工作模式')
@@ -1903,11 +1325,8 @@ with sync_playwright() as p:
         expect(page.locator('.controller-turn > summary')).to_contain_text('已交办')
         assert len(handed) == 3 and handed[0] == {'ids': [todo['id']], 'enabled': True}
         todo['sourceQuestions'] = ['请确认需要验证的设备型号']
-        snapshot['replies'].append({'id': 'source-question', 'runId': todo.get('runId', 'fixture'), 'chatId': todo['chatId'], 'at': [todo['senderId']], 'text': '请确认设备型号', 'state': 'sent',
-                                   'clarification': {'todoId': todo['id'], 'owner': 'fixture', 'contentKey': 'fixture', 'questions': todo['sourceQuestions']}})
         goto('todos')
-        page.locator('.controller-turn > summary').click()
-        expect(page.get_by_label('自动推进')).to_contain_text('已发送，等待回复')
+        expect(page.locator('.controller-turn > summary')).to_contain_text('等待澄清')
         fits('source clarification and handoff'); shot('source-clarification-handoff')
 
         next(p for p in snapshot['projects'] if p.get('controller'))['controller']['enabled'] = True
@@ -1966,16 +1385,16 @@ with sync_playwright() as p:
         todo.pop('mergeVerification')
         todo['requestTracking'].update(state='open')
         todo['requestTracking'].pop('mergeCommit')
-        todo['deploymentNotice']['replyId'] = 'deployment-notice'
-        snapshot['replies'].append({'id':'deployment-notice','runId':'deployment-notice','chatId':todo['chatId'],'at':[todo['senderId']],'text':'生产已部署','state':'unknown'})
+        todo['deploymentNotice']['manualReceipt'] = {'messageId':'historical-receipt','quote':'本人已手工通知','notifiedAt':1}
         goto('todos')
         page.locator('.controller-turn > summary').click()
-        expect(page.get_by_label('自动推进')).to_contain_text('上线通知 · 发送结果待核对')
-        fits('deployment notice receipt'); shot('deployment-notice-unknown')
+        expect(page.get_by_label('自动推进')).to_contain_text('上线通知 · 本人已通知')
+        fits('historical deployment notice receipt'); shot('deployment-notice-manual')
 
         goto('controller')
         expect(page.get_by_label('高匹配度自动推进')).to_have_count(0)
-        expect(page.get_by_text('不需要配置匹配阈值或发信规则', exact=False)).to_be_visible()
+        page.get_by_role('navigation', name='主控配置分类').get_by_role('button', name='事项回顾', exact=True).click()
+        expect(page.get_by_label('定时复核待办')).to_be_visible()
         fits('auto progress settings'); shot('auto-progress-settings')
         project['profile'] = {'summary': 'README.md: 负责设备接入测试', 'sources': ['README.md'], 'fingerprint': 'fixture', 'updatedAt': int(time.time()*1000), 'available': True,
                               'understanding': {'summary': '设备接入与回归验证', 'responsibilities': ['设备重连验证'], 'keywords': ['设备']}}
@@ -2107,24 +1526,6 @@ with sync_playwright() as p:
         browser.close()
         sys.exit(0)
 
-    if args.mentions_only:
-        goto('messages')
-        page.get_by_role('button', name='@我/所有人', exact=True).click()
-        expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
-        expect(page.locator('.inbox-item')).to_have_count(2)
-        page.locator('.inbox-item').filter(has_text='问题排查讨论组').click()
-        expect(page.locator('.message .mention-label')).to_have_text('@ 所有人')
-        expect(page.locator('.message-history')).to_contain_text('请关注本轮回归通知')
-        fits('personal and broadcast mentions')
-        shot('broadcast-mention-desktop')
-        page.get_by_placeholder('搜索相关消息').fill('无匹配的一周窗口检查')
-        expect(page.get_by_text('近一周群内 @ 我、@ 所有人与收到的私聊', exact=True)).to_be_visible()
-        shot('weekly-mention-empty-desktop')
-        assert not errors, errors
-        print('PASS: personal mention filter, broadcast inclusion, rendering, console')
-        browser.close()
-        sys.exit(0)
-
     def todo_alignment(label):
         for card in page.locator('.todo-card').all():
             checkbox = card.locator(':scope > input').bounding_box()
@@ -2135,92 +1536,28 @@ with sync_playwright() as p:
             assert delta <= 1, (label, delta, checkbox, box)
         checks.append(label + ': checkbox aligned with first title line')
 
-    def message_alignment():
-        expect(page.locator('.message.own')).to_have_count(2)
-        incoming = page.locator('.message:not(.own) .message-avatar').first.bounding_box()
-        history = page.locator('.message-history').bounding_box()
-        for message in page.locator('.message.own').all():
-            avatar = message.locator('.message-avatar').bounding_box()
-            bubble = message.locator(':scope > div > p, .attachment-card').bounding_box()
-            assert avatar['x'] > history['x'] + history['width'] / 2, (history, avatar)
-            assert bubble['x'] + bubble['width'] <= avatar['x'], (bubble, avatar)
-            assert incoming['x'] < bubble['x'], (incoming, bubble)
-        checks.append('own text and attachment aligned right; incoming avatar left')
-
     if args.platform_relay_only:
         posted = []
-        association_complete = False
-        manual_associations = []
-        def platforms(route):
-            data = route.fetch().json()
-            memory = next(p for p in data['platforms'] if p['id'] == 'memory')
-            memory.update(connected=association_complete, connecting=not association_complete)
-            route.fulfill(json=data)
-        page.route('**/amr-test-work/api/platforms', platforms)
-        def manual_association(route):
-            manual_associations.append(route.request.post_data_json)
-            route.fulfill(json={'connected': True})
-        page.route('**/amr-test-work/api/memory/connect', manual_association)
         def connected(route):
             posted.append(route.request.post_data_json)
             route.fulfill(json={'projects': [], 'agents': []})
         page.route('**/amr-test-work/api/cloud/connect', connected)
         goto('settings')
-        page.get_by_role('button', name='更新 OA 密码', exact=True).click()
-        expect(page.get_by_role('heading', name='OA 登录', exact=True)).to_be_visible()
-        expect(page.get_by_text('OA 密码由 DSH 原生凭据服务保存', exact=False)).to_be_visible()
-        expect(page.get_by_label('OA 密码', exact=True)).to_have_attribute('type', 'password')
-        shot('oa-owned-keychain-login'); fits('1920 OA password update')
-        goto('settings')
-        expect(page.get_by_role('heading', name='云端测试平台', exact=True)).to_have_count(0)
-        expect(page.get_by_role('article', name='智能测试工作台', exact=True)).to_have_count(1)
-        account_box = page.locator('.account-settings-section').bounding_box()
-        platform_box = page.locator('.platform-connections').bounding_box()
-        assert platform_box['y'] - (account_box['y'] + account_box['height']) >= 28
-        cards = page.locator('.platform-connection-card')
-        assert cards.count() == 2
-        memory_card = page.get_by_role('article', name='记忆中心', exact=True)
-        expect(memory_card.get_by_role('status')).to_have_text('正在关联…')
-        expect(memory_card.get_by_role('button', name='正在关联…')).to_be_disabled()
-        association_complete = True
-        expect(memory_card.get_by_role('status')).to_have_text('已连接', timeout=10000)
-        assert not manual_associations, 'settings required a manual association'
-        shot('platform-auto-association'); fits('1920 automatic OA association')
-        left, right = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
-        assert right['x'] - (left['x'] + left['width']) >= 18
+        expect(page.get_by_role('button', name='更新 OA 密码', exact=True)).to_have_count(0)
+        expect(page.get_by_role('article', name='记忆中心', exact=True)).to_be_visible()
+        expect(page.get_by_role('article', name='智能测试工作台', exact=True)).to_be_visible()
         page.get_by_text('管理连接', exact=True).click()
-        field = page.get_by_label('DSH 专用凭证')
+        field = page.get_by_label('平台访问凭证', exact=True)
         expect(field).to_have_attribute('type', 'password')
         field.fill('hkplug_fixture-only')
-        page.get_by_role('button', name='使用凭证连接平台').click()
+        page.get_by_role('button', name='连接平台', exact=True).click()
         expect(field).to_have_value('')
-        assert posted[0]['auth'] == 'bearer'
+        assert len(posted) == 1 and posted[0]['auth'] == 'bearer'
         assert posted[0]['token'] == 'hkplug_fixture-only'
         shot('platform-plugin-credential'); fits('1920 plugin credential')
-        def logged_out(route):
-            data = route.fetch().json()
-            data['account'] = None
-            data['botAuthenticated'] = False
-            route.fulfill(json=data)
-        page.route('**/amr-test-work/api/state', logged_out)
-        logins = []
-        def login(route):
-            logins.append(route.request.post_data_json)
-            route.fulfill(json={'ok': True})
-        page.route('**/amr-test-work/api/login', login)
-        goto('settings')
-        page.get_by_text('使用 DSH 专用凭证连接平台', exact=True).click()
-        page.get_by_label('OA 用户名').fill('fixture')
-        page.get_by_label('OA 密码').fill('fixture-password')
-        page.get_by_label('DSH 专用凭证', exact=True).fill('hkplug_fixture-only')
-        page.get_by_role('button', name='登录', exact=True).click()
-        expect(page.get_by_label('DSH 专用凭证', exact=True)).to_have_value('')
-        assert logins[0]['dshCredential'] == 'hkplug_fixture-only'
-        assert logins[0]['cloudBase'].startswith('http://')
-        shot('platform-credential-first-login'); fits('1920 first login credential')
         assert not errors, errors
         browser.close()
-        print('PASS automatic OA association status, direct bearer connection and cleared secret')
+        print('PASS independent cloud credential connection and cleared secret')
         sys.exit(0)
 
     if args.controller_context_only:
@@ -2305,7 +1642,7 @@ with sync_playwright() as p:
                 expect(navigation.get_by_role('button', name='消息', exact=True)).to_be_visible()
                 expect(navigation.get_by_role('button', name='待办事项', exact=True)).to_be_visible()
             page.get_by_role('button', name='消息', exact=True).click()
-            page.frame_locator('iframe').locator('.work-overview').wait_for()
+            expect_message_placeholder(page.frame_locator('iframe'))
             checks.append('cold mount %s: cached sidebar takes over without collapse; 3 mode round trips and message navigation pass' % restart)
         for label in ['消息', '待办事项', '记忆中心']:
             icon = navigation.get_by_role('button', name=label, exact=True).locator('svg')
@@ -2325,7 +1662,7 @@ with sync_playwright() as p:
         navigation.get_by_role('button', name='更多', exact=True).click()
         for item in page.get_by_role('menuitem').all():
             expect(item.locator('svg')).to_be_visible()
-        assert page.get_by_role('menuitem').count() == 7
+        assert page.get_by_role('menuitem').count() == 4
         shot('sidebar-icons-more')
         page.get_by_role('menuitem', name='主控配置', exact=True).click()
         expect(page.frame_locator('iframe').get_by_role('main', name='主控配置', exact=True)).to_be_visible()
@@ -2353,135 +1690,6 @@ with sync_playwright() as p:
         print(json.dumps({'passed':len(checks),'pageErrors':errors}, ensure_ascii=False))
         browser.close()
         sys.exit(0)
-
-    if args.controller_images_only:
-        readings = [
-            ('read', '主控已读取图片', '截图显示 E42：重连超时 5000 ms'),
-            ('download_failed', '主控读图：下载失败', '图片已过期，无法下载'),
-            ('recognition_failed', '主控读图：识别失败', '截图模糊，无法辨认错误码'),
-            ('deferred', '主控尚未读取图片', '本轮图片读取额度已用完，尚未读取'),
-        ]
-        images = [{
-            'id': 'vision-' + kind, 'chatId': 'qa', 'seq': 43 + i,
-            'senderId': 'test-user', 'senderName': '测试用户', 'text': '',
-            'time': int(time.time() * 1000) + i, 'own': False,
-            'attachment': {'key': 'im:vision-' + kind, 'source': 'im', 'kind': 'image',
-                'name': '故障截图.png', 'fileId': kind, 'size': 2048,
-                'reading': {'state': kind, 'detail': detail, 'attemptedAt': int(time.time()*1000)}},
-        } for i, (kind, label, detail) in enumerate(readings)]
-
-        def with_readings(route):
-            response = route.fetch()
-            data = response.json()
-            if isinstance(data, dict):
-                data['messages'].extend(images)
-            else:
-                # Upstream history has no local analysis; the card must join by attachment key.
-                data.extend([{**m, 'attachment': {k:v for k,v in m['attachment'].items() if k != 'reading'}} for m in images])
-            route.fulfill(response=response, json=data)
-
-        page.route('**/api/state', with_readings)
-        page.route('**/api/history', with_readings)
-        goto('messages')
-        expect(page.locator('.image-reading')).to_have_count(4)
-        for kind, label, detail in readings:
-            panel = page.locator('.image-reading').filter(has_text=label)
-            panel.locator('summary').click()
-            expect(panel).to_contain_text(detail)
-            if kind.endswith('failed'):
-                expect(panel).to_have_class('image-reading inline-error')
-                expect(panel).to_contain_text('5 分钟后')
-        fits('controller image readings desktop'); shot('controller-images-desktop')
-        fits('controller image readings'); shot('controller-images-detail')
-        assert not errors, errors
-        print(json.dumps({'result': 'PASS', 'checks': checks + ['four per-image statuses and details', 'fresh history joins persisted readings', 'no browser errors']}, ensure_ascii=False))
-        browser.close()
-        sys.exit(0)
-
-    if args.composer_only:
-        if not args.expect_send_failure:
-            from composer_queue_browser import verify_composer_queue
-            verify_composer_queue(page, goto, shot, checks)
-        goto('messages')
-        page.get_by_role('button', name=re.compile('全部会话')).click()
-        page.locator('.chat-choice').filter(has_text='文件传输助手').click()
-        field = page.get_by_role('textbox', name='消息内容', exact=True)
-        expect(field).to_be_visible()
-        image = base64.b64encode(Path('assets/bot-avatars/2.png').read_bytes()).decode()
-        page.evaluate("""async data => {
-          const blob = await (await fetch('data:image/png;base64,' + data)).blob();
-          await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
-        }""", image)
-        field.focus()
-        field.press('ControlOrMeta+V')
-        preview = page.get_by_alt_text('待发送图片预览')
-        expect(preview).to_be_visible()
-        assert preview.evaluate('(img) => img.complete && img.naturalWidth > 0')
-        expect(page.get_by_text('将作为图片发送', exact=True)).to_be_visible()
-        box = page.locator('.message-composer').bounding_box()
-        assert box['y'] + box['height'] <= 1080, box
-        fits('image composer'); shot('image-composer-preview')
-        send = page.locator('.message-composer').get_by_role('button', name='发送', exact=True)
-        with page.expect_request('**/messages/send-file?*') as sent:
-            send.click()
-        assert 'kind=image' in sent.value.url
-        if args.expect_send_failure:
-            expect(page.locator('.composer-status')).to_contain_text('发送未确认')
-            expect(preview).to_be_visible()
-            expect(send).to_be_disabled()
-            shot('image-composer-uncertain')
-        else:
-            expect(preview).to_have_count(0)
-            card = page.locator('.message.own .attachment-card.image').filter(has_text='image.png')
-            expect(card).to_have_count(1)
-            thumb = card.get_by_role('button', name=re.compile('查看原图'))
-            expect(thumb.locator('img')).to_be_visible()
-            thumb.focus()
-            thumb.press('Enter')
-            dialog = page.get_by_role('dialog')
-            expect(dialog.locator('img')).to_be_visible()
-            assert dialog.locator('img').evaluate('img => img.complete && img.naturalWidth > 0 && img.src') == thumb.locator('img').get_attribute('src')
-            shot('sent-image-preview')
-            page.keyboard.press('Escape')
-            expect(dialog).to_have_count(0)
-            expect(thumb).to_be_focused()
-            card.get_by_role('button', name='下载', exact=True).wait_for()
-            checks.append('sent image opens from history without saving a file and returns keyboard focus on close')
-            # Picking a normal file must keep file semantics.
-            with page.expect_file_chooser() as chooser:
-                page.get_by_role('button', name='添加文件副本').click()
-            chooser.value.set_files({'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'fixture document'})
-            expect(preview).to_have_count(0)
-            with page.expect_request('**/messages/send-file?*') as sent_file:
-                send.click()
-            assert 'kind=file' in sent_file.value.url
-            expect(page.locator('.composer-attachment')).to_have_count(0)
-            expect(page.locator('.message.own .attachment-card.file').filter(has_text='notes.txt')).to_be_visible()
-            checks.append('file helper shows the pasted clipboard image and the selected file as separate message types')
-            # Dropping a PNG uses the same image path and remove releases its preview.
-            field.evaluate("""(field, data) => {
-              const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-              const dt = new DataTransfer();
-              dt.items.add(new File([bytes], 'drop.png', {type:'image/png'}));
-              field.closest('form').dispatchEvent(new DragEvent('drop', {bubbles:true, dataTransfer:dt}));
-            }""", image)
-            expect(preview).to_be_visible()
-            page.get_by_role('button', name='移除附件', exact=True).click()
-            expect(preview).to_have_count(0)
-            shot('image-composer-sent')
-        assert not errors, errors
-        print(json.dumps({'result': 'PASS', 'failure_mode': args.expect_send_failure, 'checks': checks + ['clipboard PNG preview and native image request', 'no browser errors']}, ensure_ascii=False))
-        browser.close()
-        sys.exit(0)
-
-    goto('controller')
-    page.get_by_role('button', name='通道设置', exact=True).click()
-    expect(page.locator('.project-preferences .settings-card')).to_have_count(0)
-    expect(page.get_by_role('heading', name='HikBot 通道')).to_be_visible()
-    expect(page.get_by_role('button', name='同步列表')).to_be_visible()
-    fits('1920 controller channel settings'); shot('controller-channel-settings')
-    expect(page.locator('.shell.embedded > .activity')).not_to_be_visible()
-    checks.append('controller channel settings open directly in a single column')
 
     goto('todos')
     details = page.locator('.todo-list > .todo-card > details')
@@ -2541,115 +1749,30 @@ with sync_playwright() as p:
     todo_alignment(str(width) + ' expanded long titles')
     checks.append('long titles wrap fully; keyboard selection and expansion work on desktop')
     page.unroute('**/api/state', long_todos)
-    goto('messages')
-    expect(page.locator('.work-metrics > div')).to_have_count(6)
-    expect(page.locator('.work-stages > li')).to_have_count(5)
-    expect(page.locator('.message-composer textarea')).to_be_visible()
-    message_alignment()
-    shot('messages-desktop'); fits('1920 messages')
-    composer = page.locator('.message-composer').bounding_box()
-    assert composer['y'] + composer['height'] <= 1080, composer
-    checks.append('composer remains in desktop viewport')
-    page.get_by_role('button', name='@我/所有人', exact=True).click()
-    expect(page.locator('.inbox-item').filter(has_text='问题排查讨论组')).to_have_count(1)
-    expect(page.locator('.inbox-item')).to_have_count(2)
-    shot('broadcast-mention-desktop')
-    checks.append('mention filter includes broadcast-only groups')
-    for view in ['messages', 'controller', 'todos', 'runs', 'projects', 'calendar', 'documents', 'bots', 'settings']:
+    verify_messages_placeholder(page, base, out, checks)
+    for view in ['controller', 'todos', 'runs', 'memory', 'settings']:
         goto(view)
-        if view == 'messages':
-            message_alignment()
-        if view == 'todos':
-            todo_alignment(str(width) + ' todos')
         fits(str(width) + ' ' + view)
-        if view in ['messages', 'todos', 'controller']:
+        if view in ['todos', 'controller']:
             shot(view + '-' + str(width))
-    goto('controller')
-    page.get_by_role('button', name='通道设置', exact=True).click()
-    fits(str(width) + ' channel cards'); shot('channel-cards-' + str(width))
-
-    def backlog(route):
-        response = fetch_snapshot(route)
-        value = response.json()
-        template = value['todos'][0]
-        value['todos'] = [
-            {**template, 'id': f'backlog-owner-{i}', 'state': 'pending',
-             'autoAdvance': True, 'feedbackOnly': False, 'answers': [],
-             'review': {'checkedAt': 1, 'ownerAttention': {'action': '请核对结果'}}}
-            for i in range(3)
-        ]
-        value['syncStatus'] = 'error'
-        value['workProgress'].update(totalMessages=240000, syncAdded=1280, processingMessages=40, waitingMessages=12120, failedTodos=3)
-        route.fulfill(response=response, json=value)
-    page.route('**/api/state', backlog)
-    goto('messages')
-    expect(page.locator('.work-metrics')).to_contain_text('240,000')
-    expect(page.locator('.work-overview-status')).to_have_count(0)
-    page.get_by_role('button', name='消息同步提示', exact=True).hover()
-    expect(page.get_by_role('dialog', name='消息同步详情')).to_contain_text('同步异常')
-    expect(page.get_by_role('dialog', name='消息同步详情')).not_to_contain_text('执行未完成')
-    page.get_by_role('button', name='用户确认提示', exact=True).click()
-    expect(page.get_by_role('dialog', name='用户确认详情').get_by_role('button', name='查看需我处理 · 3 项')).to_be_visible()
-    fits('large counters and failure state'); shot('messages-backlog-detail')
-    page.unroute('**/api/state', backlog)
-
-    controller_phase, paused, enabled = 'error', False, True
-    def controller_status(route):
-        response = fetch_snapshot(route)
-        value = response.json()
-        value['paused'] = paused
-        controller = next(project['controller'] for project in value['projects'] if project.get('controller'))
-        controller.update(phase=controller_phase, enabled=enabled, intervalSeconds=60,
-                          error='主控整理请求超过 20 分钟' if controller_phase == 'error' else None,
-                          lastStartedAt=int(time.time() * 1000) - 180000, noticeError=None)
-        value['workProgress']['processingMessages'] = 40 if controller_phase == 'running' else 0
-        route.fulfill(response=response, json=value)
-    page.route('**/api/state', controller_status)
-    goto('controller')
-    expect(page.locator('.controller-heading .badge')).to_have_text('等待自动重试')
-    expect(page.locator('.inline-error')).to_contain_text('60 秒整理间隔自动重试')
-    expect(page.locator('.controller-page')).to_contain_text('每轮结束后开始计算整理间隔')
-    fits(str(width) + ' controller automatic retry'); shot('controller-retry-' + str(width))
-    goto('messages')
-    expect(page.locator('.work-stages')).to_contain_text('等待自动重试')
-    page.get_by_role('button', name='助理整理提示', exact=True).hover()
-    expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('60 秒间隔自动重试')
-    fits(str(width) + ' overview automatic retry'); shot('messages-retry-' + str(width))
-    paused = True
-    goto('controller')
-    expect(page.locator('.controller-heading .badge')).to_have_text('工作台已暂停')
-    expect(page.locator('.inline-error')).to_contain_text('恢复后继续整理')
-    expect(page.locator('.inline-error')).not_to_contain_text('自动重试')
-    paused, enabled = False, False
-    goto('controller')
-    expect(page.locator('.inline-error')).to_contain_text('自动整理已关闭')
-    enabled, controller_phase = True, 'running'
-    goto('controller')
-    expect(page.get_by_role('button', name='保存配置', exact=True)).to_be_enabled()
-    goto('messages')
-    page.get_by_role('button', name='助理整理提示', exact=True).hover()
-    expect(page.get_by_role('dialog', name='助理整理详情')).to_contain_text('正在准备上下文或保存整理结果')
-    fits('running controller'); shot('messages-processing-detail')
-    checks.append('retry interval, paused/disabled distinction and editable running configuration displayed correctly')
-    page.unroute('**/api/state', controller_status)
 
     page.goto(base + '/shell'); page.wait_for_load_state('networkidle')
     tabs = page.get_by_role('tablist', name='工作模式')
     expect(tabs).to_have_count(1)
     before = tabs.bounding_box()
     navigation = page.get_by_role('navigation', name='工作导航')
-    assert navigation.get_by_role('button').all_text_contents() == ['消息', '待办事项', '更多']
+    assert navigation.get_by_role('button').all_text_contents() == ['消息', '待办事项', '记忆中心', '更多']
     expect(page.get_by_role('button', name='项目管理', exact=True)).to_have_count(0)
     navigation.get_by_role('button', name='更多', exact=True).click()
-    assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']
-    for label in ['执行记录','日历与会议','云文档','HikBot','设置','主控配置']:
+    assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','会议室投屏','设置']
+    for label in ['执行记录','设置','主控配置']:
         page.get_by_role('menuitem', name=label, exact=True).click()
         expect(page.get_by_role('menu')).to_have_count(0)
         navigation.get_by_role('button', name='更多', exact=True).click()
         expect(page.get_by_role('menuitem', name=label, exact=True)).to_have_attribute('aria-current','page')
     navigation.get_by_role('button', name='更多', exact=True).click()
-    checks.append('only messages and todos stay outside More; project management removed; all six folded pages open and preserve active state')
-    expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(2)
+    checks.append('primary navigation remains; retired integrations are absent; remaining pages open and preserve active state')
+    expect(page.locator('nav[aria-label="工作导航"] svg')).to_have_count(3)
     for _ in range(3):
         page.get_by_role('tab', name='DSH', exact=True).click()
         expect(tabs).to_have_count(1)
@@ -2658,7 +1781,7 @@ with sync_playwright() as p:
         page.get_by_role('tab', name='Work', exact=True).click()
         assert tabs.bounding_box() == before
     page.get_by_role('button', name='消息', exact=True).click()
-    page.frame_locator('iframe').locator('.work-overview').wait_for()
+    expect_message_placeholder(page.frame_locator('iframe'))
     page.get_by_role('button', name='收起或展开侧栏').click()
     assert tabs.bounding_box() == before
     expect(navigation.get_by_role('button', name='消息', exact=True).locator('svg')).to_be_visible()
@@ -2666,7 +1789,8 @@ with sync_playwright() as p:
     assert tabs.bounding_box() == before
     shot('host-shell-messages')
     checks.append('host contract: one persistent switch, 3 round trips stable, collapse/expand preserves Work icons, native DSH glyphs restored')
-    # New items accumulate outside the list; reload and Work reentry open todos.
+    # New items accumulate outside the list while an active work view is polling.
+    page.get_by_role('button', name='工作台设置', exact=True).click()
     badge = page.locator('.amr-todo-badge')
     expect(badge).to_have_count(0)
     def add_todo():
@@ -2686,7 +1810,7 @@ with sync_playwright() as p:
     add_todo()
     page.wait_for_timeout(6500)
     expect(badge).to_have_count(0)
-    page.get_by_role('button', name='消息', exact=True).click()
+    page.get_by_role('button', name='工作台设置', exact=True).click()
     add_todo()
     expect(badge).to_have_text('1', timeout=10000)
     page.get_by_role('tab', name='DSH', exact=True).click()
@@ -2734,36 +1858,15 @@ with sync_playwright() as p:
     standalone_nav.get_by_role('button', name='待办事项').click()
     expect(standalone_nav.locator('em')).to_have_count(0)
     expect(page.locator('.project-nav small')).to_have_count(0)
-    standalone_nav.get_by_role('button', name='消息', exact=True).click()
+    standalone_nav.get_by_role('button', name='设置', exact=True).click()
     add_todo()
     expect(standalone_nav.locator('em')).to_have_text('1', timeout=10000)
     checks.append('standalone menu shares persisted unseen count and hides all zero badges')
-    # Group blocking and mixed bulk actions use production workbench methods in the fixture.
+    # Mixed bulk actions use production workbench methods in the fixture.
     def reset_tasks():
-        page.request.post(base + '/amr-test-work/api/logout', data={})
-        page.request.post(base + '/amr-test-work/api/login', data={'username': 'fixture', 'network': 'blue'})
+        response = page.request.post(base + '/amr-test-work/api/fixture/reset', data={})
+        assert response.ok, response.text()
     reset_tasks()
-    goto('messages')
-    page.get_by_role('button', name='屏蔽此群', exact=True).click()
-    expect(page.get_by_role('button', name='解除屏蔽', exact=True)).to_be_visible()
-    expect(page.locator('.blocked-notice')).to_be_visible()
-    expect(page.locator('.inbox-item').filter(has_text='设备测试协作群')).to_have_count(0)
-    shot('blocked-group')
-    page.reload(); page.wait_for_load_state('networkidle')
-    page.get_by_role('button', name='全部会话', exact=False).click()
-    page.get_by_role('button', name='已屏蔽', exact=True).click()
-    expect(page.locator('.drawer-chats .chat-row')).to_have_count(1)
-    page.locator('.chat-choice').click()
-    expect(page.get_by_role('button', name='解除屏蔽', exact=True)).to_be_visible()
-    page.get_by_role('button', name='解除屏蔽', exact=True).click()
-    expect(page.get_by_role('button', name='屏蔽此群', exact=True)).to_be_visible()
-    state = page.request.get(base + '/amr-test-work/api/state').json()
-    assert state['blockedChatIds'] == []
-    page.reload(wait_until='networkidle')
-    page.get_by_role('button', name='全部会话', exact=False).click()
-    page.get_by_role('button', name='已屏蔽', exact=True).click()
-    expect(page.locator('.drawer-chats .chat-row')).to_have_count(0)
-    checks.append('group block removes inbox entry, survives reload, is discoverable and can be reversed')
 
     goto('todos')
     page.get_by_role('checkbox', name='全选当前可处理事项').check()
@@ -2878,7 +1981,8 @@ with sync_playwright() as p:
     frame.get_by_role('navigation', name='项目页面').get_by_role('button', name='项目设置', exact=True).click()
     expect(frame.get_by_role('button', name='保存执行模型')).to_be_visible()
     sections = frame.get_by_role('navigation', name='项目设置分类')
-    for section, heading in [('通道与会话', '关联会话'), ('自动处理', '自动处理规则'), ('项目记忆', '主控项目记忆'), ('常规', '执行模型')]:
+    assert sections.get_by_role('button').all_text_contents() == ['常规', '项目记忆']
+    for section, heading in [('项目记忆', '主控项目记忆'), ('常规', '执行模型')]:
         sections.get_by_role('button', name=section, exact=True).click()
         expect(frame.get_by_role('heading', name=heading, exact=True)).to_be_visible()
     expect(frame.locator('.project-preferences .settings-card')).to_have_count(0)

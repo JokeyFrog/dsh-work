@@ -1,8 +1,10 @@
 ---
-status: current
+status: historical
 updated: 2026-11-19
 ---
 # HikBot 集中网关
+
+> 已退役。下文记录旧版本实现；当前 Work 消息页仅占位，OA/HikLink/HikBot 不再接入。
 
 本地普通项目首次连接 HikBot 时，开场语与 `/help` 使用同一份 Markdown 命令清单，列出待办、进度及项目对话的操作。每次关联只介绍一次。见[网关契约](../../../docs/hikbot-platform-gateway.md#归属恢复与去重)与[开场语验证](../history/20261119-hikbot-welcome-commands.md)。
 

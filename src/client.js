@@ -4,18 +4,16 @@ window.__ModuleLoader__.load({
     const React = require("react"), h = React.createElement;
     const {HoverCard, HoverCardGroup, Menu, MenuItemButton, Tooltip, MarkdownText, IconFolderOpenRegular, IconFolderCloseRegular,
       IconTriangleRightFillRegular, IconNewChatOutlineRegular, IconEllipsisOutlineRegular, IconQueueOutlineRegular,
-      IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconAlarmClockOutlineRegular,
-      IconDeliverDocRegular, IconSettingsOutlineRegular, Button} = require("@deepseek-ai/dsh-client-ui-primitives");
+      IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular,
+      IconSettingsOutlineRegular, Button} = require("@deepseek-ai/dsh-client-ui-primitives");
     const navigationGlyph = (props, children) => h("svg",{...props,width:props.size ?? 16,height:props.size ?? 16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},...children);
     const MemoryIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
-    const BotIcon = props => navigationGlyph(props,[h("rect",{key:"head",x:4,y:7,width:16,height:13,rx:3}),h("path",{key:"antenna",d:"M12 3v4M9 3h3M1 13h3m16 0h3M9 17h6"}),h("circle",{key:"left-eye",cx:9,cy:12,r:1}),h("circle",{key:"right-eye",cx:15,cy:12,r:1})]);
     const CastIcon = props => navigationGlyph(props,[h("rect",{key:"screen",x:3,y:3,width:18,height:13,rx:2}),h("path",{key:"cast",d:"M7 21h10M12 16v5M9 9l3-3 3 3M12 6v7"})]);
     const UpdateIcon = props => navigationGlyph(props,[h("path",{key:"download",d:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"})]);
-    const LogoutIcon = props => navigationGlyph(props,[h("path",{key:"door",d:"M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"}),h("path",{key:"exit",d:"M9 12h12m-4-4 4 4-4 4"})]);
     const menuIcons = {memory:MemoryIcon, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
-      runs:IconClockOutlineRegular, calendar:IconAlarmClockOutlineRegular, documents:IconDeliverDocRegular,
-      bots:BotIcon, cast:CastIcon, settings:IconSettingsOutlineRegular};
-    const workPanels = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["calendar","日历与会议"],["documents","云文档"],["bots","HikBot"],["cast","会议室投屏"],["settings","设置"]];
+      runs:IconClockOutlineRegular,
+      cast:CastIcon, settings:IconSettingsOutlineRegular};
+    const workPanels = [["messages","消息"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["cast","会议室投屏"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "todos", projects: [], account: undefined }, previous;
@@ -127,7 +125,9 @@ window.__ModuleLoader__.load({
           if (!state.cast) void runCast();
           return;
         }
+        const wasMessages = state.view === "messages";
         navigation++; publish({view, projectId, todoFilter, todoOpening:view === "todos" ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
+        if (wasMessages && view !== "messages") void refresh().catch(() => {});
       };
       const refresh = async () => {
         const s = await api("navigation");
@@ -145,7 +145,7 @@ window.__ModuleLoader__.load({
         try {
           const s = await refresh(), p = s.projects.find(p => p.controller);
           if (state.mode !== "amr" || navigation !== request) return;
-          if (s.botAuthenticated && p?.chatSessionId) {
+          if (p?.chatSessionId) {
             publish({view:"controller",continuousSession:p.chatSessionId});
             ctx.uiWorkspace.openSession(p.chatSessionId);
           } else showPage("controller");
@@ -221,10 +221,10 @@ window.__ModuleLoader__.load({
             : "下载后在需要投屏的 Windows 电脑打开程序，无需安装 DSH。适用于 Windows 10/11（x86/x64）。"
           : cast.phase === "checking" ? "正在检查本机投屏组件…"
           : cast.phase === "starting" ? "正在启动投屏…"
-          : cast.phase === "installing" ? "正在从公司 GitLab 下载并安装，完成后将自动启动投屏，请稍候。"
+          : cast.phase === "installing" ? "正在从 GitHub 下载并安装，完成后将自动启动投屏，请稍候。"
           : cast.phase === "unavailable" ? unavailable
           : cast.phase === "error" ? "操作未完成，请检查下方错误后重试。"
-          : "本机尚未安装投屏组件。点击下方按钮，从公司 GitLab 下载并安装后自动启动投屏。";
+          : "本机尚未安装投屏组件。点击下方按钮，从GitHub 下载并安装后自动启动投屏。";
         return h("dialog",{ref:dialog,tabIndex:-1,role:"dialog","aria-modal":true,"aria-labelledby":"amr-cast-title","aria-describedby":"amr-cast-description","aria-busy":busy,className:"amr-cast-dialog",onCancel:event=>{event.preventDefault();closeCast();}},
           h("style",null,`
             .amr-cast-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:24px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
@@ -316,9 +316,6 @@ window.__ModuleLoader__.load({
             .amr-update-button{box-sizing:border-box;flex-shrink:0;display:inline-flex;align-items:center;gap:4px!important;height:28px!important;min-height:28px!important;padding:3px 7px!important;border:1px solid var(--dsw-alias-border-l3,#0000001f)!important;border-radius:var(--dsw-radius-sm,8px)!important;font:12px/20px var(--dsw-font-family,system-ui)!important;color:var(--dsw-alias-label-secondary,#61666b)!important;background:transparent!important}.amr-update-button[data-available=true]{color:var(--dsw-alias-state-info-primary,#4d7cfe)!important;border-color:color-mix(in srgb,currentColor 28%,transparent)!important;background:color-mix(in srgb,currentColor 6%,transparent)!important}.amr-update-button:disabled{opacity:.6;cursor:wait}
             .amr-account-actions{display:flex;align-items:center;gap:6px;padding:8px}
             .amr-account-name{flex:1;min-width:0;height:28px;padding:4px 6px;border:0;border-radius:var(--dsw-radius-sm,8px);font:13px/20px var(--dsw-font-family,system-ui);background:transparent;color:var(--dsw-alias-label-primary,CanvasText);white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-            .amr-account-actions>.amr-logout-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:28px!important;min-width:28px!important;height:28px!important;min-height:28px!important;padding:0!important;border:1px solid var(--dsw-alias-border-l3,#0000001f)!important;border-radius:var(--dsw-radius-sm,8px)!important;box-shadow:none;background:transparent!important;color:var(--dsw-alias-label-secondary,#61666b)!important}
-            .amr-account-actions>.amr-logout-button:is(:hover,:focus-visible):not(:disabled){background:var(--dsw-alias-interactive-bg-hover,#e9edf3)!important}.amr-account-actions>.amr-logout-button:disabled{opacity:.5;cursor:wait}
-            .amr-account-actions>.amr-logout-button:focus-visible{outline:2px solid var(--dsw-alias-label-secondary,#61666b);outline-offset:2px}
             body:has(.amr-mode-tabs[data-mode="amr"]) :focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog):focus,
             :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :focus{outline:none;box-shadow:none}
@@ -559,7 +556,7 @@ window.__ModuleLoader__.load({
       });
       decorate("sidebar", NativeSidebar => {
         function Sidebar(props) {
-          const {mode,view,account,logoutError,loggingOut,newTodos} = useMode();
+          const {mode,view} = useMode();
           const panels = props.usePanels(x=>x), pins=props.useEntryPins(x=>x), actions=props.useEntryActions(x=>x), panel=props.usePanelInfo(x=>x);
           const entries = workPanels.map(([id,label])=>({id,label}));
           return h(NativeSidebar,{...props,
@@ -572,9 +569,8 @@ window.__ModuleLoader__.load({
             renderSlot: (name, options, selection)=>mode==="amr" && name==="sidebar.panellist.actions"
               ? options.entries.filter(e=>!["messages","todos","memory"].includes(e.id)).map(e=>h(MenuItemButton,{key:e.id,current:e.active,icon:h(menuIcons[e.id],{size:16}),onSelect:()=>{options.onDismiss();options.onOpen(e.id);}},e.label))
               : mode==="amr" && name==="sidebar.settings" ? h("div",{className:"amr-account-actions"},
-              h("button",{className:"amr-account-name",onClick:()=>showPage("settings"),title:account?.username ?? "登录 OA"},account?.username ?? "登录 OA"),
-              h(UpdateButton),
-              account && h(Button,{variant:"outline",className:"amr-logout-button","aria-label":"退出登录",disabled:loggingOut,"aria-busy":loggingOut,onClick:async()=>{publish({loggingOut:true,logoutError:undefined});try{await api("logout",{});await refresh();showPage("settings");}catch(e){publish({logoutError:e.message});}finally{publish({loggingOut:false});}},title:"退出登录"},h(LogoutIcon,{size:16})),logoutError && h("span",{role:"alert"},logoutError)) : props.renderSlot(name,options,selection),
+              h("button",{className:"amr-account-name",onClick:()=>showPage("settings"),title:"工作台设置"},"工作台设置"),
+              h(UpdateButton)) : props.renderSlot(name,options,selection),
             t: (key,...args)=>mode==="amr"&&["session.new","session.new.label"].includes(key)?"打开主控对话":props.t(key,...args),
           });
         }
@@ -737,49 +733,11 @@ window.__ModuleLoader__.load({
         window.addEventListener("message",receive);
         return ()=>window.removeEventListener("message",receive);
       });
-      ctx.inject(["remote", "remote.session"], child => child.effect(() => {
-        const downloads = new Set();
-        const savedDownloads = new Map();
-        let downloadOwner;
-        const receive = async event => {
-          const data=event.data;
-          if (event.origin!==location.origin || !["amr-test-work/download-file","amr-test-work/reveal-file","amr-test-work/open-file"].includes(data?.type) ||
-            typeof data.id!=="string" || data.id.length>100 || typeof data.key!=="string" || data.key.length>1000 ||
-            ![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source) || downloads.has(data.id)) return;
-          downloads.add(data.id);
-          const owner=state.account?.username;
-          if(downloadOwner!==owner){savedDownloads.clear();downloadOwner=owner;}
-          const action=data.type==="amr-test-work/open-file" ? "open" : data.type==="amr-test-work/reveal-file" ? "reveal" : "download";
-          const responseType="amr-test-work/"+action+"-result";
-          try {
-            if(!owner)throw Error("请登录后操作文件");
-            if(action!=="download"){
-              const saved=savedDownloads.get(data.key);
-              if(!window.dshDesktop?.fileActions || saved?.owner!==owner)throw Error("请先在当前客户端下载文件");
-              const result=await child.remote.session.openWorkspacePath({path:saved.path,action});
-              if(!result.ok)throw Error(action==="open" ? "无法打开文件，请检查文件是否存在后重试" : "无法打开所在文件夹，请重新下载后重试");
-              event.source.postMessage({type:responseType,id:data.id,status:action==="open" ? "opened" : "revealed"},event.origin);
-              return;
-            }
-            const result=await saveOriginal("files/content?key="+encodeURIComponent(data.key),typeof data.name==="string" ? data.name.slice(0,200) : "附件");
-            if(state.account?.username!==owner)throw Error("账号已变化，请重新下载");
-            const canReveal=result.status==="saved" && typeof result.path==="string" && result.path.length>0 &&
-              !!window.dshDesktop?.fileActions;
-            if(canReveal)savedDownloads.set(data.key,{owner,path:result.path});
-            event.source.postMessage({type:responseType,id:data.id,status:result.status,canReveal},event.origin);
-          } catch(error) {event.source.postMessage({type:responseType,id:data.id,error:error.message},event.origin);}
-          finally {downloads.delete(data.id);}
-        };
-        window.addEventListener("message",receive);
-        return ()=>window.removeEventListener("message",receive);
-      }));
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/open-pending-todos", "amr-test-work/open-owner-todos"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="amr-test-work 智能测试工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}
-          if (event.data.type === "amr-test-work/open-owner-todos") {showPage("todos",undefined,"owner");return;}
-          if (event.data.type === "amr-test-work/open-pending-todos") {showPage("todos",undefined,"pending");return;}
           if (event.data.type === "amr-test-work/open-controller") {void openController();return;}
           if (typeof event.data.sessionId === "string") {navigation++; publish({view:"controller",continuousSession:undefined});ctx.uiWorkspace.openSession(event.data.sessionId);void refresh().catch(()=>{}); }
         };
@@ -787,7 +745,7 @@ window.__ModuleLoader__.load({
         return ()=>window.removeEventListener("message",open);
       });
       ctx.effect(() => {
-        const timer = setInterval(()=>{if(state.mode === "amr")void refresh().catch(()=>{});},3000);
+        const timer = setInterval(()=>{if(state.mode === "amr" && state.view !== "messages")void refresh().catch(()=>{});},3000);
         return ()=>{navigation++;publish({mode:"dsh"});clearInterval(timer);};
       });
       queueMicrotask(()=>switchMode("amr"));

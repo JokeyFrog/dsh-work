@@ -4,14 +4,12 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { Store } from "./store.js";
-import { Hiklink } from "./hiklink.js";
 import { Cloud } from "./cloud.js";
 import { DshHost } from "./dsh.js";
 import type { CodexInputSdk } from "./codex-input.js";
 import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
-import { OaAuth } from "./oa-auth.js";
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
@@ -37,11 +35,11 @@ export const inject = [
   "settings",
   "profileContext",
 ];
-export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerify?: boolean } = {}) {
+export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const root = config.dataDir ?? join(homedir(), ".dsh", "hikwork");
   const store = new Store(root);
-  const updates = new PluginUpdates(root, packageRoot, ctx.profileContext?.dir ?? join(homedir(), ".dsh", "profiles", "desktop"), { verifyCertificate: config.gitlabTLSVerify ?? true });
+  const updates = new PluginUpdates(root, packageRoot, ctx.profileContext?.dir ?? join(homedir(), ".dsh", "profiles", "desktop"));
   await updates.init();
   ctx.effect(() => () => updates.stop());
   let codexSdk: CodexInputSdk | undefined;
@@ -69,7 +67,7 @@ export async function apply(ctx: any, config: { dataDir?: string; gitlabTLSVerif
   const credentials = dshCredentialEntries(ctx.credentials);
   const workbench = new Workbench(
     store,
-    new Hiklink(join(root, "hiklink"), packageRoot, undefined, new OaAuth(join(root, "hiklink"), fetch, credentials)),
+    undefined,
     host,
     new Cloud(root),
     packageRoot,

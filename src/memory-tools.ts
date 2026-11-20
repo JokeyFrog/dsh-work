@@ -24,7 +24,7 @@ export class MemoryTools {
   private agents = new Map<string, { key: string; dispose: (() => void)[] }>();
   constructor(private w: Workbench, private ctx: any) {}
   private controller(agent: any) {
-    this.w.handoff?.signal.throwIfAborted();
+    this.w.controllerSignal.throwIfAborted();
     if (!agent || this.w.controller.project?.chatSessionId !== agent.id || !this.w.s.account || memoryPaused(this.w.s)) throw Error('记忆中心查询仅能由当前主控对话执行');
   }
   private clear(id: string) {
@@ -37,7 +37,9 @@ export class MemoryTools {
     if (target.kind !== 'local' || this.w.s.account?.username !== owner || memoryPaused(this.w.s) ||
         !this.w.s.projects.includes(project) || !preparing && !this.ctx.workspaceRegistry?.list().some((workspace: any) =>
           String(workspace.id) === target.workspaceId && workspace.sessionIds?.includes(agent.id))) return [];
-    const installed = await this.w.memory.installedServices(project.id, target.workspaceId, target.path, owner);
+    const platformOwner = this.w.memory.username;
+    if (!platformOwner) return [];
+    const installed = await this.w.memory.installedServices(project.id, target.workspaceId, target.path, platformOwner);
     if (!installed.size) return [];
     const cwd = await realpath(await this.ctx.workingDirectory.ensure(agent, signal));
     if (cwd !== await realpath(target.path)) return [];
@@ -144,7 +146,7 @@ export class MemoryTools {
               !this.w.s.projects.includes(project) || !this.ctx.workspaceRegistry?.list().some((row: any) => project.target.kind === 'local' && String(row.id) === project.target.workspaceId && row.sessionIds?.includes(agent.id))) throw Error('项目或账号已变化，或记忆服务已撤销');
           const q = querySchema.parse(input);
           return q.tool === 'tools/list' ? this.w.memory.rpc(url.pathname as '/mcp', 'tools/list', {}, exec.signal, false, owner)
-            : this.w.memory.call(url.pathname as '/mcp', q.tool, q.arguments, exec.signal, owner);
+            : this.w.memory.call(url.pathname as '/mcp', q.tool, q.arguments, exec.signal);
         }));
       }
     }

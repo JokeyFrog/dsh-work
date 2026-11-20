@@ -1,8 +1,10 @@
 ---
-status: current
+status: historical
 updated: 2026-11-19
 ---
 # HikBot 平台网关与主控对话同步
+
+> 已退役。下文记录旧版本实现；当前 Work 消息页仅占位，OA/HikLink/HikBot 不再接入。
 
 本契约实现用户确认的统一通道方案，适用于 amr-test-work 0.2.0 / DSH 0.2.1-rc.5；需配套 amr-intellitest-platform 的 20261103_01 数据库迁移及网关版本。验证见[本地记录](verification/2026-11-03-hikbot-platform-gateway.md)。
 

@@ -8,7 +8,7 @@
     },
     "docs/agents/issue-tracker.md": {
       "status": "accepted",
-      "reason": "User approved GitLab and configuration draft"
+      "reason": "Migrated dsh-work issue tracking and PR workflow to GitHub"
     },
     "docs/agents/domain.md": {
       "status": "accepted",
@@ -78,6 +78,111 @@
       "path": "vendor/hiklink-cli/bin/vendor/HikLink-cli-darwin-x64",
       "reason": "2026-11-13 原生凭据迁移后，当前发布不再复制或调用官方旧认证二进制；2026-11-06 验收中的路径仅为历史证据。",
       "evidence": "vendor/PROVENANCE.md"
+    },
+    {
+      "path": "web/composer.tsx",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "web/work-overview.tsx",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "web/attachments.tsx",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "web/pixel-agent.tsx",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "web/image-preview.tsx",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "vendor/PROVENANCE.md",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "vendor/hiklink-cli/src/auth.mjs",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "vendor/hiklink-cli/src/cli.mjs",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "vendor/hiklink-cli/bin/hiklink.mjs",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "src/oa-auth.ts",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/auth.test.mjs",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/composer_queue_browser.py",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/reply_suggestions_browser.py",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/message_polish_browser.py",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/message_scroll_browser.py",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/hiklink-output.test.ts",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "tests/dsh-file-download-contract.mjs",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "native/CloudLogin.swift",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "src/bots.ts",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "src/documents.ts",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "vendor/hiklink-cli",
+      "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
     }
   ],
   "external_scopes": [
@@ -197,6 +302,22 @@
       "repository": "git@iris.hikvision.com.cn:chenzhijie5/amr-test-work.git",
       "commit": "f9d5d4e0ff1725b62dabd54240d9600a33ab90c6",
       "reason": "The independent landing audit pins runtime source selectors to the reviewed merge commit; later fixes must not reinterpret these historical observations as current line positions."
+    },
+    {
+      "source": "docs/agents/issue-tracker.md",
+      "prefixes": [
+        "triage-labels.md"
+      ],
+      "repository": "github:JokeyFrog/czj-home",
+      "reason": "Shared content is owned by czj-home via local symlink; project index does not follow external symlinks."
+    },
+    {
+      "source": "codegraph/knowledge/current/development-tooling.md",
+      "prefixes": [
+        "../../../docs/agents/triage-labels.md"
+      ],
+      "repository": "github:JokeyFrog/czj-home",
+      "reason": "Shared content is owned by czj-home via local symlink; project index does not follow external symlinks."
     }
   ]
 }

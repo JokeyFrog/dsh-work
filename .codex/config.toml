@@ -12,9 +12,3 @@ command = "node"
 args = ["scripts/codegraph/knowledge.mjs", "serve"]
 startup_timeout_sec = 120
 
-[mcp_servers.environment-transfer]
-required = true
-command = "node"
-args = [".agents/skills/environment-operations/scripts/start-transfer.mjs"]
-startup_timeout_sec = 120
-tool_timeout_sec = 3600

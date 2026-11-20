@@ -55,7 +55,7 @@ DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时�
 
 0.3.4 包含 [Windows Codex 环境与运行统计](project-harness.md#windows-shell-与运行统计2026-11-17)：设置可自动发现已安装的 PowerShell 7+ 或手动选择路径，Codex 对话显示原生轮数、步骤、速度、累计 token、缓存与上下文。其余包含 0.3.3 发布后已合入的消息附件下载及打开改进。版本来源、发布及 Windows 桌面验收以[发布验证](verification/2026-11-17-workbench-034-release.md)实际回执为准。
 
-工作台 0.3.0 引入 GitLab 更新。首版按 [README](../README.md#安装) 安装一次。当前源码在 Work 用户名右侧显示运行版本，发现更新时显示下载图标和目标版本号，例如“更新至 v0.3.10”。入口为 28px 紧凑尺寸，与账号行的退出图标按钮等高，见[账号行验收](verification/2026-11-17-sidebar-account-row.md)。点击版本入口会立即重新检查 GitLab，直接下载、校验并准备最新稳定版的完整包，窗口展示版本对照、下载百分比及安装进度，完成后显示带边框的“知道了”和“待重启”；正常退出并重新打开 DSH 后生效。更新期间保留旧目录、回滚链接和安装配置备份，业务数据和宿主模型配置不参与切换。网页操作更新的是 DSH 后台主机的插件。界面与[更新窗口验证](verification/2026-11-16-project-upgrade-ui.md)同步，已发布包的界面仍以对应 Release 为准。
+工作台 0.3.0 首次支持在线更新；上文旧版本链接仅供核对历史发布。当前源码首次按 [README](../README.md#安装) 安装。Work 用户名右侧显示运行版本；发现新版本时显示下载图标和目标版本号。点击版本入口会立即重新检查 GitHub，下载、校验并准备最新稳定版的完整包；窗口显示版本、下载和安装进度，完成后提示“待重启”。正常退出并重新打开 DSH 后生效。更新保留旧目录、回滚链接和安装配置备份，不切换业务数据及宿主模型配置；网页操作更新的是 DSH 后台主机。布局与历史验收见[账号行](verification/2026-11-17-sidebar-account-row.md)和[更新窗口](verification/2026-11-16-project-upgrade-ui.md)。
 
 ## 0.3.5 历史稳定分发（2026-11-17）
 
@@ -83,19 +83,19 @@ DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时�
 
 ## 统一系统能力
 
-[平台能力](../src/platform.ts)统一 Mac/Windows、路径分隔、可执行后缀、目录链接类型、平台登录和投屏能力；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。投屏仍只提供 Windows x86/x64 组件，平台 SSO 窗口仍为 Mac 功能；统一识别不改变这些组件本身的支持范围。客户端只用宿主提供的 data-platform 处理自身窗口布局，不用浏览器系统推断后台主机。
+[平台能力](../src/platform.ts)统一 Mac/Windows 的路径、可执行后缀、目录链接类型和投屏能力；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。投屏仍只提供 Windows x86/x64 组件。客户端用宿主提供的 data-platform 处理窗口布局，不用浏览器系统推断后台主机。
 
 Codex 检查 PATH、Mac 常用位置、Windows npm/pnpm 目录与用户 `.local/bin`。支持原生 exe、npm/pnpm 的 cmd/ps1 入口及绝对路径 AMR_CODEX_BIN。Windows 命令脚本只用于定位官方 codex.js，由 Node 启动官方入口，不把脚本文本交给命令解释器。保留 Codex 原生 app-server、权限、工具、skills/MCP、审批和压缩。源码安装和更新均使用 Windows junction，避免依赖管理员创建目录符号链接。
 
 ## 版本来源和包
 
-固定仓库为公司 GitLab 的 chenzhijie5/amr-test-work（项目 ID 9123）。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定 Release，按数值版本选取，忽略投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台每十五分钟可自动检查一次。用户点击版本入口会立即检查，即使页面仍显示上次的结果。一次操作只下载一个 ZIP。若已有待重启版本，新检查只考虑比它更高的版本。新包通过校验后替换已准备的安装，正常重启一次即可加载。检查或安装失败会保留原安装入口。
+固定仓库为私有 GitHub [JokeyFrog/dsh-work](https://github.com/JokeyFrog/dsh-work)。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定已发布 Release，按数值版本选取，忽略草稿、投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台每十五分钟检查一次；点击更新立即重查，一次只下载一个 ZIP。若已有待重启版本，只考虑更高版本。检查或安装失败保留原安装入口。
 
-Generic Package 名称为 dsh-amr-test-work，每版包含 `dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes 和 sha256。ZIP 不超过 100 MB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证包身份、版本、提交、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
+Release 必须带两个已上传资产：`dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes、sha256；commit 必须等于 Release 标签实际指向的提交（支持附注标签，不信任可变的 `target_commitish` 分支名）。ZIP 不超过 100 MiB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MiB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证身份、版本、提交、字节数、SHA256、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
 
-下载只访问固定 GitLab HTTPS 地址，拒绝跳转。需要认证时沿用现有 Git 凭据管理器，凭据留在后台。清单提交须与 GitLab Release 的提交一致。更新为单飞，独占锁避免重复切换；安装配置并发变化时停止本次更新。配置提交失败恢复原链接和 manifest，保留备份。下载或校验失败可从原按钮重试。
+在 DSH 后台主机设置有该仓库读取权限的 `GH_TOKEN` / `GITHUB_TOKEN`，或使用同一账户通过 `gh auth login --hostname github.com` 登录。凭据仅发往固定 GitHub API。资产允许一次 HTTPS 跳转到 GitHub 指定的资产 CDN，不转发凭据。始终验证 HTTPS 证书，使用 Node 默认及系统 CA，也支持启动前配置 `NODE_EXTRA_CA_CERTS`。没有发布匹配的稳定版时不提示更新；缺少读取权限，或新版本缺少所需资产时会明确报错。不会回退旧站点；源码安装仍可用。
 
-用户确认允许忽略公司 GitLab 证书校验，因此随包配置 `gitlabTLSVerify: false`，仅应用于固定 HTTPS 主机和项目 9123 API；拒绝其他主机、其他项目和 URL 归一化后越界的地址，其他产品连接继续沿用自身设置。需要严格证书验证时将该配置改为 true；读取 Node 默认和系统 CA，也支持启动前配置 `NODE_EXTRA_CA_CERTS`。包的版本、Release 提交、大小和 SHA256 校验始终执行。
+更新为单飞，并使用独占锁。安装配置并发变化时停止；提交失败恢复原链接和配置清单，保留备份。下载或校验失败可从原按钮重试。
 
 ## 接口
 
@@ -119,15 +119,13 @@ pnpm run release:prepare
 pnpm run release:publish
 ```
 
-发布机需要 Node.js 22.16+、npm、Git、已认证的 glab 和 Python 3（Mac 命令 python3，Windows 命令 python）；Mac 还需要 Xcode Command Line Tools。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序一同装入包；Mac 构建会生成 arm64/x64 通用登录组件，清单声明 Mac 两种架构及 Windows x64/ARM64。Windows 构建只声明 Windows 目标。
+发布机需要 Node.js 22.16+、npm、Git、GitHub CLI 和 Python 3（Mac 命令 python3，Windows 命令 python）。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序装入包；使用本地已验证投屏制品，缺失时从固定 GitHub Release 读取，校验不符或缺少资产则停止。清单声明 macOS/Windows 两个平台的 x64 与 ARM64，包不带宿主专用登录组件。
 
-publish 要求制品对应当前提交且该提交已进入最新查询的远端 develop。元数据沿用已有 glab 认证；发布脚本先上传并回读校验 ZIP 与清单，再创建指向精确提交的 Release，已有相同包可以复核，不覆盖同版本的不同内容。制品和发布结果在忽略目录 `.runtime/plugin-releases/<版本>/`。发布包与本机 DSH 重载是两个操作。
+publish 要求制品对应当前提交且该提交已进入本次查询的远端 develop。使用具有该私有仓库 Contents 写权限的 GitHub 认证；创建指向精确提交的 Release 草稿，串行上传并逐字节回读 ZIP 与清单，再发布草稿，最后确认标签提交。重试只复用已回读一致的资产，不覆盖不同内容或修改已发布版本。制品和回执在忽略目录 `.runtime/plugin-releases/<版本>/`。发布与本机 DSH 重载分开执行。
 
-**发布文件上传必须限速 8000 kbit/s（十进制 1,000,000 字节/秒）**，适用于 ZIP、清单及手工中断恢复。`release:publish` 统一经过[发布传输](../scripts/release-upload.ts)，用 Node 原生流按块等待后发送，顺序上传两项文件；背压或等待不会积攒后续突发额度。上限固定于代码，发布日志显示限速，published.json 记录 `uploadLimitBytesPerSecond`。
+**发布文件上传必须限速 8000 kbit/s（十进制 1,000,000 字节/秒）**，适用于 ZIP、清单及手工中断恢复。`release:publish` 统一经过[发布传输](../scripts/release-upload.ts)，用 Node 流按块等待后发送；背压不会积攒后续突发额度。上传只调用固定 GitHub Release API，验证证书并拒绝跳转。HTTP 或网络失败时保留草稿及本地制品；先核对草稿和资产再重试。上限固定于代码，发布日志显示限速，published.json 记录 `uploadLimitBytesPerSecond`。历史限速边界见[固定限速记录](verification/2026-11-16-release-upload-rate-limit.md)。
 
-上传使用现有 Git 凭据管理器，认证仅留在内存；元数据和远端回读继续使用 glab。目标仍限于固定公司 GitLab 项目/包地址，沿用该地址现有证书配置，拒绝跳转；HTTP 或网络失败停止发布并保留制品。同版本一致性、完整字节回读及 Release 源提交验证继续执行。限速实际传输和恢复边界验证见[固定限速记录](verification/2026-11-16-release-upload-rate-limit.md)。
-
-官方接口：[Releases](https://docs.gitlab.com/api/releases/)、[Generic Packages](https://docs.gitlab.com/user/packages/generic_packages/)。
+官方接口：[Releases](https://docs.github.com/en/rest/releases/releases)、[Release assets](https://docs.github.com/en/rest/releases/assets)、[Git refs](https://docs.github.com/en/rest/git/refs)。
 
 ## Windows 后续实机验收
 

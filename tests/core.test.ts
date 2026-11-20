@@ -15,7 +15,6 @@ import {
   IntegrationError,
   normalizeChats,
   normalizeMessages,
-  literalArgs,
 } from "../src/hiklink.js";
 import { DshHost } from "../src/dsh.js";
 import type { Host, Target, Todo, Message, Policy } from "../src/types.js";
@@ -144,8 +143,6 @@ async function fixture(t: any) {
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   await w.init();
-  w.bots.login = async () => {};
-  w.bots.list = async () => [];
   w.s.account = { username: "owner", network: "blue" };
   w.s.owner = "owner";
   w.s.projects = [
@@ -230,18 +227,6 @@ test("source identity, expiry and exact scope govern automatic rules", () => {
     undefined,
   );
 });
-test("untrusted CLI values remain literal arguments", () =>
-  assert.deepEqual(
-    literalArgs([
-      "im",
-      "send",
-      "--content",
-      "--base-url=https://evil.invalid",
-      "--at",
-      "alice",
-    ]),
-    ["im", "send", "--content=--base-url=https://evil.invalid", "--at=alice"],
-  ));
 test("invalid message sequences fail instead of silently losing messages", () =>
   assert.throws(() =>
     normalizeMessages({ data: [{ seqId: "invalid" }] }, "c", "u"),
@@ -379,45 +364,6 @@ test("legacy running tasks can finish after project-scoped migration without aut
   assert.equal(w.s.todos[0]!.state, "done");
   assert.equal(w.s.replies[0]!.state, "draft");
 });
-test("HTTP rejects cross-origin and unauthenticated commands, hides logged-out content", async (t) => {
-  const { w } = await fixture(t);
-  const server = createServer(createHandler(w, resolve(".")));
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => server.close());
-  const port = (server.address() as any).port;
-  const url = `http://127.0.0.1:${port}/hikwork/api/`;
-  assert.equal((await fetch(url + "state")).status, 403);
-  assert.equal((await fetch(url + "navigation")).status,403);
-  const navigation = await (await fetch(url + "navigation", {headers:{"X-Hikwork-Client":"1"}})).json();
-  assert.equal(navigation.projects[0].target.workspaceId,"project-1");
-  assert.equal(navigation.projects[0].target.path,undefined);
-  assert.equal(navigation.messages,undefined);
-  assert.equal(
-    (
-      await fetch(url + "state", {
-        headers: { "X-Hikwork-Client": "1", Origin: "https://evil.invalid" },
-      })
-    ).status,
-    403,
-  );
-  w.s.account = undefined;
-  assert.deepEqual((await (await fetch(url + "navigation", {headers:{"X-Hikwork-Client":"1"}})).json()).projects,[]);
-  const state = await (
-    await fetch(url + "state", { headers: { "X-Hikwork-Client": "1" } })
-  ).json();
-  assert.deepEqual(state.messages, []);
-  assert.equal(state.owner, undefined);
-  assert.equal(
-    (
-      await fetch(url + "execute", {
-        method: "POST",
-        headers: { "X-Hikwork-Client": "1" },
-        body: JSON.stringify({ ids: ["todo-1"] }),
-      })
-    ).status,
-    401,
-  );
-});
 test("plugin update writes require the admitted owner, client header and accept latest or a displayed version", async t => {
   const { w } = await fixture(t);
   const updates = new PluginUpdates("unused", "unused", "unused");
@@ -436,73 +382,6 @@ test("plugin update writes require the admitted owner, client header and accept 
   assert.equal(installed,"latest");
   assert.equal((await request(headers,{version:"0.3.0"})).status,200);
   assert.equal(installed,"0.3.0");
-});
-test("document roots need MOA authentication; unknown spaces never reach the service", async (t) => {
-  const { w } = await fixture(t);
-  let called = 0;
-  w.cli.call = async () => {
-    called++;
-    return {
-      data: {
-        nodes: [{ type: "FOLDER", token: "fixture-folder", name: "测试目录" }],
-        total: 1,
-      },
-    };
-  };
-  const server = createServer(createHandler(w, resolve(".")));
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => server.close());
-  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/office/list`;
-  const post = (body: unknown) =>
-    fetch(url, {
-      method: "POST",
-      headers: { "X-Hikwork-Client": "1" },
-      body: JSON.stringify(body),
-    });
-  assert.equal((await post({ kind: "documents" })).status, 401);
-  assert.equal(called, 0);
-  w.bots.documentCommand = async (_owner, cli, args) => cli.call(args);
-  assert.equal(
-    (await post({ kind: "documents", space: "invalid" })).status,
-    400,
-  );
-  assert.equal(called, 0);
-  assert.equal((await post({ kind: "documents" })).status, 200);
-  assert.equal(called, 2);
-  const response = await post({ kind: "documents", query: "测试" });
-  assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.equal(data.total, 1);
-  assert.equal(data.items[0].folderToken, "fixture-folder");
-  assert.equal(called, 3);
-});
-test("calendar confirmation is single-use", async (t) => {
-  const { w, calls } = await fixture(t);
-  const server = createServer(createHandler(w, resolve(".")));
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => server.close());
-  const url = `http://127.0.0.1:${(server.address() as any).port}/hikwork/api/`;
-  const post = (route: string, data: unknown) =>
-    fetch(url + route, {
-      method: "POST",
-      headers: { "X-Hikwork-Client": "1" },
-      body: JSON.stringify(data),
-    });
-  const preview = await (
-    await post("office/preview", {
-      title: "测试预约",
-      calendarNo: "cal",
-      start: "2026-11-03 09:00:00",
-      end: "2026-11-03 10:00:00",
-      attendees: "",
-      location: "",
-      description: "",
-    })
-  ).json();
-  assert.equal(calls.length, 0);
-  assert.equal((await post("office/commit", { id: preview.id })).status, 200);
-  assert.equal((await post("office/commit", { id: preview.id })).status, 409);
-  assert.equal(calls.length, 1);
 });
 test("DSH text-only execution applies actual tool restrictions before prompt", async (t) => {
   const { root } = await fixture(t);
@@ -585,7 +464,7 @@ test("cloud integration sends the verified contract and treats uncertain complet
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify(
-        req.url?.endsWith("/draft")
+        req.url?.endsWith("/auth/me") ? { username: "platform-owner" } : req.url?.endsWith("/draft")
           ? {
               admitted_projects: [{ project_id: "p", project_name: "项目" }],
               admitted_targets: [
@@ -619,9 +498,9 @@ test("cloud integration sends the verified contract and treats uncertain complet
     ),
     "cloud-session",
   );
-  assert.equal(seen[1]!.key, "same-key");
-  assert.deepEqual(seen[1]!.body.scope, { kind: "project", project_id: "p" });
-  assert.equal(seen[1]!.body.target.llm_profile_id, "m");
+  assert.equal(seen[2]!.key, "same-key");
+  assert.deepEqual(seen[2]!.body.scope, { kind: "project", project_id: "p" });
+  assert.equal(seen[2]!.body.target.llm_profile_id, "m");
   assert.equal((await cloud.observe("cloud-session")).state, "running");
   phase = "completion_unknown";
   assert.equal((await cloud.observe("cloud-session")).state, "unknown");
@@ -655,26 +534,6 @@ test("memory outage never prevents successful OA login", async (t) => {
   await w.login('owner', 'synthetic-password', 'blue');
   assert.equal(w.s.account?.status, 'verified');
   assert.equal((await w.memory.status()).connecting, true);
-});
-test("connecting the platform after OA login automatically associates memory", async (t) => {
-  const { w } = await fixture(t), request = fetch;
-  t.mock.method(w.cloud, 'connect', async () => {
-    w.cloud.base = 'http://10.43.104.178:32083';
-    return { projects: [], agents: [] };
-  });
-  t.mock.method(w.cloud, 'identityProof', () => ({ token: 'synthetic-proof', auth: 'bearer' as const }));
-  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => String(url) === w.memory.base + '/api/v1/auth/dsh/connect'
-    ? Response.json({ username: 'owner', token: 'mcp_personal_' + 'a'.repeat(43), expires_at: Date.now() + 3600000 },
-      { headers: { 'Set-Cookie': 'tdai_sso_session=synthetic-cookie' } }) : request(url, options));
-  const server = createServer(createHandler(w, resolve('.')));
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}/amr-test-work/api/cloud/connect`, {
-    method: 'POST', headers: { 'X-Hikwork-Client': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ base: 'http://10.43.104.178:32083', token: 'synthetic-proof', auth: 'bearer' }),
-  });
-  assert.equal(response.status, 200);
-  assert.equal((await w.memory.status()).connected, true);
 });
 test("account changes isolate previous messages and revoke the previous cloud connection", async (t) => {
   const { w } = await fixture(t);
@@ -810,29 +669,6 @@ test('uncertain manual delivery is not retried and unfinished receipts recover a
   assert.equal(w.s.outgoingMessages![0]!.state,'unknown');
 });
 
-test('composer feedback validates the draft snapshot and records the edited reply once through HTTP', async t => {
-  const {w,calls}=await fixture(t);
-  const {randomUUID}=await import('node:crypto');
-  const reply={id:'reply-composer',runId:'run',chatId:'chat-1',at:['alice'],text:'生成的草稿',state:'draft' as const};
-  w.s.replies.push(reply);
-  const server=createServer(createHandler(w,resolve('.')));
-  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
-  const send=(body:unknown)=>fetch(`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/messages/send`,{
-    method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
-  const input={chatId:'chat-1',requestId:randomUUID(),content:'用户核对后的实际回复\n保留换行',reply:{id:reply.id,text:reply.text}};
-  assert.ok((await send({...input,reply:{...input.reply,text:'过期草稿'}})).status>=400);
-  assert.equal(calls.filter(a=>a[1]==='send').length,0);
-  assert.equal((await (await send(input)).json()).state,'sent');
-  assert.equal((await (await send(input)).json()).state,'sent');
-  assert.deepEqual(calls.filter(a=>a[1]==='send'),[['im','send','--chat-no','chat-1','--content',input.content,'--at','alice']]);
-  await w.store.load();
-  const stored=w.s.replies.find(r=>r.id===reply.id)!;
-  assert.equal(stored.state,'sent');assert.equal(stored.text,input.content);assert.ok(stored.sentAt);
-  assert.equal(w.progress.draftReplies,0);
-  assert.ok((await send({...input,requestId:randomUUID()})).status>=400);
-  assert.equal(calls.filter(a=>a[1]==='send').length,1);
-});
-
 test('uncertain feedback never returns to pending after timeout or restart and cannot use another chat', async t => {
   const {w}=await fixture(t);
   const {randomUUID}=await import('node:crypto');
@@ -849,64 +685,6 @@ test('uncertain feedback never returns to pending after timeout or restart and c
   assert.equal((await w.sendMessage('owner','chat-1',requestId,content)).state,'unknown');
   await assert.rejects(w.sendMessage('owner','chat-1',randomUUID(),content),/状态已变化/);
   assert.equal(attempts,1);
-});
-
-test('HTTP chat composer sends file copies with original safe names and cleans temporary bytes',async t=>{
-  const {w,root}=await fixture(t);
-  const {randomUUID}=await import('node:crypto');
-  const {basename}=await import('node:path');
-  let copied='',count=0;
-  w.cli.call=async args=>{
-    assert.equal(args[1],'send');assert.equal(args[3],'chat-1');
-    copied=args[5]!;count++;
-    assert.equal(basename(copied),'报告.txt');
-    assert.equal(await readFile(copied,'utf8'),'fixture bytes');
-    return {errcode:0};
-  };
-  const server=createServer(createHandler(w,resolve('.')));
-  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
-  const base=`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/`;
-  const query=new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'../报告.txt'});
-  const send=()=>fetch(base+'messages/send-file?'+query,{method:'POST',headers:{'X-Hikwork-Client':'1'},body:'fixture bytes'});
-  assert.equal((await (await send()).json()).state,'sent');
-  await assert.rejects(stat(copied),{code:'ENOENT'});
-  await send();assert.equal(count,1);
-  const bad=await fetch(base+'messages/send',{method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'application/json'},body:JSON.stringify({chatId:'chat-1',requestId:randomUUID(),content:'   '})});
-  assert.ok(bad.status>=400);
-  const empty=await fetch(base+'messages/send-file?'+new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'empty.txt'}),{method:'POST',headers:{'X-Hikwork-Client':'1'},body:''});
-  assert.ok(empty.status>=400);assert.equal(count,1);
-});
-
-test('HTTP pasted PNG reaches bundled CLI as a native image message', async t => {
-  const {w,root}=await fixture(t);
-  const {randomUUID}=await import('node:crypto');
-  const {Hiklink}=await import('../src/hiklink.js');
-  const seen:URL[]=[];
-  const upstream=createServer(async(req,res)=>{
-    for await (const _ of req) { /* drain upload */ }
-    const url=new URL(req.url!,'http://localhost');seen.push(url);
-    res.setHeader('Content-Type','application/json');
-    res.end(JSON.stringify({errcode:0,data:url.pathname.endsWith('/upload')?[{name:'synthetic-image-id',originName:'image.png',flag:'BLUE'}]:{seqId:43}}));
-  });
-  await new Promise<void>(r=>upstream.listen(0,'127.0.0.1',r));t.after(()=>upstream.close());
-  const cli=new Hiklink(join(root,'cli'),resolve('.'));
-  w.cli.call=args=>cli.call(args,{HIKLINK_TOKEN:'synthetic-token',HIKLINKCLI_BASE_URL:`http://127.0.0.1:${(upstream.address() as any).port}`});
-  const server=createServer(createHandler(w,resolve('.')));
-  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=','base64');
-  const query=new URLSearchParams({chatId:'chat-1',requestId:randomUUID(),name:'image.png',kind:'image'});
-  const send=()=>fetch(`http://127.0.0.1:${(server.address() as any).port}/hikwork/api/messages/send-file?${query}`,{method:'POST',headers:{'X-Hikwork-Client':'1','Content-Type':'image/png'},body:png});
-  assert.equal((await (await send()).json()).state,'sent');
-  assert.equal(seen[1]!.searchParams.get('msgType'),'image');
-  const content=JSON.parse(seen[1]!.searchParams.get('content')!);
-  assert.deepEqual(content,{name:'image.png',imageOriginalHeight:1,imageOriginalWidth:1,aspectRatio:'1.000',sendImageType:1,imageSize:png.length,imageName:'image.png',size:png.length,flag:'BLUE',fileId:'synthetic-image-id',fileid:'synthetic-image-id'});
-  assert.equal(normalizeMessages({data:[{seqId:43,msgType:'image',content}]},'chat-1','owner')[0]!.attachment?.kind,'image');
-  await send();assert.equal(seen.length,2,'retry must not upload or send again');
-  query.set('kind','file');
-  assert.ok((await send()).status>=400,'same request cannot change message type');
-  query.set('requestId',randomUUID());query.set('kind','invalid');
-  assert.ok((await send()).status>=400);
-  assert.equal(seen.length,2);
 });
 
 test('overview tracks incremental sync including empty rounds and the legacy assistant batch', async t => {
@@ -1033,7 +811,7 @@ test("bulk dismiss validates the entire selection before mutation", async t => {
   assert.deepEqual(w.s.todos.map(t => t.state), ["dismissed", "dismissed"]);
 });
 
-test("group settings and bulk actions enforce HTTP input and state validation", async t => {
+test("retired group settings are absent while native bulk actions still validate", async t => {
   const { w, starts } = await fixture(t);
   const server = createServer(createHandler(w, resolve(".")));
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
@@ -1042,9 +820,9 @@ test("group settings and bulk actions enforce HTTP input and state validation", 
   const post = (route: string, data: unknown) => fetch(url + route, {
     method: "POST", headers: {"X-Hikwork-Client":"1"}, body: JSON.stringify(data),
   });
-  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:"true"})).status, 400);
-  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:true})).status, 200);
-  assert.deepEqual(w.s.blockedChatIds, [msg.chatId]);
+  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:"true"})).status, 404);
+  assert.equal((await post("chats/block", {chatId:msg.chatId, blocked:true})).status, 404);
+  assert.deepEqual(w.s.blockedChatIds ?? [], []);
   w.s.todos = [structuredClone(todo)];
   assert.equal((await post("execute", {ids:[todo.id], targets:{[todo.id]:"invalid-project"}})).status, 400);
   assert.equal(starts(), 0);

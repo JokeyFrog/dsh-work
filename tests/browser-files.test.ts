@@ -1,73 +1,166 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { FileTransfers } from "../src/files.js";
+import { resolve } from "node:path";
 import { createHandler, type RequestAccess } from "../src/http.js";
+import { emptyState } from "../src/store.js";
 import type { Workbench } from "../src/workbench.js";
+import type { ControllerConfiguration, WorkProject } from "../src/types.js";
 
-async function fixture(t: any, access?: RequestAccess) {
-  const root=await mkdtemp(join(tmpdir(),"browser-files-"));
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  let count=0, afterDownload:()=>void=()=>{};
-  const cli={call:async(args:string[])=>{count++;await writeFile(args.at(-1)!,Buffer.from([0,255,20,42]));afterDownload();return {filename:"导出文档.docx"};}};
-  const files=new FileTransfers(root,cli as any);
-  files.reveal=async()=>assert.fail("browser download must never open a host file");
-  const state={account:{username:"owner"}};
-  const w={store:{root},s:state,files,requireLogin(){if(!state.account)throw Error("请登录");}} as unknown as Workbench;
-  const server=createServer(createHandler(w,resolve("."),access));
-  await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
-  t.after(()=>new Promise<void>(r=>{server.closeAllConnections();server.close(()=>r());}));
-  const base=`http://127.0.0.1:${(server.address() as any).port}/amr-test-work/api/`;
-  return {w,files,base,count:()=>count,afterDownload:(fn:()=>void)=>{afterDownload=fn;}};
-}
+const client = { "X-Hikwork-Client": "1" };
+const target = { kind: "local" as const, workspaceId: "dsh-project", name: "设备回归", path: "/project" };
+const catalog = { projects: [{ id: "platform-project", name: "平台项目" }], agents: [] };
+const models = [{ provider: "dsh", id: "local-model", name: "本机模型" }];
 
-for(const source of ["im","doc"] as const) {
-  test(`browser receives original ${source} bytes and a safe filename; cache and owner isolation remain`,async t=>{
-    const f=await fixture(t);
-    f.files.register("owner",{key:"fixture",source,fileId:"remote-id",kind:"file",name:"../../测试报告\r\n.md",size:4});
-    const read=()=>fetch(f.base+"files/content?key=fixture",{headers:{"X-Hikwork-Client":"1"}});
-    let response=await read();
-    assert.equal(response.status,200);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from([0,255,20,42]));
-    assert.match(response.headers.get("content-disposition")!,/^attachment; filename\*=UTF-8''/);
-    const filename=decodeURIComponent(response.headers.get("content-disposition")!.split("''")[1]!);
-    assert.equal(filename,source==="doc" ? "导出文档.docx" : "测试报告__.md");
-    assert.equal(response.headers.get("content-length"),"4");
-    response=await read();await response.arrayBuffer();assert.equal(f.count(),1);
-    f.w.s.account!.username="other";
-    response=await read();assert.equal(response.status,409);assert.match((await response.json()).error,/重新加载/);
+async function fixture(t: TestContext, access?: RequestAccess) {
+  const state = emptyState();
+  state.account = { username: "local-owner", network: "legacy-network", status: "expired" };
+  const legacyHandoff = {
+    status: { phase: "standby", revision: 1 },
+    start: async () => {},
+  };
+  let platformHandoff: typeof legacyHandoff | undefined;
+  let memoryOwner: string | undefined;
+  const w = {
+    s: state,
+    handoff: legacyHandoff,
+    get platformHandoff() { return platformHandoff; },
+    get memoryOwner() { return memoryOwner; },
+    requireLogin() {},
+    connectPlatform: async (_base: string, _token: string, _auth: string) => catalog,
+    cloud: { base: "", catalog: async () => catalog },
+    memory: { status: async () => ({ connected: false }) },
+    host: { available: true, models: async () => models },
+    localProjects: async () => [target],
+    execute: async (_ids: string[]) => {},
+    createProject: async (input: { id: string; target: typeof target }) => ({ id: input.id, target: input.target }),
+    controller: {
+      configure: async (input: ControllerConfiguration): Promise<WorkProject> => ({
+        id: "controller", name: "主控", target, memory: "", policies: [], botMessages: [], createdAt: 1,
+        assistant: { name: "主控", provider: input.provider, model: input.model, path: target.path, workspaceId: target.workspaceId },
+      }),
+      initialize: async () => {},
+    },
+    workerWaits: { isWaiting: () => false },
+    wondercast: { status: () => ({ supported: true }) },
+  };
+  const server = createServer(createHandler(w as unknown as Workbench, resolve("."), access));
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise<void>(done => { server.closeAllConnections(); server.close(() => done()); }));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = (route: string, options?: RequestInit, prefix = "/amr-test-work/api/") => fetch(base + prefix + route, options);
+  const get = (route: string) => request(route, { headers: client });
+  const post = (route: string, body: unknown) => request(route, {
+    method: "POST", headers: { ...client, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
+  return { request, get, post, w, connectHandoff: () => {
+    platformHandoff = legacyHandoff;
+    memoryOwner = "separate-platform-owner";
+  } };
 }
 
-test("PDF downloads declare the original file type so DSH keeps the .pdf extension",async t=>{
-  const f=await fixture(t);
-  const name='关于开展“智汇党建·AI赋能”主题征集活动的通知.pdf';
-  f.files.register('owner',{key:'pdf',source:'im',fileId:'remote-pdf',kind:'file',name,size:4});
-  const response=await fetch(f.base+'files/content?key=pdf',{headers:{'X-Hikwork-Client':'1'}});
-  assert.equal(response.status,200);
-  assert.equal(response.headers.get('content-type'),'application/pdf');
-  assert.equal(decodeURIComponent(response.headers.get('content-disposition')!.split("''")[1]!),name);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from([0,255,20,42]));
+test("retired integration routes return 404 without handling JSON or binary payloads", async t => {
+  const f = await fixture(t);
+  for (const route of [
+    "login", "logout", "sync", "pause", "history", "reply", "unbind", "chats/block", "messages/send",
+    "controller/message-priority", "projects/associate", "projects/bot", "projects/unbind-bot", "bots/sync",
+    "bots/cloud-sync", "bots/create", "office/list", "office/preview", "office/commit", "office/root", "files/download", "files/open",
+  ]) {
+    const response = await f.post(route, {});
+    assert.equal(response.status, 404, route);
+    assert.deepEqual(await response.json(), { error: "操作不存在" }, route);
+  }
+  for (const route of ["files/content?key=old", "files/preview?key=old", "bots/avatar?id=old"]) {
+    const response = await f.get(route);
+    assert.equal(response.status, 404, route);
+    await response.json();
+  }
+  for (const route of ["files/upload?folder=old&name=old.png", "messages/send-file?chatId=old&name=old.png"]) {
+    const response = await f.request(route, {
+      method: "POST", headers: { ...client, "Content-Type": "image/png" }, body: new Uint8Array([0, 255, 42]),
+    }, "/hikwork/api/");
+    assert.equal(response.status, 404, route);
+    await response.json();
+  }
 });
 
-test("account switch during download cannot deliver the previous account's bytes",async t=>{
-  const f=await fixture(t);
-  f.files.register("owner",{key:"fixture",source:"im",fileId:"remote-id",kind:"file",name:"a",size:4});
-  f.afterDownload(()=>{f.w.s.account!.username="other";});
-  const response=await fetch(f.base+"files/content?key=fixture",{headers:{"X-Hikwork-Client":"1"}});
-  assert.equal(response.status,409);assert.match((await response.json()).error,/账号已变化/);
+test("native Work routes retain DSH owner admission and the independent API marker", async t => {
+  const f = await fixture(t, req => !req.headers.authorization ? 401 : req.headers.authorization !== "fixture-owner" ? 403 : undefined);
+  assert.equal((await f.get("catalog")).status, 401);
+  assert.equal((await f.request("catalog", { headers: { ...client, Authorization: "fixture-guest" } })).status, 403);
+  assert.equal((await f.request("catalog", { headers: { Authorization: "fixture-owner" } })).status, 403);
+  const response = await f.request("catalog", { headers: { ...client, Authorization: "fixture-owner", Host: "dsh.internal", Origin: "https://dsh.internal" } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { projects: [target], models });
+  const standalone = await fixture(t);
+  assert.equal((await standalone.request("catalog", { headers: { ...client, Origin: "https://outside.invalid" } })).status, 403);
 });
 
-test("remote Work routes use DSH admission and still require the client marker",async t=>{
-  let admitted=0;
-  const f=await fixture(t,req=>{admitted++;return req.headers.authorization==="fixture-owner" ? undefined : 401;});
-  f.files.register("owner",{key:"fixture",source:"im",fileId:"remote-id",kind:"file",name:"a",size:4});
-  const url=f.base+"files/content?key=fixture";
-  assert.equal((await fetch(url,{headers:{"X-Hikwork-Client":"1"}})).status,401);
-  assert.equal((await fetch(url,{headers:{Authorization:"fixture-owner"}})).status,403);
-  const response=await fetch(url,{headers:{Authorization:"fixture-owner","X-Hikwork-Client":"1",Host:"dsh.internal",Origin:"https://dsh.internal"}});
-  assert.equal(response.status,200);await response.arrayBuffer();assert.equal(admitted,3);
+test("native projects, todos, memory and cast do not need an OA account", async t => {
+  const f = await fixture(t);
+  const id = "846119c8-4ca5-48c9-a795-4c393995d552";
+  const input = { id, target, provider: "dsh", model: "local-model" };
+  const created = await f.post("projects/create", input);
+  assert.equal(created.status, 200);
+  assert.deepEqual(await created.json(), { id, target });
+  assert.equal((await f.post("projects/create", { ...input, chatIds: ["old-chat"] })).status, 400);
+  assert.deepEqual(await (await f.post("execute", { ids: ["todo"] })).json(), { ok: true });
+  assert.deepEqual(await (await f.get("memory/status")).json(), { connected: false });
+  assert.deepEqual(await (await f.get("cast/status")).json(), { supported: true });
+  const nav = await (await f.get("navigation")).json();
+  assert.deepEqual(nav.account, { username: "local-owner" });
+  assert.equal("botAuthenticated" in nav, false);
+  const state = await (await f.get("state")).json();
+  assert.deepEqual(state.account, { username: "local-owner" });
+  for (const field of ["bots", "botAuthenticated", "downloads", "replies", "replyActivity", "documentRoot", "workProgress", "controllerActivities", "backgroundActivity"])
+    assert.equal(field in state, false, field);
+});
+
+test("controller configuration keeps native review and cannot reactivate old message processing", async t => {
+  const f = await fixture(t);
+  const configure = t.mock.method(f.w.controller, "configure");
+  const review = { provider: "dsh", model: "local-model" };
+  const retired = { provider: "retired", model: "old" };
+  const response = await f.post("controller/configure", {
+    ...review, enabled: true, intervalSeconds: 60, maxWorkers: 3, reviewConcurrency: 2, preferences: "",
+    rules: [], autoReplyEnabled: true, messageConcurrency: 2, replyConcurrency: 2,
+    workModels: { messages: retired, review, replies: retired },
+  });
+  assert.equal(response.status, 200, await response.text());
+  assert.deepEqual(configure.mock.calls[0]?.arguments[0], {
+    ...review, enabled: true, intervalSeconds: 60, maxWorkers: 3, reviewConcurrency: 2, preferences: "",
+    rules: [], autoReplyEnabled: false, workModels: { review },
+  });
+});
+
+test("controller handoff is scoped to an independently connected platform identity", async t => {
+  const f = await fixture(t);
+  const start = t.mock.method(f.w.handoff, "start");
+  assert.equal("handoff" in await (await f.get("state")).json(), false);
+  const disconnected = await f.post("controller/start", {});
+  assert.equal(disconnected.status, 409);
+  assert.deepEqual(await disconnected.json(), { error: "当前工作台未连接主控协调服务" });
+  assert.equal(start.mock.callCount(), 0);
+  f.connectHandoff();
+  assert.deepEqual((await (await f.get("state")).json()).handoff, f.w.handoff.status);
+  const response = await f.post("controller/start", {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), f.w.handoff.status);
+  assert.equal(start.mock.callCount(), 1);
+});
+
+test("platform connection accepts only explicit base/token/auth; local DSH owner is not forwarded", async t => {
+  const f = await fixture(t);
+  const base = "https://platform.invalid";
+  const connect = t.mock.method(f.w, "connectPlatform", async () => { f.w.cloud.base = base; return catalog; });
+  const input = { base, token: "platform-test-token", auth: "cookie" };
+  assert.equal((await f.post("cloud/connect", { ...input, username: "local-owner" })).status, 400);
+  assert.equal(connect.mock.callCount(), 0);
+  const response = await f.post("cloud/connect", input);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), catalog);
+  assert.deepEqual(connect.mock.calls[0]?.arguments, [base, input.token, input.auth]);
+  assert.deepEqual(await (await f.get("cloud/catalog")).json(), catalog);
 });

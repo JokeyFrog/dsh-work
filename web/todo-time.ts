@@ -7,7 +7,7 @@ export const todoAgeOptions = [
 ] as const;
 export type TodoAge = typeof todoAgeOptions[number][0];
 
-export function todoSourceTime(todo: Todo, messages: Message[]): number | undefined {
+export function todoSourceTime(todo: Todo, messages: Pick<Message, "id" | "chatId" | "time">[]): number | undefined {
   const sources = new Set(todo.messageIds);
   let time: number | undefined;
   for (const message of messages) {

@@ -5,8 +5,9 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { zipSync, type Zippable } from "fflate";
-import { gitlabCredential, GITLAB_ORIGIN, WORKBENCH_PROJECT } from "../src/gitlab-client.js";
-import { MAX_PACKAGE_BYTES, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, packageUrl, releaseManifest } from "../src/plugin-release.js";
+import { githubAssetId, githubAssetUrl, githubBytes, githubReleaseAssetByTag, githubReleaseCommit, githubReleaseToken,
+  RELEASE_API_URL, RELEASE_REPOSITORY_URL, WORKBENCH_REPOSITORY } from "../src/github-release-client.js";
+import { MAX_PACKAGE_BYTES, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, pluginArchiveName, releaseManifest } from "../src/plugin-release.js";
 import { hostPlatform } from "../src/host-platform.js";
 import { RELEASE_UPLOAD_BYTES_PER_SECOND, publishReleaseFiles } from "./release-upload.js";
 
@@ -45,8 +46,9 @@ export async function zipRuntime(directory: string) {
 
 async function cleanCommit() {
   if (await run("git", ["status", "--porcelain"])) throw Error("请先提交本次发布改动，再生成发布包。");
-  const origin = await run("git", ["remote", "get-url", "origin"]);
-  if (!/iris\.hikvision\.com\.cn[:/]chenzhijie5\/amr-test-work(?:\.git)?$/.test(origin)) throw Error("当前仓库不是工作台发布仓库。");
+  const origin = (await run("git", ["remote", "get-url", "origin"])).replace(/\.git$/, "").toLowerCase();
+  if (![RELEASE_REPOSITORY_URL, `git@github.com:${WORKBENCH_REPOSITORY}`, `ssh://git@github.com/${WORKBENCH_REPOSITORY}`]
+    .some(expected => expected.toLowerCase() === origin)) throw Error("当前 origin 不是工作台 GitHub 发布仓库。");
   return run("git", ["rev-parse", "HEAD"]);
 }
 
@@ -55,10 +57,11 @@ export async function ensureCastPortable() {
   const destination = join(root, ".runtime", "artifacts", "AmrMeetingCast.exe");
   const matches = (bytes: Buffer) => bytes.length === manifest.bytes && digest(bytes) === manifest.sha256;
   try { if (matches(await readFile(destination))) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const url = new URL(manifest.url);
-  if (manifest.fileName !== "AmrMeetingCast.exe" || url.origin !== GITLAB_ORIGIN || !url.pathname.startsWith(`/api/v4/projects/${WORKBENCH_PROJECT}/packages/generic/meeting-cast/`)) throw Error("投屏分发资源来源不正确。");
-  const bytes = (await exec("glab", ["api", url.pathname.slice("/api/v4/".length)], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000, windowsHide: true })).stdout;
-  if (!matches(bytes)) throw Error("投屏分发资源与固定来源清单不一致，未生成发布包。");
+  if (manifest.fileName !== "AmrMeetingCast.exe" || manifest.tag !== `meeting-cast-v${manifest.version}` ||
+      !Number.isSafeInteger(manifest.bytes) || manifest.bytes <= 0 || manifest.bytes > MAX_PACKAGE_BYTES || !/^[a-f0-9]{64}$/.test(manifest.sha256))
+    throw Error("投屏分发资源来源不正确。");
+  const bytes = await githubReleaseAssetByTag(manifest.tag, manifest.fileName, manifest.bytes);
+  if (!matches(bytes)) throw Error("GitHub 投屏分发资产与固定来源清单不一致，未生成发布包。");
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, bytes, { mode: 0o600 });
 }
@@ -84,38 +87,50 @@ async function prepare() {
   }
   await cp(join(root, "package-lock.json"), join(staging, "package-lock.json"));
   await run("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], staging);
-  const targets: ("darwin-arm64" | "darwin-x64" | "win32-x64" | "win32-arm64")[] = ["win32-x64", "win32-arm64"];
-  if (hostPlatform.mac) {
-    const helpers = [];
-    for (const arch of ["arm64", "x86_64"]) {
-      const helper = join(output, "cloud-login-" + arch);
-      await run("xcrun", ["swiftc", "native/CloudLogin.swift", "-target", arch + "-apple-macosx13.0", "-o", helper, "-framework", "Cocoa", "-framework", "WebKit"]);
-      helpers.push(helper);
-    }
-    await run("xcrun", ["lipo", "-create", ...helpers, "-output", join(staging, "lib", "cloud-login")]);
-    const archs = await run("xcrun", ["lipo", "-archs", join(staging, "lib", "cloud-login")]);
-    if (!archs.includes("arm64") || !archs.includes("x86_64")) throw Error("macOS 登录组件未包含两种架构。");
-    targets.push("darwin-arm64", "darwin-x64");
-  } else {
-    // A Windows build publishes Windows targets; it never advertises an unbuilt Mac helper.
-    const { rm } = await import("node:fs/promises");
-    await rm(join(staging, "lib", "cloud-login"), { force: true });
-  }
+  const targets = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"];
   await writeFile(join(staging, "release.json"), JSON.stringify({ name: PLUGIN_NAME, version, commit }) + "\n");
   const bytes = await zipRuntime(staging);
   if (bytes.length > MAX_PACKAGE_BYTES) throw Error("发布包超过 100 MB，请检查构建内容。");
-  const manifest = releaseManifest.parse({ schema: 1, name: PLUGIN_NAME, version, commit, targets, file: `${PLUGIN_NAME}-${version}.zip`, bytes: bytes.length, sha256: digest(bytes) });
+  const manifest = releaseManifest.parse({ schema: 1, name: PLUGIN_NAME, version, commit, targets, file: pluginArchiveName(version), bytes: bytes.length, sha256: digest(bytes) });
   await writeFile(join(output, manifest.file), bytes, { mode: 0o600 });
   await writeFile(join(output, RELEASE_MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
   console.log(JSON.stringify({ result: "prepared", directory: output, ...manifest }, null, 2));
 }
 
-async function api(endpoint: string, args: string[] = [], maxBuffer = 4 * 1024 * 1024) {
-  return run("glab", ["api", endpoint, ...args], root, maxBuffer);
+type GitHubRelease = { id: number; tag_name: string; target_commitish: string; draft: boolean; prerelease: boolean };
+async function api(endpoint: string, args: string[] = []) {
+  return run("gh", ["api", "--hostname", "github.com", "--header", "X-GitHub-Api-Version: 2022-11-28",
+    `repos/${WORKBENCH_REPOSITORY}/${endpoint}`, ...args]);
 }
-async function optionalRelease(tag: string) {
-  try { return JSON.parse(await api(`projects/${WORKBENCH_PROJECT}/releases/${tag}`)); }
-  catch (error) { if (/HTTP 404/.test(String((error as { stderr?: string }).stderr))) return undefined; throw error; }
+async function existingRelease(tag: string): Promise<GitHubRelease | undefined> {
+  let found: GitHubRelease | undefined;
+  for (let page = 1; page <= 10; page++) {
+    const releases: GitHubRelease[] = JSON.parse(await api(`releases?per_page=100&page=${page}`));
+    if (!Array.isArray(releases)) throw Error("GitHub 未返回有效的发布列表。");
+    for (const release of releases) if (release.tag_name === tag) {
+      if (found) throw Error("GitHub 存在同名 Release，请先核对远端状态。");
+      found = release;
+    }
+    if (releases.length < 100) return found;
+  }
+  throw Error("GitHub Release 列表超过验证范围，未修改远端。");
+}
+async function existingTagCommit(tag: string) {
+  const absent = new Error("missing tag");
+  try {
+    return await githubReleaseCommit(tag, async url => {
+      const endpoint = url.slice(RELEASE_API_URL.length + 1);
+      try { return Buffer.from(await api(endpoint)); }
+      catch (error) {
+        if (endpoint.startsWith("git/ref/tags/") && /HTTP 404/.test(String((error as { stderr?: string }).stderr))) throw absent;
+        throw error;
+      }
+    });
+  } catch (error) { if (error !== absent) throw error; }
+}
+async function readRelease(id: number) {
+  if (!Number.isSafeInteger(id) || id <= 0) throw Error("GitHub Release ID 无效。");
+  return JSON.parse(await api(`releases/${id}`));
 }
 async function publish() {
   const current = await cleanCommit(), pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -124,29 +139,54 @@ async function publish() {
   if (manifest.commit !== current || manifest.version !== pkg.version) throw Error("发布包与当前提交不一致，请重新执行 release:prepare。");
   const archive = await readFile(join(directory, manifest.file));
   if (archive.length !== manifest.bytes || digest(archive) !== manifest.sha256) throw Error("本地发布包校验失败。");
-  await run("git", ["fetch", "origin", "develop"]);
-  await run("git", ["merge-base", "--is-ancestor", manifest.commit, "origin/develop"]);
-  const tag = RELEASE_PREFIX + manifest.version, existing = await optionalRelease(tag);
-  if (existing && existing.commit?.id !== manifest.commit) throw Error("该版本已发布其他提交，请增加版本号；已发布版本不覆盖。");
-  console.log(`发布上传限速：${RELEASE_UPLOAD_BYTES_PER_SECOND * 8 / 1000} kbit/s（${RELEASE_UPLOAD_BYTES_PER_SECOND} 字节/秒）`);
-  await publishReleaseFiles(directory, manifest, async file => {
-    const endpoint = `projects/${WORKBENCH_PROJECT}/packages/generic/${PLUGIN_NAME}/${manifest.version}/${file}`;
-    try { return (await exec("glab", ["api", endpoint], { cwd: root, encoding: "buffer", maxBuffer: MAX_PACKAGE_BYTES + 1024, timeout: 180_000 })).stdout; }
-    catch (error) { if (!/HTTP 404/.test(String((error as { stderr?: string }).stderr))) throw error; }
-  }, gitlabCredential);
-  if (!existing) {
-    const body = { name: `AMR 工作台 ${manifest.version}`, tag_name: tag, ref: manifest.commit,
-      description: `工作台 ${manifest.version}\n\n源码提交：${manifest.commit}\n\n支持：${manifest.targets.join("、")}。发布包包含运行依赖；工作台可检测并安装更新，重启 DSH 生效。\n\nSHA256：${manifest.sha256}`,
-      assets: { links: [manifest.file, RELEASE_MANIFEST].map(file => ({ name: file, url: packageUrl(manifest.version, file), link_type: "package" })) } };
+  if (manifest.file !== pluginArchiveName(manifest.version)) throw Error("发布文件名与版本不一致。");
+  await run("git", ["fetch", "--no-tags", "origin", "refs/heads/develop"]);
+  await run("git", ["merge-base", "--is-ancestor", manifest.commit, "FETCH_HEAD"]);
+  const tag = RELEASE_PREFIX + manifest.version, token = await githubReleaseToken();
+  if (!token) throw Error("缺少发布凭据，请登录 GitHub CLI 或设置 GH_TOKEN / GITHUB_TOKEN。");
+  let release = await existingRelease(tag);
+  const tagCommit = await existingTagCommit(tag);
+  if ((tagCommit && tagCommit !== manifest.commit) || (release && !release.draft && tagCommit !== manifest.commit) ||
+      (release?.draft && release.target_commitish !== manifest.commit) || release?.prerelease)
+    throw Error("GitHub 上的同名标签或 Release 指向其他提交或为预发布，未修改远端。");
+  if (!release) {
+    const body = { name: `AMR 工作台 ${manifest.version}`, tag_name: tag, target_commitish: manifest.commit, draft: true, prerelease: false,
+      body: `工作台 ${manifest.version}\n\n源码提交：${manifest.commit}\n\n支持：${manifest.targets.join("、")}。发布包包含运行依赖；工作台可检测并安装更新，重启 DSH 生效。\n\nSHA256：${manifest.sha256}` };
     const input = join(directory, "release-request.json");
     await writeFile(input, JSON.stringify(body), { mode: 0o600 });
-    await api(`projects/${WORKBENCH_PROJECT}/releases`, ["--method", "POST", "--input", input, "--header", "Content-Type: application/json"]);
+    release = JSON.parse(await api("releases", ["--method", "POST", "--input", input]));
   }
-  const release = await optionalRelease(tag);
-  if (release?.commit?.id !== manifest.commit || !release.assets?.links?.some((link: { url: string }) => link.url === packageUrl(manifest.version, RELEASE_MANIFEST))) throw Error("Release 回读验收失败。");
+  if (!release || !Number.isSafeInteger(release.id) || release.id <= 0 || release.tag_name !== tag || typeof release.draft !== "boolean" ||
+      (release.draft && release.target_commitish !== manifest.commit) || release.prerelease !== false) throw Error("GitHub Release 标识无效。");
+  const { id, draft: wasDraft } = release;
+  console.log(`发布上传限速：${RELEASE_UPLOAD_BYTES_PER_SECOND * 8 / 1000} kbit/s（${RELEASE_UPLOAD_BYTES_PER_SECOND} 字节/秒）`);
+  const assetIds = new Map<string, number>();
+  const sameRelease = (value: GitHubRelease | undefined, draft: boolean) => value?.id === id && value.tag_name === tag &&
+    value.draft === draft && value.prerelease === false && (!draft || value.target_commitish === manifest.commit);
+  const sameAssets = (value: unknown) => [RELEASE_MANIFEST, manifest.file].every(file =>
+    assetIds.has(file) && githubAssetId(value, file) === assetIds.get(file));
+  const readAsset = async (file: string) => {
+    const currentRelease = await readRelease(id);
+    if (!sameRelease(currentRelease, wasDraft)) throw Error("GitHub Release 在上传期间变化。");
+    const asset = githubAssetId(currentRelease, file);
+    if (assetIds.has(file) && assetIds.get(file) !== asset) throw Error("GitHub Release 资产在上传期间变化。");
+    if (!asset) return;
+    const bytes = await githubBytes(githubAssetUrl(asset), file === RELEASE_MANIFEST ? 64 * 1024 : MAX_PACKAGE_BYTES, undefined, undefined, token);
+    assetIds.set(file, asset);
+    return bytes;
+  };
+  await publishReleaseFiles(directory, manifest, release, readAsset, token);
+  if (wasDraft) {
+    const draft = await readRelease(id), latestTag = await existingTagCommit(tag);
+    if (!sameRelease(draft, true) || !sameAssets(draft) || (latestTag && latestTag !== manifest.commit))
+      throw Error("GitHub Release 草稿、标签或资产在发布前变化，已停止。");
+    await api(`releases/${id}`, ["--method", "PATCH", "--field", "draft=false"]);
+  }
+  const published = await readRelease(id), resolved = await existingTagCommit(tag);
+  if (!sameRelease(published, false) || !sameAssets(published) || resolved !== manifest.commit) throw Error("GitHub Release 回读验收失败。");
   const result = { result: "published", version: manifest.version, commit: manifest.commit, sha256: manifest.sha256,
     uploadLimitBytesPerSecond: RELEASE_UPLOAD_BYTES_PER_SECOND,
-    url: `${GITLAB_ORIGIN}/chenzhijie5/amr-test-work/-/releases/${tag}` };
+    url: `${RELEASE_REPOSITORY_URL}/releases/tag/${tag}` };
   await writeFile(join(directory, "published.json"), JSON.stringify(result, null, 2) + "\n", { mode: 0o600 });
   console.log(JSON.stringify(result, null, 2));
 }

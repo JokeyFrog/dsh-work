@@ -4,9 +4,9 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js',import.meta.url),'utf8');
-const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],botAuthenticated:true,account:{username:'oa-user'}};
+const snapshot = {projects:[{controller:{},chatSessionId:'controller-session',assistant:{workspaceId:'controller'},target:{kind:'local',workspaceId:'controller'}}],account:{username:'local'}};
 const iconFixture = Object.fromEntries(['IconQueueOutlineRegular','IconChecklistOutlineRegular','IconAgentPresetOutlineRegular',
-  'IconClockOutlineRegular','IconAlarmClockOutlineRegular','IconDeliverDocRegular','IconApiOutlineRegular','IconSettingsOutlineRegular'].map(name=>[name,name]));
+  'IconClockOutlineRegular','IconSettingsOutlineRegular'].map(name=>[name,name]));
 function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSidebar = false) {
   const native = ()=>{}, workspace = ()=>{};
   const entries = {sidebar:[{component:native,children:{'sidebar.workspaces':{kind:'single'}}}], 'sidebar.workspaces':[{component:workspace}], 'main.conversation':[{component:native}], 'conversation.session':[{component:native}], 'conversation.chat.flow':[{component:native}]};
@@ -39,62 +39,25 @@ function fixture(fetchState = async()=>snapshot, expandedProjects = {}, lateSide
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const props={usePanels:fn=>fn([{id:'plugins'}]),useEntryPins:fn=>fn(['automation']),useEntryActions:fn=>fn(true),usePanelInfo:fn=>fn({activePanelId:'plugins'}),t:key=>key,startSession:()=>{},selectPanel:()=>{}};
 
-test('only the current same-origin Work iframe can save original files through native file actions',async()=>{
-  const f=fixture();f.queue[0]();await tick();
-  const saves=[],responses=[],frame={postMessage:(data,origin)=>responses.push({data,origin})};
+test('the Messages placeholder does not poll or act on legacy attachment events',async()=>{
+  let polls=0;
+  const f=fixture(async()=>{polls++;return snapshot;});f.queue[0]();await tick();
+  const actions=[],responses=[],frame={postMessage:data=>responses.push(data)};
   f.frames.push({contentWindow:frame});
-  f.ctx.fileActions={save:async source=>{saves.push({name:source.name,bytes:await(await source.read()).text()});return {status:'requested'};}};
-  const data={type:'amr-test-work/download-file',id:'request-1',key:'im:file',name:'fallback.txt'};
-  await f.messages.message({origin:'https://evil.invalid',source:frame,data});
-  await f.messages.message({origin:'dsh-app://app',source:{},data});
-  assert.equal(saves.length,0);
-  await f.messages.message({origin:'dsh-app://app',source:frame,data});
-  assert.deepEqual(saves,[{name:'report.txt',bytes:'original fixture bytes'}]);
-  assert.equal(responses[0].data.status,'requested');assert.equal(responses[0].origin,'dsh-app://app');
-});
-
-test('file open and folder reveal use only this client\'s saved receipt and reject forged paths or another account',async()=>{
-  let account={username:'owner'};
-  const f=fixture(async()=>({...snapshot,account}));f.queue[0]();await tick();
-  const responses=[],reveals=[],frame={postMessage:data=>responses.push(data)},path='/client/Downloads/通知.pdf';
-  f.frames.push({contentWindow:frame});
-  f.ctx.fileActions={save:async()=>({status:'saved',path})};
-  f.remote.session.openWorkspacePath=async request=>{reveals.push(request);return {ok:true};};
-  assert.equal(f.ctx.remote,undefined);
-  const message=data=>f.messages.message({origin:'dsh-app://app',source:frame,data});
-  await message({type:'amr-test-work/reveal-file',id:'before',key:'im:file',path:'/forged/path'});
-  assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);
-  await message({type:'amr-test-work/open-file',id:'before-open',key:'im:file',path:'/forged/path'});
-  assert.equal(reveals.length,0);assert.match(responses.at(-1).error,/先.*下载/);
-  await message({type:'amr-test-work/download-file',id:'save',key:'im:file',name:'通知.pdf'});
-  assert.equal(responses.at(-1).canReveal,true);assert.equal(responses.at(-1).path,undefined);
-  await f.messages.message({origin:'https://evil.invalid',source:frame,data:{type:'amr-test-work/reveal-file',id:'evil',key:'im:file'}});
-  await f.messages.message({origin:'https://evil.invalid',source:frame,data:{type:'amr-test-work/open-file',id:'evil-open',key:'im:file'}});
-  await f.messages.message({origin:'dsh-app://app',source:{},data:{type:'amr-test-work/open-file',id:'other-frame',key:'im:file'}});
-  assert.equal(reveals.length,0);
-  await message({type:'amr-test-work/reveal-file',id:'reveal',key:'im:file',path:'/forged/path'});
-  assert.equal(reveals.length,1);assert.equal(reveals[0].path,path);assert.equal(reveals[0].action,'reveal');
-  await message({type:'amr-test-work/open-file',id:'open',key:'im:file',path:'/forged/path'});
-  assert.equal(reveals.length,2);assert.equal(reveals[1].path,path);assert.equal(reveals[1].action,'open');
-  assert.equal(responses.at(-1).type,'amr-test-work/open-result');assert.equal(responses.at(-1).status,'opened');
-  account={username:'other'};await f.timers[0]();await tick();
-  await message({type:'amr-test-work/reveal-file',id:'other',key:'im:file'});
-  assert.equal(reveals.length,2);assert.match(responses.at(-1).error,/先.*下载/);
-  await message({type:'amr-test-work/open-file',id:'other-open',key:'im:file'});
-  assert.equal(reveals.length,2);assert.match(responses.at(-1).error,/先.*下载/);
-});
-
-test('native file-open failure preserves the save receipt for retry',async()=>{
-  const f=fixture();f.queue[0]();await tick();
-  const responses=[],frame={postMessage:data=>responses.push(data)};
-  f.frames.push({contentWindow:frame});
-  f.ctx.fileActions={save:async()=>({status:'saved',path:'/client/Downloads/通知.pdf'})};
-  const message=(type,id)=>f.messages.message({origin:'dsh-app://app',source:frame,data:{type:'amr-test-work/'+type+'-file',id,key:'im:file'}});
-  await message('download','save');
-  f.remote.session.openWorkspacePath=async()=>({ok:false});
-  await message('open','first');assert.match(responses.at(-1).error,/无法打开文件/);
-  f.remote.session.openWorkspacePath=async request=>{assert.equal(request.path,'/client/Downloads/通知.pdf');return {ok:true};};
-  await message('open','retry');assert.equal(responses.at(-1).status,'opened');
+  f.ctx.fileActions={save:async()=>{actions.push('save');}};
+  f.remote.session.openWorkspacePath=async()=>{actions.push('open or reveal');};
+  const select=f.entries.sidebar[0].component(props).props.selectPanel;
+  const before=polls;
+  select('messages');
+  await f.timers[0]();
+  for (const action of ['download','open','reveal']) {
+    await f.messages.message({origin:'dsh-app://app',source:frame,data:{type:`amr-test-work/${action}-file`,id:action,key:'im:file',name:'report.txt'}});
+  }
+  assert.deepEqual(actions,[]);
+  assert.deepEqual(responses,[]);
+  assert.equal(polls,before);
+  select('todos');await tick();
+  assert.equal(polls,before+1);
 });
 
 test('worker answer and native copy omit the receipt without editing original or subsequent turns',async()=>{
@@ -176,15 +139,14 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x).slice(0,2),x=>x.id),['messages','todos']);
-  assert.equal(sidebar.props.usePanels(x=>x).some(e=>e.id==='projects'),false);
-  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','calendar','documents','bots','cast','settings']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['messages','todos','memory','controller','runs','cast','settings']);
+  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','cast','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
   const more = sidebar.props.renderSlot('sidebar.panellist.actions', {
     entries:sidebar.props.usePanels(x=>x), onDismiss:()=>dismissed=true, onOpen:id=>opened=id,
   });
-  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控配置','执行记录','日历与会议','云文档','HikBot','会议室投屏','设置']);
+  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控配置','执行记录','会议室投屏','设置']);
   more[1].props.onSelect();assert.equal(dismissed,true);assert.equal(opened,'runs');
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};
@@ -231,13 +193,16 @@ test('controller settings retain the configured model while the provider catalog
   assert.doesNotMatch(html,/<option[^>]*selected=""[^>]*>Another model/);
 });
 
-test('Work uses OA footer and controller menu opens settings while native chat remains accessible',async()=>{
+test('Work exposes local settings without login while native controller chat remains accessible',async()=>{
   const f=fixture();f.queue[0]();await tick();
   const nativeFooter={native:true};
   let sidebar=f.entries.sidebar[0].component({...props,renderSlot:()=>nativeFooter});
   const footer=sidebar.props.renderSlot('sidebar.settings',{});
-  assert.equal(footer.children[0].children[0],'oa-user');
-  assert.ok(footer.children.some(node=>node?.props?.['aria-label']==='退出登录'));
+  const localSettings=footer.children[0];
+  assert.equal(localSettings.children[0],'工作台设置');
+  assert.equal(footer.children.some(node=>node?.props?.['aria-label']==='退出登录'),false);
+  localSettings.props.onClick();
+  assert.match(f.registered.get('main')().children[1].props.src,/view=settings$/);
   sidebar.props.selectPanel('controller');
   assert.equal(f.panel,'amr-test-work');
   assert.match(f.registered.get('main')().children[1].props.src,/view=controller$/);
@@ -372,26 +337,24 @@ test('Work project names and local order follow the current native workspace sna
   assert.deepEqual(projects.filter(p=>!p.controller).map(p=>p.name),['旧乙','云项目','旧甲']);
 });
 
-test('opening Work defaults to todos on every entry and pending shortcuts retain their full scope',async()=>{
+test('opening Work defaults to todos on every entry; legacy message shortcuts cannot navigate',async()=>{
   const f=fixture();f.queue[0]();await tick();
   const frame=()=>f.registered.get('main')().children[1];
-  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');
-  f.entries.sidebar[0].component(props).props.selectPanel('todos');
+  const select=f.entries.sidebar[0].component(props).props.selectPanel;
+  const todos='amr-test-work/?embedded=1&view=todos';
+  assert.equal(frame().props.src,todos);
+  select('todos');
   const opening=frame().props.key;
-  f.entries.sidebar[0].component(props).props.selectPanel('todos');
+  select('todos');
   assert.notEqual(frame().props.key,opening);
-  const frameWindow = {}; f.frames.push({contentWindow:frameWindow});
-  f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/open-pending-todos'}});
-  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos&todoFilter=pending');
-  f.messages.message({origin:'https://untrusted.example',source:frameWindow,data:{type:'amr-test-work/open-owner-todos'}});
-  assert.match(frame().props.src,/todoFilter=pending$/);
-  f.messages.message({origin:'dsh-app://app',source:{},data:{type:'amr-test-work/open-owner-todos'}});
-  assert.match(frame().props.src,/todoFilter=pending$/);
-  f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/open-owner-todos'}});
-  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos&todoFilter=owner');
-  f.entries.sidebar[0].component(props).props.selectPanel('messages');
+  select('messages');
+  const frameWindow={};f.frames.push({contentWindow:frameWindow});
+  for (const type of ['amr-test-work/open-pending-todos','amr-test-work/open-owner-todos']) {
+    await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type}});
+    assert.match(frame().props.src,/view=messages$/);
+  }
   f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
-  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=todos');
+  assert.equal(frame().props.src,todos);
 });
 
 test('DSH 0.2.2 icon factories find registered Work glyphs without the SidebarRoot renderSlot override',async()=>{

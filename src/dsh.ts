@@ -1115,27 +1115,6 @@ export class DshHost implements Host {
     await writeFile(file, JSON.stringify(history.slice(-40)), { mode: 0o600 });
     return answer;
   }
-  async cloudSignIn(base: string): Promise<string> {
-    if (!hostPlatform.cloudLogin)
-      throw new Error("平台登录窗口目前支持 macOS");
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    try {
-      const { stdout } = await promisify(execFile)(
-        join(this.packageRoot, "lib/cloud-login"),
-        [base],
-        { timeout: 310000, maxBuffer: 24000 },
-      );
-      const result = JSON.parse(stdout);
-      if (typeof result.token !== "string" || !result.token)
-        throw new Error(result.error ?? "平台登录未完成");
-      return result.token;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT")
-        throw new Error("缺少平台登录组件，请重新构建并安装插件");
-      throw e;
-    }
-  }
   async observe(id: string): Promise<Result> {
     if (this.results.has(id)) return this.results.get(id)!;
     if (!/^[\w-]+$/.test(id)) throw new Error("对话标识无效");

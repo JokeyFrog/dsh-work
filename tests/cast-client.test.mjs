@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8');
-const available = {installed:false,supported:true,platform:'win32',arch:'x64',downloadAvailable:true,downloadUrl:'https://gitlab.example/package.zip',releaseUrl:'https://gitlab.example/releases'};
+const available = {installed:false,supported:true,platform:'win32',arch:'x64',downloadAvailable:true,downloadUrl:'https://github.com/example/fixture/releases/download/v1/package.zip',releaseUrl:'https://github.com/example/fixture/releases/tag/v1'};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {let resolve;const promise = new Promise(r => {resolve = r;});return {promise,resolve};};
 const response = (body, status = 200) => ({ok:status < 400,status,json:async()=>body,headers:{get:()=>null},blob:async()=>new Blob(["MZ portable fixture"])});
@@ -64,7 +64,7 @@ for (const status of [available,{...available,platform:'linux',arch:'arm64'}]) {
     const f = await fixture(async()=>response(status));
     const before=f.page(); f.open(); await tick();
     assert.equal(f.dialog().props.role,'dialog');assert.equal(f.dialog().props['aria-modal'],true);
-    assert.ok(f.button('下载并投屏'));assert.match(f.text(),/GitLab/);
+    assert.ok(f.button('下载并投屏'));assert.match(f.text(),/GitHub/);
     assert.deepEqual(f.calls.map(c=>c.method),['GET']);
     f.button('取消').props.onClick();assert.equal(f.dialog(),null);assert.equal(f.page(),before);
   });
@@ -75,7 +75,7 @@ test('one download click installs and launches in the same request with no extra
   const f = await fixture(async path=>path === 'cast/status' ? response(available) : pending.promise);
   f.open();await tick();const click=f.button('下载并投屏').props.onClick;
   click();click();f.open();await tick();
-  assert.match(f.text(),/正在从公司 GitLab 下载并安装/);
+  assert.match(f.text(),/正在从 GitHub 下载并安装/);
   assert.equal(f.button('取消').props.disabled,true);
   assert.deepEqual(f.calls.map(c=>c.path),['cast/status','cast/download-online']);
   pending.resolve(response({ok:true}));await tick();assert.equal(f.dialog(),null);
@@ -103,9 +103,9 @@ for (const fields of [{missingPackage:true},{code:'MISSING_PACKAGE'}]) {
 
 test('download error stays in the dialog, then explicit retry performs exactly one new download',async()=>{
   let downloads=0;
-  const f=await fixture(async path=>path === 'cast/status' ? response(available) : ++downloads === 1 ? response({error:'GitLab 暂时不可用',code:'DOWNLOAD_FAILED'},502) : response({ok:true}));
+  const f=await fixture(async path=>path === 'cast/status' ? response(available) : ++downloads === 1 ? response({error:'GitHub 暂时不可用',code:'DOWNLOAD_FAILED'},502) : response({ok:true}));
   f.open();await tick();f.button('下载并投屏').props.onClick();await tick();
-  assert.match(f.text(),/GitLab 暂时不可用/);assert.ok(f.button('重试下载并投屏'));
+  assert.match(f.text(),/GitHub 暂时不可用/);assert.ok(f.button('重试下载并投屏'));
   assert.doesNotMatch(f.text(),/安装成功/);
   const retry=f.button('重试下载并投屏').props.onClick;retry();retry();await tick();
   assert.equal(downloads,2);assert.equal(f.dialog(),null);

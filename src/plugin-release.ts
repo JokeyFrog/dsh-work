@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GITLAB_ORIGIN, WORKBENCH_PROJECT, UpdateError } from "./gitlab-client.js";
+import { UpdateError } from "./github-release-client.js";
 
 export const PLUGIN_NAME = "dsh-amr-test-work";
 export const RELEASE_PREFIX = "workbench-v";
@@ -20,15 +20,13 @@ export function compareVersion(a: string, b: string) {
   for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] - right[i];
   return 0;
 }
-export function packageUrl(version: string, file: string) {
-  stableVersion.parse(version);
-  if (file !== RELEASE_MANIFEST && file !== `${PLUGIN_NAME}-${version}.zip`) throw new UpdateError("UPDATE_MANIFEST", "发布包名称与版本不一致。");
-  return `${GITLAB_ORIGIN}/api/v4/projects/${WORKBENCH_PROJECT}/packages/generic/${PLUGIN_NAME}/${version}/${file}`;
+export function pluginArchiveName(version: string) {
+  return `${PLUGIN_NAME}-${stableVersion.parse(version)}.zip`;
 }
 export function parseRelease(data: unknown, version: string, target: string) {
   const result = releaseManifest.safeParse(data);
-  if (!result.success || result.data.version !== version || result.data.file !== `${PLUGIN_NAME}-${version}.zip`)
-    throw new UpdateError("UPDATE_MANIFEST", "GitLab 发布清单无效，原插件保持可用。");
+  if (!result.success || result.data.version !== version || result.data.file !== pluginArchiveName(version))
+    throw new UpdateError("UPDATE_MANIFEST", "GitHub 发布清单无效，原插件保持可用。");
   if (!result.data.targets.includes(target as PluginRelease["targets"][number])) throw new UpdateError("UPDATE_PLATFORM", "新版本尚未提供当前系统的发布包。");
   return result.data;
 }

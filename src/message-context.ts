@@ -74,6 +74,7 @@ export function isClarificationReply(s: State, m: Message): boolean {
 }
 
 export function isTodoBlocked(s: State, todo: Todo) {
+  if (s.account?.network === "local") return false;
   return !!s.blockedChatIds?.some(id => id === todo.chatId ||
     s.messages.some(m => m.chatId === id && todo.messageIds.includes(m.id)));
 }

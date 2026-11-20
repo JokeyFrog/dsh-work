@@ -81,7 +81,7 @@ async function terminal(t: TestContext) {
   w.s.projects.push(local);
   t.after(async () => {
     await w.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return { w, controller, local };
 }
