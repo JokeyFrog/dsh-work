@@ -267,17 +267,6 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(resolve("dist", file)));
       return;
     }
-    if (path.endsWith("/cast/portable-status")) {
-      res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({available:true,fileName:"AmrMeetingCast.exe",version:"fixture"}));
-      return;
-    }
-    if (path.endsWith("/cast/portable-download")) {
-      res.setHeader("Content-Type","application/octet-stream");
-      res.setHeader("Content-Disposition",'attachment; filename="AmrMeetingCast.exe"');
-      res.end("MZ fixture executable bytes");
-      return;
-    }
     let raw = "";
     for await (const b of req) raw += b;
     const input = raw ? JSON.parse(raw) : {};

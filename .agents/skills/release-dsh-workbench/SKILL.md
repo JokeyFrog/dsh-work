@@ -7,7 +7,7 @@ description: 准备或发布 dsh-amr-test-work 插件。生成含运行依赖的
 
 在 [JokeyFrog/dsh-work](https://github.com/JokeyFrog/dsh-work) 的 Git 工作区执行，先读项目规则和[发布契约](../../../docs/plugin-updates.md)。安装或重载本机 DSH 不等于远程发布。
 
-- **准备**：运行 `pnpm run release:prepare`，交付 `.runtime/plugin-releases/<版本>/` 的 ZIP 与清单。固定投屏资产缺失或校验不符时停止，不从其他地址获取。
+- **准备**：运行 `pnpm run release:prepare`，交付 `.runtime/plugin-releases/<版本>/` 的 ZIP 与清单。
 - **发布**：核对稳定版本号和对应提交，确认 origin 指向上述 GitHub 仓库。版本与锁文件连同变更通过项目检查并合入 `develop`；再运行 `pnpm run release:prepare` 和 `pnpm run release:publish`。脚本核对当前提交已进入远端 `develop`，创建 `workbench-v<版本>` 草稿，回读 ZIP 与清单后才正式发布。使用具有仓库写权限的 GitHub 认证，报告只记录凭据引用。
 - **所有发布文件上传固定限速 8000 kbit/s（1,000,000 字节/秒）**。`release:publish` 串行限速上传；手工恢复也遵守该上限。中断时先核对远端同名草稿和资产，再读取本地回执（如果已生成）；只复用字节一致的资产，不覆盖不同内容或修改已发布版本。
 - 交付 Release 链接、版本、标签实际提交、ZIP SHA256 和真实验证边界；Windows 实机未验时明确标记。

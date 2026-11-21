@@ -5,7 +5,7 @@ import { studioDownload, studioExample, studioOperation } from "./game-studio-ht
 import { unseenTodoCount } from "./work-progress.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
-import { binaryRoute, projectRoute } from "./project-http.js";
+import { projectRoute } from "./project-http.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -14,8 +14,6 @@ import type { Workbench } from "./workbench.js";
 import { text } from "./validation.js";
 import { IntegrationError } from "./integration-error.js";
 import { emptyState } from "./store.js";
-import { CastError } from "./cast-package.js";
-import { portableCastStatus } from "./cast-portable.js";
 import type { PluginUpdates } from "./plugin-updates.js";
 import type { CodexRuntime } from "./codex-runtime.js";
 
@@ -123,7 +121,6 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       const read = req.method === "GET";
       if (!read && req.method !== "POST") throw new Error("不支持的操作");
       if (read && await studioDownload(workbench, packageRoot, route, res)) return;
-      if (await binaryRoute(workbench, route, req, res, packageRoot)) return;
       const readInput = () => body(req);
       if (route.startsWith("codex-runtime/")) {
         if (!codexRuntime) throw Error("请从 DSH 打开 Codex 运行设置");
@@ -159,8 +156,6 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
           platform: hostPlatform.platform,
           arch: hostPlatform.arch,
         };
-      } else if (read && route === "cast/portable-status") {
-        result = portableCastStatus();
       } else if (read && route === "catalog") {
         result = { projects: await workbench.localProjects(), models: await workbench.host.models() };
       } else {
@@ -188,17 +183,6 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
           result = await workbench.connectPlatform(v.base, v.token, v.auth);
         } else if (read && route === "cloud/catalog") {
           result = await workbench.cloud.catalog();
-        } else if (read && route === "cast/status") {
-          result = workbench.wondercast.status();
-        } else if (!read && (route === "cast/start" || route === "cast/download-online")) {
-          z.object({}).strict().parse(await readInput());
-          const user = {
-            userName: workbench.s.account?.username || "用户",
-            shortName: workbench.s.account?.username || "user",
-          };
-          result = route === "cast/download-online"
-            ? await workbench.wondercast.downloadAndOpen(user)
-            : await workbench.wondercast.openProjection(user);
         } else {
           res.statusCode = 404;
           result = { error: "操作不存在" };
@@ -208,9 +192,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       else res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode =
-        e instanceof CastError
-          ? e.code === "MISSING_PACKAGE" ? 422 : e.code === "UNSUPPORTED_PLATFORM" ? 400 : e.code === "GITHUB_AUTH" ? 403 : 409
-          : e instanceof IntegrationError
+        e instanceof IntegrationError
           ? e.kind === "auth"
             ? 401
             : e.kind === "permission"
@@ -221,7 +203,6 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
             : 409;
       res.end(
         JSON.stringify({
-          ...(e instanceof CastError ? { code: e.code, missingPackage: e.code === "MISSING_PACKAGE" } : {}),
           error:
             e instanceof z.ZodError
               ? "输入内容不完整或格式无效"

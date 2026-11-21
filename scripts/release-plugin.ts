@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { zipSync, type Zippable } from "fflate";
-import { githubAssetId, githubAssetUrl, githubBytes, githubReleaseAssetByTag, githubReleaseCommit, githubReleaseToken,
+import { githubAssetId, githubAssetUrl, githubBytes, githubReleaseCommit, githubReleaseToken,
   RELEASE_API_URL, RELEASE_REPOSITORY_URL, WORKBENCH_REPOSITORY } from "../src/github-release-client.js";
 import { MAX_PACKAGE_BYTES, PLUGIN_NAME, RELEASE_MANIFEST, RELEASE_PREFIX, pluginArchiveName, releaseManifest } from "../src/plugin-release.js";
 import { hostPlatform } from "../src/host-platform.js";
@@ -52,25 +52,9 @@ async function cleanCommit() {
   return run("git", ["rev-parse", "HEAD"]);
 }
 
-export async function ensureCastPortable() {
-  const manifest = JSON.parse(await readFile(join(root, "src", "cast-portable-manifest.json"), "utf8"));
-  const destination = join(root, ".runtime", "artifacts", "AmrMeetingCast.exe");
-  const matches = (bytes: Buffer) => bytes.length === manifest.bytes && digest(bytes) === manifest.sha256;
-  try { if (matches(await readFile(destination))) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  if (manifest.fileName !== "AmrMeetingCast.exe" || manifest.tag !== `meeting-cast-v${manifest.version}` ||
-      !Number.isSafeInteger(manifest.bytes) || manifest.bytes <= 0 || manifest.bytes > MAX_PACKAGE_BYTES || !/^[a-f0-9]{64}$/.test(manifest.sha256))
-    throw Error("投屏分发资源来源不正确。");
-  const bytes = await githubReleaseAssetByTag(manifest.tag, manifest.fileName, manifest.bytes);
-  if (!matches(bytes)) throw Error("GitHub 投屏分发资产与固定来源清单不一致，未生成发布包。");
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, bytes, { mode: 0o600 });
-}
-
 async function prepare() {
   const commit = await cleanCommit(), pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const version = releaseManifest.shape.version.parse(pkg.version);
-  console.log("正在校验随包分发的 Windows 投屏程序…");
-  await ensureCastPortable();
   console.log("正在运行发布检查与构建…");
   await run("npm", ["test"]);
   await run("npm", ["run", "build"]);

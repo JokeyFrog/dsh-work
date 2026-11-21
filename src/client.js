@@ -8,12 +8,11 @@ window.__ModuleLoader__.load({
       IconSettingsOutlineRegular, Button} = require("@deepseek-ai/dsh-client-ui-primitives");
     const navigationGlyph = (props, children) => h("svg",{...props,width:props.size ?? 16,height:props.size ?? 16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},...children);
     const MemoryIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
-    const CastIcon = props => navigationGlyph(props,[h("rect",{key:"screen",x:3,y:3,width:18,height:13,rx:2}),h("path",{key:"cast",d:"M7 21h10M12 16v5M9 9l3-3 3 3M12 6v7"})]);
     const UpdateIcon = props => navigationGlyph(props,[h("path",{key:"download",d:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"})]);
     const menuIcons = {memory:MemoryIcon, messages:IconQueueOutlineRegular, todos:IconChecklistOutlineRegular, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular,
-      cast:CastIcon, settings:IconSettingsOutlineRegular};
-    const workPanels = [["messages","小游戏工作台"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["cast","会议室投屏"],["settings","设置"]];
+      settings:IconSettingsOutlineRegular};
+    const workPanels = [["messages","小游戏工作台"],["todos","待办事项"],["memory","记忆中心"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "todos", projects: [], account: undefined }, previous;
@@ -54,77 +53,8 @@ window.__ModuleLoader__.load({
           }
         }
       };
-      const saveOriginal = async (route, fallback) => {
-        const url = new URL("amr-test-work/api/" + route, location.href).href;
-        const response = await fetch(url, {method:"GET",headers:{"x-hikwork-client":"1"},signal:AbortSignal.timeout(180000)});
-        if (!response.ok) { const result=await response.json().catch(()=>({})); throw Error(result.error ?? "文件下载失败，请重试。"); }
-        const encoded = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-        let name = fallback;
-        try { if (encoded) name=decodeURIComponent(encoded); } catch {}
-        if (ctx.fileActions) return ctx.fileActions.save({url,name,read:()=>response.blob()},"download");
-        const blobUrl=URL.createObjectURL(await response.blob()), anchor=document.createElement("a");
-        anchor.href=blobUrl; anchor.download=name; document.body.append(anchor); anchor.click(); anchor.remove();
-        setTimeout(()=>URL.revokeObjectURL(blobUrl),60000);
-        return {status:"requested"};
-      };
-      let castBusy = false, castRequest = 0;
-      const browserCast = !window.dshDesktop?.fileActions;
-      const closeCast = () => {
-        if (["starting","installing"].includes(state.cast?.phase)) return;
-        castRequest++; castBusy = false; publish({cast:undefined});
-      };
-      const castAvailability = status => ({status, phase:status.supported && status.downloadAvailable ? "ready" : "unavailable"});
-      const runCast = async (action = "check") => {
-        if (castBusy) return;
-        castBusy = true;
-        const request = ++castRequest;
-        let status = state.cast?.status;
-        if (browserCast) {
-          publish({cast:{browser:true,status,phase:action==="check" ? "checking" : "installing"}});
-          try {
-            if(action==="check") {
-              status=await api("cast/portable-status");
-              if(request===castRequest)publish({cast:{browser:true,status,phase:status.available ? "ready" : "unavailable"}});
-            } else {
-              await saveOriginal("cast/portable-download",status?.fileName ?? "AmrMeetingCast.exe");
-              if(request===castRequest)publish({cast:{browser:true,status,phase:"downloaded"}});
-            }
-          } catch(error) {if(request===castRequest)publish({cast:{browser:true,status,phase:"error",action,error:error.message}});}
-          finally {if(request===castRequest)castBusy=false;}
-          return;
-        }
-        publish({cast:{status,phase:action === "check" ? "checking" : action === "download" ? "installing" : "starting"}});
-        try {
-          if (action === "check") {
-            status = await api("cast/status");
-            if (request !== castRequest) return;
-            if (!status.supported || !status.installed) { publish({cast:castAvailability(status)}); return; }
-            action = "start";
-            publish({cast:{status,phase:"starting"}});
-          }
-          // download-online owns installation AND launch; never issue a second start.
-          await api(action === "download" ? "cast/download-online" : "cast/start", {});
-          if (request === castRequest) publish({cast:undefined});
-        } catch (error) {
-          if (request !== castRequest) return;
-          if (action === "start" && (error.missingPackage || error.code === "MISSING_PACKAGE")) {
-            try {
-              status = await api("cast/status");
-              if (request === castRequest) publish({cast:castAvailability(status)});
-            } catch (failure) {
-              if (request === castRequest) publish({cast:{phase:"error",action:"check",error:failure.message}});
-            }
-          } else publish({cast:{status,phase:"error",action,error:error.message}});
-        } finally {
-          if (request === castRequest) castBusy = false;
-        }
-      };
       const openProject = () => {navigation++;publish({projectOpen:true,projectHeight:520});};
       const showPage = (view, projectId, todoFilter) => {
-        if (view === "cast") {
-          if (!state.cast) void runCast();
-          return;
-        }
         const wasMessages = state.view === "messages";
         navigation++; publish({view, projectId, todoFilter, todoOpening:view === "todos" ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
         if (wasMessages && view !== "messages") void refresh().catch(() => {});
@@ -192,56 +122,6 @@ window.__ModuleLoader__.load({
           !loaded && h("div",{role:"status",style:{position:"absolute",inset:"48px 0 0",display:"grid",placeContent:"center",gap:12,textAlign:"center",color:"var(--dsw-alias-label-primary,#333)"}},
             h("span",null,"正在加载工作台…"),h("button",{onClick:()=>setAttempt(value=>value+1)},"重新加载")));
       }
-      function CastDialog() {
-        const {cast} = useMode(), dialog = React.useRef(null), primary = React.useRef(null);
-        const open = !!cast;
-        React.useEffect(() => {
-          if (!open) return;
-          const previousFocus = document.activeElement, node = dialog.current;
-          node.showModal();
-          return () => {
-            node.close();
-            const target = previousFocus?.isConnected && previousFocus !== document.body ? previousFocus
-              : document.querySelector('[aria-label="工作模式"] [aria-selected="true"]');
-            target?.focus();
-          };
-        }, [open]);
-        React.useEffect(() => { if (open) (primary.current ?? dialog.current)?.focus(); }, [open,cast?.phase]);
-        if (!cast) return null;
-        const busy = ["checking","starting","installing"].includes(cast.phase);
-        const locked = ["starting","installing"].includes(cast.phase);
-        const action = ["ready","downloaded"].includes(cast.phase) ? "download" : cast.phase === "error" ? cast.action : undefined;
-        const unavailable = cast.status?.message ?? "暂未提供当前系统的投屏组件，当前无法在线下载。";
-        const description = cast.browser
-          ? cast.phase==="checking" ? "正在检查投屏程序…"
-            : cast.phase==="installing" ? "正在准备下载投屏程序…"
-            : cast.phase==="downloaded" ? "已交给浏览器下载。请在需要投屏的 Windows 电脑打开下载的程序。"
-            : cast.phase==="unavailable" ? "投屏程序尚未发布，请稍后重试。"
-            : cast.phase==="error" ? "下载未完成，请检查下方错误后重试。"
-            : "下载后在需要投屏的 Windows 电脑打开程序，无需安装 DSH。适用于 Windows 10/11（x86/x64）。"
-          : cast.phase === "checking" ? "正在检查本机投屏组件…"
-          : cast.phase === "starting" ? "正在启动投屏…"
-          : cast.phase === "installing" ? "正在从 GitHub 下载并安装，完成后将自动启动投屏，请稍候。"
-          : cast.phase === "unavailable" ? unavailable
-          : cast.phase === "error" ? "操作未完成，请检查下方错误后重试。"
-          : "本机尚未安装投屏组件。点击下方按钮，从GitHub 下载并安装后自动启动投屏。";
-        return h("dialog",{ref:dialog,tabIndex:-1,role:"dialog","aria-modal":true,"aria-labelledby":"amr-cast-title","aria-describedby":"amr-cast-description","aria-busy":busy,className:"amr-cast-dialog",onCancel:event=>{event.preventDefault();closeCast();}},
-          h("style",null,`
-            .amr-cast-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:24px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
-            .amr-cast-dialog::backdrop{background:#0006}.amr-cast-dialog h2{font:600 20px/28px var(--dsw-font-family,system-ui);margin:0 0 12px}.amr-cast-dialog p{margin:0;color:var(--dsw-alias-label-secondary,#61666b);overflow-wrap:anywhere}
-            .amr-cast-dialog [role=alert]{margin-top:12px;color:var(--dsw-alias-state-error-primary,#b42318)}.amr-cast-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:24px}
-            .amr-cast-actions button{min-height:36px;padding:6px 14px;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-md,12px);font:inherit;cursor:pointer;background:var(--dsw-alias-bg-layer-1,Canvas);color:inherit}.amr-cast-actions button[data-primary]{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-layer-1,Canvas);border-color:transparent}
-            .amr-cast-actions button:hover:not(:disabled){filter:brightness(.94)}.amr-cast-actions button:disabled{opacity:.5;cursor:wait}
-          `),
-          h("h2",{id:"amr-cast-title"},"会议室投屏"),
-          h("p",{id:"amr-cast-description",role:busy ? "status" : undefined,"aria-live":"polite"},description),
-          cast.error && h("p",{role:"alert"},cast.error),
-          h("div",{className:"amr-cast-actions"},
-            h("button",{type:"button",disabled:locked,onClick:closeCast},["unavailable","downloaded"].includes(cast.phase) ? "关闭" : "取消"),
-            action && h("button",{ref:primary,type:"button","data-primary":true,disabled:busy,onClick:()=>void runCast(action)},cast.browser
-              ? action==="check" ? "重试" : cast.phase==="downloaded" ? "再次下载" : "下载 Windows 投屏程序"
-              : action === "download" ? cast.phase === "error" ? "重试下载并投屏" : "下载并投屏" : action === "start" ? "重试投屏" : "重试")));
-      }
       function ProjectDialog() {
         const {projectOpen,projectHeight} = useMode(), dialog=React.useRef(null);
         React.useEffect(()=>{
@@ -307,7 +187,7 @@ window.__ModuleLoader__.load({
             update.phase==="error" && h(Button,{variant:"primary","data-primary":true,onClick:()=>void installUpdate()},"重试更新")));
       }
       function Overlay() {
-        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(CastDialog),h(UpdateDialog),h(ProjectDialog),h("style",null,`
+        return h("div",{style:{position:"fixed",top:8,left:"50%",transform:"translateX(-50%)",zIndex:70,display:"flex",WebkitAppRegion:"no-drag"}},h(Tabs),h(UpdateDialog),h(ProjectDialog),h("style",null,`
             [data-composer-card][data-amr-reference-over]{outline:2px dashed var(--dsw-alias-label-secondary,#61666b);outline-offset:2px}
             .amr-project-dialog{box-sizing:border-box;width:min(640px,calc(100vw - 48px));height:min(760px,calc(100dvh - 48px));padding:0;overflow:hidden;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}.amr-project-dialog::backdrop{background:#0006}.amr-project-dialog iframe{display:block;width:100%;height:100%;border:0}
             .amr-update-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:24px;margin:auto;border:1px solid var(--dsw-alias-border-l3,#0000001f);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/22px var(--dsw-font-family,system-ui);box-shadow:0 16px 64px #0003;-webkit-app-region:no-drag}
@@ -317,10 +197,10 @@ window.__ModuleLoader__.load({
             .amr-account-actions{display:flex;align-items:center;gap:6px;padding:8px}
             .amr-account-name{flex:1;min-width:0;height:28px;padding:4px 6px;border:0;border-radius:var(--dsw-radius-sm,8px);font:13px/20px var(--dsw-font-family,system-ui);background:transparent;color:var(--dsw-alias-label-primary,CanvasText);white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
             body:has(.amr-mode-tabs[data-mode="amr"]) :focus,
-            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog):focus,
-            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :focus{outline:none;box-shadow:none}
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history):focus,
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history) :focus{outline:none;box-shadow:none}
             body:has(.amr-mode-tabs[data-mode="amr"]) :is(button,summary):focus-visible,
-            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history,.amr-cast-dialog) :is(button,summary):focus-visible{text-decoration:underline;text-underline-offset:3px}
+            :is(.amr-mode-tabs,.amr-project-tree,.amr-account-actions,.amr-controller-history) :is(button,summary):focus-visible{text-decoration:underline;text-underline-offset:3px}
             .amr-project-tree input:focus-visible{border-color:var(--dsw-alias-label-secondary,#61666b)}
           `));
       }
@@ -757,6 +637,6 @@ window.__ModuleLoader__.load({
       });
       queueMicrotask(()=>switchMode("amr"));
     }
-    return {apply:install, inject:["slots","layout","uiWorkspace","fileActions","uiConversation","sessions"]};
+    return {apply:install, inject:["slots","layout","uiWorkspace","uiConversation","sessions"]};
   },
 });

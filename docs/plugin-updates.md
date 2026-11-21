@@ -83,13 +83,13 @@ DSH 中使用 Codex CLI 的项目会话，在首次启动、恢复或分支时�
 
 ## 统一系统能力
 
-[平台能力](../src/platform.ts)统一 Mac/Windows 的路径、可执行后缀、目录链接类型和投屏能力；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。投屏仍只提供 Windows x86/x64 组件。客户端用宿主提供的 data-platform 处理窗口布局，不用浏览器系统推断后台主机。
+[平台能力](../src/platform.ts)统一 Mac/Windows 的路径、可执行后缀和目录链接类型；[主机适配](../src/host-platform.ts)负责实际系统信息、Node 与 Codex 安装识别。客户端用宿主提供的 data-platform 处理窗口布局，不用浏览器系统推断后台主机。
 
 Codex 检查 PATH、Mac 常用位置、Windows npm/pnpm 目录与用户 `.local/bin`。支持原生 exe、npm/pnpm 的 cmd/ps1 入口及绝对路径 AMR_CODEX_BIN。Windows 命令脚本只用于定位官方 codex.js，由 Node 启动官方入口，不把脚本文本交给命令解释器。保留 Codex 原生 app-server、权限、工具、skills/MCP、审批和压缩。源码安装和更新均使用 Windows junction，避免依赖管理员创建目录符号链接。
 
 ## 版本来源和包
 
-固定仓库为私有 GitHub [JokeyFrog/dsh-work](https://github.com/JokeyFrog/dsh-work)。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定已发布 Release，按数值版本选取，忽略草稿、投屏 Release、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台每十五分钟检查一次；点击更新立即重查，一次只下载一个 ZIP。若已有待重启版本，只考虑更高版本。检查或安装失败保留原安装入口。
+固定仓库为私有 GitHub [JokeyFrog/dsh-work](https://github.com/JokeyFrog/dsh-work)。只接收 `workbench-v<主版本.次版本.补丁>` 的稳定已发布 Release，按数值版本选取，忽略草稿、预发布和未来发布。读取有界分页，每次最多十页、一千条记录。前端活动时后台每十五分钟检查一次；点击更新立即重查，一次只下载一个 ZIP。若已有待重启版本，只考虑更高版本。检查或安装失败保留原安装入口。
 
 Release 必须带两个已上传资产：`dsh-amr-test-work-<版本>.zip` 和 `dsh-amr-test-work-manifest.json`。清单 schema=1，包含 name、version、commit、targets、file、bytes、sha256；commit 必须等于 Release 标签实际指向的提交（支持附注标签，不信任可变的 `target_commitish` 分支名）。ZIP 不超过 100 MiB，包含运行文件、生产依赖和对应提交的 release.json；解压有文件数量与 512 MiB 大小上限，拒绝路径越界、链接、Windows 保留名及大小写重名。更新前验证身份、版本、提交、字节数、SHA256、必要文件和真实 Node 模块加载，最后切换当前安装链接及该插件的 profile 依赖。
 
@@ -119,7 +119,7 @@ pnpm run release:prepare
 pnpm run release:publish
 ```
 
-发布机需要 Node.js 22.16+、npm、Git、GitHub CLI 和 Python 3（Mac 命令 python3，Windows 命令 python）。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖及固定摘要的 Windows 投屏分发程序装入包；使用本地已验证投屏制品，缺失时从固定 GitHub Release 读取，校验不符或缺少资产则停止。清单声明 macOS/Windows 两个平台的 x64 与 ARM64，包不带宿主专用登录组件。
+发布机需要 Node.js 22.16+、npm、Git、GitHub CLI 和 Python 3（Mac 命令 python3，Windows 命令 python）。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖装入包。清单声明 macOS/Windows 两个平台的 x64 与 ARM64，包不带宿主专用登录组件。
 
 publish 要求制品对应当前提交且该提交已进入本次查询的远端 develop。使用具有该私有仓库 Contents 写权限的 GitHub 认证；创建指向精确提交的 Release 草稿，串行上传并逐字节回读 ZIP 与清单，再发布草稿，最后确认标签提交。重试只复用已回读一致的资产，不覆盖不同内容或修改已发布版本。制品和回执在忽略目录 `.runtime/plugin-releases/<版本>/`。发布与本机 DSH 重载分开执行。
 

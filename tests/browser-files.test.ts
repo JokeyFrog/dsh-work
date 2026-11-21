@@ -42,7 +42,6 @@ async function fixture(t: TestContext, access?: RequestAccess) {
       initialize: async () => {},
     },
     workerWaits: { isWaiting: () => false },
-    wondercast: { status: () => ({ supported: true }) },
   };
   const server = createServer(createHandler(w as unknown as Workbench, resolve("."), access));
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
@@ -67,12 +66,13 @@ test("retired integration routes return 404 without handling JSON or binary payl
     "login", "logout", "sync", "pause", "history", "reply", "unbind", "chats/block", "messages/send",
     "controller/message-priority", "projects/associate", "projects/bot", "projects/unbind-bot", "bots/sync",
     "bots/cloud-sync", "bots/create", "office/list", "office/preview", "office/commit", "office/root", "files/download", "files/open",
+    "cast/start", "cast/download-online",
   ]) {
     const response = await f.post(route, {});
     assert.equal(response.status, 404, route);
     assert.deepEqual(await response.json(), { error: "操作不存在" }, route);
   }
-  for (const route of ["files/content?key=old", "files/preview?key=old", "bots/avatar?id=old"]) {
+  for (const route of ["files/content?key=old", "files/preview?key=old", "bots/avatar?id=old", "cast/status", "cast/portable-status", "cast/portable-download"]) {
     const response = await f.get(route);
     assert.equal(response.status, 404, route);
     await response.json();
@@ -98,7 +98,7 @@ test("native Work routes retain DSH owner admission and the independent API mark
   assert.equal((await standalone.request("catalog", { headers: { ...client, Origin: "https://outside.invalid" } })).status, 403);
 });
 
-test("native projects, todos, memory and cast do not need an OA account", async t => {
+test("native projects, todos and memory do not need an OA account", async t => {
   const f = await fixture(t);
   const id = "846119c8-4ca5-48c9-a795-4c393995d552";
   const input = { id, target, provider: "dsh", model: "local-model" };
@@ -108,7 +108,6 @@ test("native projects, todos, memory and cast do not need an OA account", async 
   assert.equal((await f.post("projects/create", { ...input, chatIds: ["old-chat"] })).status, 400);
   assert.deepEqual(await (await f.post("execute", { ids: ["todo"] })).json(), { ok: true });
   assert.deepEqual(await (await f.get("memory/status")).json(), { connected: false });
-  assert.deepEqual(await (await f.get("cast/status")).json(), { supported: true });
   const nav = await (await f.get("navigation")).json();
   assert.deepEqual(nav.account, { username: "local-owner" });
   assert.equal("botAuthenticated" in nav, false);

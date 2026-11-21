@@ -44,7 +44,7 @@ async function fixture(t: test.TestContext, options: {bytes?:Buffer;tamper?:bool
   const updates=new PluginUpdates(data,old,profile,{target:"win32-x64",download:async url=>{
     requests.push(url);
     if (options.download) return options.download(url);
-    if (url.includes("/releases?")) return Buffer.from(JSON.stringify(options.releases ?? [{ tag_name: "v2.3.0-cast" }, release("0.3.0")]));
+    if (url.includes("/releases?")) return Buffer.from(JSON.stringify(options.releases ?? [{ tag_name: "other-v1.0.0" }, release("0.3.0")]));
     if (url.includes("/git/ref/tags/")) return commitRef(url, options.tagCommit);
     if (url === githubAssetUrl(manifestId("0.3.0"))) return Buffer.from(JSON.stringify(manifest));
     assert.equal(url, githubAssetUrl(archiveId("0.3.0")));
@@ -216,7 +216,7 @@ test("a failed final install record rolls the link and profile back together",as
 });
 test("draft, future and prerelease versions do not advertise an update; numeric versions sort correctly", async t => {
   const f = await fixture(t, { releases: [release("0.4.1", { draft: true }), release("0.4.2", { published_at: "2999-01-01T00:00:00Z" }),
-    release("0.4.3", { prerelease: true }), release("0.4.4", { tag_name: "workbench-v0.4.4-rc.1" }), { tag_name: "meeting-cast-v1.0.0-20261112.2" }] });
+    release("0.4.3", { prerelease: true }), release("0.4.4", { tag_name: "workbench-v0.4.4-rc.1" }), { tag_name: "other-v1.0.0" }] });
   await f.updates.check(true); assert.equal(f.updates.snapshot().phase, "idle");
   assert.ok(compareVersion("0.10.0", "0.9.0") > 0);
   assert.throws(() => pluginArchiveName("../other.zip"));

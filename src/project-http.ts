@@ -7,8 +7,6 @@ import { readRemoteCommitEvidence } from "./project-evidence.js";
 import { availableEvidence } from "./project-activity.js";
 import { consolidateCoordination } from "./todo-coordination.js";
 import { recordTodoAnswer } from "./todo-answers.js";
-import { join } from "node:path";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { MAX_CONTROLLER_CONCURRENCY } from "./controller-concurrency.js";
 import type { Workbench } from "./workbench.js";
@@ -16,7 +14,6 @@ import { targetSchema, text } from "./validation.js";
 import { dispatchRuleSchema } from "./controller-schema.js";
 import { controllerTranscript, controllerSegments } from "./controller-transcript.js";
 import { assertTodoTransition, applyTodoTransition } from "./controller-closure.js";
-import { portableCastContent, PORTABLE_CAST } from "./cast-portable.js";
 import { projectSnapshot } from "./work-snapshot.js";
 
 export async function projectRoute(
@@ -282,21 +279,4 @@ export async function projectRoute(
     await w.updateAssistant(v.id, v.name, v.provider, v.model, v.reasoningEffort, v.harness);
     return { ok: true };
   }
-}
-export async function binaryRoute(
-  w: Workbench,
-  route: string,
-  req: IncomingMessage,
-  res: ServerResponse,
-  root: string,
-) {
-  if (route === "cast/portable-download" && req.method === "GET") {
-    const bytes=await portableCastContent(w.store.root,join(root,"dist",PORTABLE_CAST.fileName));
-    res.setHeader("Content-Type","application/octet-stream");
-    res.setHeader("Content-Length",bytes.length);
-    res.setHeader("Content-Disposition",'attachment; filename="'+PORTABLE_CAST.fileName+'"');
-    res.end(bytes);
-    return true;
-  }
-  return false;
 }

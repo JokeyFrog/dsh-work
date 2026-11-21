@@ -183,6 +183,51 @@
       "path": "vendor/hiklink-cli",
       "reason": "2026-11-21 退役 OA 登录、HikLink CLI 及消息收发功能，仅保留历史文档引用。",
       "evidence": "codegraph/knowledge/history/20261121-retire-oa-hiklink-gitlab.md"
+    },
+    {
+      "path": "src/wondercast.ts",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "src/cast-package.ts",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "src/cast-portable.ts",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "src/cast-portable-manifest.json",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "native/meeting-cast/",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "scripts/build-cast.ts",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "tests/cast.test.ts",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "tests/cast-client.test.mjs",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
+    },
+    {
+      "path": "tests/cast-portable-contract.mjs",
+      "reason": "2026-11-21 退役会议室投屏功能，仅保留历史文档引用。",
+      "evidence": "codegraph/knowledge/history/20261121-retire-meeting-cast.md"
     }
   ],
   "external_scopes": [

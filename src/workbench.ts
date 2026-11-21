@@ -59,7 +59,6 @@ import { FileTransfers } from "./files.js";
 import { BotGateway, resolveBotQuote, type BotInbound } from "./gateway.js";
 import type { WorkProject } from "./types.js";
 
-import { WonderCastDriver } from "./wondercast.js";
 import { MemoryCenter } from './memory-center.js';
 
 const projectBotCommandGuide = [
@@ -202,7 +201,6 @@ export class Workbench {
   }
   files: FileTransfers;
 
-  wondercast: WonderCastDriver;
   private gateways = new Map<string, BotGateway>();
   readonly cli: HiklinkPort;
   // Only injected fixtures exercise historical message processing. Neither entry point
@@ -228,7 +226,6 @@ export class Workbench {
     });
     this.inbox = new InboxScanner(cli);
     this.files = new FileTransfers(store.root, cli);
-    this.wondercast = new WonderCastDriver(store.root);
     host.onControllerInput?.(async (sessionId, text, sourceId) => {
       if (!this.s.account || this.s.paused || sessionId !== this.controller.project?.chatSessionId)
         return redactLogin(text);
@@ -319,11 +316,10 @@ export class Workbench {
     this.synchronization.stop();
     this.supervision.stop();
     this.notificationDelivery.stop();
-    const castStopped = this.wondercast.stop();
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();
-    try { await closed; } finally { this.memory.stop(); await Promise.all([castStopped, this.store.dispose()]); }
+    try { await closed; } finally { this.memory.stop(); await this.store.dispose(); }
   }
   serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.mutation.catch(() => {}).then(fn);

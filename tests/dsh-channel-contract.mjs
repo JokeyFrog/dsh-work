@@ -83,12 +83,12 @@ try {
     const server=createServer(handler);
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     try {
-      const url=`http://127.0.0.1:${server.address().port}/amr-test-work/api/cast/portable-status`;
+      const url=`http://127.0.0.1:${server.address().port}/amr-test-work/api/navigation`;
       assert.equal((await fetch(url,{headers:{'X-Hikwork-Client':'1'}})).status,401);
       assert.equal((await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
       const response=await fetch(url,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner',Host:'dsh.internal',Origin:'https://dsh.internal'}});
-      assert.equal(response.status,200);assert.equal((await response.json()).fileName,'AmrMeetingCast.exe');
-      const runtimeUrl=url.replace('cast/portable-status','codex-runtime/status');
+      assert.equal(response.status,200);assert.ok(Array.isArray((await response.json()).projects));
+      const runtimeUrl=url.replace('navigation','codex-runtime/status');
       assert.equal((await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-guest'}})).status,403);
       const settings=await fetch(runtimeUrl,{headers:{'X-Hikwork-Client':'1',Authorization:'fixture-owner'}});
       assert.equal(settings.status,200);assert.equal((await settings.json()).platform,process.platform);

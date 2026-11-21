@@ -36,8 +36,7 @@ parser.add_argument('--connection-only', action='store_true')
 parser.add_argument('--closure-only', action='store_true')
 parser.add_argument('--platform-relay-only', action='store_true')
 parser.add_argument('--sidebar-init-only', action='store_true')
-parser.add_argument('--cast-only', action='store_true', help='Verify cast client with intercepted synthetic APIs; never installs a local binary')
-parser.add_argument('--browser-files-only', action='store_true', help='Verify portable cast browser download and native directory names')
+parser.add_argument('--browser-files-only', action='store_true', help='Verify native directory names in browser context')
 parser.add_argument('--controller-context-only', action='store_true')
 parser.add_argument('--controller-history-only', action='store_true')
 parser.add_argument('--worker-report-only', action='store_true')
@@ -54,7 +53,7 @@ parser.add_argument('--native-theme-css', help='Locally extracted DSH theme CSS 
 parser.add_argument('--native-controls-css', help='Locally extracted DSH frontend CSS for native visual comparison')
 args = parser.parse_args()
 base = args.base_url.rstrip('/')
-out = Path('.runtime/verification/browser-files' if args.browser_files_only else '.runtime/verification/cast-client' if args.cast_only else '.runtime/verification/ui-style' if args.styles_only else '.runtime/verification/work-surface')
+out = Path('.runtime/verification/browser-files' if args.browser_files_only else '.runtime/verification/ui-style' if args.styles_only else '.runtime/verification/work-surface')
 out.mkdir(parents=True, exist_ok=True)
 checks = []
 
@@ -206,24 +205,6 @@ with sync_playwright() as p:
         assert geometry['align'] in ['start','left'], geometry
         checks.append('native workspace rename and aligned project label')
         page.screenshot(path=str(out / 'workspace-browser.png'), full_page=True)
-
-        def menu(label):
-            page.get_by_role('button', name='更多', exact=True).click()
-            page.get_by_role('menuitem', name=label, exact=True).click()
-
-        menu('会议室投屏')
-        modal = page.get_by_role('dialog', name='会议室投屏')
-        expect(modal).to_contain_text('无需安装 DSH')
-        with page.expect_download() as pending:
-            modal.get_by_role('button', name='下载 Windows 投屏程序', exact=True).click()
-        download = pending.value
-        assert download.suggested_filename == 'AmrMeetingCast.exe'
-        assert Path(download.path()).read_bytes() == b'MZ fixture executable bytes'
-        expect(modal).to_contain_text('已交给浏览器下载')
-        page.screenshot(path=str(out / 'cast-browser.png'), full_page=True)
-        modal.get_by_role('button', name='关闭', exact=True).click()
-        assert not any('/api/cast/' in r['url'] and r['method'] != 'GET' for r in requests)
-        checks.append('portable exe reaches browser on a Mac-host fixture without host launch')
 
         assert not errors, errors
         (out / 'checks.json').write_text(json.dumps({'viewport':BROWSER_VIEWPORT,'checks':checks,'errors':errors},ensure_ascii=False,indent=2))
@@ -500,162 +481,6 @@ with sync_playwright() as p:
         assert not errors, errors
         browser.close()
         print('PASS: worker reply and copy show the conclusion and question without the receipt')
-        sys.exit(0)
-
-    if args.cast_only:
-        page.add_init_script("window.dshDesktop = {fileActions:{}};")
-        cast_calls, pending_downloads, pending_starts, native_dialogs = [], [], [], []
-        cast_status = {'installed': False, 'supported': True, 'platform': 'win32', 'arch': 'x64', 'downloadAvailable': True,
-                       'downloadUrl': 'https://github.com/example/fixture/releases/download/v1/fixture.zip', 'releaseUrl': 'https://github.com/example/fixture/releases/tag/v1'}
-        scenario = {'download': 'hold', 'start': 'ok'}
-
-        def cast_route(route):
-            endpoint = route.request.url.rsplit('/', 1)[-1]
-            cast_calls.append({'endpoint': endpoint, 'method': route.request.method})
-            if endpoint == 'status':
-                route.fulfill(json=cast_status)
-            elif endpoint == 'start' and scenario['start'] == 'missing':
-                cast_status['installed'] = False
-                route.fulfill(status=422, json={'error': 'Package absent', 'missingPackage': True, 'code': 'MISSING_PACKAGE'})
-            elif endpoint == 'start' and scenario['start'] == 'hold':
-                pending_starts.append(route)
-            elif endpoint == 'download-online' and scenario['download'] == 'hold':
-                pending_downloads.append(route)
-            elif endpoint == 'download-online' and scenario['download'] == 'error':
-                route.fulfill(status=502, json={'error': 'GitHub 暂时不可用，请重试', 'code': 'DOWNLOAD_FAILED'})
-            elif endpoint in ('start', 'download-online'):
-                route.fulfill(json={'ok': True})
-            else:
-                raise AssertionError('Unexpected cast endpoint: ' + endpoint)
-
-        def native_dialog(dialog):
-            native_dialogs.append(dialog.type)
-            dialog.dismiss()
-
-        page.on('dialog', native_dialog)
-        # All cast writes terminate here, before the fixture or real local installer.
-        page.route('**/amr-test-work/api/cast/**', cast_route)
-        page.goto(base + '/shell')
-        page.wait_for_load_state('networkidle')
-        if not page.locator('main iframe').count():
-            page.screenshot(path=str(out / 'cast-shell-failure.png'), full_page=True)
-            (out / 'cast-shell-failure.html').write_text(page.content(), encoding='utf-8')
-            assert not errors, errors
-            raise AssertionError('Configured fixture shell did not render a Work iframe')
-        original_src = page.locator('main iframe').get_attribute('src')
-        original_frame = page.locator('main iframe').element_handle()
-        more = page.get_by_role('button', name='更多', exact=True)
-        modal = page.get_by_role('dialog', name='会议室投屏', exact=True)
-
-        def open_cast():
-            more.click()
-            page.get_by_role('menuitem', name='会议室投屏', exact=True).click()
-
-        def preserved():
-            assert page.locator('main iframe').get_attribute('src') == original_src
-            assert original_frame.evaluate('(node) => node.isConnected'), 'cast must not remount the existing page'
-
-        # Host semantic variables drive the modal instead of a hard-coded light palette.
-        page.evaluate("""() => { const s=document.documentElement.style;
-          s.setProperty('--dsw-alias-bg-layer-1','#ffffff');s.setProperty('--dsw-alias-label-primary','#17212f');
-          s.setProperty('--dsw-alias-label-secondary','#596574');s.setProperty('--dsw-alias-border-l3','#d6dce4');
-          s.setProperty('--dsw-font-family','system-ui'); }""")
-        open_cast()
-        download = modal.get_by_role('button', name='下载并投屏', exact=True)
-        expect(download).to_be_focused()
-        expect(download).to_have_css('outline-style', 'none')
-        expect(download).to_have_css('box-shadow', 'none')
-        expect(modal).to_have_attribute('aria-modal', 'true')
-        expect(modal).to_contain_text('GitHub')
-        page.keyboard.press('Shift+Tab')
-        expect(modal.get_by_role('button', name='取消', exact=True)).to_be_focused()
-        page.keyboard.press('Tab')
-        expect(download).to_be_focused()
-        expect(download).to_have_css('text-decoration-line', 'underline')
-        page.screenshot(path=str(out / 'cast-download-ready.png'), full_page=True)
-        page.keyboard.press('Escape')
-        expect(modal).to_have_count(0)
-        preserved()
-        assert all(c['method'] == 'GET' for c in cast_calls)
-        assert page.evaluate("document.activeElement !== document.body"), 'closing modal must restore useful focus'
-        checks.append('missing package dialog, keyboard focus, Escape cancellation and page retention')
-
-        open_cast()
-        modal.get_by_role('button', name='取消', exact=True).click()
-        expect(modal).to_have_count(0)
-        preserved()
-        assert all(c['method'] == 'GET' for c in cast_calls)
-        checks.append('cancel performs no write or path prompt')
-
-        open_cast()
-        page.evaluate("""() => { const s=document.documentElement.style;
-          s.setProperty('--dsw-alias-bg-layer-1','#20242b');s.setProperty('--dsw-alias-label-primary','#f2f4f7');
-          s.setProperty('--dsw-alias-label-secondary','#bdc6d2');s.setProperty('--dsw-alias-border-l3','#48515e');
-          s.setProperty('--dsw-alias-state-error-primary','#ff8176'); }""")
-        assert modal.evaluate('(node) => getComputedStyle(node).backgroundColor') == 'rgb(32, 36, 43)'
-        page.screenshot(path=str(out / 'cast-download-dark.png'), full_page=True)
-        download.evaluate('(button) => { button.click(); button.click(); }')
-        expect(modal.get_by_role('status')).to_contain_text('完成后将自动启动投屏')
-        expect(modal.get_by_role('button', name='取消', exact=True)).to_be_disabled()
-        page.keyboard.press('Escape')
-        expect(modal).to_be_visible()
-        page.screenshot(path=str(out / 'cast-download-loading.png'), full_page=True)
-        assert len(pending_downloads) == 1
-        assert [c['endpoint'] for c in cast_calls if c['method'] == 'POST'] == ['download-online']
-        pending_downloads.pop().fulfill(json={'ok': True})
-        expect(modal).to_have_count(0)
-        preserved()
-        assert [c['endpoint'] for c in cast_calls if c['method'] == 'POST'] == ['download-online']
-        checks.append('one click, single-flight installation and launch without second start or confirmation')
-
-        scenario['download'] = 'error'
-        open_cast()
-        modal.get_by_role('button', name='下载并投屏', exact=True).click()
-        expect(modal.get_by_role('alert')).to_contain_text('GitHub 暂时不可用')
-        page.screenshot(path=str(out / 'cast-download-error.png'), full_page=True)
-        scenario['download'] = 'ok'
-        modal.get_by_role('button', name='重试下载并投屏', exact=True).click()
-        expect(modal).to_have_count(0)
-        preserved()
-        checks.append('download failure retained and explicit retry succeeds')
-
-        cast_status.update({'installed': True})
-        scenario['start'] = 'hold'
-        before_writes = len([c for c in cast_calls if c['method'] == 'POST'])
-        open_cast()
-        expect(modal.get_by_role('status')).to_contain_text('正在启动投屏')
-        assert len(pending_starts) == 1
-        assert len([c for c in cast_calls if c['method'] == 'POST']) == before_writes + 1
-        pending_starts.pop().fulfill(json={'ok': True})
-        expect(modal).to_have_count(0)
-        preserved()
-        checks.append('installed component starts directly')
-
-        scenario['start'] = 'missing'
-        open_cast()
-        expect(download).to_be_visible()
-        modal.get_by_role('button', name='取消', exact=True).click()
-        expect(modal).to_have_count(0)
-        checks.append('structured 422 missingPackage response recovers to download dialog')
-
-        cast_status.update({'platform': 'darwin', 'supported': False, 'downloadAvailable': False, 'installed': False})
-        before_writes = len([c for c in cast_calls if c['method'] == 'POST'])
-        open_cast()
-        expect(modal).to_contain_text('暂未提供 macOS 投屏版本')
-        expect(download).to_have_count(0)
-        page.screenshot(path=str(out / 'cast-macos-unavailable.png'), full_page=True)
-        modal.get_by_role('button', name='关闭', exact=True).click()
-        expect(modal).to_have_count(0)
-        assert len([c for c in cast_calls if c['method'] == 'POST']) == before_writes
-        preserved()
-        checks.append('macOS explicitly unavailable with no download/start or false success')
-        assert not native_dialogs, native_dialogs
-        assert not errors, errors
-        result = {'passed': True, 'checks': checks, 'pageErrors': errors, 'nativeDialogs': native_dialogs,
-                  'castRequests': cast_calls, 'realPackageInstalled': False, 'viewport': page.viewport_size}
-        (out / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
-        print(json.dumps(result, ensure_ascii=False))
-        browser.close()
         sys.exit(0)
 
     if args.connection_only:
@@ -1766,7 +1591,7 @@ with sync_playwright() as p:
     assert navigation.get_by_role('button').all_text_contents() == ['小游戏工作台', '待办事项', '记忆中心', '更多']
     expect(page.get_by_role('button', name='项目管理', exact=True)).to_have_count(0)
     navigation.get_by_role('button', name='更多', exact=True).click()
-    assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','会议室投屏','设置']
+    assert page.get_by_role('menuitem').all_text_contents() == ['主控配置','执行记录','设置']
     for label in ['执行记录','设置','主控配置']:
         page.get_by_role('menuitem', name=label, exact=True).click()
         expect(page.get_by_role('menu')).to_have_count(0)

@@ -139,14 +139,14 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['messages','todos','memory','controller','runs','cast','settings']);
-  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','cast','settings']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['messages','todos','memory','controller','runs','settings']);
+  assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
   const more = sidebar.props.renderSlot('sidebar.panellist.actions', {
     entries:sidebar.props.usePanels(x=>x), onDismiss:()=>dismissed=true, onOpen:id=>opened=id,
   });
-  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控配置','执行记录','会议室投屏','设置']);
+  assert.deepEqual(Array.from(more,e=>e.children[0]),['主控配置','执行记录','设置']);
   more[1].props.onSelect();assert.equal(dismissed,true);assert.equal(opened,'runs');
   const workspaces={items:[{workspaceId:'controller',sessionIds:['controller-session']},{workspaceId:'other',sessionIds:['previous-session']}],phase:'ready'};
   const sessions={ids:['controller-session','previous-session'],byId:{'controller-session':{},'previous-session':{}}};

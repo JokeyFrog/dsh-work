@@ -50,11 +50,8 @@ try {
   const after=JSON.parse(await readFile(join(profile,"package.json"),"utf8"));
   assert.equal(after.model,config.model);assert.equal(after.dependencies.other,"preserved");assert.equal(after.dsh.profile.retain,true);
   assert.equal(requests.filter(url=>url.endsWith("/releases/assets/2")).length,1);
-  const castManifest=JSON.parse(await readFile("src/cast-portable-manifest.json","utf8"));
-  const cast=await readFile(join(installed,"dist",castManifest.fileName));
-  assert.equal(cast.length,castManifest.bytes);assert.equal(createHash("sha256").update(cast).digest("hex"),castManifest.sha256);
   const exec=promisify(execFile);
   await exec(process.execPath,["tests/controller-reply-package-contract.mjs",installed],{timeout:60_000});
   await exec(process.execPath,[join(installed,"scripts/verify-windows.mjs"),"--help"],{timeout:30_000});
-  console.log(JSON.stringify({result:"PASS",version:manifest.version,commit:manifest.commit,sha256:manifest.sha256,targets:manifest.targets,checks:["production updater and host smoke","isolated profile/data retention","packaged controller defaults","Windows cast checksum and acceptance help"]}));
+  console.log(JSON.stringify({result:"PASS",version:manifest.version,commit:manifest.commit,sha256:manifest.sha256,targets:manifest.targets,checks:["production updater and host smoke","isolated profile/data retention","packaged controller defaults","Windows acceptance help"]}));
 } finally {await updates.stop();await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});}

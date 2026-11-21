@@ -6,7 +6,7 @@ export const WORKBENCH_REPOSITORY = "JokeyFrog/dsh-work";
 export const RELEASE_REPOSITORY_URL = `https://github.com/${WORKBENCH_REPOSITORY}`;
 export const RELEASE_API_URL = `https://api.github.com/repos/${WORKBENCH_REPOSITORY}`;
 const assetHosts = new Set(["objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
-const tagPattern = /^(?:workbench-v\d+\.\d+\.\d+|meeting-cast-v[0-9][0-9.a-z-]*|v2\.3\.0-cast)$/;
+const tagPattern = /^workbench-v\d+\.\d+\.\d+$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const idPattern = /^[1-9]\d*$/;
 
@@ -151,10 +151,3 @@ export async function githubReleaseCommit(tag: string, read: (url: string, maxBy
   throw new UpdateError("UPDATE_MANIFEST", "GitHub Release 标签没有指向有效的源码提交。");
 }
 
-export async function githubReleaseAssetByTag(tag: string, file: string, maxBytes: number, signal?: AbortSignal) {
-  const token = (await githubReleaseToken(signal)) ?? null;
-  const release = JSON.parse((await githubBytes(githubReleaseTagUrl(tag), 4 * 1024 * 1024, signal, undefined, token)).toString());
-  const asset = release?.tag_name === tag && release.draft === false ? githubAssetId(release, file) : undefined;
-  if (!asset) throw new UpdateError("GITHUB_READ", `GitHub Release ${tag} 尚无已发布资产 ${file}。`);
-  return githubBytes(githubAssetUrl(asset), maxBytes, signal, undefined, token);
-}

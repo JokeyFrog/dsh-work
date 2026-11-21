@@ -197,11 +197,11 @@ updated: 2026-11-20
 | 主控消息读图 | [当前摘要](../current/controller-images.md)、[验证记录](../../../docs/verification/2026-11-03-controller-images.md)、[本机生效](../../../docs/verification/2026-11-03-controller-images-activation.md) | current；本地回归、浏览器、SDK 契约通过；宿主原生图片库路径已修复，真实 DSH 后台 5 张图片读图成功，完整积压及逐图准确率未验收 |
 | 图片消息发送 | [当前摘要](../current/work-surface.md)、[图片协议验证](../../../docs/verification/2026-11-03-image-message-send.md)、[队列验证](../../../docs/verification/2026-11-05-message-send-queue.md) | current；截图按添加顺序逐个确认成功后再发文字，多附件追加与失败停止；本地协议和浏览器验证，真实发信未联调 |
 | HikBot 集中网关与完整主控对话 | [当前摘要](../current/hikbot-platform-gateway.md)、[契约](../../../docs/hikbot-platform-gateway.md)、[关注提醒本机部署](../../../docs/verification/2026-11-09-hikbot-attention-deployment.md) | current；关注提醒已合入 develop 并部署本机，原生插件启用、通道在线；真实业务轮次与客户端格式仍待单独验收 |
-| 投屏下载 | [投屏](../../../docs/browser-files-and-cast.md) | current；独立于已退役的消息附件和云文档 |
+| 投屏下载 | [投屏](../../../docs/browser-files-and-cast.md) | historical；2026-11-21 会议室投屏已移除，见[退役记录](../history/20261121-retire-meeting-cast.md) |
 | GitHub、标签、领域文档 | [任务](../../../docs/agents/issue-tracker.md)、[标签](../../../docs/agents/triage-labels.md)、[领域](../../../docs/agents/domain.md) | accepted；用户已确认 |
 | Work 卡片、待办与统计 | [当前摘要](../current/work-surface.md)、[验证记录](../../../docs/verification/2026-11-03-work-surface.md)、[消息与新增提醒验证](../../../docs/verification/2026-11-03-message-todo-project.md)、[群屏蔽与批量待办验证](../../../docs/verification/2026-11-03-group-block-batch-todos.md) | current；本地界面回归及真实 DSH 重启后的批量入口已验收，真实群屏蔽及任务派发写操作未执行 |
 | 插件控件样式与宿主主题 | [待办本机生效](../../../docs/verification/2026-11-09-todo-dsh-deployment.md)、[样式规范](../../../docs/ui-style.md)、[当前摘要](../current/work-surface.md)、[样式验证](../../../docs/verification/2026-11-04-ui-style.md)、[消息控件与顶部尺寸验证](../../../docs/verification/2026-11-04-message-controls.md) | current；以本机 DSH 0.2.1-rc.5 原生 CSS 核对控件，隔离浏览器验证；待办优化已在本机 DSH 重启生效，顶部切换保持 32px |
-| 网页独立投屏与桌面投屏 | [当前能力](../current/meeting-cast.md)、[契约](../../../docs/browser-files-and-cast.md)、[本轮验收](../../../docs/verification/2026-11-12-browser-files-cast.md)、[原生驱动](../../../src/wondercast.ts) | current；网页下载独立 Windows EXE、桌面保留本机启动；交叉构建及浏览器回归通过，Windows 与物理大屏由用户验收，本机未加载本轮代码 |
+| 网页独立投屏与桌面投屏 | [历史能力](../current/meeting-cast.md)、[契约](../../../docs/browser-files-and-cast.md)、[本轮验收](../../../docs/verification/2026-11-12-browser-files-cast.md) | historical；2026-11-21 会议室投屏已移除，见[退役记录](../history/20261121-retire-meeting-cast.md) |
 | 工具使用 | [CodeGraph](../../README.md) | current |
 | 服务验证 | [0.2.0 记录](../../../docs/verification/2026-11-02-v2.md) | evidence；按报告区分真实与模拟 |
 

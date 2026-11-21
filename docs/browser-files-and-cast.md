@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-20
+updated: 2026-11-21
 ---
 # 网页目录、文件与独立投屏
 
@@ -31,6 +31,8 @@ Work 项目目录从原生 useWorkspaces 快照读取已打开本地目标的当
 普通局域网 HTTP 页面没有 crypto.randomUUID 时，使用 getRandomValues 生成符合 UUID v4 格式的请求标识，文件选择、发送及项目表单与下载桥接使用同一实现；不使用弱随机数或改动已有幂等语义。其 HTTP 可用性依据 [MDN getRandomValues](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/getRandomValues)，真实浏览器验收使用非 localhost 的 HTTP 主机别名。
 
 ## 独立 Windows 投屏
+
+> 已退役（2026-11-21）：会议室投屏功能已从工作台移除，下文仅作历史记录。
 
 | 接口 | 内容与边界 |
 |---|---|

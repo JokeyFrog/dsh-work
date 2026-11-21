@@ -1,8 +1,10 @@
 ---
-status: current
-updated: 2026-11-12
+status: historical
+updated: 2026-11-21
 ---
 # 网页独立投屏与桌面投屏
+
+> 已退役。会议室投屏功能已从工作台移除，下文仅作历史记录。
 
 当前契约见[网页文件与投屏](../../../docs/browser-files-and-cast.md)，实现为[分发清单](../../../src/cast-portable-manifest.json)、[字节下载](../../../src/cast-portable.ts)、[Windows 启动器](../../../native/meeting-cast/)、[客户端](../../../src/client.js)，本轮边界见[验收](../../../docs/verification/2026-11-12-browser-files-cast.md)。适用于 amr-test-work 0.2.0 / DSH 0.2.2-rc.2。
 
