@@ -10,7 +10,7 @@ test('GameStudioTools registers all 15 tools, enforces workspace scope and exclu
   t.after(() => rm(workspace, { recursive: true, force: true }));
 
   const registered = new Map<string, { def: any; when: (ctx: any) => boolean }>();
-  let approveDecision = false;
+  let approveDecision: string | boolean = false;
   const ctx = {
     tools: {
       register(def: any, opts: { when: (c: any) => boolean }) {
@@ -85,5 +85,12 @@ test('GameStudioTools registers all 15 tools, enforces workspace scope and exclu
   await assert.rejects(
     registered.get('game_studio_share')!.def.execute({ path: 'lantern', public: true }, execUser),
     /取消/,
+  );
+
+  // DSH approval service returns 'allowed-once' when approved
+  approveDecision = 'allowed-once';
+  await assert.rejects(
+    registered.get('game_studio_generate_asset')!.def.execute({ path: 'lantern', slot: 'hero', prompt: 'lantern sprite', provider: 'openai' }, execUser),
+    /未找到 OpenAI API Key|NO_KEY/,
   );
 });

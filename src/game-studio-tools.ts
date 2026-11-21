@@ -22,30 +22,38 @@ async function resolveApiKey(ctx: any, name = "OPENAI_API_KEY"): Promise<string 
   return typeof envVal === "string" && envVal.trim() ? envVal.trim() : undefined;
 }
 
-async function askApproval(ctx: any, exec: any, toolName: string, title: string, message: string): Promise<void> {
-  const approval = ctx?.get?.("approval") ?? ctx?.approval;
+async function askApproval(approvalSvc: any, ctx: any, exec: any, toolName: string, title: string, message: string): Promise<void> {
+  const approval = approvalSvc ?? ctx?.get?.("approval") ?? ctx?.approval;
   if (!approval || typeof approval.request !== "function") {
     throw Error(`${toolName} 需要用户明确确认，当前宿主未提供交互确认服务。请改为在「小游戏工作台 → 制作工具」页面手动点击执行。`);
   }
   const decision = await approval.request({
     agent: exec?.agent,
-    callId: exec?.callId,
+    toolName,
+    ...(exec?.callId !== undefined ? { callId: exec.callId } : {}),
+    reason: message,
+    displayReason: { en: `${title}: ${message}`, zh: `${title}：${message}` },
     title,
     message,
     signal: exec?.signal,
   });
-  if (decision !== true && decision?.approved !== true && decision?.kind !== "approved") {
+  if (decision !== "allowed-once" && decision !== true && decision?.approved !== true && decision?.kind !== "approved") {
     throw Error(`用户取消了 ${toolName} 操作。`);
   }
 }
 
 export class GameStudioTools {
   private disposers: (() => void)[] = [];
+  private approvalSvc: any;
   private disposed = false;
 
   constructor(private opts: GameStudioToolsOptions) {}
 
   registerAll(): void {
+    this.opts.ctx?.inject?.(["approval"], (child: any) => {
+      this.approvalSvc = child.approval;
+      child.effect?.(() => () => { this.approvalSvc = undefined; });
+    });
     const tools = this.opts.ctx?.tools;
     if (!tools || typeof tools.register !== "function") return;
     const when = (context: any) => {
@@ -169,7 +177,7 @@ export class GameStudioTools {
           const { operations, project, util } = await eng();
           const dir = util.resolveInside(cwd, v.path);
           await project.guardProject(dir);
-          await askApproval(this.opts.ctx, exec, "game_studio_generate_asset", "确认生成游戏素材", `为槽位「${v.slot}」生成 ${v.count ?? 2} 张候选图（可能消耗 API 额度或 Codex token）。`);
+          await askApproval(this.approvalSvc, this.opts.ctx, exec, "game_studio_generate_asset", "确认生成游戏素材", `为槽位「${v.slot}」生成 ${v.count ?? 2} 张候选图（可能消耗 API 额度或 Codex token）。`);
           const openaiApiKey = await resolveApiKey(this.opts.ctx);
           return operations.generateSlotAsset({
             dir, slot: v.slot, prompt: v.prompt, count: v.count ?? 2, quality: v.quality ?? "medium",
@@ -375,7 +383,7 @@ export class GameStudioTools {
           await project.guardProject(dir);
           if (v.stop) return operations.stopProjectShare(dir);
           if (v.public) {
-            await askApproval(this.opts.ctx, exec, "game_studio_share", "确认开启公网临时试玩链接", "将通过 cloudflared 创建可公开访问的临时链接（trycloudflare.com）。");
+            await askApproval(this.approvalSvc, this.opts.ctx, exec, "game_studio_share", "确认开启公网临时试玩链接", "将通过 cloudflared 创建可公开访问的临时链接（trycloudflare.com）。");
           }
           return operations.shareProjectGame(dir, v.minutes ?? 30, v.public ? "public" : "lan", { signal: exec?.signal });
         },
@@ -418,7 +426,7 @@ export class GameStudioTools {
             githubRepo: v.githubRepo,
             signal: exec?.signal,
             onApprove: async (notice: { zh: string }) => {
-              await askApproval(this.opts.ctx, exec, "game_studio_publish", "确认发布到 GitHub Pages", notice.zh);
+              await askApproval(this.approvalSvc, this.opts.ctx, exec, "game_studio_publish", "确认发布到 GitHub Pages", notice.zh);
             },
           });
         },

@@ -84,19 +84,19 @@ export async function generateCodexBatch({ dir, generation, count, batch, refere
     const workDir = paths.codexRun(dir, runId)
     await mkdir(workDir, { recursive: true })
     try {
-      let refPath
+      let referenceFile
       if (reference) {
-        refPath = join(workDir, `reference${reference.ext}`)
-        await writeFile(refPath, reference.bytes)
+        referenceFile = `reference${reference.ext}`
+        await writeFile(join(workDir, referenceFile), reference.bytes)
       }
-      const prompt = `Generate a PNG image saved as image.png in the current working directory. Description: ${generation.fullPrompt}`
       const res = await codexGenerate({
         command: batch.command,
         workDir,
-        prompt,
+        prompt: generation.fullPrompt,
+        transparent: generation.spec.transparent,
+        referenceFile,
         effort: batch.effort,
         model: batch.model,
-        referencePath: refPath,
         timeoutMs: batch.timeoutMs,
         signal,
       })

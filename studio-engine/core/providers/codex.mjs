@@ -51,6 +51,16 @@ export async function resolveCodex(configured) {
   return found
 }
 
+export function codexPrompt(prompt, transparent = true, referenceFile) {
+  const format = transparent
+    ? 'Square 1024x1024 PNG with a genuinely transparent background (real alpha channel; no white, black or checkerboard backdrop).'
+    : 'Landscape 3:2 (about 1536x1024) opaque image that fills the whole frame.'
+  return '$imagegen Generate exactly one image with the built-in image_gen tool, then copy the generated file into the current directory as image.png. '
+    + 'Do not write or run scripts to inspect or change the image, do not create any other files, and do not ask questions.\n'
+    + `Image: ${prompt}\nFormat: ${format}`
+    + (referenceFile ? `\nReference: ./${referenceFile} is an input picture to follow for the subject's design, colours and style; do not edit, move or return it.` : '')
+}
+
 async function findImage(workDir) {
   const preferred = join(workDir, 'image.png')
   try { await stat(preferred); return preferred } catch { /* ignore */ }
@@ -65,7 +75,7 @@ async function findImage(workDir) {
   return newest?.path
 }
 
-export async function codexGenerate({ command, workDir, prompt, effort = 'low', model, referencePath, timeoutMs = 15 * 60_000, signal }) {
+export async function codexGenerate({ command, workDir, prompt, transparent = true, referenceFile, effort = 'low', model, timeoutMs = 15 * 60_000, signal }) {
   await mkdir(workDir, { recursive: true })
   const started = Date.now()
   let log = ''
@@ -76,20 +86,25 @@ export async function codexGenerate({ command, workDir, prompt, effort = 'low', 
   const args = [
     'exec',
     '--skip-git-repo-check',
-    '--sandbox', 'workspace-write',
+    '-s', 'workspace-write',
+    '-C', workDir,
+    '-c', 'approval_policy="never"',
     '-c', `model_reasoning_effort="${effort}"`,
     ...(model ? ['-m', model] : []),
-    ...(referencePath ? ['-i', referencePath] : []),
-    prompt,
+    '-',
   ]
+  const fullPrompt = codexPrompt(prompt, transparent, referenceFile)
+  const isCmd = process.platform === 'win32' && /\.(?:bat|cmd)$/iu.test(command)
+  const bin = isCmd ? (process.env.ComSpec || 'cmd.exe') : command
+  const finalArgs = isCmd ? ['/d', '/c', command, ...args] : args
+
   const exit = await new Promise((resolveRun) => {
     const env = { ...process.env, NO_COLOR: '1' }
     delete env.FORCE_COLOR
-    const child = spawn(command, args, {
+    const child = spawn(bin, finalArgs, {
       cwd: workDir,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32' && command.toLowerCase().endsWith('.cmd'),
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
     let reason
     const stop = why => {
@@ -110,6 +125,7 @@ export async function codexGenerate({ command, workDir, prompt, effort = 'low', 
     }
     child.on('error', error => finish({ code: null, error }))
     child.on('close', code => finish({ code }))
+    child.stdin.end(fullPrompt)
   })
   log = log.replace(ANSI, '')
   await writeFile(join(workDir, 'codex.log'), log.slice(-LOG_LIMIT)).catch(() => undefined)
