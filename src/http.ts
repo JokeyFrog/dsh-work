@@ -162,7 +162,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         workbench.requireLogin();
         const advanced = route.startsWith("game-library/")
           ? await gameLibraryRoute(workbench, route, read, readInput)
-          : !read && route.startsWith("game-studio/") ? await studioOperation(workbench, route, readInput)
+          : !read && route.startsWith("game-studio/") ? await studioOperation(workbench, packageRoot, route, readInput)
           : route.startsWith("memory/") || route === "platforms" ? await memoryRoute(workbench, route, read, read ? {} : await readInput())
           : await projectRoute(workbench, route, read, readInput);
         if (advanced !== undefined) result = advanced;

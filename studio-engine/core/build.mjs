@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { loadLedger, loadManifest, paths, licenses } from "./project.mjs";
 import { mimeOf, sha256, StudioError, writeFileAtomic } from "./util.mjs";
 import { recordVersion } from "./versions.mjs";
+import { writeState } from "./assets.mjs";
 const RUNTIMES = ["three"];
 const MAX_ARTIFACT_BYTES = 24 * 1024 * 1024;
 const CSP = [
@@ -111,9 +112,11 @@ async function buildProject(dir, note = "Built") {
     builtAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   await recordVersion(dir, result, note);
+  await writeState(dir, result);
   return result;
 }
 export {
+  RUNTIMES,
   buildProject,
   readRuntimeScript,
   renderHtml,

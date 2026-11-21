@@ -43,6 +43,27 @@ node cli.mjs playtest ../我的草甸 --seconds 8 --platform wechat
 
 自供 SVG 由浏览器在禁网的页面中解码并输出 PNG。缺少浏览器驱动时导出会说明原因，使用已经转换好的 PNG 即可继续。CLI 不启动服务器，只操作命令指定的本地项目。
 
+
+## 导出、分享与一键发布命令
+
+除基础的 `create`、`build`、`versions`、`restore`、`export-wechat`、`playtest` 外，`cli.mjs` 还提供完整交付命令：
+
+```sh
+node cli.mjs list ..
+node cli.mjs export ../我的草甸
+node cli.mjs export-wall .. --lang zh
+node cli.mjs share ../我的草甸 --minutes 30 --scope lan
+node cli.mjs publish ../我的草甸 --repo dsh-games
+node cli.mjs publish-wall .. --repo dsh-games
+node cli.mjs upload-wechat ../我的草甸 --version 1.0.0 --appid wx0123456789abcdef --desc 体验版首版
+node cli.mjs generate-asset ../我的草甸 --slot hero --prompt "手绘灯笼精灵" --count 2
+node cli.mjs apply-asset ../我的草甸 --slot hero --candidate 1
+node cli.mjs revert-asset ../我的草甸 --slot hero
+```
+
+- `publish` / `publish-wall` 需要本机安装并登录 `gh`（只写入带 `.dsh-game-studio.json` 标记的仓库）。
+- `share --scope public` 需要本机安装 `cloudflared`。
+- `upload-wechat` 需要本机微信开发者工具 CLI 并配置正式小游戏 AppID。
 ## 来源与许可
 
 引擎选择性移植自 [ZSeven-W/dsh-game-studio · 0.1.0-rc.6 · 02d7f266](https://github.com/ZSeven-W/dsh-game-studio/tree/02d7f26670d89883583edbf1cdd1a4fd3e4a6187)。复用了 `collector` / `voxel` 游戏与插画、单页构建、内容寻址版本的设计、微信 CommonJS 前导和运行适配器、SVG 栅格化、Playwright 自动试玩。此发行包新增独立 CLI、严格工程路径、版本/导出校验、预制 PNG、中文交互、触屏声音开关和单 renderer 的 3D HUD。保留模板著作权与 MIT 许可。[上游许可](LICENSE)

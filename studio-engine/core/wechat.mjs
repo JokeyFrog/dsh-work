@@ -27,7 +27,7 @@ function audit(m, code) {
   if ((code.match(/new\s+THREE\.WebGLRenderer\b/gu)||[]).length > 1) out.push('发现多个 WebGLRenderer；请确保在微信上只使用一个主屏 renderer。')
   return out
 }
-export async function exportWechat(dir, options) {
+export async function exportWechat(dir, options = {}) {
   const m = await loadManifest(dir), ledger = await loadLedger(dir), usesThree = m.runtime?.includes('three') ?? false
   const outDir = join(dir,'wx-minigame'), oldFiles = await existingFiles(outDir), indexFile = join(outDir,INDEX)
   let prev = {}
@@ -81,4 +81,152 @@ export async function exportWechat(dir, options) {
   for (const f of Object.keys(prev)) if (!files.has(f) && oldFiles.has(f)) await unlink(oldFiles.get(f))
   await writeJson(indexFile,{schema:1,files:Object.fromEntries([...files].map(([f,b])=>[f,sha256(b)]))})
   return {project:dir,outDir,appid,orientation,buildId:build.buildId,packageBytes,limitBytes:LIMIT,breakdown,warnings}
+}
+
+import { spawn } from 'node:child_process'
+import { accessSync, constants, statSync } from 'node:fs'
+import { delimiter } from 'node:path'
+
+export const NO_WECHAT_CLI_HINT = '请安装微信开发者工具并开启「设置 → 安全设置 → 服务端口」，或在参数中指定 CLI 路径。'
+
+function isCliExec(path) {
+  try {
+    accessSync(path, process.platform === 'win32' ? constants.F_OK : constants.X_OK)
+    return statSync(path).isFile()
+  } catch { return false }
+}
+
+export function findWechatCli(configured) {
+  if (configured !== undefined && configured !== '') {
+    if (!isCliExec(configured)) return undefined
+    const flavor = basename(configured).toLowerCase().includes('wechatide') ? 'wechatide' : 'cli'
+    return { bin: configured, flavor }
+  }
+  const pathDirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
+  for (const [name, flavor] of process.platform === 'win32'
+    ? [['wechatide.cmd', 'wechatide'], ['wechatide.exe', 'wechatide'], ['wechatide', 'wechatide'], ['cli.bat', 'cli'], ['cli.exe', 'cli']]
+    : [['wechatide', 'wechatide'], ['cli', 'cli']]) {
+    for (const dir of pathDirs) {
+      const candidate = join(dir, name)
+      if (isCliExec(candidate)) return { bin: candidate, flavor }
+    }
+  }
+  const fixed = process.platform === 'win32'
+    ? [
+        'C:\\Program Files (x86)\\Tencent\\微信web开发者工具\\cli.bat',
+        'C:\\Program Files\\Tencent\\微信web开发者工具\\cli.bat',
+      ]
+    : process.platform === 'darwin'
+      ? ['/Applications/wechatwebdevtools.app/Contents/MacOS/cli']
+      : []
+  for (const candidate of fixed) {
+    if (isCliExec(candidate)) return { bin: candidate, flavor: 'cli' }
+  }
+  return undefined
+}
+
+async function measureUploadablePackage(outDir) {
+  let codeBytes = 0, imageBytes = 0, audioBytes = 0, otherBytes = 0
+  const ignore = new Set(['.git', 'node_modules', '.DS_Store', 'project.private.config.json', INDEX])
+  async function walk(curr, relPrefix) {
+    for (const entry of await readdir(curr, { withFileTypes: true })) {
+      if (ignore.has(entry.name) || entry.name.toLowerCase().endsWith('.md')) continue
+      const full = join(curr, entry.name)
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) await walk(full, rel)
+      else if (entry.isFile()) {
+        const size = (await statOptional(full))?.size ?? 0
+        const ext = extname(entry.name).toLowerCase()
+        if (ext === '.js' || ext === '.json') codeBytes += size
+        else if (rel.startsWith('images/') || ['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) imageBytes += size
+        else if (rel.startsWith('audio/') || ['.mp3', '.wav', '.ogg', '.m4a'].includes(ext)) audioBytes += size
+        else otherBytes += size
+      }
+    }
+  }
+  await walk(outDir, '')
+  return { total: codeBytes + imageBytes + audioBytes + otherBytes, breakdown: { codeBytes, imageBytes, audioBytes, otherBytes } }
+}
+
+export async function uploadWechat(dir, options = {}) {
+  const outDir = join(dir, 'wx-minigame')
+  const cfgPath = join(outDir, 'project.config.json')
+  if (!await statOptional(join(outDir, 'game.js')) || !await statOptional(cfgPath)) {
+    throw new StudioError('尚未导出 wx-minigame/，请先执行 export-wechat。', 'WX_NOT_EXPORTED')
+  }
+  const version = String(options.version ?? '').trim()
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
+    throw new StudioError(`版本号须为语义化版本（如 1.0.0），收到：${options.version}`, 'WX_BAD_VERSION')
+  }
+  const m = await loadManifest(dir)
+  const cfg = await readJson(cfgPath)
+  if (options.appid !== undefined && String(options.appid).trim() !== '') {
+    const nextId = String(options.appid).trim()
+    if (!/^wx[0-9a-f]{16}$/iu.test(nextId)) throw new StudioError('AppID 须为 wx 加 16 位十六进制。', 'WX_BAD_APPID')
+    cfg.appid = nextId
+    await writeJson(cfgPath, cfg)
+  }
+  const appid = String(cfg.appid ?? '').trim()
+  if (!appid || appid === 'touristappid') {
+    throw new StudioError('不能使用游客 AppID（touristappid）上传微信体验版，请填入自己的正式小游戏 AppID。', 'WX_BAD_APPID')
+  }
+  const warnings = []
+  const desc = String(options.desc?.trim() || `《${m.title}》v${version} 体验版更新`).slice(0, 200)
+  if (/\b(?:feat|fix|chore|refactor|merge|commit)\s*[:(]/iu.test(desc)) {
+    warnings.push('上传备注建议面向玩家与微信审核人员填写中文说明，避免使用 git commit 术语。')
+  }
+  const { total: packageBytes } = await measureUploadablePackage(outDir)
+  if (packageBytes > LIMIT) {
+    throw new StudioError(`微信包体积 ${(packageBytes / 1048576).toFixed(2)} MB 超出 4.00 MB 上限。`, 'WX_PACKAGE_TOO_LARGE')
+  }
+  const cliInfo = findWechatCli(options.cliPath)
+  if (!cliInfo) throw new StudioError(`未找到微信开发者工具 CLI。${NO_WECHAT_CLI_HINT}`, 'NO_WECHAT_CLI')
+
+  const cliArgs = cliInfo.flavor === 'wechatide'
+    ? (options.confirmToken
+        ? ['-c', 'dsh-game-studio', 'polling_task_result', '--task-id', options.confirmToken]
+        : ['-c', 'dsh-game-studio', 'upload', '--project', outDir, '--upload-version', version, '--desc', desc])
+    : ['upload', '--project', outDir, '-v', version, '-d', desc]
+
+  const runResult = await new Promise((resolveRun, rejectRun) => {
+    const isCmd = process.platform === 'win32' && /\.(?:bat|cmd)$/iu.test(cliInfo.bin)
+    const child = spawn(isCmd ? (process.env.ComSpec || 'cmd.exe') : cliInfo.bin, isCmd ? ['/d', '/c', cliInfo.bin, ...cliArgs] : cliArgs, {
+      cwd: outDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = '', stderr = ''
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      rejectRun(new StudioError('微信开发者工具上传超时（90 秒）。', 'WX_UPLOAD_TIMEOUT'))
+    }, 90_000)
+    const onAbort = () => {
+      clearTimeout(timer)
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      rejectRun(new StudioError('微信上传已取消。', 'CANCELLED'))
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+    child.stdout.on('data', c => { stdout += String(c) })
+    child.stderr.on('data', c => { stderr += String(c) })
+    child.on('error', err => { clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort); rejectRun(err) })
+    child.on('close', code => { clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort); resolveRun({ code, stdout, stderr }) })
+  })
+
+  const combined = `${runResult.stdout}\n${runResult.stderr}`.trim()
+  const tokenMatch = combined.match(/\b(confirmation_upload_[0-9a-zA-Z-]+)\b/u)
+  if (tokenMatch && (!options.confirmToken || /\bpending\b|\bwaiting\b|待确认/iu.test(combined))) {
+    return {
+      project: dir, outDir, appid, version, desc, cli: cliInfo.bin, flavor: cliInfo.flavor,
+      status: 'confirmation_required', confirmationToken: tokenMatch[1], packageBytes, warnings,
+      output: combined.slice(0, 2000),
+      next: '请在微信开发者工具弹出的窗口中点击确认，然后携带 confirmToken 再次调用上传接口完成校验。',
+    }
+  }
+  if (runResult.code !== 0) {
+    throw new StudioError(`微信上传失败（退出码 ${runResult.code}）：${combined.slice(0, 800) || '无输出'}。请确认开发者工具已登录并开启服务端口。`, 'WX_UPLOAD_FAILED')
+  }
+  return {
+    project: dir, outDir, appid, version, desc, cli: cliInfo.bin, flavor: cliInfo.flavor,
+    status: 'uploaded', packageBytes, warnings, output: combined.slice(0, 2000),
+    next: '登录 https://mp.weixin.qq.com → 管理 → 版本管理，将该版本设为体验版获取二维码或提交审核。',
+  }
 }

@@ -150,6 +150,9 @@ export class DshHost implements Host {
   private recordListener?: (id: string) => void;
   private transcripts = new Map<string, Promise<TranscriptEntry[]>>();
   memoryTools?: import('./memory-tools.js').MemoryTools;
+  isWorkspaceGameAgent(sessionId: string): boolean {
+    return !this.owned.has(sessionId) && !this.controllerSessions.has(sessionId) && !this.contextProviders.has(sessionId);
+  }
   constructor(
     private ctx: any,
     private root: string,

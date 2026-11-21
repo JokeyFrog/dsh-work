@@ -10,6 +10,7 @@ import type { CodexInputSdk } from "./codex-input.js";
 import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
+import { GameStudioTools } from './game-studio-tools.js';
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
@@ -77,6 +78,13 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   codexRuntime.workerWait = (session, canYield) => workbench.workerWaits.open(session, canYield);
   host.memoryTools = new MemoryTools(workbench, ctx);
   ctx.effect(() => () => host.memoryTools?.dispose());
+  const gameStudioTools = new GameStudioTools({
+    packageRoot,
+    ctx,
+    isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+  });
+  gameStudioTools.registerAll();
+  ctx.effect(() => () => gameStudioTools.dispose());
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   workbench.handoff = new ControllerHandoff(workbench);
