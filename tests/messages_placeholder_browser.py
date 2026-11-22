@@ -127,7 +127,7 @@ def verify_game_studio(page, base, out, checks):
     checks.append('历史路由兼容、失效项目重选、手动采纳示例、类型/关键词筛选、按来源分析、仅确认选中的待办建议')
 
     # Navigate to top-level 游戏工坊 for demos and 4 ZIP kits
-    page.get_by_role('navigation', name='人机协作阶段').get_by_role('button', name=re.compile('游戏工坊')).click()
+    page.locator('aside.nav').get_by_role('button', name='游戏工坊', exact=True).click()
     expect_game_studio(page, '游戏工坊')
     expect(page.locator('iframe')).to_have_count(0)
     for game in ['collector', 'voxel']:
@@ -149,7 +149,7 @@ def verify_game_studio(page, base, out, checks):
     screenshot('tools')
 
     # Navigate to top-level 预览发布 for preflight & playable HTML download
-    page.get_by_role('navigation', name='人机协作阶段').get_by_role('button', name=re.compile('预览发布')).click()
+    page.locator('aside.nav').get_by_role('button', name='预览发布', exact=True).click()
     expect_game_studio(page, '预览发布')
     with page.expect_download() as item:
         button(page, '取回已构建的网页版').click()

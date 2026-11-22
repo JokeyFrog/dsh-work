@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Archive, Box, CheckSquare, Download, FolderOpen, FolderPlus, Gamepad2,
-  Lightbulb, MessageSquare, Play, RefreshCw, Rocket,
+  Archive, Box, Download, FolderOpen, FolderPlus, Gamepad2,
+  Lightbulb, Play, RefreshCw, Rocket,
 } from "lucide-react";
 import { useStudioRead, type StudioProjects } from "./game-studio-data.js";
 import { Modal } from "./modal.js";
@@ -188,13 +188,6 @@ export function useWorkspaceGames(projectId: string | undefined) {
   };
 }
 
-const pipelineSteps: Array<{ id: "research" | "todos" | "studio" | "publish"; label: string; icon: typeof Gamepad2 }> = [
-  { id: "research", label: "① 灵感素材", icon: Lightbulb },
-  { id: "todos", label: "② 开发待办", icon: CheckSquare },
-  { id: "studio", label: "③ 游戏工坊", icon: Gamepad2 },
-  { id: "publish", label: "④ 预览发布", icon: Rocket },
-];
-
 export function StudioHeader({
   section,
   title,
@@ -202,11 +195,12 @@ export function StudioHeader({
   rows,
   project,
   loading,
+  games,
+  selectedGamePath,
+  onSelectGamePath,
   onSelectProject,
   onRefreshProjects,
   onBindProject,
-  onNavigate,
-  onOpenController,
 }: {
   section: "studio" | "research" | "publish";
   title: string;
@@ -214,54 +208,47 @@ export function StudioHeader({
   rows: Array<{ id: string; name: string }>;
   project?: { id: string; name: string };
   loading: boolean;
+  games?: ListedGame[];
+  selectedGamePath?: string;
+  onSelectGamePath?: (path: string) => void;
   onSelectProject: (id: string) => void;
   onRefreshProjects: () => void;
   onBindProject: () => void;
-  onNavigate: (view: StudioSection, projectId?: string) => void;
-  onOpenController: () => void;
+  onNavigate?: (view: StudioSection, projectId?: string) => void;
+  onOpenController?: () => void;
 }) {
   const Icon = section === "research" ? Lightbulb : section === "publish" ? Rocket : Gamepad2;
-  return <header className="studio-hero">
-    <div className="studio-top">
-      <div className="studio-identity">
-        <span className="studio-mark"><Icon size={24} strokeWidth={1.6} aria-hidden="true" /></span>
-        <div>
-          <h2>{title}</h2>
-          <p>{subtitle}</p>
-        </div>
-      </div>
-      <div className="studio-project-tools">
-        <label className="studio-project">
-          <FolderOpen size={16} aria-hidden="true" />
-          <span className="studio-sr">工作项目</span>
-          <select aria-label="工作项目" value={project?.id ?? ""} onChange={e => onSelectProject(e.target.value)} disabled={loading || !rows.length}>
-            <option value="">{loading ? "正在读取项目…" : rows.length ? "选择本地项目" : "暂无本地项目"}</option>
-            {rows.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
-          </select>
-        </label>
-        <button disabled={loading} className="icon" onClick={onRefreshProjects} aria-label="刷新项目列表" title="刷新项目列表">
-          <RefreshCw size={16} aria-hidden="true" />
-        </button>
-        <button onClick={onBindProject}><FolderPlus size={15} aria-hidden="true" />绑定本地项目</button>
-        <button onClick={onOpenController} title="打开 DSH 主控对话与 AI 协同规划"><MessageSquare size={15} aria-hidden="true" />主控对话</button>
+  return <header className="studio-top">
+    <div className="studio-identity">
+      <span className="studio-mark"><Icon size={24} strokeWidth={1.6} aria-hidden="true" /></span>
+      <div>
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
       </div>
     </div>
-    <nav className="studio-pipeline" aria-label="人机协作阶段">
-      {pipelineSteps.map(step => {
-        const StepIcon = step.icon;
-        const active = step.id === section;
-        return <button
-          key={step.id}
-          type="button"
-          className={"studio-stage" + (active ? " active" : "")}
-          aria-current={active ? "step" : undefined}
-          onClick={() => onNavigate(step.id, project?.id)}
-        >
-          <StepIcon size={14} aria-hidden="true" />
-          <span>{step.label}</span>
-        </button>;
-      })}
-    </nav>
+    <div className="studio-project-tools">
+      <label className="studio-project">
+        <FolderOpen size={16} aria-hidden="true" />
+        <span className="studio-sr">工作项目</span>
+        <select aria-label="工作项目" value={project?.id ?? ""} onChange={e => onSelectProject(e.target.value)} disabled={loading || !rows.length}>
+          <option value="">{loading ? "正在读取项目…" : rows.length ? "选择本地项目" : "暂无本地项目"}</option>
+          {rows.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
+        </select>
+      </label>
+      {games && games.length > 1 && onSelectGamePath && (
+        <label className="studio-project">
+          <Gamepad2 size={16} aria-hidden="true" />
+          <span className="studio-sr">游戏工程</span>
+          <select aria-label="游戏工程" value={selectedGamePath ?? ""} onChange={e => onSelectGamePath(e.target.value)}>
+            {games.map(g => <option key={g.relativePath} value={g.relativePath}>{g.title}（{g.relativePath}）</option>)}
+          </select>
+        </label>
+      )}
+      <button disabled={loading} className="icon" onClick={onRefreshProjects} aria-label="刷新项目列表" title="刷新项目列表">
+        <RefreshCw size={16} aria-hidden="true" />
+      </button>
+      <button onClick={onBindProject}><FolderPlus size={15} aria-hidden="true" />绑定本地项目</button>
+    </div>
   </header>;
 }
 
@@ -293,12 +280,12 @@ export function StarterTemplatesSection({ defaultOpen = true }: { defaultOpen?: 
   const [choice, setChoice] = useState<keyof typeof examples>("collector");
   const [playing, setPlaying] = useState(false);
   const [ready, setReady] = useState(false);
-  const content = <div className="studio-starters-body">
-    <div className="studio-sheet studio-demo">
+  const content = <div className="studio-tools">
+    <section className="studio-sheet studio-demo">
       <header className="studio-section-head">
         <div>
-          <h3><Gamepad2 size={17} aria-hidden="true" /> 内置试玩样例</h3>
-          <p>先试玩内置 2D / 3D 样例，再下载源码或离线工具包。</p>
+          <h2><Gamepad2 size={18} aria-hidden="true" />试玩模板</h2>
+          <p>先玩一局内置样例，再取用源码、离线网页版与微信工程。</p>
         </div>
       </header>
       <div className="studio-demo-controls">
@@ -316,17 +303,17 @@ export function StarterTemplatesSection({ defaultOpen = true }: { defaultOpen?: 
         {!ready && <p role="status">正在载入样例…</p>}
         <iframe key={choice} sandbox="allow-scripts" src={"./examples/" + choice + ".html"} title={"试玩：" + examples[choice]} onLoad={() => setReady(true)} />
       </div>}
-    </div>
+    </section>
     <div className="studio-kits">
       <article className="studio-sheet studio-kit">
         <header><Archive size={20} strokeWidth={1.6} aria-hidden="true" /><span className="badge">入门 · 原生</span></header>
-        <h3>微信原生模板</h3>
-        <p>无需安装游戏引擎。解压模板，用微信开发者工具导入项目目录即可运行原型。</p>
+        <h2>微信原生模板</h2>
+        <p>无需安装游戏引擎。解压模板，用微信开发者工具导入项目目录即可开始修改原型。</p>
         <KitDownload file="starter.zip" label="下载原生模板" primary />
       </article>
       <article className="studio-sheet studio-kit">
         <header><Box size={20} strokeWidth={1.6} aria-hidden="true" /><span className="badge">进阶 · 双端</span></header>
-        <h3>双端制作工具</h3>
+        <h2>双端制作工具</h2>
         <p>从同一份 2D / 3D 工程生成网页版与微信小游戏，离线 CLI 随包附带。</p>
         <KitDownload file="engine.zip" label="下载双端制作工具" />
       </article>
@@ -335,7 +322,7 @@ export function StarterTemplatesSection({ defaultOpen = true }: { defaultOpen?: 
 
   if (defaultOpen) return content;
   return <details className="studio-starters-drawer">
-    <summary>起步样例与离线工具包（内置 2D/3D 试玩 · 原生模板 · 双端引擎下载）</summary>
+    <summary>内置试玩样例与离线工具包（2D/3D 样例 · 微信原生模板 · 双端引擎 ZIP）</summary>
     {content}
   </details>;
 }
