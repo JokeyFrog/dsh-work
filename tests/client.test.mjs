@@ -113,7 +113,7 @@ test('controller rotation retains a continuous history surface and native compos
 test('an already mounted sidebar observes installation and unload without a layout change',async()=>{
   const f=fixture(); f.queue[0](); await tick();
   assert.notEqual(f.renderedSidebar,f.native);
-  assert.deepEqual(Array.from(f.renderedSidebar(props).props.usePanels(x=>x).slice(0,2),x=>x.id),['messages','todos']);
+  assert.deepEqual(Array.from(f.renderedSidebar(props).props.usePanels(x=>x).slice(0,4),x=>x.id),['studio','research','todos','publish']);
   for(const dispose of f.cleanup.reverse())dispose?.();
   assert.equal(f.renderedSidebar,f.native);
 });
@@ -139,7 +139,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['messages','todos','memory','controller','runs','settings']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['studio','research','todos','publish','controller','runs','settings']);
   assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
@@ -176,7 +176,7 @@ test('a late state response cannot reopen controller after switching back to DSH
 test('workspace pages use embedded view and untrusted session messages are ignored',async()=>{
   const f=fixture();f.queue[0]();await tick();
   f.entries.sidebar[0].component(props).props.selectPanel('messages');
-  assert.equal(f.registered.get('main')().children[1].props.src,'amr-test-work/?embedded=1&view=messages');
+  assert.equal(f.registered.get('main')().children[1].props.src,'amr-test-work/?embedded=1&view=research');
   f.messages.message({origin:'https://untrusted.example',data:{type:'amr-test-work/open-session',sessionId:'other'}});
   assert.equal(f.selection.sessionId,'previous-session');
 });
@@ -229,13 +229,13 @@ test('Work uses native menu icons at the requested size and forwards DSH slot se
   const f=fixture();f.queue[0]();await tick();
   const calls=[], renderSlot=(...args)=>{calls.push(args);return 'native';};
   let sidebar=f.entries.sidebar[0].component({...props,renderSlot});
-  const icon = f.panelIcons.get('messages')({size:16});
-  assert.equal(icon.type,'IconQueueOutlineRegular');
+  const icon = f.panelIcons.get('todos')({size:16});
+  assert.equal(icon.type,'IconChecklistOutlineRegular');
   assert.equal(icon.props.size,16);
   sidebar.props.renderSlot('sidebar.brand.mark',{size:24},{fallback:'brand'});
   assert.deepEqual(calls[0],['sidebar.brand.mark',{size:24},{fallback:'brand'}]);
   sidebar=f.entries.sidebar[0].component({...props,collapsed:true,renderSlot});
-  const collapsedIcon = f.panelIcons.get('messages')({size:18});
+  const collapsedIcon = f.panelIcons.get('todos')({size:18});
   assert.equal(collapsedIcon.type,icon.type);
   assert.equal(collapsedIcon.props.size,18);
   f.tabs()[0].props.onClick();
@@ -285,7 +285,7 @@ test('native menu renders the unseen count on its right without replacing its te
   const badge=f.panelIcons.get('todos')({size:16});
   assert.equal(badge.children.at(-1).children[0],12);
   assert.equal(badge.children.at(-1).props.style.right,8);
-  assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'待办事项');
+  assert.equal(sidebar.props.usePanels(x=>x).find(x=>x.id==='todos').label,'开发待办');
 });
 
 test('Work opens project pages and renders ordinary conversations through the native flat list', async()=>{
@@ -304,7 +304,7 @@ test('Work opens project pages and renders ordinary conversations through the na
   assert.equal(nodes.filter(n=>n.props?.className==='amr-project-assistant').length,0);
   const settings=nodes.find(n=>n.type==='button'&&n.children.includes('业务项目'));
   settings.props.onClick();
-  assert.match(f.registered.get('main')().children[1].props.src,/view=todos.*project=business/);
+  assert.match(f.registered.get('main')().children[1].props.src,/view=studio.*project=business/);
   f.tabs()[0].props.onClick();
   assert.equal(f.entries['sidebar.workspaces'][0].component(workspaceProps).type,f.workspace);
 });
@@ -337,32 +337,36 @@ test('Work project names and local order follow the current native workspace sna
   assert.deepEqual(projects.filter(p=>!p.controller).map(p=>p.name),['旧乙','云项目','旧甲']);
 });
 
-test('opening Work defaults to todos on every entry; legacy message shortcuts cannot navigate',async()=>{
+test('opening Work defaults to studio on every entry; legacy routes normalize and legacy shortcuts cannot navigate',async()=>{
   const f=fixture();f.queue[0]();await tick();
   const frame=()=>f.registered.get('main')().children[1];
   const select=f.entries.sidebar[0].component(props).props.selectPanel;
-  const todos='amr-test-work/?embedded=1&view=todos';
-  assert.equal(frame().props.src,todos);
+  const studio='amr-test-work/?embedded=1&view=studio';
+  assert.equal(frame().props.src,studio);
   select('todos');
   const opening=frame().props.key;
   select('todos');
   assert.notEqual(frame().props.key,opening);
   select('messages');
+  assert.match(frame().props.src,/view=research$/);
   const frameWindow={};f.frames.push({contentWindow:frameWindow});
   for (const type of ['amr-test-work/open-pending-todos','amr-test-work/open-owner-todos']) {
     await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type}});
-    assert.match(frame().props.src,/view=messages$/);
+    assert.match(frame().props.src,/view=research$/);
   }
+  await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/studio-navigate',view:'publish',projectId:'game-1'}});
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=publish&project=game-1');
   f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
-  assert.equal(frame().props.src,todos);
+  assert.equal(frame().props.src,studio);
 });
 
-test('DSH 0.2.2 icon factories find registered Work glyphs without the SidebarRoot renderSlot override',async()=>{
+test('DSH 0.2.2 icon factories find registered Work glyphs and omit memory',async()=>{
   const f=fixture();f.queue[0]();await tick();
-  for(const id of ['messages','todos','memory']){
+  assert.equal(f.panelIcons.get('memory'),undefined);
+  for(const id of ['studio','research','todos','publish']){
     const Icon=f.panelIcons.get(id);assert.equal(typeof Icon,'function');
     for(const size of [16,18]){const glyph=Icon({size,active:true});assert.equal(glyph.props['data-amr-navigation-icon'],id);assert.equal(glyph.props.size,size);}
   }
   f.tabs()[0].props.onClick();
-  assert.equal(f.panelIcons.get('messages')({size:16}),null);
+  assert.equal(f.panelIcons.get('studio')({size:16}),null);
 });

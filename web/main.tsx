@@ -1,4 +1,3 @@
-import { MemoryCenterPanel, PlatformConnections } from "./memory-center.js";
 import { CodexRuntimeSettings } from "./codex-runtime.js";
 import { ControllerPanel } from "./controller.js";
 import React, {
@@ -39,13 +38,17 @@ import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
-import { GameStudio } from "./messages.js";
+import { GameResearchPage } from "./game-research.js";
+import { GameStudioPage } from "./game-studio-page.js";
+import { GamePublishPage } from "./game-publish-page.js";
+import type { StudioSection } from "./studio-shared.js";
 followHostTheme();
 type View =
-  | "memory"
-  | "controller"
-  | "messages"
+  | "studio"
+  | "research"
   | "todos"
+  | "publish"
+  | "controller"
   | "runs"
   | "settings"
   | "project-settings";
@@ -119,7 +122,12 @@ function App() {
     return ()=>clearInterval(timer);
   },[]);
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
-  const [view, setView] = useState<View>(() => { const value = new URLSearchParams(location.search).get("view"); return ["controller", "messages", "todos", "memory", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "todos"; });
+  const [view, setView] = useState<View>(() => {
+    const value = new URLSearchParams(location.search).get("view");
+    if (value === "messages") return "research";
+    if (value === "memory") return "studio";
+    return ["studio", "research", "todos", "publish", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
+  });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -146,7 +154,7 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (view === "messages" && !creatingProject) return;
+    if ((view === "studio" || view === "research" || view === "publish") && !creatingProject) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -156,7 +164,8 @@ function App() {
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [refresh, view, creatingProject]);
-  const needsModelCatalog = creatingProject || view !== "messages" && (binding || view === "controller" || view === "project-settings");
+  const studioView = view === "studio" || view === "research" || view === "publish";
+  const needsModelCatalog = creatingProject || !studioView && (binding || view === "controller" || view === "project-settings");
   useEffect(() => {
     if (!needsModelCatalog) return;
     let disposed = false;
@@ -209,26 +218,52 @@ function App() {
     observer.observe(content);
     return () => observer.disconnect();
   }, [creatingProject, !!s]);
-  const nav: [View, string][] = [
+  const primaryNav: [View, string][] = [
+    ["studio", "游戏工坊"],
+    ["research", "灵感素材"],
+    ["todos", "开发待办"],
+    ["publish", "预览发布"],
+  ];
+  const systemNav: [View, string][] = [
     ["controller", "主控配置"],
-    ["messages", "小游戏工作台"],
-    ["todos", "待办事项"],
-    ["memory", "记忆中心"],
     ["runs", "执行记录"],
     ["settings", "设置"],
   ];
+  const nav: [View, string][] = [...primaryNav, ...systemNav];
   const embedded = new URLSearchParams(location.search).get("embedded") === "1";
-  if (view === "messages" && !creatingProject) return <div className="app">
-    <div className={"shell studio-shell" + (embedded ? " embedded" : "")}>
-      {!embedded && <aside className="nav"><div className="nav-label">工作空间</div><nav>
-        {nav.map(([id, title]) => <button key={id} className={id === "messages" ? "selected" : ""}
-          onClick={() => { if (id === "todos") openTodos(); else { setProjectId(undefined); setView(id); } }}>{title}</button>)}
-      </nav></aside>}
-      <div className="workspace"><main aria-label="小游戏工作台" className="content studio-content"><GameStudio initialProject={projectId}
-        onTodos={id=>{if(embedded && window.parent!==window) window.parent.postMessage({type:"amr-test-work/studio-navigate",view:"todos",projectId:id},location.origin);else openTodos(id,"pending");}}
-        onController={()=>{if(embedded && window.parent!==window) window.parent.postMessage({type:"amr-test-work/studio-navigate",view:"controller"},location.origin);else {setProjectId(undefined);setView("controller");}}}/></main></div>
-    </div>
-  </div>;
+  const navigateStudio = (target: StudioSection, targetProject?: string) => {
+    const nextProject = targetProject ?? projectId;
+    if (embedded && window.parent !== window) {
+      window.parent.postMessage({ type: "amr-test-work/studio-navigate", view: target, ...(nextProject ? { projectId: nextProject } : {}) }, location.origin);
+      return;
+    }
+    if (target === "todos") openTodos(nextProject, "pending");
+    else if (target === "controller") { setProjectId(undefined); setView("controller"); }
+    else { setProjectId(nextProject); setView(target); }
+  };
+  const openControllerChat = () => {
+    if (embedded && window.parent !== window) window.parent.postMessage({ type: "amr-test-work/open-controller" }, location.origin);
+    else { setProjectId(undefined); setView("controller"); }
+  };
+  if (studioView && !creatingProject) {
+    const label = primaryNav.find(([id]) => id === view)?.[1] ?? "小游戏工作台";
+    return <div className="app">
+      <div className={"shell studio-shell" + (embedded ? " embedded" : "")}>
+        {!embedded && <aside className="nav">
+          <div className="brand"><Mark small /><div><b>小游戏工作台</b><span>amr-test-work</span></div></div>
+          <div className="nav-label">小游戏主流程</div>
+          <nav>{primaryNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { if (id === "todos") openTodos(projectId); else setView(id); }}>{title}</button>)}</nav>
+          <div className="nav-label">系统</div>
+          <nav>{systemNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { setProjectId(undefined); setView(id); }}>{title}</button>)}</nav>
+        </aside>}
+        <div className="workspace"><main aria-label={label} className="content studio-content">
+          {view === "studio" && <GameStudioPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
+          {view === "research" && <GameResearchPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
+          {view === "publish" && <GamePublishPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
+        </main></div>
+      </div>
+    </div>;
+  }
   if (!s)
     return (
       <div className="loading">
@@ -279,13 +314,31 @@ function App() {
             <div className="brand">
               <Mark small />
               <div>
-                <b>amr-test-work</b>
-                <span>智能测试工作台</span>
+                <b>小游戏工作台</b>
+                <span>amr-test-work</span>
               </div>
             </div>
-            <div className="nav-label">工作空间</div>
+            <div className="nav-label">小游戏主流程</div>
             <nav>
-              {nav.map(([id, title]) => (
+              {primaryNav.map(([id, title]) => (
+                <button
+                  key={id}
+                  className={view === id && !project ? "selected" : ""}
+                  onClick={() => {
+                    if (id === "todos") openTodos();
+                    else setView(id);
+                  }}
+                >
+                  {title}
+                  {id === "todos" && newTodos.length > 0 && (
+                    <em aria-label={`${newTodos.length} 项新增待办`}>{newTodos.length}</em>
+                  )}
+                </button>
+              ))}
+            </nav>
+            <div className="nav-label">系统</div>
+            <nav>
+              {systemNav.map(([id, title]) => (
                 <button
                   key={id}
                   className={
@@ -294,15 +347,9 @@ function App() {
                       ? "selected"
                       : ""
                   }
-                  onClick={() => {
-                    if (id === "todos") openTodos();
-                    else { setProjectId(undefined); setView(id); }
-                  }}
+                  onClick={() => { setProjectId(undefined); setView(id); }}
                 >
                   {title}
-                  {id === "todos" && newTodos.length > 0 && (
-                    <em aria-label={`${newTodos.length} 项新增待办`}>{newTodos.length}</em>
-                  )}
                 </button>
               ))}
             </nav>
@@ -331,11 +378,10 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="project-page-bar">
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["todos", "待办事项"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => id === "todos" ? openTodos(project?.id) : setView(id)}>{label}</button>)}
+                  {([["studio", "游戏工坊"], ["research", "灵感素材"], ["todos", "开发待办"], ["publish", "预览发布"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "studio" || id === "research" || id === "publish") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
                 </nav></div>
               </>}
-              {view === "memory" && <MemoryCenterPanel key={s.account?.username} s={s} />}
-              {view === "controller" && (
+                            {view === "controller" && (
                 <ControllerPanel
                   key={JSON.stringify([s.account?.username,s.projects.find((p) => p.controller)?.id])}
                   s={s}
@@ -343,7 +389,7 @@ function App() {
                   run={run}
                 />
               )}
-              {view === "todos" && projectId && !project && <div className="studio-welcome" role="status"><h2>原项目已不可用</h2><p>没有显示其他项目的待办。请从工作台重新选择项目。</p><button onClick={()=>{setProjectId(undefined);setView("messages");}}>返回小游戏工作台</button></div>}
+              {view === "todos" && projectId && !project && <div className="studio-welcome" role="status"><h2>原项目已不可用</h2><p>没有显示其他项目的待办。请从工作台重新选择项目。</p><button onClick={()=>{setProjectId(undefined);setView("studio");}}>返回游戏工坊</button></div>}
               {view === "todos" && (!projectId || project) && (
                 <Todos
                   key={(project?.id ?? "all") + ":" + todoOpening}
@@ -651,7 +697,9 @@ function Preferences({ s, run }: { s: Snapshot; run: (fn: () => Promise<void>) =
   const [token, setToken] = useState("");
   return <div className="preferences-page">
     <CodexRuntimeSettings />
-    <PlatformConnections workbenchControls={
+    <section className="panel-card">
+      <h3>云端执行平台（可选）</h3>
+      <p className="muted">{s.cloudUrl ? "已连接云端平台：" + s.cloudUrl : "尚未连接外部云端执行平台；本地小游戏制作、预览与发布无需配置。"}</p>
       <details className="platform-connection-editor">
         <summary>管理连接</summary>
         <form onSubmit={e => {
@@ -663,7 +711,7 @@ function Preferences({ s, run }: { s: Snapshot; run: (fn: () => Promise<void>) =
           <button className="secondary">连接平台</button>
         </form>
       </details>
-    } />
+    </section>
   </div>;
 }
 
