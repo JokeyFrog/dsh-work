@@ -69,10 +69,10 @@
   white-space: nowrap;
 }
 .nav-label {
-
+  font-size: var(--work-font-caption);
   letter-spacing: 0;
-  color: var(--text-secondary);
-  padding: 10px 15px;
+  color: var(--muted);
+  padding: 0 4px;
 }
 .nav nav {
   display: flex;
