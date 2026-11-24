@@ -4,8 +4,23 @@ import { z } from "zod";
 import { loadStudioEngine } from "./studio-engine-loader.js";
 import type { Workbench } from "./workbench.js";
 
-const stageSchema = z.enum(["design", "developing", "review", "released", "iterating"]);
+const stageSchema = z.enum(["ideation", "design", "developing", "testing", "review", "released", "iterating", "archived"]);
 const auditStatusSchema = z.enum(["none", "pending", "approved", "rejected", "withdrawn", "delayed"]);
+const qaSchema = z.object({
+  iosTested: z.boolean().optional(),
+  androidTested: z.boolean().optional(),
+  coldStartOk: z.boolean().optional(),
+  capsuleSafeOk: z.boolean().optional(),
+  notes: z.string().trim().max(500).optional(),
+}).strict();
+const complianceSchema = z.object({
+  icpNumber: z.string().trim().max(80).optional(),
+  privacyChecked: z.boolean().optional(),
+  ageRating: z.enum(["none", "8+", "12+", "16+"]).optional(),
+  copyrightChecked: z.boolean().optional(),
+  monetization: z.enum(["free", "ads", "iap"]).optional(),
+  antiAddictionChecked: z.boolean().optional(),
+}).strict();
 
 function isContained(root: string, target: string) {
   const rel = relative(root, target);
@@ -85,6 +100,7 @@ export async function gameCenterRoute(
       appid: z.string().trim().max(32).optional(),
       stage: stageSchema.optional(),
       currentVersion: z.string().trim().max(40).optional(),
+      compliance: complianceSchema.optional(),
     }).strict().parse(raw);
 
     if (v.mode === "studio") {
@@ -110,6 +126,9 @@ export async function gameCenterRoute(
         appid: v.appid,
         source: "studio",
       });
+      if (v.compliance) {
+        await w.gameCenter.updateGame({ gameId: entry.id, compliance: v.compliance, source: "user" });
+      }
       const view = await w.gameCenter.listViewEntries();
       return { game: view.games.find(g => g.id === entry.id) ?? entry, ...view };
     }
@@ -125,6 +144,7 @@ export async function gameCenterRoute(
       appid: v.appid,
       stage: v.stage,
       currentVersion: v.currentVersion,
+      compliance: v.compliance,
       source: "user",
     });
     const view = await w.gameCenter.listViewEntries();
@@ -140,6 +160,10 @@ export async function gameCenterRoute(
       designBrief: z.string().trim().max(1000).optional(),
       currentVersion: z.string().trim().max(40).optional(),
       appid: z.string().trim().max(32).optional(),
+      archived: z.boolean().optional(),
+      archivedReason: z.string().trim().max(300).optional(),
+      qa: qaSchema.optional(),
+      compliance: complianceSchema.optional(),
       stageNotes: z.record(stageSchema, z.string().trim().max(500)).optional(),
       audit: z.object({
         status: auditStatusSchema,
@@ -148,7 +172,7 @@ export async function gameCenterRoute(
         reason: z.string().trim().max(500).optional(),
       }).strict().optional(),
       release: z.object({
-        status: z.enum(["unreleased", "live", "gray"]),
+        status: z.enum(["unreleased", "live", "gray", "offline"]),
         version: z.string().trim().max(40).optional(),
         desc: z.string().trim().max(300).optional(),
       }).strict().optional(),

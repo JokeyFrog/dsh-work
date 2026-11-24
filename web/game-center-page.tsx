@@ -25,19 +25,25 @@ type GamesResponse = {
 };
 
 const STAGES: Array<{ id: GameLifecycleStage; label: string; hint: string }> = [
-  { id: "design", label: "设计", hint: "立项定位与规格" },
-  { id: "developing", label: "开发中", hint: "构建、试玩与体验版" },
-  { id: "review", label: "提审", hint: "微信审核与合规" },
-  { id: "released", label: "发布", hint: "线上正式运行" },
-  { id: "iterating", label: "迭代", hint: "数据复盘与新版本" },
+  { id: "ideation", label: "立项调研", hint: "灵感来源与变现评估" },
+  { id: "design", label: "原型设计", hint: "玩法规则与规格槽位" },
+  { id: "developing", label: "开发制作", hint: "代码构建与微信导出" },
+  { id: "testing", label: "测试验收", hint: "试玩预检与真机体验" },
+  { id: "review", label: "合规提审", hint: "备案资质与微信审核" },
+  { id: "released", label: "发布上线", hint: "灰度全量与公开试玩" },
+  { id: "iterating", label: "运营迭代", hint: "留存数据与版本迭代" },
+  { id: "archived", label: "下架归档", hint: "暂停运营与复盘归档" },
 ];
 
 const STAGE_LABEL: Record<GameLifecycleStage, string> = {
-  design: "设计",
-  developing: "开发中",
-  review: "提审",
-  released: "发布",
-  iterating: "迭代",
+  ideation: "立项调研",
+  design: "原型设计",
+  developing: "开发制作",
+  testing: "测试验收",
+  review: "合规提审",
+  released: "发布上线",
+  iterating: "运营迭代",
+  archived: "下架归档",
 };
 
 const AUDIT_LABEL: Record<WechatAuditStatus, string> = {
@@ -100,6 +106,7 @@ export function GameCenterPage({
   const [projectFilter, setProjectFilter] = useState<string>(projectId ?? "all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>("");
+  const [focusedStage, setFocusedStage] = useState<GameLifecycleStage>("design");
 
   const [binding, setBinding] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -115,6 +122,7 @@ export function GameCenterPage({
   const [createTitle, setCreateTitle] = useState("星灯奇旅");
   const [createTemplate, setCreateTemplate] = useState<"collector" | "voxel" | "native">("collector");
   const [createOrientation, setCreateOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [createMonetization, setCreateMonetization] = useState<"free" | "ads" | "iap">("free");
   const [createBrief, setCreateBrief] = useState("");
   const [createAppId, setCreateAppId] = useState("");
 
@@ -132,12 +140,22 @@ export function GameCenterPage({
   const [globalSyncEnabled, setGlobalSyncEnabled] = useState(true);
   const [globalSyncInterval, setGlobalSyncInterval] = useState(15);
 
-  // Manual audit/release form
-  const [manualAuditStatus, setManualAuditStatus] = useState<WechatAuditStatus>("pending");
+  // QA, Compliance, Audit & Release modal form
+  const [qaIos, setQaIos] = useState(false);
+  const [qaAndroid, setQaAndroid] = useState(false);
+  const [qaColdStart, setQaColdStart] = useState(false);
+  const [qaCapsule, setQaCapsule] = useState(false);
+  const [compIcp, setCompIcp] = useState("");
+  const [compPrivacy, setCompPrivacy] = useState(false);
+  const [compCopyright, setCompCopyright] = useState(false);
+  const [compAntiAddiction, setCompAntiAddiction] = useState(false);
+  const [compAge, setCompAge] = useState<"none" | "8+" | "12+" | "16+">("none");
+  const [compMonetization, setCompMonetization] = useState<"free" | "ads" | "iap">("free");
+  const [manualAuditStatus, setManualAuditStatus] = useState<WechatAuditStatus>("none");
   const [manualAuditVersion, setManualAuditVersion] = useState("");
   const [manualAuditId, setManualAuditId] = useState("");
   const [manualAuditReason, setManualAuditReason] = useState("");
-  const [manualReleaseStatus, setManualReleaseStatus] = useState<"unreleased" | "live" | "gray">("unreleased");
+  const [manualReleaseStatus, setManualReleaseStatus] = useState<"unreleased" | "live" | "gray" | "offline">("unreleased");
   const [manualReleaseVersion, setManualReleaseVersion] = useState("");
 
   // Inline edits
@@ -199,7 +217,8 @@ export function GameCenterPage({
   useEffect(() => {
     if (!selected) return;
     setBriefDraft(selected.designBrief ?? "");
-  }, [selected?.id, selected?.designBrief]);
+    setFocusedStage(selected.stage);
+  }, [selected?.id, selected?.stage, selected?.designBrief]);
 
   const runAction = async (tag: string, fn: () => Promise<void>) => {
     if (busy) return;
@@ -228,7 +247,17 @@ export function GameCenterPage({
   };
 
   const openManualStatusModal = (game: GameCenterViewEntry) => {
-    setManualAuditStatus(game.wechat.audit?.status ?? "pending");
+    setQaIos(Boolean(game.qa?.iosTested));
+    setQaAndroid(Boolean(game.qa?.androidTested));
+    setQaColdStart(Boolean(game.qa?.coldStartOk));
+    setQaCapsule(Boolean(game.qa?.capsuleSafeOk));
+    setCompIcp(game.compliance?.icpNumber ?? "");
+    setCompPrivacy(Boolean(game.compliance?.privacyChecked));
+    setCompCopyright(Boolean(game.compliance?.copyrightChecked));
+    setCompAntiAddiction(Boolean(game.compliance?.antiAddictionChecked));
+    setCompAge(game.compliance?.ageRating ?? "none");
+    setCompMonetization(game.compliance?.monetization ?? "free");
+    setManualAuditStatus(game.wechat.audit?.status ?? "none");
     setManualAuditVersion(game.wechat.audit?.version ?? game.currentVersion ?? game.wechat.devUpload?.version ?? "1.0.0");
     setManualAuditId(game.wechat.audit?.auditId ?? "");
     setManualAuditReason(game.wechat.audit?.reason ?? "");
@@ -238,12 +267,16 @@ export function GameCenterPage({
   };
 
   const stageCounts = useMemo(() => {
-    const counts: Record<GameLifecycleStage, number> = { design: 0, developing: 0, review: 0, released: 0, iterating: 0 };
+    const counts: Record<GameLifecycleStage, number> = {
+      ideation: 0, design: 0, developing: 0, testing: 0,
+      review: 0, released: 0, iterating: 0, archived: 0,
+    };
     for (const g of games) counts[g.stage]++;
     return counts;
   }, [games]);
 
   const wechatConnectedCount = games.filter(g => g.hasSecret || g.hasAuthorizerToken || Boolean(g.wechat.customStatusUrl)).length;
+  const focusedSummary = selected?.stages.find(s => s.stage === focusedStage) ?? selected?.stages[0];
 
   return <div className="game-studio gc-page">
     <header className="studio-top">
@@ -251,7 +284,7 @@ export function GameCenterPage({
         <span className="studio-mark"><LayoutGrid size={24} strokeWidth={1.6} aria-hidden="true" /></span>
         <div>
           <h2>游戏中心</h2>
-          <p>全生命周期总览：设计 → 开发中 → 提审 → 发布 → 迭代 · 微信小游戏实时与定时同步</p>
+          <p>全生命周期总览：立项调研 → 原型设计 → 开发制作 → 测试验收 → 合规提审 → 发布上线 → 运营迭代 → 下架归档</p>
         </div>
       </div>
       <div className="studio-buttons">
@@ -295,17 +328,17 @@ export function GameCenterPage({
       <article className="gc-kpi">
         <span>全部游戏</span>
         <b>{games.length} <small>款</small></b>
-        <small className="studio-muted">2D {games.filter(g => g.dimension === "2d").length} · 3D {games.filter(g => g.dimension === "3d").length}</small>
+        <small className="studio-muted">活跃 {games.length - stageCounts.archived} · 归档 {stageCounts.archived}</small>
       </article>
       <article className="gc-kpi">
-        <span>研发与提审</span>
-        <b>{stageCounts.design + stageCounts.developing + stageCounts.review} <small>款</small></b>
-        <small className="studio-muted">设计 {stageCounts.design} · 开发 {stageCounts.developing} · 提审 {stageCounts.review}</small>
+        <span>立项与研发</span>
+        <b>{stageCounts.ideation + stageCounts.design + stageCounts.developing + stageCounts.testing} <small>款</small></b>
+        <small className="studio-muted">调研 {stageCounts.ideation} · 设计 {stageCounts.design} · 开发 {stageCounts.developing} · 验收 {stageCounts.testing}</small>
       </article>
       <article className="gc-kpi">
-        <span>发布与迭代</span>
-        <b>{stageCounts.released + stageCounts.iterating} <small>款</small></b>
-        <small className="studio-muted">已发布 {stageCounts.released} · 迭代中 {stageCounts.iterating}</small>
+        <span>提审与上线</span>
+        <b>{stageCounts.review + stageCounts.released + stageCounts.iterating} <small>款</small></b>
+        <small className="studio-muted">提审 {stageCounts.review} · 上线 {stageCounts.released} · 迭代 {stageCounts.iterating}</small>
       </article>
       <article className="gc-kpi">
         <span>微信小游戏打通</span>
@@ -350,7 +383,7 @@ export function GameCenterPage({
       <section className="studio-welcome">
         <Gamepad2 size={30} aria-hidden="true" />
         <h2>还没有收录的游戏</h2>
-        <p>在工作台新建游戏会自动添加到这里；也可以扫描已绑定的本地项目，或直接登记一款设计中的微信小游戏。</p>
+        <p>在工作台新建游戏会自动添加到这里；也可以扫描已绑定的本地项目，或直接登记一款立项调研中的微信小游戏。</p>
         <div className="studio-buttons">
           <button className="primary" onClick={() => setCreateOpen(true)}><Plus size={15} aria-hidden="true" />新建游戏</button>
           {projects.length > 0 ? (
@@ -375,6 +408,9 @@ export function GameCenterPage({
           ) : filteredGames.map(g => {
             const isSelected = selected?.id === g.id;
             const auditStatus = g.wechat.audit?.status ?? "none";
+            const stageIdx = STAGES.findIndex(s => s.id === g.stage) + 1;
+            const totalChecks = g.stages.reduce((n, s) => n + s.checklist.length, 0);
+            const doneChecks = g.stages.reduce((n, s) => n + s.checklist.filter(c => c.done).length, 0);
             return (
               <article key={g.id} className={"gc-card" + (isSelected ? " selected" : "")}>
                 <button
@@ -402,13 +438,13 @@ export function GameCenterPage({
                     </div>
                   </div>
 
-                  <div className="gc-stepper" aria-label="生命周期进度">
-                    {g.stages.map(st => (
-                      <span key={st.stage} className={"gc-step " + st.status}>
-                        <i aria-hidden="true" />
-                        <span>{st.label}</span>
-                      </span>
-                    ))}
+                  <div className="gc-progress-wrap" aria-label={`生命周期进度 ${stageIdx}/8`}>
+                    <div className="gc-progress-track">
+                      {g.stages.map(st => (
+                        <span key={st.stage} title={`${st.label}：${st.summary}`} className={"gc-progress-seg " + st.status} />
+                      ))}
+                    </div>
+                    <small className="studio-muted">第 {stageIdx}/8 阶段 · 核对 {doneChecks}/{totalChecks} 项</small>
                   </div>
 
                   <div className="gc-card-metrics">
@@ -416,6 +452,7 @@ export function GameCenterPage({
                     <span>构建: {g.local.built ? (g.local.buildId ?? "已构建") : "待构建"}</span>
                     <span>审核: {AUDIT_LABEL[auditStatus]}</span>
                     <span>线上: {g.wechat.release?.version ? `v${g.wechat.release.version}` : "未发布"}</span>
+                    {g.wechat.analytics?.visitUv !== undefined && <span>日UV: {g.wechat.analytics.visitUv}</span>}
                     <span>微信: {syncStatusText(g)}</span>
                   </div>
                 </button>
@@ -440,6 +477,7 @@ export function GameCenterPage({
                 {selected.projectId && (
                   <>
                     <button onClick={() => onNavigate("studio", selected.projectId)}>进入工坊</button>
+                    <button onClick={() => onNavigate("research", selected.projectId)}>灵感素材</button>
                     <button onClick={() => onNavigate("publish", selected.projectId)}>预览发布</button>
                     <button onClick={() => onNavigate("todos", selected.projectId)}>开发待办</button>
                   </>
@@ -484,36 +522,60 @@ export function GameCenterPage({
                 >
                   {selected.stageMode === "auto" ? "自动推进中" : "恢复自动推进"}
                 </button>
-                <button onClick={() => openManualStatusModal(selected)}>登记提审/发布</button>
+                <button onClick={() => openManualStatusModal(selected)}>真机与合规登记</button>
               </div>
             </div>
 
-            <div className="gc-stages-grid">
-              {selected.stages.map(st => (
-                <article key={st.stage} className={"gc-stage-card status-" + st.status}>
-                  <header>
-                    <strong>{st.label}</strong>
-                    <span className={"studio-status " + (st.status === "done" ? "pass" : st.status === "blocked" ? "fail" : st.status === "active" ? "warn" : "")}>
-                      {st.status === "done" ? "已完成" : st.status === "active" ? "当前阶段" : st.status === "blocked" ? "需处理" : "待进入"}
-                    </span>
-                  </header>
-                  <p className="studio-muted">{st.summary}</p>
-                  <ul>
-                    {st.checklist.map((item, idx) => (
-                      <li key={idx}>
-                        {item.done
-                          ? <CheckCircle2 size={14} className="gc-check-done" aria-hidden="true" />
-                          : <span className="gc-check-dot" aria-hidden="true" />}
-                        <div>
-                          <b>{item.label}</b>
-                          {item.detail && <span>{item.detail}</span>}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              ))}
+            <div className="gc-stage-matrix" role="group" aria-label="八阶段生命周期总览">
+              {selected.stages.map(st => {
+                const doneCount = st.checklist.filter(c => c.done).length;
+                const isFocused = focusedStage === st.stage;
+                return (
+                  <button
+                    type="button"
+                    key={st.stage}
+                    className={"gc-matrix-cell status-" + st.status + (isFocused ? " focused" : "")}
+                    aria-pressed={isFocused}
+                    onClick={() => setFocusedStage(st.stage)}
+                  >
+                    <div className="gc-matrix-head">
+                      <strong>{st.label}</strong>
+                      <span className={"studio-status " + (st.status === "done" ? "pass" : st.status === "blocked" ? "fail" : st.status === "active" ? "warn" : "")}>
+                        {doneCount}/{st.checklist.length}
+                      </span>
+                    </div>
+                    <small>{st.summary}</small>
+                  </button>
+                );
+              })}
             </div>
+
+            {focusedSummary && (
+              <section className="studio-card gc-focused-stage" aria-label={`阶段详情：${focusedSummary.label}`}>
+                <header className="studio-section-head">
+                  <div>
+                    <h3>{focusedSummary.label} · 核对清单</h3>
+                    <p>{focusedSummary.summary}</p>
+                  </div>
+                  <span className={"studio-status " + (focusedSummary.status === "done" ? "pass" : focusedSummary.status === "blocked" ? "fail" : focusedSummary.status === "active" ? "warn" : "")}>
+                    {focusedSummary.status === "done" ? "已完成" : focusedSummary.status === "active" ? "当前阶段" : focusedSummary.status === "blocked" ? "需处理" : "待进入"}
+                  </span>
+                </header>
+                <ul className="gc-checklist">
+                  {focusedSummary.checklist.map((item, idx) => (
+                    <li key={idx}>
+                      {item.done
+                        ? <CheckCircle2 size={14} className="gc-check-done" aria-hidden="true" />
+                        : <span className="gc-check-dot" aria-hidden="true" />}
+                      <div>
+                        <b>{item.label}</b>
+                        {item.detail && <span>{item.detail}</span>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <div className="gc-detail-columns">
               <section className="studio-card">
@@ -538,13 +600,26 @@ export function GameCenterPage({
                   <div><dt>定时同步</dt><dd>{selected.wechat.syncEnabled ? `每 ${selected.wechat.syncIntervalMinutes} 分钟` : "已关闭"}</dd></div>
                 </dl>
 
+                {selected.qrCodePreview && (
+                  <div className="gc-qr-box">
+                    <img src={selected.qrCodePreview} alt="微信体验版二维码" />
+                    <div>
+                      <strong>微信体验版二维码</strong>
+                      <p className="studio-muted">微信扫码即可在 iOS / Android 真机验证冷启动、重开与胶囊留白。</p>
+                    </div>
+                  </div>
+                )}
+
                 {selected.wechat.analytics && (
                   <div className="gc-analytics">
-                    <strong>微信运营概况（{selected.wechat.analytics.refDate ?? "最近"}）</strong>
+                    <strong>微信运营与留存概况（{selected.wechat.analytics.refDate ?? "最近"}）</strong>
                     <div className="gc-analytics-row">
-                      <span>访问次数 {selected.wechat.analytics.visitTotal ?? 0}</span>
+                      <span>累计访问 {selected.wechat.analytics.visitTotal ?? 0}</span>
+                      {selected.wechat.analytics.sessionCnt !== undefined && <span>打开次数 {selected.wechat.analytics.sessionCnt}</span>}
                       <span>访问人数 {selected.wechat.analytics.visitUv ?? 0}</span>
                       <span>新增用户 {selected.wechat.analytics.visitUvNew ?? 0}</span>
+                      {selected.wechat.analytics.retainD1 !== undefined && <span>次日留存 {selected.wechat.analytics.retainD1}%</span>}
+                      {selected.wechat.analytics.retainD7 !== undefined && <span>7日留存 {selected.wechat.analytics.retainD7}%</span>}
                       <span>人均停留 {selected.wechat.analytics.stayTimeUv ?? 0}s</span>
                       <span>分享人数 {selected.wechat.analytics.shareUv ?? 0}</span>
                     </div>
@@ -645,6 +720,7 @@ export function GameCenterPage({
               title: createTitle.trim(),
               template: createMode === "studio" ? (createTemplate === "voxel" ? "voxel" : "collector") : "native",
               orientation: createOrientation,
+              compliance: { monetization: createMonetization },
               ...(createBrief.trim() ? { designBrief: createBrief.trim() } : {}),
               ...(createAppId.trim() ? { appid: createAppId.trim() } : {}),
             });
@@ -661,7 +737,7 @@ export function GameCenterPage({
               新建双端工程
             </button>
             <button type="button" className={createMode === "register" ? "active" : ""} onClick={() => setCreateMode("register")}>
-              登记设计 / 原生小游戏
+              登记立项 / 原生小游戏
             </button>
           </div>
 
@@ -674,13 +750,13 @@ export function GameCenterPage({
             <label>
               <span>所属本地项目</span>
               <select value={createProjectId} onChange={e => setCreateProjectId(e.target.value)}>
-                {createMode === "register" && <option value="">暂不绑定目录（仅立项设计）</option>}
+                {createMode === "register" && <option value="">暂不绑定目录（仅立项调研）</option>}
                 {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
           ) : createMode === "studio" ? (
             <p className="studio-note" role="status">
-              尚未绑定本地项目，请先绑定本地项目或切换为「登记设计 / 原生小游戏」。
+              尚未绑定本地项目，请先绑定本地项目或切换为「登记立项 / 原生小游戏」。
             </p>
           ) : null}
 
@@ -711,6 +787,14 @@ export function GameCenterPage({
               <select value={createOrientation} onChange={e => setCreateOrientation(e.target.value as "portrait" | "landscape")}>
                 <option value="portrait">竖屏</option>
                 <option value="landscape">横屏</option>
+              </select>
+            </label>
+            <label>
+              <span>变现模式</span>
+              <select value={createMonetization} onChange={e => setCreateMonetization(e.target.value as "free" | "ads" | "iap")}>
+                <option value="free">纯免费 / 无内购</option>
+                <option value="ads">激励视频广告</option>
+                <option value="iap">内购（需版号）</option>
               </select>
             </label>
           </div>
@@ -780,7 +864,7 @@ export function GameCenterPage({
             </label>
           )}
           <label>
-            <span>第三方授权令牌（可选，用于版本与审核查询）</span>
+            <span>第三方授权令牌（可选，用于版本、审核与体验版二维码）</span>
             <input
               type="password"
               autoComplete="off"
@@ -863,12 +947,26 @@ export function GameCenterPage({
     )}
 
     {manualStatusOpen && selected && (
-      <Modal title={`登记提审与发布状态 · ${selected.title}`} onClose={() => setManualStatusOpen(false)}>
+      <Modal title={`真机验收与合规提审登记 · ${selected.title}`} onClose={() => setManualStatusOpen(false)}>
         <form className="modal-body gc-modal-form" onSubmit={e => {
           e.preventDefault();
           void runAction("save-manual-status", async () => {
             const res = await api<GamesResponse>("game-center/update", {
               gameId: selected.id,
+              qa: {
+                iosTested: qaIos,
+                androidTested: qaAndroid,
+                coldStartOk: qaColdStart,
+                capsuleSafeOk: qaCapsule,
+              },
+              compliance: {
+                icpNumber: compIcp.trim(),
+                privacyChecked: compPrivacy,
+                copyrightChecked: compCopyright,
+                antiAddictionChecked: compAntiAddiction,
+                ageRating: compAge,
+                monetization: compMonetization,
+              },
               audit: {
                 status: manualAuditStatus,
                 ...(manualAuditVersion.trim() ? { version: manualAuditVersion.trim() } : {}),
@@ -879,15 +977,58 @@ export function GameCenterPage({
                 status: manualReleaseStatus,
                 ...(manualReleaseVersion.trim() ? { version: manualReleaseVersion.trim() } : {}),
               },
+              archived: manualReleaseStatus === "offline",
               stageMode: "auto",
             });
             if (alive.current) {
               setData(res);
               setManualStatusOpen(false);
-              setStatus(`已更新《${selected.title}》提审与发布状态。`);
+              setStatus(`已更新《${selected.title}》真机验收、合规与提审发布状态。`);
             }
           });
         }}>
+          <div className="gc-form-section">
+            <strong>真机测试验收</strong>
+            <div className="gc-form-row">
+              <label className="gc-checkbox"><input type="checkbox" checked={qaIos} onChange={e => setQaIos(e.target.checked)} /><span>iOS 真机通过</span></label>
+              <label className="gc-checkbox"><input type="checkbox" checked={qaAndroid} onChange={e => setQaAndroid(e.target.checked)} /><span>Android 真机通过</span></label>
+              <label className="gc-checkbox"><input type="checkbox" checked={qaColdStart} onChange={e => setQaColdStart(e.target.checked)} /><span>冷启动与重开正常</span></label>
+              <label className="gc-checkbox"><input type="checkbox" checked={qaCapsule} onChange={e => setQaCapsule(e.target.checked)} /><span>胶囊留白与触控正常</span></label>
+            </div>
+          </div>
+
+          <div className="gc-form-section">
+            <strong>合规与资质准备</strong>
+            <div className="gc-form-row">
+              <label>
+                <span>小游戏 ICP 备案号</span>
+                <input value={compIcp} onChange={e => setCompIcp(e.target.value)} placeholder="例如：浙ICP备..." />
+              </label>
+              <label>
+                <span>适龄提示</span>
+                <select value={compAge} onChange={e => setCompAge(e.target.value as "none" | "8+" | "12+" | "16+")}>
+                  <option value="none">未设置</option>
+                  <option value="8+">8+</option>
+                  <option value="12+">12+</option>
+                  <option value="16+">16+</option>
+                </select>
+              </label>
+              <label>
+                <span>变现模式</span>
+                <select value={compMonetization} onChange={e => setCompMonetization(e.target.value as "free" | "ads" | "iap")}>
+                  <option value="free">纯免费 / 无内购</option>
+                  <option value="ads">激励视频广告</option>
+                  <option value="iap">内购（需版号）</option>
+                </select>
+              </label>
+            </div>
+            <div className="gc-form-row">
+              <label className="gc-checkbox"><input type="checkbox" checked={compPrivacy} onChange={e => setCompPrivacy(e.target.checked)} /><span>隐私保护指引已核对</span></label>
+              <label className="gc-checkbox"><input type="checkbox" checked={compCopyright} onChange={e => setCompCopyright(e.target.checked)} /><span>软著 / 自审报告已备齐</span></label>
+              <label className="gc-checkbox"><input type="checkbox" checked={compAntiAddiction} onChange={e => setCompAntiAddiction(e.target.checked)} /><span>防沉迷 / 实名已核对</span></label>
+            </div>
+          </div>
+
           <div className="gc-form-row">
             <label>
               <span>微信审核状态</span>
@@ -916,10 +1057,11 @@ export function GameCenterPage({
           <div className="gc-form-row">
             <label>
               <span>微信线上状态</span>
-              <select value={manualReleaseStatus} onChange={e => setManualReleaseStatus(e.target.value as "unreleased" | "live" | "gray")}>
+              <select value={manualReleaseStatus} onChange={e => setManualReleaseStatus(e.target.value as "unreleased" | "live" | "gray" | "offline")}>
                 <option value="unreleased">未发布</option>
                 <option value="live">已上线</option>
                 <option value="gray">灰度中</option>
+                <option value="offline">已下架归档</option>
               </select>
             </label>
             <label>

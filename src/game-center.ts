@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { preflightWechat } from "./game-preflight.js";
 import { loadStudioEngine } from "./studio-engine-loader.js";
 import { PeriodicTask } from "./periodic-task.js";
 import type { Workbench } from "./workbench.js";
 import type {
+  GameCenterComplianceState,
   GameCenterEntry,
   GameCenterLocalFacts,
+  GameCenterQaState,
   GameCenterState,
   GameCenterSyncConfig,
   GameCenterViewEntry,
@@ -30,13 +32,26 @@ import {
   writeWechatCredentials,
 } from "./wechat-minigame-sync.js";
 
-const STAGE_ORDER: GameLifecycleStage[] = ["design", "developing", "review", "released", "iterating"];
+const STAGE_ORDER: GameLifecycleStage[] = [
+  "ideation",
+  "design",
+  "developing",
+  "testing",
+  "review",
+  "released",
+  "iterating",
+  "archived",
+];
+
 const STAGE_LABELS: Record<GameLifecycleStage, string> = {
-  design: "设计",
-  developing: "开发中",
-  review: "提审",
-  released: "发布",
-  iterating: "迭代",
+  ideation: "立项调研",
+  design: "原型设计",
+  developing: "开发制作",
+  testing: "测试验收",
+  review: "合规提审",
+  released: "发布上线",
+  iterating: "运营迭代",
+  archived: "下架归档",
 };
 
 const MAX_TIMELINE = 50;
@@ -92,6 +107,7 @@ function emptyLocalFacts(): GameCenterLocalFacts {
 
 export function inferLifecycleStage(entry: GameCenterEntry): GameLifecycleStage {
   if (entry.stageMode === "manual") return entry.stage;
+  if (entry.archived || entry.wechat.release?.status === "offline") return "archived";
 
   const release = entry.wechat.release;
   const audit = entry.wechat.audit;
@@ -115,13 +131,18 @@ export function inferLifecycleStage(entry: GameCenterEntry): GameLifecycleStage 
   }
 
   if (
+    entry.local.wxExported ||
+    entry.local.playtestPassed !== undefined ||
+    Boolean(devUpload) ||
+    Boolean(exp?.version) ||
+    Boolean(entry.qa?.iosTested || entry.qa?.androidTested)
+  ) {
+    return "testing";
+  }
+
+  if (
     entry.local.built &&
-    (entry.local.versionsCount > 1 ||
-      entry.local.slotsCustomized > 0 ||
-      entry.local.wxExported ||
-      entry.local.playtestPassed !== undefined ||
-      Boolean(devUpload) ||
-      Boolean(exp?.version))
+    (entry.local.versionsCount > 1 || entry.local.slotsCustomized > 0 || entry.local.todosRunning > 0)
   ) {
     return "developing";
   }
@@ -130,35 +151,60 @@ export function inferLifecycleStage(entry: GameCenterEntry): GameLifecycleStage 
     return "released";
   }
 
-  return "design";
+  if (entry.local.built || entry.local.slotsTotal > 0 || Boolean(entry.designBrief?.trim())) {
+    return "design";
+  }
+
+  return "ideation";
 }
 
 export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] {
   const currentIdx = STAGE_ORDER.indexOf(entry.stage);
   const auditStatus = entry.wechat.audit?.status ?? "none";
   const releaseStatus = entry.wechat.release?.status ?? "unreleased";
+  const qa = entry.qa ?? {};
+  const comp = entry.compliance ?? {};
 
   const statusFor = (stage: GameLifecycleStage): GameStageSummary["status"] => {
+    if (stage === "archived") {
+      return entry.stage === "archived" ? "active" : "pending";
+    }
+    if (entry.stage === "archived") {
+      return "done";
+    }
     const idx = STAGE_ORDER.indexOf(stage);
     if (stage === "review" && auditStatus === "rejected" && entry.stage === "review") return "blocked";
+    if (stage === "testing" && entry.local.playtestPassed === false && entry.stage === "testing") return "blocked";
     if (idx < currentIdx) return "done";
     if (idx === currentIdx) return "active";
     return "pending";
   };
 
+  const monetizationLabel = comp.monetization === "ads" ? "激励视频广告" : comp.monetization === "iap" ? "内购（需版号）" : "纯免费/无内购";
+
+  const ideationChecklist = [
+    { label: "灵感与竞品来源收录", done: entry.local.sourcesCount > 0, detail: entry.local.sourcesCount > 0 ? `已收录 ${entry.local.sourcesCount} 条来源` : "可在「灵感素材」补充参考" },
+    { label: "商业化与变现模式", done: Boolean(comp.monetization), detail: comp.monetization ? monetizationLabel : "待确定（免费 / 广告 / 内购）" },
+    { label: "需求拆解与待办", done: entry.local.todosDone + entry.local.todosPending + entry.local.todosRunning > 0, detail: `待办 ${entry.local.todosPending + entry.local.todosRunning} · 已完成 ${entry.local.todosDone}` },
+  ];
+
   const designChecklist = [
-    { label: "玩法定位与设计简述", done: Boolean(entry.designBrief?.trim()), detail: entry.designBrief?.trim() || "待补充核心玩法说明" },
+    { label: "核心玩法与设计简述", done: Boolean(entry.designBrief?.trim()), detail: entry.designBrief?.trim() || "待补充核心玩法与关卡循环" },
     { label: "工程规格与屏幕方向", done: Boolean(entry.title), detail: `${entry.dimension.toUpperCase()} · ${entry.orientation === "landscape" ? "横屏" : "竖屏"}` },
-    { label: "素材槽位规划", done: entry.local.slotsTotal > 0 || entry.template === "native", detail: entry.local.slotsTotal > 0 ? `${entry.local.slotsTotal} 个槽位` : "原生工程结构" },
-    { label: "灵感来源与待办拆解", done: entry.local.sourcesCount > 0 || entry.local.todosDone + entry.local.todosPending + entry.local.todosRunning > 0, detail: `${entry.local.sourcesCount} 条来源 · ${entry.local.todosPending + entry.local.todosRunning} 项待办` },
+    { label: "美术槽位规划", done: entry.local.slotsTotal > 0 || entry.template === "native", detail: entry.local.slotsTotal > 0 ? `${entry.local.slotsTotal} 个槽位` : "原生工程结构" },
   ];
 
   const devChecklist = [
     { label: "可运行构建产物", done: entry.local.built, detail: entry.local.buildId ? `构建 ${entry.local.buildId}` : "尚未构建" },
     { label: "素材定制与版本快照", done: entry.local.slotsCustomized > 0 || entry.local.versionsCount > 1, detail: `已定制 ${entry.local.slotsCustomized}/${entry.local.slotsTotal} · ${entry.local.versionsCount} 个快照` },
+    { label: "微信小游戏包导出", done: entry.local.wxExported, detail: entry.local.wxExported ? "已导出 wx-minigame/" : "待导出微信包" },
+  ];
+
+  const testingChecklist = [
     { label: "自动试玩验证", done: entry.local.playtestPassed === true, detail: entry.local.playtestPassed === true ? `通过${entry.local.playtestFpsAvg ? ` (${entry.local.playtestFpsAvg} FPS)` : ""}` : entry.local.playtestPassed === false ? "存在异常" : "待试玩" },
-    { label: "微信包导出与预检", done: entry.local.wxExported && entry.local.preflightVerdict !== "fail", detail: entry.local.wxExported ? (entry.local.preflightSummary || "已导出 wx-minigame/") : "未导出微信包" },
+    { label: "微信包预检（4 MiB 预算）", done: entry.local.wxExported && entry.local.preflightVerdict !== "fail", detail: entry.local.preflightSummary || (entry.local.wxExported ? "待预检" : "未导出微信包") },
     { label: "上传微信体验版", done: entry.wechat.devUpload?.status === "uploaded" || Boolean(entry.wechat.experience?.version), detail: entry.wechat.devUpload ? `v${entry.wechat.devUpload.version}` : entry.wechat.experience?.version ? `v${entry.wechat.experience.version}` : "未上传" },
+    { label: "iOS / Android 真机与胶囊留白", done: Boolean(qa.iosTested && qa.androidTested && qa.coldStartOk && qa.capsuleSafeOk), detail: [qa.iosTested ? "iOS✓" : "iOS待测", qa.androidTested ? "Android✓" : "Android待测", qa.capsuleSafeOk ? "胶囊留白✓" : "留白待核"].join(" · ") },
   ];
 
   const auditLabels: Record<WechatAuditStatus, string> = {
@@ -171,8 +217,9 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
   };
   const reviewChecklist = [
     { label: "绑定正式微信 AppID", done: isOfficialWechatAppId(entry.wechat.appid), detail: entry.wechat.appid || "未绑定正式 AppID" },
-    { label: "提交微信审核", done: auditStatus !== "none", detail: entry.wechat.audit?.version ? `v${entry.wechat.audit.version}${entry.wechat.audit.auditId ? ` (#${entry.wechat.audit.auditId})` : ""}` : "尚未提交审核" },
-    { label: "审核结果", done: auditStatus === "approved", detail: entry.wechat.audit?.reason ? `${auditLabels[auditStatus]}：${entry.wechat.audit.reason}` : auditLabels[auditStatus] },
+    { label: "ICP 备案与软著资质", done: Boolean(comp.icpNumber?.trim() && comp.copyrightChecked), detail: comp.icpNumber?.trim() ? `备案 ${comp.icpNumber.trim()}` : "待登记备案号与软著" },
+    { label: "隐私指引、适龄提示与防沉迷", done: Boolean(comp.privacyChecked && comp.ageRating && comp.ageRating !== "none" && comp.antiAddictionChecked), detail: `${comp.privacyChecked ? "隐私✓" : "隐私待核"} · 适龄 ${comp.ageRating && comp.ageRating !== "none" ? comp.ageRating : "未设"}` },
+    { label: "微信审核状态", done: auditStatus === "approved", detail: entry.wechat.audit?.reason ? `${auditLabels[auditStatus]}：${entry.wechat.audit.reason}` : `${auditLabels[auditStatus]}${entry.wechat.audit?.auditId ? ` (#${entry.wechat.audit.auditId})` : ""}` },
   ];
 
   const releaseChecklist = [
@@ -180,12 +227,24 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
     { label: "GitHub Pages 公开试玩", done: Boolean(entry.local.githubPagesUrl), detail: entry.local.githubPagesUrl || "未发布网页试玩" },
   ];
 
+  const analytics = entry.wechat.analytics;
   const iterChecklist = [
-    { label: "线上运营数据同步", done: Boolean(entry.wechat.analytics?.fetchedAt), detail: entry.wechat.analytics?.refDate ? `${entry.wechat.analytics.refDate} · UV ${entry.wechat.analytics.visitUv ?? 0}` : "待同步微信数据" },
+    { label: "微信日趋势与留存同步", done: Boolean(analytics?.fetchedAt), detail: analytics?.refDate ? `${analytics.refDate} · UV ${analytics.visitUv ?? 0}${analytics.retainD1 !== undefined ? ` · 次留 ${analytics.retainD1}%` : ""}` : "待同步微信运营数据" },
     { label: "新版本迭代开发", done: entry.stage === "iterating" || Boolean(entry.currentVersion && entry.wechat.release?.version && entry.currentVersion !== entry.wechat.release.version), detail: entry.currentVersion ? `当前开发 v${entry.currentVersion}` : "暂无新迭代版本" },
   ];
 
+  const archiveChecklist = [
+    { label: "下架 / 暂停运营状态", done: Boolean(entry.archived || releaseStatus === "offline"), detail: entry.archivedReason || (entry.archived ? "已归档" : "正常运营中") },
+  ];
+
   return [
+    {
+      stage: "ideation",
+      label: STAGE_LABELS.ideation,
+      status: statusFor("ideation"),
+      summary: entry.stageNotes?.ideation || `${entry.local.sourcesCount} 条来源 · ${monetizationLabel}`,
+      checklist: ideationChecklist,
+    },
     {
       stage: "design",
       label: STAGE_LABELS.design,
@@ -199,6 +258,13 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
       status: statusFor("developing"),
       summary: entry.stageNotes?.developing || (entry.local.built ? `构建 ${entry.local.buildId ?? ""} · ${entry.local.versionsCount} 版` : "待构建"),
       checklist: devChecklist,
+    },
+    {
+      stage: "testing",
+      label: STAGE_LABELS.testing,
+      status: statusFor("testing"),
+      summary: entry.stageNotes?.testing || (entry.wechat.experience?.version ? `体验版 v${entry.wechat.experience.version}` : entry.local.playtestPassed ? "试玩通过" : "待测试验收"),
+      checklist: testingChecklist,
     },
     {
       stage: "review",
@@ -218,8 +284,15 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
       stage: "iterating",
       label: STAGE_LABELS.iterating,
       status: statusFor("iterating"),
-      summary: entry.stageNotes?.iterating || (entry.wechat.analytics?.visitUv !== undefined ? `日 UV ${entry.wechat.analytics.visitUv}` : "待进入迭代"),
+      summary: entry.stageNotes?.iterating || (analytics?.visitUv !== undefined ? `日 UV ${analytics.visitUv}${analytics.retainD1 !== undefined ? ` · 次留 ${analytics.retainD1}%` : ""}` : "待进入迭代"),
       checklist: iterChecklist,
+    },
+    {
+      stage: "archived",
+      label: STAGE_LABELS.archived,
+      status: statusFor("archived"),
+      summary: entry.stageNotes?.archived || entry.archivedReason || (entry.archived ? "已下架归档" : "未归档"),
+      checklist: archiveChecklist,
     },
   ];
 }
@@ -281,6 +354,20 @@ export class GameCenterService {
 
   stop() {
     this.scheduler.stop();
+  }
+
+  private qrFilePath(gameId: string) {
+    return join(this.w.store.root, "game-center", `${gameId}-exp-qr.png`);
+  }
+
+  private async readQrDataUrl(gameId: string): Promise<string | undefined> {
+    try {
+      const bytes = await readFile(this.qrFilePath(gameId));
+      if (!bytes.length) return undefined;
+      return `data:image/png;base64,${bytes.toString("base64")}`;
+    } catch {
+      return undefined;
+    }
   }
 
   private appendTimeline(entry: GameCenterEntry, event: Omit<GameTimelineEvent, "id">) {
@@ -658,11 +745,15 @@ export class GameCenterService {
     const views = await Promise.all(snapshot.map(async entry => {
       const stats = this.projectStats(entry.projectId);
       entry.local = { ...entry.local, ...stats };
-      const creds = await readWechatCredentials(this.w.credentialEntry, entry.id);
-      const coverPreview = entry.absolutePath ? await resolveCoverDataUrl(entry.absolutePath) : undefined;
+      const [creds, coverPreview, qrCodePreview] = await Promise.all([
+        readWechatCredentials(this.w.credentialEntry, entry.id),
+        entry.absolutePath ? resolveCoverDataUrl(entry.absolutePath) : Promise.resolve(undefined),
+        entry.wechat.experience?.qrCodeAvailable ? this.readQrDataUrl(entry.id) : Promise.resolve(undefined),
+      ]);
       return {
         ...entry,
         coverPreview,
+        qrCodePreview,
         hasSecret: Boolean(creds.appSecret),
         hasAuthorizerToken: Boolean(creds.authorizerToken),
         hasCustomToken: Boolean(creds.customToken),
@@ -683,6 +774,7 @@ export class GameCenterService {
     appid?: string;
     stage?: GameLifecycleStage;
     currentVersion?: string;
+    compliance?: GameCenterComplianceState;
     source?: GameTimelineSource;
   }): Promise<GameCenterEntry> {
     const project = input.projectId ? this.w.s.projects.find(p => p.id === input.projectId && !p.controller) : undefined;
@@ -707,6 +799,7 @@ export class GameCenterService {
         if (input.designBrief !== undefined) existing.designBrief = input.designBrief.trim() || undefined;
         if (input.appid !== undefined) existing.wechat.appid = input.appid.trim() || undefined;
         if (input.currentVersion !== undefined) existing.currentVersion = input.currentVersion.trim() || undefined;
+        if (input.compliance) existing.compliance = { ...(existing.compliance ?? {}), ...input.compliance };
         if (input.stage) {
           existing.stage = input.stage;
           existing.stageMode = "manual";
@@ -720,17 +813,18 @@ export class GameCenterService {
         id: randomUUID(),
         projectId: project?.id,
         projectName: project?.name,
-        gamePath: relPath || `design/${input.title.trim()}`,
+        gamePath: relPath || `ideation/${input.title.trim()}`,
         absolutePath: absPath,
         title: input.title.trim(),
         template: input.template ?? inspected?.template ?? "native",
         dimension: input.dimension ?? inspected?.dimension ?? (input.template === "voxel" ? "3d" : "2d"),
         orientation: input.orientation ?? inspected?.orientation ?? "portrait",
-        stage: input.stage ?? "design",
+        stage: input.stage ?? "ideation",
         stageMode: input.stage ? "manual" : "auto",
         designBrief: input.designBrief?.trim() || undefined,
         currentVersion: input.currentVersion?.trim() || undefined,
         local: inspected?.local ?? { ...emptyLocalFacts(), ...this.projectStats(project?.id) },
+        compliance: input.compliance,
         wechat: {
           appid: input.appid?.trim() || inspected?.appid,
           syncEnabled: true,
@@ -747,7 +841,7 @@ export class GameCenterService {
         stage: entry.stage,
         kind: "created",
         title: `登记游戏《${entry.title}》`,
-        detail: entry.designBrief || (project ? `${project.name} · ${entry.gamePath}` : "立项设计阶段"),
+        detail: entry.designBrief || (project ? `${project.name} · ${entry.gamePath}` : "立项调研阶段"),
         source: input.source ?? "user",
       });
       state.games.unshift(entry);
@@ -764,9 +858,13 @@ export class GameCenterService {
     designBrief?: string;
     currentVersion?: string;
     appid?: string;
+    archived?: boolean;
+    archivedReason?: string;
+    qa?: GameCenterQaState;
+    compliance?: GameCenterComplianceState;
     stageNotes?: Partial<Record<GameLifecycleStage, string>>;
     audit?: { status: WechatAuditStatus; version?: string; auditId?: string; reason?: string };
-    release?: { status: "unreleased" | "live" | "gray"; version?: string; desc?: string };
+    release?: { status: "unreleased" | "live" | "gray" | "offline"; version?: string; desc?: string };
     note?: string;
     source?: GameTimelineSource;
   }): Promise<GameCenterEntry> {
@@ -781,6 +879,14 @@ export class GameCenterService {
       if (input.designBrief !== undefined) entry.designBrief = input.designBrief.trim() || undefined;
       if (input.currentVersion !== undefined) entry.currentVersion = input.currentVersion.trim() || undefined;
       if (input.appid !== undefined) entry.wechat.appid = input.appid.trim() || undefined;
+      if (input.archived !== undefined) entry.archived = input.archived;
+      if (input.archivedReason !== undefined) entry.archivedReason = input.archivedReason.trim() || undefined;
+      if (input.qa) {
+        entry.qa = { ...(entry.qa ?? {}), ...input.qa, testedAt: now };
+      }
+      if (input.compliance) {
+        entry.compliance = { ...(entry.compliance ?? {}), ...input.compliance };
+      }
       if (input.stageNotes) {
         entry.stageNotes = { ...(entry.stageNotes ?? {}), ...input.stageNotes };
       }
@@ -803,10 +909,13 @@ export class GameCenterService {
           status: input.release.status,
           source: "manual",
         };
+        if (input.release.status === "offline") entry.archived = true;
       }
       if (input.stageMode) entry.stageMode = input.stageMode;
       if (input.stage) {
         entry.stage = input.stage;
+        if (input.stage === "archived") entry.archived = true;
+        else if (input.archived === undefined && prevStage === "archived") entry.archived = false;
         if (!input.stageMode) entry.stageMode = "manual";
       } else {
         entry.stage = inferLifecycleStage(entry);
@@ -824,7 +933,7 @@ export class GameCenterService {
         this.appendTimeline(entry, {
           at: now,
           stage: entry.stage,
-          kind: entry.stage === "review" ? "audit" : entry.stage === "released" ? "release" : entry.stage === "iterating" ? "iterate" : "note",
+          kind: entry.stage === "review" ? "audit" : entry.stage === "released" ? "release" : entry.stage === "iterating" ? "iterate" : entry.stage === "archived" ? "archive" : "note",
           title: `生命周期切换：${STAGE_LABELS[prevStage]} → ${STAGE_LABELS[entry.stage]}`,
           source: input.source ?? "user",
         });
@@ -903,6 +1012,7 @@ export class GameCenterService {
 
   async removeGame(gameId: string): Promise<void> {
     await deleteWechatCredentials(this.w.credentialEntry, gameId);
+    await rm(this.qrFilePath(gameId), { force: true }).catch(() => undefined);
     await this.w.serial(async () => {
       const state = this.ensureState();
       const before = state.games.length;
@@ -932,6 +1042,11 @@ export class GameCenterService {
       fetchImpl: this.fetchImpl,
       signal,
     });
+
+    if (result.qrCodePng?.length) {
+      await mkdir(join(this.w.store.root, "game-center"), { recursive: true, mode: 0o700 });
+      await writeFile(this.qrFilePath(gameId), result.qrCodePng, { mode: 0o600 });
+    }
 
     return this.w.serial(async () => {
       const target = this.ensureState().games.find(g => g.id === gameId);
@@ -966,6 +1081,7 @@ export class GameCenterService {
       const state = this.ensureState();
       const now = Date.now();
       const candidates = state.games.filter(g => {
+        if (g.archived) return false;
         if (!options.scheduledOnly) return true;
         if (!g.wechat.syncEnabled) return false;
         const intervalMs = Math.max(1, g.wechat.syncIntervalMinutes || state.sync.intervalMinutes || 15) * 60_000;

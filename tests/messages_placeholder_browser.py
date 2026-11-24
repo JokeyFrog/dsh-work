@@ -60,12 +60,20 @@ def install_studio_browser_fixture(page):
 
     gc_sync = {'enabled': True, 'intervalMinutes': 15, 'lastRunAt': 1795188600000}
     def make_stages(stage, audit_status='none', release_ver=None, analytics_uv=None):
-        order = ['design', 'developing', 'review', 'released', 'iterating']
-        labels = {'design': '设计', 'developing': '开发中', 'review': '提审', 'released': '发布', 'iterating': '迭代'}
+        order = ['ideation', 'design', 'developing', 'testing', 'review', 'released', 'iterating', 'archived']
+        labels = {
+            'ideation': '立项调研', 'design': '原型设计', 'developing': '开发制作', 'testing': '测试验收',
+            'review': '合规提审', 'released': '发布上线', 'iterating': '运营迭代', 'archived': '下架归档',
+        }
         idx = order.index(stage)
         out = []
         for i, st in enumerate(order):
-            status = 'done' if i < idx else ('active' if i == idx else 'pending')
+            if st == 'archived':
+                status = 'active' if stage == 'archived' else 'pending'
+            elif stage == 'archived':
+                status = 'done'
+            else:
+                status = 'done' if i < idx else ('active' if i == idx else 'pending')
             if st == 'review' and audit_status == 'rejected' and stage == 'review':
                 status = 'blocked'
             out.append({
@@ -73,7 +81,7 @@ def install_studio_browser_fixture(page):
                 'label': labels[st],
                 'status': status,
                 'summary': f'{labels[st]}阶段状态',
-                'checklist': [{'label': f'{labels[st]}核对项', 'done': i <= idx, 'detail': '已核对' if i <= idx else '待完成'}],
+                'checklist': [{'label': f'{labels[st]}核对项', 'done': st != 'archived' and i <= idx, 'detail': '已核对' if st != 'archived' and i <= idx else '待完成'}],
             })
         return out
 
@@ -173,7 +181,7 @@ def install_studio_browser_fixture(page):
                     g['wechat']['lastSyncStatus'] = 'ok'
                     g['wechat']['lastSyncAt'] = 1795188800000
                     g['wechat']['release'] = {'status': 'live', 'version': '1.0.0', 'releasedAt': 1795188750000, 'source': 'wechat-api'}
-                    g['wechat']['analytics'] = {'refDate': '20261123', 'visitTotal': 1280, 'visitUv': 420, 'visitUvNew': 95, 'stayTimeUv': 64, 'shareUv': 38, 'fetchedAt': 1795188800000, 'source': 'wechat-api'}
+                    g['wechat']['analytics'] = {'refDate': '20261123', 'visitTotal': 1280, 'sessionCnt': 610, 'visitUv': 420, 'visitUvNew': 95, 'retainD1': 42.5, 'retainD7': 18.0, 'stayTimeUv': 64, 'shareUv': 38, 'fetchedAt': 1795188800000, 'source': 'wechat-api'}
                     g['stage'] = 'released'
                     g['stages'] = make_stages('released', analytics_uv=420)
             route.fulfill(json=gc_payload({'synced': len(gc_games), 'errors': 0}))
@@ -339,11 +347,20 @@ def verify_game_studio(page, base, out, checks):
     button(wx_dlg, '保存并立即同步').click()
     expect(wx_dlg).to_have_count(0)
     expect(page.get_by_text('访问人数 420')).to_be_visible()
+    expect(page.get_by_text('次日留存 42.5%')).to_be_visible()
+    page.get_by_role('group', name='八阶段生命周期总览').get_by_role('button', name=re.compile('合规提审')).click()
+    expect(page.get_by_role('heading', name='合规提审 · 核对清单')).to_be_visible()
+    button(page, '真机与合规登记').click()
+    qa_dlg = page.get_by_role('dialog', name=re.compile('真机验收与合规提审登记'))
+    qa_dlg.get_by_label('iOS 真机通过').check()
+    qa_dlg.get_by_label('小游戏 ICP 备案号').fill('浙ICP备20260001号')
+    button(qa_dlg, '保存状态').click()
+    expect(qa_dlg).to_have_count(0)
     screenshot('game-center')
     page.emulate_media(color_scheme='dark')
     screenshot('game-center-dark')
     page.emulate_media(color_scheme='light')
-    checks.append('游戏中心五阶段生命周期视图、新建游戏自动收录、微信接入配置与实时同步、明暗主题')
+    checks.append('游戏中心八阶段生命周期视图、真机与合规登记、留存数据同步、明暗主题')
 
     # Verify DSH host shell exposes 游戏中心 / 游戏工坊 / 灵感素材 / 开发待办 / 预览发布 as top-level main menus without 记忆中心
     page.goto(base + '/shell', wait_until='networkidle')

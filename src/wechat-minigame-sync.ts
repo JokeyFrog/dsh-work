@@ -151,6 +151,27 @@ async function fetchJson(
   }
 }
 
+async function fetchBinary(
+  url: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch,
+  timeoutMs = 12_000,
+): Promise<{ status: number; contentType: string; bytes: Uint8Array }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  init.signal?.addEventListener("abort", onParentAbort, { once: true });
+  try {
+    const res = await fetchImpl(url, { ...init, signal: controller.signal });
+    const contentType = res.headers.get("content-type") ?? "";
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { status: res.status, contentType, bytes };
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export async function fetchWechatAccessToken(
   appid: string,
   secret: string,
@@ -223,6 +244,14 @@ function toEpochMs(value: unknown): number | undefined {
   return value < 10_000_000_000 ? value * 1000 : value;
 }
 
+function computeRetentionPct(rows: unknown, targetKey: number): number | undefined {
+  if (!Array.isArray(rows)) return undefined;
+  const base = rows.find((r: any) => r && r.key === 0)?.value;
+  const hit = rows.find((r: any) => r && r.key === targetKey)?.value;
+  if (typeof base !== "number" || base <= 0 || typeof hit !== "number" || hit < 0) return undefined;
+  return Math.round((hit / base) * 1000) / 10;
+}
+
 const customEndpointSchema = z.object({
   experience: z.object({
     version: z.string().trim().min(1).max(64).optional(),
@@ -241,15 +270,21 @@ const customEndpointSchema = z.object({
     version: z.string().trim().min(1).max(64).optional(),
     desc: z.string().trim().max(300).optional(),
     releasedAt: z.number().optional(),
-    status: z.enum(["unreleased", "live", "gray"]),
+    status: z.enum(["unreleased", "live", "gray", "offline"]),
   }).optional(),
   analytics: z.object({
     refDate: z.string().trim().max(16).optional(),
     visitTotal: z.number().nonnegative().optional(),
+    sessionCnt: z.number().nonnegative().optional(),
+    visitPv: z.number().nonnegative().optional(),
     visitUv: z.number().nonnegative().optional(),
     visitUvNew: z.number().nonnegative().optional(),
     stayTimeUv: z.number().nonnegative().optional(),
+    stayTimeSession: z.number().nonnegative().optional(),
+    sharePv: z.number().nonnegative().optional(),
     shareUv: z.number().nonnegative().optional(),
+    retainD1: z.number().nonnegative().optional(),
+    retainD7: z.number().nonnegative().optional(),
   }).optional(),
 }).passthrough();
 
@@ -287,6 +322,7 @@ export interface SyncWechatOptions {
 export interface SyncWechatResult {
   wechat: GameCenterWechatState;
   events: Omit<GameTimelineEvent, "id">[];
+  qrCodePng?: Uint8Array;
 }
 
 export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<SyncWechatResult> {
@@ -295,6 +331,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
   const apiBase = (opts.apiBase ?? WECHAT_API_BASE).replace(/\/+$/, "");
   const next: GameCenterWechatState = structuredClone(opts.current);
   const events: Omit<GameTimelineEvent, "id">[] = [];
+  let qrCodePng: Uint8Array | undefined;
 
   const localCfg = opts.gameDir ? await readLocalWechatProjectConfig(opts.gameDir) : undefined;
   if (localCfg?.appid && (!next.appid || next.appid === "touristappid") && isOfficialWechatAppId(localCfg.appid)) {
@@ -317,7 +354,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
   if (!hasOfficialAuth && !customUrl) {
     next.lastSyncAt = now;
     next.lastSyncSource = localCfg ? "local-config" : undefined;
-    next.lastSyncStatus = isOfficialWechatAppId(appid) ? "unconfigured" : "unconfigured";
+    next.lastSyncStatus = "unconfigured";
     next.lastSyncError = isOfficialWechatAppId(appid)
       ? "已绑定 AppID，尚未配置 AppSecret、第三方授权令牌或自定义状态网关；当前仅同步本地微信包配置。"
       : "尚未配置正式微信 AppID 与凭据；当前仅同步本地工程状态。";
@@ -358,12 +395,13 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
             version: String(exp.exp_version),
             desc: typeof exp.exp_desc === "string" ? exp.exp_desc : undefined,
             updatedAt: toEpochMs(exp.exp_time) ?? now,
+            qrCodeAvailable: next.experience?.qrCodeAvailable,
             source: "wechat-api",
           };
           if (prevVer !== next.experience.version) {
             events.push({
               at: now,
-              stage: "developing",
+              stage: "testing",
               kind: "wx-sync",
               title: `微信体验版同步：v${next.experience.version}`,
               detail: next.experience.desc,
@@ -445,7 +483,6 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
         capabilities.auditStatus = "unauthorized";
         notes.push("wxa/get_latest_auditstatus 需第三方平台授权令牌或自定义状态网关（48001）");
       } else if (auditRes.data?.errcode === 85058 || auditRes.data?.errcode === 86000) {
-        // No audit record yet on WeChat side.
         capabilities.auditStatus = "ok";
         anySuccess = true;
       } else {
@@ -454,48 +491,113 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
         notes.push(`审核查询失败 (${auditRes.data?.errcode ?? auditRes.status}): ${String(auditRes.data?.errmsg ?? "").slice(0, 100)}`);
       }
 
-      // 3. Daily summary analytics (available to standard AppID + AppSecret)
-      let analyticsStatus: WechatCapabilityStatus = "error";
-      for (const daysAgo of [1, 2]) {
-        const day = shanghaiDateOffset(now, daysAgo);
-        const dataRes = await fetchJson(
-          `${apiBase}/datacube/getweanalysisappiddailysummarytrend?access_token=${encodeURIComponent(token)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ begin_date: day, end_date: day }),
-            signal: opts.signal,
-          },
+      // 3. Experience QR code (when authorized)
+      if (capabilities.versionInfoStatus === "ok" || authorizerToken) {
+        const qrRes = await fetchBinary(
+          `${apiBase}/wxa/get_qrcode?access_token=${encodeURIComponent(token)}`,
+          { method: "GET", signal: opts.signal },
           fetchImpl,
         );
-        if (dataRes.status < 400 && (!dataRes.data?.errcode || dataRes.data.errcode === 0)) {
-          analyticsStatus = "ok";
-          anySuccess = true;
-          const row = Array.isArray(dataRes.data?.list) ? dataRes.data.list[0] : undefined;
-          if (row && typeof row === "object") {
-            next.analytics = {
-              refDate: typeof row.ref_date === "string" ? row.ref_date : day,
-              visitTotal: typeof row.visit_total === "number" ? row.visit_total : undefined,
-              visitUv: typeof row.visit_uv === "number" ? row.visit_uv : undefined,
-              visitUvNew: typeof row.visit_uv_new === "number" ? row.visit_uv_new : undefined,
-              stayTimeUv: typeof row.stay_time_uv === "number" ? row.stay_time_uv : undefined,
-              shareUv: typeof row.share_uv === "number" ? row.share_uv : undefined,
-              fetchedAt: now,
-              source: "wechat-api",
-            };
-            break;
+        if (qrRes.status < 400 && qrRes.contentType.includes("image/") && qrRes.bytes.length > 0) {
+          capabilities.qrCodeStatus = "ok";
+          qrCodePng = qrRes.bytes;
+          if (next.experience) next.experience.qrCodeAvailable = true;
+        } else if (qrRes.contentType.includes("json")) {
+          try {
+            const err = JSON.parse(Buffer.from(qrRes.bytes).toString("utf8"));
+            capabilities.qrCodeStatus = isUnauthorizedErrcode(err?.errcode) ? "unauthorized" : "error";
+          } catch {
+            capabilities.qrCodeStatus = "error";
           }
-        } else if (isUnauthorizedErrcode(dataRes.data?.errcode)) {
-          analyticsStatus = "unauthorized";
-          notes.push("datacube 日趋势接口未授权（48001）");
-          break;
-        } else {
-          analyticsStatus = "error";
-          anyError = true;
-          notes.push(`数据概况查询失败 (${dataRes.data?.errcode ?? dataRes.status}): ${String(dataRes.data?.errmsg ?? "").slice(0, 100)}`);
-          break;
         }
       }
+
+      // 4. Analytics: daily summary + daily visit trend + daily retention (D1 / D7)
+      let analyticsStatus: WechatCapabilityStatus = "error";
+      const mergedAnalytics: NonNullable<GameCenterWechatState["analytics"]> = {
+        ...(next.analytics ?? {}),
+        fetchedAt: now,
+        source: "wechat-api",
+      };
+      let gotAnalytics = false;
+
+      for (const daysAgo of [1, 2]) {
+        const day = shanghaiDateOffset(now, daysAgo);
+        const [sumRes, visitRes] = await Promise.all([
+          fetchJson(
+            `${apiBase}/datacube/getweanalysisappiddailysummarytrend?access_token=${encodeURIComponent(token)}`,
+            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ begin_date: day, end_date: day }), signal: opts.signal },
+            fetchImpl,
+          ),
+          fetchJson(
+            `${apiBase}/datacube/getweanalysisappiddailyvisittrend?access_token=${encodeURIComponent(token)}`,
+            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ begin_date: day, end_date: day }), signal: opts.signal },
+            fetchImpl,
+          ),
+        ]);
+
+        if (isUnauthorizedErrcode(sumRes.data?.errcode) && isUnauthorizedErrcode(visitRes.data?.errcode)) {
+          analyticsStatus = "unauthorized";
+          notes.push("datacube 数据分析接口未授权（48001）");
+          break;
+        }
+
+        const sumRow = sumRes.status < 400 && (!sumRes.data?.errcode || sumRes.data.errcode === 0) && Array.isArray(sumRes.data?.list)
+          ? sumRes.data.list[0]
+          : undefined;
+        const visitRow = visitRes.status < 400 && (!visitRes.data?.errcode || visitRes.data.errcode === 0) && Array.isArray(visitRes.data?.list)
+          ? visitRes.data.list[0]
+          : undefined;
+
+        if (sumRow || visitRow) {
+          analyticsStatus = "ok";
+          anySuccess = true;
+          gotAnalytics = true;
+          mergedAnalytics.refDate = String(visitRow?.ref_date ?? sumRow?.ref_date ?? day);
+          if (typeof sumRow?.visit_total === "number") mergedAnalytics.visitTotal = sumRow.visit_total;
+          if (typeof sumRow?.share_pv === "number") mergedAnalytics.sharePv = sumRow.share_pv;
+          if (typeof sumRow?.share_uv === "number") mergedAnalytics.shareUv = sumRow.share_uv;
+          if (typeof visitRow?.session_cnt === "number") mergedAnalytics.sessionCnt = visitRow.session_cnt;
+          if (typeof visitRow?.visit_pv === "number") mergedAnalytics.visitPv = visitRow.visit_pv;
+          if (typeof visitRow?.visit_uv === "number") mergedAnalytics.visitUv = visitRow.visit_uv;
+          if (typeof visitRow?.visit_uv_new === "number") mergedAnalytics.visitUvNew = visitRow.visit_uv_new;
+          if (typeof visitRow?.stay_time_uv === "number") mergedAnalytics.stayTimeUv = visitRow.stay_time_uv;
+          if (typeof visitRow?.stay_time_session === "number") mergedAnalytics.stayTimeSession = visitRow.stay_time_session;
+          break;
+        }
+        if (sumRes.status < 400 && (!sumRes.data?.errcode || sumRes.data.errcode === 0)) {
+          analyticsStatus = "ok";
+          anySuccess = true;
+        }
+      }
+
+      // Retention (D1 from T-2, D7 from T-8)
+      if (analyticsStatus !== "unauthorized") {
+        const d1Day = shanghaiDateOffset(now, 2);
+        const d7Day = shanghaiDateOffset(now, 8);
+        const [ret1Res, ret7Res] = await Promise.all([
+          fetchJson(
+            `${apiBase}/datacube/getweanalysisappiddailyretaininfo?access_token=${encodeURIComponent(token)}`,
+            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ begin_date: d1Day, end_date: d1Day }), signal: opts.signal },
+            fetchImpl,
+          ),
+          fetchJson(
+            `${apiBase}/datacube/getweanalysisappiddailyretaininfo?access_token=${encodeURIComponent(token)}`,
+            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ begin_date: d7Day, end_date: d7Day }), signal: opts.signal },
+            fetchImpl,
+          ),
+        ]);
+        if (ret1Res.status < 400 && (!ret1Res.data?.errcode || ret1Res.data.errcode === 0)) {
+          const d1 = computeRetentionPct(ret1Res.data?.visit_uv_new, 1) ?? computeRetentionPct(ret1Res.data?.visit_uv, 1);
+          if (d1 !== undefined) { mergedAnalytics.retainD1 = d1; gotAnalytics = true; analyticsStatus = "ok"; anySuccess = true; }
+        }
+        if (ret7Res.status < 400 && (!ret7Res.data?.errcode || ret7Res.data.errcode === 0)) {
+          const d7 = computeRetentionPct(ret7Res.data?.visit_uv_new, 7) ?? computeRetentionPct(ret7Res.data?.visit_uv, 7);
+          if (d7 !== undefined) { mergedAnalytics.retainD7 = d7; gotAnalytics = true; analyticsStatus = "ok"; anySuccess = true; }
+        }
+      }
+
+      if (gotAnalytics) next.analytics = mergedAnalytics;
       capabilities.analyticsStatus = analyticsStatus;
     } catch (error) {
       capabilities.tokenOk = false;
@@ -524,6 +626,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
           version: parsed.experience.version ?? next.experience?.version,
           desc: parsed.experience.desc ?? next.experience?.desc,
           updatedAt: toEpochMs(parsed.experience.updatedAt) ?? now,
+          qrCodeAvailable: next.experience?.qrCodeAvailable,
           source: "custom-endpoint",
         };
       }
@@ -589,5 +692,5 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
   capabilities.note = next.lastSyncError;
   next.apiCapabilities = capabilities;
 
-  return { wechat: next, events };
+  return { wechat: next, events, qrCodePng };
 }

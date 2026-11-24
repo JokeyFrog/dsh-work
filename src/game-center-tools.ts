@@ -7,8 +7,23 @@ export interface GameCenterToolsOptions {
   isAllowedAgent: (agentId: string) => boolean;
 }
 
-const stageSchema = z.enum(["design", "developing", "review", "released", "iterating"]);
+const stageSchema = z.enum(["ideation", "design", "developing", "testing", "review", "released", "iterating", "archived"]);
 const auditStatusSchema = z.enum(["none", "pending", "approved", "rejected", "withdrawn", "delayed"]);
+const qaSchema = z.object({
+  iosTested: z.boolean().optional(),
+  androidTested: z.boolean().optional(),
+  coldStartOk: z.boolean().optional(),
+  capsuleSafeOk: z.boolean().optional(),
+  notes: z.string().trim().max(500).optional(),
+}).strict();
+const complianceSchema = z.object({
+  icpNumber: z.string().trim().max(80).optional(),
+  privacyChecked: z.boolean().optional(),
+  ageRating: z.enum(["none", "8+", "12+", "16+"]).optional(),
+  copyrightChecked: z.boolean().optional(),
+  monetization: z.enum(["free", "ads", "iap"]).optional(),
+  antiAddictionChecked: z.boolean().optional(),
+}).strict();
 
 export class GameCenterTools {
   private disposers: Array<() => void> = [];
@@ -32,7 +47,7 @@ export class GameCenterTools {
     }> = [
       {
         name: "game_center_list",
-        description: "List all games in Game Center with their 5-stage lifecycle (design, developing, review, released, iterating), local build/preflight facts, and WeChat Mini Game sync status.",
+        description: "List all games in Game Center with their 8-stage lifecycle (ideation, design, developing, testing, review, released, iterating, archived), QA/compliance readiness, local build facts, and WeChat Mini Game sync status.",
         parameters: {
           type: "object",
           properties: {
@@ -46,13 +61,13 @@ export class GameCenterTools {
           const view = await this.opts.gameCenter.listViewEntries();
           return {
             sync: view.sync,
-            games: view.games.map(({ coverPreview: _cover, ...rest }) => rest),
+            games: view.games.map(({ coverPreview: _cover, qrCodePreview: _qr, ...rest }) => rest),
           };
         },
       },
       {
         name: "game_center_register",
-        description: "Register a new game (design stage or existing native WeChat mini-game) into Game Center.",
+        description: "Register a new game (ideation/design stage or existing native WeChat mini-game) into Game Center.",
         parameters: {
           type: "object",
           properties: {
@@ -64,8 +79,9 @@ export class GameCenterTools {
             orientation: { type: "string", enum: ["portrait", "landscape"] },
             designBrief: { type: "string" },
             appid: { type: "string" },
-            stage: { type: "string", enum: ["design", "developing", "review", "released", "iterating"] },
+            stage: { type: "string", enum: ["ideation", "design", "developing", "testing", "review", "released", "iterating", "archived"] },
             currentVersion: { type: "string" },
+            compliance: { type: "object" },
           },
           required: ["title"],
           additionalProperties: false,
@@ -82,23 +98,28 @@ export class GameCenterTools {
             appid: z.string().trim().max(32).optional(),
             stage: stageSchema.optional(),
             currentVersion: z.string().trim().max(40).optional(),
+            compliance: complianceSchema.optional(),
           }).strict().parse(raw);
           return this.opts.gameCenter.registerGame({ ...v, source: "agent" });
         },
       },
       {
         name: "game_center_update",
-        description: "Update a game's lifecycle stage, design brief, stage notes, manual WeChat audit/release status, or append a timeline milestone note.",
+        description: "Update a game's lifecycle stage, QA/compliance readiness, design brief, stage notes, manual WeChat audit/release/archive status, or append a timeline milestone note.",
         parameters: {
           type: "object",
           properties: {
             gameId: { type: "string" },
             title: { type: "string" },
-            stage: { type: "string", enum: ["design", "developing", "review", "released", "iterating"] },
+            stage: { type: "string", enum: ["ideation", "design", "developing", "testing", "review", "released", "iterating", "archived"] },
             stageMode: { type: "string", enum: ["auto", "manual"] },
             designBrief: { type: "string" },
             currentVersion: { type: "string" },
             appid: { type: "string" },
+            archived: { type: "boolean" },
+            archivedReason: { type: "string" },
+            qa: { type: "object" },
+            compliance: { type: "object" },
             stageNotes: { type: "object" },
             audit: {
               type: "object",
@@ -114,7 +135,7 @@ export class GameCenterTools {
             release: {
               type: "object",
               properties: {
-                status: { type: "string", enum: ["unreleased", "live", "gray"] },
+                status: { type: "string", enum: ["unreleased", "live", "gray", "offline"] },
                 version: { type: "string" },
                 desc: { type: "string" },
               },
@@ -135,6 +156,10 @@ export class GameCenterTools {
             designBrief: z.string().trim().max(1000).optional(),
             currentVersion: z.string().trim().max(40).optional(),
             appid: z.string().trim().max(32).optional(),
+            archived: z.boolean().optional(),
+            archivedReason: z.string().trim().max(300).optional(),
+            qa: qaSchema.optional(),
+            compliance: complianceSchema.optional(),
             stageNotes: z.record(stageSchema, z.string().trim().max(500)).optional(),
             audit: z.object({
               status: auditStatusSchema,
@@ -143,7 +168,7 @@ export class GameCenterTools {
               reason: z.string().trim().max(500).optional(),
             }).strict().optional(),
             release: z.object({
-              status: z.enum(["unreleased", "live", "gray"]),
+              status: z.enum(["unreleased", "live", "gray", "offline"]),
               version: z.string().trim().max(40).optional(),
               desc: z.string().trim().max(300).optional(),
             }).strict().optional(),

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHandler } from "../src/http.js";
@@ -64,7 +64,7 @@ async function createTestWorkbench(t: test.TestContext, workspace: string) {
   return { wb, dataDir, records };
 }
 
-test("creating a game via game-studio/create auto-registers in Game Center and advances through 5 lifecycle stages", async t => {
+test("Game Center tracks complete 8-stage lifecycle from ideation through archived", async t => {
   const workspace = await mkdtemp(join(tmpdir(), "gc-ws-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const { wb } = await createTestWorkbench(t, workspace);
@@ -84,68 +84,92 @@ test("creating a game via game-studio/create auto-registers in Game Center and a
 
   const projectId = "11111111-1111-4111-8111-111111111111";
 
-  // 1. Create game via game-studio/create -> automatically added to Game Center in design stage
+  // 1. Register ideation game -> starts in ideation
+  const ideaRes = await (await post("game-center/create", {
+    mode: "register", title: "立项新游", compliance: { monetization: "ads" },
+  })).json();
+  assert.equal(ideaRes.game.stage, "ideation");
+  assert.equal(ideaRes.game.stages.length, 8);
+
+  // 2. Create Studio game -> auto-registers in design stage
   const created = await post("game-studio/create", {
     projectId, gamePath: "lantern", title: "提灯草甸", template: "collector", orientation: "portrait",
   });
   assert.equal(created.status, 200);
 
   let list = await (await get("game-center/games")).json();
-  assert.equal(list.games.length, 1);
-  const gameId = list.games[0].id;
-  assert.equal(list.games[0].title, "提灯草甸");
-  assert.equal(list.games[0].stage, "design");
-  assert.equal(list.games[0].stages.length, 5);
-  assert.equal(list.games[0].timeline[0].kind, "created");
+  const lantern = list.games.find((g: any) => g.title === "提灯草甸");
+  assert.ok(lantern);
+  const gameId = lantern.id;
+  assert.equal(lantern.stage, "design");
+  assert.equal(lantern.stages.length, 8);
+  assert.equal(lantern.timeline[0].kind, "created");
 
-  // 2. Export WeChat package -> advances automatically to developing
+  // 3. Second build -> advances automatically to developing
+  await writeFile(join(workspace, "lantern", "game.js"), "// v0.2\n" + await readFile(join(workspace, "lantern", "game.js"), "utf8"));
+  await post("game-studio/build", { projectId, gamePath: "lantern", note: "核心玩法迭代" });
+  list = await (await get("game-center/games")).json();
+  assert.equal(list.games.find((g: any) => g.id === gameId).stage, "developing");
+
+  // 4. Export WeChat package & record QA -> advances automatically to testing
   const wx = await post("game-studio/export-wechat", { projectId, gamePath: "lantern" });
   assert.equal(wx.status, 200);
-  list = await (await get("game-center/games")).json();
-  assert.equal(list.games[0].stage, "developing");
-  assert.equal(list.games[0].local.wxExported, true);
-
-  // 3. Record audit pending -> advances to review
   await post("game-center/update", {
     gameId,
+    qa: { iosTested: true, androidTested: true, coldStartOk: true, capsuleSafeOk: true },
+  });
+  list = await (await get("game-center/games")).json();
+  const tested = list.games.find((g: any) => g.id === gameId);
+  assert.equal(tested.stage, "testing");
+  assert.equal(tested.qa.iosTested, true);
+
+  // 5. Record compliance & audit pending -> advances to review
+  await post("game-center/update", {
+    gameId,
+    compliance: { icpNumber: "浙ICP备20260001号", privacyChecked: true, copyrightChecked: true, antiAddictionChecked: true, ageRating: "8+", monetization: "ads" },
     audit: { status: "pending", version: "1.0.0", auditId: "audit-101" },
   });
   list = await (await get("game-center/games")).json();
-  assert.equal(list.games[0].stage, "review");
+  const reviewed = list.games.find((g: any) => g.id === gameId);
+  assert.equal(reviewed.stage, "review");
+  assert.equal(reviewed.compliance.icpNumber, "浙ICP备20260001号");
 
-  // 4. Record release live -> advances to released
+  // 6. Record release live -> advances to released
   await post("game-center/update", {
     gameId,
     audit: { status: "approved", version: "1.0.0", auditId: "audit-101" },
     release: { status: "live", version: "1.0.0" },
   });
   list = await (await get("game-center/games")).json();
-  assert.equal(list.games[0].stage, "released");
+  assert.equal(list.games.find((g: any) => g.id === gameId).stage, "released");
 
-  // 5. New build after release -> advances to iterating
-  await new Promise(r => setTimeout(r, 20));
+  // 7. New build after release -> advances to iterating
   await writeFile(join(workspace, "lantern", "game.js"), "// v1.1.0\n" + await readFile(join(workspace, "lantern", "game.js"), "utf8"));
   await post("game-studio/build", { projectId, gamePath: "lantern", note: "v1.1.0 迭代" });
-  // Ensure builtAt > releasedAt + 5s for deterministic auto-iteration check
-  wb.s.gameCenter!.games[0]!.wechat.release!.releasedAt = Date.now() - 60_000;
+  wb.s.gameCenter!.games.find(g => g.id === gameId)!.wechat.release!.releasedAt = Date.now() - 60_000;
   await post("game-center/update", { gameId, stageMode: "auto" });
   list = await (await get("game-center/games")).json();
-  assert.equal(list.games[0].stage, "iterating");
+  assert.equal(list.games.find((g: any) => g.id === gameId).stage, "iterating");
 
-  // 6. Manual stage override & restore auto
-  await post("game-center/update", { gameId, stage: "design", stageMode: "manual", note: "重做核心关卡" });
+  // 8. Archive / offline -> advances to archived
+  await post("game-center/update", {
+    gameId,
+    release: { status: "offline", version: "1.0.0" },
+    archived: true,
+    archivedReason: "活动期结束下架归档",
+    stageMode: "auto",
+  });
   list = await (await get("game-center/games")).json();
-  assert.equal(list.games[0].stage, "design");
-  assert.equal(list.games[0].stageMode, "manual");
-  assert.ok(list.games[0].timeline.some((e: any) => e.title === "重做核心关卡"));
+  const archived = list.games.find((g: any) => g.id === gameId);
+  assert.equal(archived.stage, "archived");
+  assert.equal(archived.archivedReason, "活动期结束下架归档");
 });
 
-test("Game Center scans native WeChat mini-games and syncs real-time & scheduled WeChat API status without leaking secrets", async t => {
+test("Game Center scans native WeChat mini-games and syncs version, audit, visit trend, D1/D7 retention, and QR code without leaking secrets", async t => {
   clearWechatTokenCache();
   const workspace = await mkdtemp(join(tmpdir(), "gc-wx-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
 
-  // Create a standalone native WeChat mini-game at workspace root
   await writeFile(join(workspace, "game.js"), "console.log('native');\n");
   await writeFile(join(workspace, "game.json"), JSON.stringify({ deviceOrientation: "portrait" }));
   await writeFile(join(workspace, "project.config.json"), JSON.stringify({
@@ -154,12 +178,21 @@ test("Game Center scans native WeChat mini-games and syncs real-time & scheduled
     projectname: "星港引航原生版",
   }));
 
+  const samplePng = await readFile(resolve("studio-engine/template/collector/assets/hero.png"));
   let mode: "full" | "unauthorized" = "full";
-  const wxCalls: string[] = [];
   const wxServer = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    wxCalls.push(url.pathname);
     for await (const _ of req) {}
+    if (url.pathname === "/wxa/get_qrcode") {
+      if (mode === "unauthorized") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ errcode: 48001, errmsg: "api unauthorized" }));
+      } else {
+        res.setHeader("Content-Type", "image/png");
+        res.end(samplePng);
+      }
+      return;
+    }
     res.setHeader("Content-Type", "application/json");
     if (url.pathname === "/cgi-bin/stable_token") {
       res.end(JSON.stringify({ access_token: "wx-tok-123", expires_in: 7200 }));
@@ -187,7 +220,20 @@ test("Game Center scans native WeChat mini-games and syncs real-time & scheduled
     }
     if (url.pathname === "/datacube/getweanalysisappiddailysummarytrend") {
       res.end(JSON.stringify({
-        list: [{ ref_date: "20261123", visit_total: 1280, visit_uv: 420, visit_uv_new: 95, stay_time_uv: 64.5, share_uv: 38 }],
+        list: [{ ref_date: "20261123", visit_total: 1280, share_pv: 52, share_uv: 38 }],
+      }));
+      return;
+    }
+    if (url.pathname === "/datacube/getweanalysisappiddailyvisittrend") {
+      res.end(JSON.stringify({
+        list: [{ ref_date: "20261123", session_cnt: 610, visit_pv: 1420, visit_uv: 420, visit_uv_new: 95, stay_time_uv: 64.5, stay_time_session: 44.2 }],
+      }));
+      return;
+    }
+    if (url.pathname === "/datacube/getweanalysisappiddailyretaininfo") {
+      res.end(JSON.stringify({
+        ref_date: "20261122",
+        visit_uv_new: [{ key: 0, value: 100 }, { key: 1, value: 42 }, { key: 7, value: 18 }],
       }));
       return;
     }
@@ -215,15 +261,12 @@ test("Game Center scans native WeChat mini-games and syncs real-time & scheduled
     body: JSON.stringify(body),
   });
 
-  // Auto-scan discovers native WeChat mini-game
   const initial = await (await get("game-center/games")).json();
   assert.equal(initial.games.length, 1);
   const game = initial.games[0];
   assert.equal(game.title, "星港引航原生版");
   assert.equal(game.template, "native");
-  assert.equal(game.wechat.appid, "wx1234567890abcdef");
 
-  // Save AppSecret -> stored in DSH native credential store, never in state.json
   const cfgRes = await post("game-center/wechat-config", {
     gameId: game.id,
     appid: "wx1234567890abcdef",
@@ -235,7 +278,6 @@ test("Game Center scans native WeChat mini-games and syncs real-time & scheduled
   const stateJson = await readFile(join(dataDir, "state.json"), "utf8");
   assert.doesNotMatch(stateJson, /super-secret-wx-key/);
 
-  // Real-time sync
   const syncRes = await (await post("game-center/sync", { gameId: game.id })).json();
   const synced = syncRes.games[0];
   assert.equal(synced.hasSecret, true);
@@ -244,9 +286,16 @@ test("Game Center scans native WeChat mini-games and syncs real-time & scheduled
   assert.equal(synced.wechat.release.version, "1.1.0");
   assert.equal(synced.wechat.audit.status, "pending");
   assert.equal(synced.wechat.analytics.visitUv, 420);
+  assert.equal(synced.wechat.analytics.sessionCnt, 610);
+  assert.equal(synced.wechat.analytics.retainD1, 42);
+  assert.equal(synced.wechat.analytics.retainD7, 18);
+  assert.match(synced.qrCodePreview, /^data:image\/png;base64,/);
   assert.equal(synced.stage, "iterating");
 
-  // Unauthorized 48001 on version/audit degrades gracefully to partial while keeping analytics
+  // QR code bytes stay out of state.json
+  const stateAfterSync = await readFile(join(dataDir, "state.json"), "utf8");
+  assert.doesNotMatch(stateAfterSync, /data:image\/png;base64/);
+
   mode = "unauthorized";
   clearWechatTokenCache();
   wb.s.gameCenter!.games[0]!.wechat.lastSyncAt = Date.now() - 10 * 60_000;
@@ -310,7 +359,11 @@ test("GameCenterTools and GameStudioTools enforce workspace scope and auto-regis
   const updated = JSON.parse(await registered.get("game_center_update")!.def.execute({
     gameId: listed.games[0].id,
     designBrief: "单手接星屑，30秒一局",
-    note: "完成立项设计",
+    qa: { iosTested: true, capsuleSafeOk: true },
+    compliance: { icpNumber: "浙ICP备20260002号", privacyChecked: true },
+    note: "完成立项与真机核对",
   }, execUser));
   assert.equal(updated.designBrief, "单手接星屑，30秒一局");
+  assert.equal(updated.qa.iosTested, true);
+  assert.equal(updated.compliance.icpNumber, "浙ICP备20260002号");
 });

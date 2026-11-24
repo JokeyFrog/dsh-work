@@ -6,7 +6,7 @@ updated: 2026-11-20
 
 > 当前仓库、Issue 和 Release 位于 GitHub；OA、HikLink CLI 与消息功能已退役（见[清理记录](../history/20261121-retire-oa-hiklink-gitlab.md)）。旧 GitLab 发布及认证验收均属于各自版本的历史记录。
 
-2026-11-24，游戏中心五阶段生命周期视图、自动收录与微信小游戏实时/定时同步以[游戏中心规范](../../../docs/game-center.md)和[开发记录](../history/20261124-game-center.md)为准。
+2026-11-24，游戏中心八阶段生命周期视图、自动收录与微信小游戏实时/定时同步以[游戏中心规范](../../../docs/game-center.md)和[开发记录](../history/20261124-game-center.md)为准。
 
 小游戏案例、主控建议确认与双端引擎的当前边界见[小游戏工作台](../../../docs/game-studio.md)和[开发记录](../history/20261121-wechat-game-workbench.md)。旧消息通道仍退役，不影响手工收录素材。
 

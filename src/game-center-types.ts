@@ -1,4 +1,12 @@
-export type GameLifecycleStage = "design" | "developing" | "review" | "released" | "iterating";
+export type GameLifecycleStage =
+  | "ideation"
+  | "design"
+  | "developing"
+  | "testing"
+  | "review"
+  | "released"
+  | "iterating"
+  | "archived";
 
 export type GameStageMode = "auto" | "manual";
 
@@ -15,6 +23,7 @@ export type GameTimelineKind =
   | "audit"
   | "release"
   | "iterate"
+  | "archive"
   | "note";
 
 export type GameTimelineSource = "studio" | "wechat-api" | "wechat-cli" | "custom-endpoint" | "agent" | "user";
@@ -59,6 +68,24 @@ export interface GameCenterLocalFacts {
   lastScannedAt?: number;
 }
 
+export interface GameCenterQaState {
+  iosTested?: boolean;
+  androidTested?: boolean;
+  coldStartOk?: boolean;
+  capsuleSafeOk?: boolean;
+  notes?: string;
+  testedAt?: number;
+}
+
+export interface GameCenterComplianceState {
+  icpNumber?: string;
+  privacyChecked?: boolean;
+  ageRating?: "none" | "8+" | "12+" | "16+";
+  copyrightChecked?: boolean;
+  monetization?: "free" | "ads" | "iap";
+  antiAddictionChecked?: boolean;
+}
+
 export type WechatAuditStatus = "none" | "pending" | "approved" | "rejected" | "withdrawn" | "delayed";
 
 export type WechatSyncStatus = "idle" | "ok" | "partial" | "error" | "unconfigured";
@@ -85,6 +112,7 @@ export interface GameCenterWechatState {
     version?: string;
     desc?: string;
     updatedAt?: number;
+    qrCodeAvailable?: boolean;
     source: "wechat-api" | "wechat-cli" | "custom-endpoint" | "manual";
   };
   audit?: {
@@ -100,16 +128,22 @@ export interface GameCenterWechatState {
     version?: string;
     desc?: string;
     releasedAt?: number;
-    status: "unreleased" | "live" | "gray";
+    status: "unreleased" | "live" | "gray" | "offline";
     source: "wechat-api" | "custom-endpoint" | "manual";
   };
   analytics?: {
     refDate?: string;
     visitTotal?: number;
+    sessionCnt?: number;
+    visitPv?: number;
     visitUv?: number;
     visitUvNew?: number;
     stayTimeUv?: number;
+    stayTimeSession?: number;
+    sharePv?: number;
     shareUv?: number;
+    retainD1?: number;
+    retainD7?: number;
     fetchedAt?: number;
     source: "wechat-api" | "custom-endpoint";
   };
@@ -118,6 +152,7 @@ export interface GameCenterWechatState {
     versionInfoStatus?: WechatCapabilityStatus;
     auditStatus?: WechatCapabilityStatus;
     analyticsStatus?: WechatCapabilityStatus;
+    qrCodeStatus?: WechatCapabilityStatus;
     wechatCliAvailable?: boolean;
     note?: string;
   };
@@ -137,7 +172,11 @@ export interface GameCenterEntry {
   stageMode: GameStageMode;
   designBrief?: string;
   currentVersion?: string;
+  archived?: boolean;
+  archivedReason?: string;
   local: GameCenterLocalFacts;
+  qa?: GameCenterQaState;
+  compliance?: GameCenterComplianceState;
   wechat: GameCenterWechatState;
   stageNotes?: Partial<Record<GameLifecycleStage, string>>;
   timeline: GameCenterTimelineEvent[];
@@ -173,6 +212,7 @@ export interface GameStageSummary {
 
 export interface GameCenterViewEntry extends GameCenterEntry {
   coverPreview?: string;
+  qrCodePreview?: string;
   hasSecret: boolean;
   hasAuthorizerToken: boolean;
   hasCustomToken: boolean;
