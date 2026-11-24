@@ -57,6 +57,146 @@ def install_studio_browser_fixture(page):
             route.fulfill(status=404, json={'error': '未知回归路由'})
 
     page.route('**/api/game-library/**', handler)
+
+    gc_sync = {'enabled': True, 'intervalMinutes': 15, 'lastRunAt': 1795188600000}
+    def make_stages(stage, audit_status='none', release_ver=None, analytics_uv=None):
+        order = ['design', 'developing', 'review', 'released', 'iterating']
+        labels = {'design': '设计', 'developing': '开发中', 'review': '提审', 'released': '发布', 'iterating': '迭代'}
+        idx = order.index(stage)
+        out = []
+        for i, st in enumerate(order):
+            status = 'done' if i < idx else ('active' if i == idx else 'pending')
+            if st == 'review' and audit_status == 'rejected' and stage == 'review':
+                status = 'blocked'
+            out.append({
+                'stage': st,
+                'label': labels[st],
+                'status': status,
+                'summary': f'{labels[st]}阶段状态',
+                'checklist': [{'label': f'{labels[st]}核对项', 'done': i <= idx, 'detail': '已核对' if i <= idx else '待完成'}],
+            })
+        return out
+
+    gc_games = [{
+        'id': '22222222-2222-4222-8222-222222222222',
+        'projectId': PROJECT,
+        'projectName': '星屑收集',
+        'gamePath': 'star-collector',
+        'title': '星屑收集',
+        'template': 'collector',
+        'dimension': '2d',
+        'orientation': 'portrait',
+        'stage': 'developing',
+        'stageMode': 'auto',
+        'designBrief': '单手竖屏收集星屑，30 秒一局',
+        'currentVersion': '1.0.0',
+        'local': {
+            'exists': True, 'built': True, 'buildId': 'b1024', 'buildBytes': 184320,
+            'builtAt': '2026-11-24T08:00:00.000Z', 'versionsCount': 2, 'wxExported': True,
+            'wxPackageBytes': 24000, 'preflightVerdict': 'pass', 'preflightSummary': '通过 (4/4)',
+            'playtestPassed': True, 'playtestFpsAvg': 60, 'slotsTotal': 4, 'slotsCustomized': 2,
+            'todosPending': 1, 'todosRunning': 0, 'todosDone': 2, 'sourcesCount': 2,
+        },
+        'wechat': {
+            'appid': 'wx1234567890abcdef', 'syncEnabled': True, 'syncIntervalMinutes': 15,
+            'lastSyncAt': 1795188600000, 'lastSyncStatus': 'ok', 'lastSyncSource': 'wechat-api',
+            'devUpload': {'version': '1.0.0', 'uploadedAt': 1795188500000, 'status': 'uploaded', 'source': 'wechat-cli'},
+            'experience': {'version': '1.0.0', 'updatedAt': 1795188550000, 'source': 'wechat-api'},
+            'audit': {'status': 'none'},
+            'release': {'status': 'unreleased'},
+        },
+        'timeline': [{'id': 'tl-1', 'at': 1795188500000, 'stage': 'developing', 'kind': 'wx-export', 'title': '导出微信小游戏包', 'source': 'studio'}],
+        'createdAt': 1795188000000,
+        'updatedAt': 1795188600000,
+        'hasSecret': False,
+        'hasAuthorizerToken': False,
+        'hasCustomToken': False,
+        'stages': make_stages('developing'),
+    }]
+
+    def gc_payload(extra=None):
+        body = {
+            'games': gc_games,
+            'sync': gc_sync,
+            'projects': [{'id': PROJECT, 'name': '星屑收集', 'path': '/example/device-tests'}],
+            'env': {'wechatCli': True, 'gh': True, 'ghLogin': 'tester'},
+        }
+        if extra:
+            body.update(extra)
+        return body
+
+    def gc_handler(route):
+        req = route.request
+        assert req.headers.get('x-hikwork-client') == '1'
+        path = urlsplit(req.url).path
+        data = req.post_data_json if req.method == 'POST' else None
+        if path.endswith('/games') or path.endswith('/scan'):
+            route.fulfill(json=gc_payload())
+        elif path.endswith('/create'):
+            new_id = str(uuid4())
+            new_game = {
+                'id': new_id,
+                'projectId': data.get('projectId', PROJECT),
+                'projectName': '星屑收集',
+                'gamePath': data.get('gamePath', 'new-game'),
+                'title': data['title'],
+                'template': data.get('template', 'collector'),
+                'dimension': '3d' if data.get('template') == 'voxel' else '2d',
+                'orientation': data.get('orientation', 'portrait'),
+                'stage': 'design',
+                'stageMode': 'auto',
+                'designBrief': data.get('designBrief', ''),
+                'local': {'exists': True, 'built': True, 'buildId': 'init01', 'buildBytes': 96000, 'versionsCount': 1, 'wxExported': False, 'slotsTotal': 4, 'slotsCustomized': 0, 'todosPending': 0, 'todosRunning': 0, 'todosDone': 0, 'sourcesCount': 0},
+                'wechat': {'appid': data.get('appid'), 'syncEnabled': True, 'syncIntervalMinutes': 15, 'lastSyncStatus': 'idle', 'audit': {'status': 'none'}, 'release': {'status': 'unreleased'}},
+                'timeline': [{'id': str(uuid4()), 'at': 1795188700000, 'stage': 'design', 'kind': 'created', 'title': f"新建游戏《{data['title']}》", 'source': 'studio'}],
+                'createdAt': 1795188700000,
+                'updatedAt': 1795188700000,
+                'hasSecret': False,
+                'hasAuthorizerToken': False,
+                'hasCustomToken': False,
+                'stages': make_stages('design'),
+            }
+            gc_games.insert(0, new_game)
+            route.fulfill(json=gc_payload({'game': new_game}))
+        elif path.endswith('/wechat-config'):
+            g = next(x for x in gc_games if x['id'] == data['gameId'])
+            if data.get('appid'):
+                g['wechat']['appid'] = data['appid']
+            if data.get('appSecret'):
+                g['hasSecret'] = True
+            g['wechat']['syncEnabled'] = data.get('syncEnabled', True)
+            g['wechat']['syncIntervalMinutes'] = data.get('syncIntervalMinutes', 15)
+            route.fulfill(json=gc_payload({'game': g}))
+        elif path.endswith('/sync'):
+            for g in gc_games:
+                if not data or not data.get('gameId') or g['id'] == data.get('gameId'):
+                    g['wechat']['lastSyncStatus'] = 'ok'
+                    g['wechat']['lastSyncAt'] = 1795188800000
+                    g['wechat']['release'] = {'status': 'live', 'version': '1.0.0', 'releasedAt': 1795188750000, 'source': 'wechat-api'}
+                    g['wechat']['analytics'] = {'refDate': '20261123', 'visitTotal': 1280, 'visitUv': 420, 'visitUvNew': 95, 'stayTimeUv': 64, 'shareUv': 38, 'fetchedAt': 1795188800000, 'source': 'wechat-api'}
+                    g['stage'] = 'released'
+                    g['stages'] = make_stages('released', analytics_uv=420)
+            route.fulfill(json=gc_payload({'synced': len(gc_games), 'errors': 0}))
+        elif path.endswith('/sync-settings'):
+            gc_sync.update(data)
+            route.fulfill(json={'sync': gc_sync})
+        elif path.endswith('/update'):
+            g = next(x for x in gc_games if x['id'] == data['gameId'])
+            if data.get('stage'):
+                g['stage'] = data['stage']
+                g['stages'] = make_stages(data['stage'])
+            if data.get('designBrief') is not None:
+                g['designBrief'] = data['designBrief']
+            if data.get('note'):
+                g['timeline'].insert(0, {'id': str(uuid4()), 'at': 1795188900000, 'stage': g['stage'], 'kind': 'note', 'title': data['note'], 'source': 'user'})
+            route.fulfill(json=gc_payload({'game': g}))
+        elif path.endswith('/remove'):
+            gc_games[:] = [x for x in gc_games if x['id'] != data['gameId']]
+            route.fulfill(json=gc_payload({'ok': True}))
+        else:
+            route.fulfill(status=404, json={'error': '未知游戏中心路由'})
+
+    page.route('**/api/game-center/**', gc_handler)
     return rows, model, detail, actions
 
 
@@ -181,11 +321,43 @@ def verify_game_studio(page, base, out, checks):
     model.update(available=True)
     checks.append('无记忆中心菜单、无项目可绑定、绑定弹窗取消、项目列表断线可重试、无主控模型时仍可采集和审阅')
 
-    # Verify DSH host shell exposes 游戏工坊 / 灵感素材 / 开发待办 / 预览发布 as top-level main menus without 记忆中心
+    # Verify 游戏中心 standalone view: 5-stage lifecycle, create game, WeChat config & real-time sync, light/dark theme
+    page.goto(base + '/amr-test-work/?view=game-center', wait_until='networkidle')
+    expect_game_studio(page, '游戏中心')
+    expect(page.get_by_text('《星屑收集》').first).to_be_visible()
+    button(page, '新建游戏').click()
+    create_dlg = page.get_by_role('dialog', name='新建游戏')
+    create_dlg.get_by_label('游戏名称').fill('星灯奇旅')
+    create_dlg.get_by_label('项目内子目录').fill('star-lantern')
+    button(create_dlg, '确认添加').click()
+    expect(create_dlg).to_have_count(0)
+    expect(page.get_by_text('《星灯奇旅》').first).to_be_visible()
+    button(page, '配置微信接入').click()
+    wx_dlg = page.get_by_role('dialog', name=re.compile('微信小游戏接入'))
+    wx_dlg.get_by_label('微信小游戏 AppID').fill('wxabcdef1234567890')
+    wx_dlg.get_by_label(re.compile('AppSecret')).fill('fixture-secret')
+    button(wx_dlg, '保存并立即同步').click()
+    expect(wx_dlg).to_have_count(0)
+    expect(page.get_by_text('访问人数 420')).to_be_visible()
+    screenshot('game-center')
+    page.emulate_media(color_scheme='dark')
+    screenshot('game-center-dark')
+    page.emulate_media(color_scheme='light')
+    checks.append('游戏中心五阶段生命周期视图、新建游戏自动收录、微信接入配置与实时同步、明暗主题')
+
+    # Verify DSH host shell exposes 游戏中心 / 游戏工坊 / 灵感素材 / 开发待办 / 预览发布 as top-level main menus without 记忆中心
     page.goto(base + '/shell', wait_until='networkidle')
     nav = page.get_by_role('navigation', name='工作导航')
-    for label in ['游戏工坊', '灵感素材', '开发待办', '预览发布']:
+    for label in ['游戏中心', '游戏工坊', '灵感素材', '开发待办', '预览发布']:
         expect(button(nav, label)).to_be_visible()
+    button(nav, '游戏中心').click()
+    host_frame = page.locator('iframe[title="小游戏工作台"]')
+    expect_game_studio(host_frame.content_frame, '游戏中心')
+    screenshot('game-center-host')
+    host_frame.evaluate("e=>{e.style.width='390px'; e.style.maxWidth='390px';e.style.flex='none'; e.style.height='90vh'}")
+    assert host_frame.content_frame.locator('html').evaluate('e=>e.scrollWidth <= e.clientWidth')
+    screenshot('game-center-narrow')
+    host_frame.evaluate("e=>{e.style.width='100%'; e.style.maxWidth='none'; e.style.flex='1'}")
     assert nav.get_by_role('button', name='记忆中心').count() == 0
     button(nav, '灵感素材').focus()
     button(nav, '灵感素材').press('Enter')

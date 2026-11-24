@@ -113,7 +113,7 @@ test('controller rotation retains a continuous history surface and native compos
 test('an already mounted sidebar observes installation and unload without a layout change',async()=>{
   const f=fixture(); f.queue[0](); await tick();
   assert.notEqual(f.renderedSidebar,f.native);
-  assert.deepEqual(Array.from(f.renderedSidebar(props).props.usePanels(x=>x).slice(0,4),x=>x.id),['studio','research','todos','publish']);
+  assert.deepEqual(Array.from(f.renderedSidebar(props).props.usePanels(x=>x).slice(0,5),x=>x.id),['game-center','studio','research','todos','publish']);
   for(const dispose of f.cleanup.reverse())dispose?.();
   assert.equal(f.renderedSidebar,f.native);
 });
@@ -139,7 +139,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['studio','research','todos','publish','controller','runs','settings']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['game-center','studio','research','todos','publish','controller','runs','settings']);
   assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
@@ -354,6 +354,8 @@ test('opening Work defaults to studio on every entry; legacy routes normalize an
     await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type}});
     assert.match(frame().props.src,/view=research$/);
   }
+  await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/studio-navigate',view:'game-center',projectId:'game-1'}});
+  assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=game-center&project=game-1');
   await f.messages.message({origin:'dsh-app://app',source:frameWindow,data:{type:'amr-test-work/studio-navigate',view:'publish',projectId:'game-1'}});
   assert.equal(frame().props.src,'amr-test-work/?embedded=1&view=publish&project=game-1');
   f.tabs()[0].props.onClick();f.tabs()[1].props.onClick();
@@ -363,7 +365,7 @@ test('opening Work defaults to studio on every entry; legacy routes normalize an
 test('DSH 0.2.2 icon factories find registered Work glyphs and omit memory',async()=>{
   const f=fixture();f.queue[0]();await tick();
   assert.equal(f.panelIcons.get('memory'),undefined);
-  for(const id of ['studio','research','todos','publish']){
+  for(const id of ['game-center','studio','research','todos','publish']){
     const Icon=f.panelIcons.get(id);assert.equal(typeof Icon,'function');
     for(const size of [16,18]){const glyph=Icon({size,active:true});assert.equal(glyph.props['data-amr-navigation-icon'],id);assert.equal(glyph.props.size,size);}
   }

@@ -7,16 +7,17 @@ window.__ModuleLoader__.load({
       IconChecklistOutlineRegular, IconAgentPresetOutlineRegular, IconClockOutlineRegular,
       IconSettingsOutlineRegular, Button} = require("@deepseek-ai/dsh-client-ui-primitives");
     const navigationGlyph = (props, children) => h("svg",{...props,width:props.size ?? 16,height:props.size ?? 16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},...children);
+    const GameCenterIcon = props => navigationGlyph(props,[h("rect",{key:"a",x:3,y:3,width:8,height:8,rx:1.5}),h("rect",{key:"b",x:13,y:3,width:8,height:8,rx:1.5}),h("rect",{key:"c",x:3,y:13,width:8,height:8,rx:1.5}),h("rect",{key:"d",x:13,y:13,width:8,height:8,rx:1.5})]);
     const StudioIcon = props => navigationGlyph(props,[h("rect",{key:"body",x:2,y:6,width:20,height:12,rx:3}),h("path",{key:"dpad",d:"M6 12h4M8 10v4"}),h("circle",{key:"a",cx:15.5,cy:11,r:1,fill:"currentColor",stroke:"none"}),h("circle",{key:"b",cx:18,cy:13,r:1,fill:"currentColor",stroke:"none"})]);
     const ResearchIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
     const PublishIcon = props => navigationGlyph(props,[h("path",{key:"ship",d:"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"}),h("path",{key:"body",d:"M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"}),h("path",{key:"fin1",d:"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"}),h("path",{key:"fin2",d:"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"})]);
     const UpdateIcon = props => navigationGlyph(props,[h("path",{key:"download",d:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"})]);
-    const menuIcons = {studio:StudioIcon, research:ResearchIcon, todos:IconChecklistOutlineRegular, publish:PublishIcon, controller:IconAgentPresetOutlineRegular,
+    const menuIcons = {"game-center":GameCenterIcon, studio:StudioIcon, research:ResearchIcon, todos:IconChecklistOutlineRegular, publish:PublishIcon, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular,
       settings:IconSettingsOutlineRegular};
-    const primaryPanels = ["studio","research","todos","publish"];
-    const silentViews = new Set(["studio","research","publish","messages"]);
-    const workPanels = [["studio","游戏工坊"],["research","灵感素材"],["todos","开发待办"],["publish","预览发布"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
+    const primaryPanels = ["game-center","studio","research","todos","publish"];
+    const silentViews = new Set(["game-center","studio","research","publish","messages"]);
+    const workPanels = [["game-center","游戏中心"],["studio","游戏工坊"],["research","灵感素材"],["todos","开发待办"],["publish","预览发布"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "studio", projects: [], account: undefined }, previous;
@@ -473,7 +474,7 @@ window.__ModuleLoader__.load({
           h("button",{className:"amr-project-name","aria-expanded":expanded,"aria-current":active?"page":undefined,onClick:()=>{toggle();show();}},p.name),
           h("span",{className:"amr-project-actions", "data-open":menuOpen || undefined},
             h(Menu,{open:menuOpen,onClose:()=>setMenuOpen(false),portal:true,closeOnPointerLeave:true,
-              items:[{id:"studio",label:"游戏工坊"},{id:"research",label:"灵感素材"},{id:"todos",label:"开发待办"},{id:"publish",label:"预览发布"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
+              items:[{id:"game-center",label:"游戏中心"},{id:"studio",label:"游戏工坊"},{id:"research",label:"灵感素材"},{id:"todos",label:"开发待办"},{id:"publish",label:"预览发布"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
               onSelect:id=>{setMenuOpen(false);show(id);},
               anchor:h("button",{className:"amr-project-icon", "aria-label":p.name+"项目菜单",onClick:()=>setMenuOpen(v=>!v)},h(IconEllipsisOutlineRegular))}),
             start && h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
@@ -628,7 +629,7 @@ window.__ModuleLoader__.load({
             const safeId = typeof projectId === "string" && /^[\w-]{1,200}$/.test(projectId) ? projectId : undefined;
             if (view === "controller") showPage("controller");
             else if (view === "todos") showPage("todos", safeId, safeId ? "pending" : undefined);
-            else if (["studio","research","publish","runs"].includes(view)) showPage(view, safeId);
+            else if (["game-center","studio","research","publish","runs"].includes(view)) showPage(view, safeId);
             return;
           }
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}

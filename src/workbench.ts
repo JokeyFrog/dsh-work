@@ -1,3 +1,4 @@
+import { GameCenterService } from "./game-center.js";
 import { inspectProjectRepositories } from "./project-repository.js";
 import { matchProjectMemories, projectKey } from "./project-memory-match.js";
 import { restoreImageReading } from "./controller-checkpoint.js";
@@ -120,6 +121,7 @@ export class Workbench {
     if (this.started && !this.stopped && !this.controllerSignal.aborted) void this.controller.advance().catch(() => {});
   });
   memory = new MemoryCenter(this);
+  readonly gameCenter = new GameCenterService(this);
   readonly botConversations = new BotConversations(this);
   merges = new ProjectMergeQueue(this);
   delivery = {prepare:prepareDelivery, resume:resumeDelivery, publish:publishDelivery};
@@ -290,6 +292,7 @@ export class Workbench {
     if (this.started || this.stopped) return;
     this.started = true;
     this.memory.start();
+    this.gameCenter.start();
     this.platformHandoff?.observe();
     if (this.legacyMessages) this.synchronization.start(1000);
     this.supervision.start(1000);
@@ -316,6 +319,7 @@ export class Workbench {
     this.synchronization.stop();
     this.supervision.stop();
     this.notificationDelivery.stop();
+    this.gameCenter.stop();
     this.abort.abort();
     for (const gateway of this.gateways.values()) gateway.stop();
     this.gateways.clear();

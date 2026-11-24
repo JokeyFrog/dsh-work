@@ -1,6 +1,7 @@
 import { hostPlatform } from "./host-platform.js";
 import { memoryRoute } from "./memory-http.js";
 import { gameLibraryRoute } from "./game-library.js";
+import { gameCenterRoute } from "./game-center-http.js";
 import { studioDownload, studioExample, studioOperation } from "./game-studio-http.js";
 import { unseenTodoCount } from "./work-progress.js";
 import { navigationProjects } from "./navigation.js";
@@ -162,6 +163,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
         workbench.requireLogin();
         const advanced = route.startsWith("game-library/")
           ? await gameLibraryRoute(workbench, route, read, readInput)
+          : route.startsWith("game-center/") ? await gameCenterRoute(workbench, packageRoot, route, read, readInput)
           : !read && route.startsWith("game-studio/") ? await studioOperation(workbench, packageRoot, route, readInput)
           : route.startsWith("memory/") || route === "platforms" ? await memoryRoute(workbench, route, read, read ? {} : await readInput())
           : await projectRoute(workbench, route, read, readInput);

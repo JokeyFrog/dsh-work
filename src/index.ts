@@ -11,6 +11,7 @@ import { Workbench } from "./workbench.js";
 import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
 import { GameStudioTools } from './game-studio-tools.js';
+import { GameCenterTools } from './game-center-tools.js';
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
@@ -82,9 +83,17 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     packageRoot,
     ctx,
     isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+    onStudioEvent: ev => workbench.gameCenter.recordStudioEvent(ev),
   });
   gameStudioTools.registerAll();
   ctx.effect(() => () => gameStudioTools.dispose());
+  const gameCenterTools = new GameCenterTools({
+    ctx,
+    gameCenter: workbench.gameCenter,
+    isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+  });
+  gameCenterTools.registerAll();
+  ctx.effect(() => () => gameCenterTools.dispose());
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   workbench.handoff = new ControllerHandoff(workbench);

@@ -180,6 +180,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const built = await eng.operations.buildProject(gameDir, '初始化工程');
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'created',
+      title: v.title, template: v.template, orientation: v.orientation, source: 'studio',
+    });
     return { ...created, relativePath: rel, build: built, state };
   }
 
@@ -224,6 +228,12 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     });
     const state = gameDir ? await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets) : undefined;
     ensureSameProject();
+    if (gameDir && !v.remove) {
+      await w.gameCenter?.recordStudioEvent({
+        projectId: project.id, projectPath: target.path, gameDir, kind: 'release',
+        githubPagesUrl: published.siteUrl || published.url, githubRepo: published.repo, source: 'studio',
+      });
+    }
     return { ...published, ...(state ? { state } : {}) };
   }
 
@@ -244,6 +254,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const build = await eng.operations.buildProject(gameDir, v.note || '工作台构建');
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'build',
+      detail: v.note || '工作台构建', source: 'studio',
+    });
     return { build, state, relativePath: rel };
   }
   if (route === 'game-studio/export') {
@@ -258,6 +272,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const restored = await eng.operations.restoreProjectVersion(gameDir, v.version);
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'build',
+      title: `恢复版本 v${v.version}`, detail: restored.note, source: 'studio',
+    });
     return { ...restored, state };
   }
   if (route === 'game-studio/export-wechat') {
@@ -265,6 +283,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const exported = await eng.operations.exportWechat(gameDir, { ...(v.appid ? { appid: v.appid } : {}) });
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'wx-export',
+      appid: exported.appid, detail: `包体 ${exported.packageBytes} 字节`, source: 'studio',
+    });
     return { ...exported, state };
   }
   if (route === 'game-studio/upload-wechat') {
@@ -281,6 +303,12 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       confirmToken: v.confirmToken,
     });
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'wx-upload',
+      version: v.version, desc: v.desc, appid: uploaded.appid,
+      uploadStatus: uploaded.status === 'uploaded' ? 'uploaded' : 'confirmation_required',
+      detail: uploaded.desc, source: 'wechat-cli',
+    });
     return uploaded;
   }
   if (route === 'game-studio/share') {
@@ -328,6 +356,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const applied = await eng.operations.applyCandidate(gameDir, v.slot, v.candidate);
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'asset',
+      title: `应用素材槽位 ${v.slot}`, source: 'studio',
+    });
     return { ...applied, state };
   }
   if (route === 'game-studio/revert-asset') {
@@ -335,6 +367,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     const reverted = await eng.operations.revertSlot(gameDir, v.slot);
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'asset',
+      title: `退回素材槽位 ${v.slot}`, source: 'studio',
+    });
     return { ...reverted, state };
   }
   if (route === 'game-studio/playtest') {
@@ -352,6 +388,12 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       }
     }
     ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'playtest',
+      playtestPassed: passed, playtestFpsAvg: report.fps?.avg,
+      detail: passed ? `${v.platform ?? 'wechat'} 试玩通过` : (report.errors?.[0] || '试玩发现异常'),
+      source: 'studio',
+    });
     return { ...report, passed, shotPreviews: shots };
   }
   return undefined;

@@ -376,6 +376,7 @@ export interface ChannelNotice {
 }
 export interface State {
   gameLibraries?: import("./game-library-types.js").GameLibrarySnapshot[];
+  gameCenter?: import("./game-center-types.js").GameCenterState;
   channelNotices?: ChannelNotice[];
   outgoingMessages?: MessageReceipt[];
   inbox: InboxItem[];

@@ -5,6 +5,7 @@ export interface GameStudioToolsOptions {
   packageRoot: string;
   ctx: any;
   isAllowedAgent: (agentId: string) => boolean;
+  onStudioEvent?: (event: import("./game-center.js").StudioLifecycleEventInput) => Promise<unknown> | unknown;
 }
 
 function toolResult(value: unknown) {
@@ -445,6 +446,9 @@ export class GameStudioTools {
             throw Error("当前会话不允许调用小游戏制作工具。");
           }
           const result = await d.run(args, exec);
+          if (this.opts.onStudioEvent) {
+            await notifyGameCenter(this.opts.onStudioEvent, d.name, args, result, exec, cwdFor, eng).catch(() => undefined);
+          }
           return JSON.stringify(result);
         },
       }, { when });
@@ -461,5 +465,61 @@ export class GameStudioTools {
     void loadStudioEngine(this.opts.packageRoot)
       .then(({ share }) => share.stopAllShares())
       .catch(() => undefined);
+  }
+}
+
+async function notifyGameCenter(
+  onStudioEvent: NonNullable<GameStudioToolsOptions["onStudioEvent"]>,
+  toolName: string,
+  args: any,
+  result: any,
+  exec: any,
+  cwdFor: (exec: any) => Promise<string>,
+  eng: () => Promise<Awaited<ReturnType<typeof loadStudioEngine>>>,
+) {
+  const relPath = typeof args?.path === "string" ? args.path.trim() : "";
+  if (!relPath) return;
+  const cwd = await cwdFor(exec);
+  const { util } = await eng();
+  const gameDir = util.resolveInside(cwd, relPath);
+  if (toolName === "game_studio_create") {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "created", title: args.title,
+      template: args.template, orientation: args.orientation, source: "agent",
+    });
+  } else if (toolName === "game_studio_build") {
+    await onStudioEvent({ projectPath: cwd, gameDir, kind: "build", detail: args.note, source: "agent" });
+  } else if (toolName === "game_studio_playtest") {
+    const passed = !result?.errors?.length && !result?.requests?.length && Boolean(result?.phases?.some((p: any) => p.phase === "playing"));
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "playtest", playtestPassed: passed,
+      playtestFpsAvg: result?.fps?.avg, source: "agent",
+    });
+  } else if (toolName === "game_studio_apply_asset" || toolName === "game_studio_revert_asset") {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "asset",
+      title: toolName === "game_studio_apply_asset" ? `应用素材槽位 ${args.slot}` : `退回素材槽位 ${args.slot}`,
+      source: "agent",
+    });
+  } else if (toolName === "game_studio_export_wechat") {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "wx-export", appid: result?.appid,
+      detail: result?.packageBytes ? `包体 ${result.packageBytes} 字节` : undefined, source: "agent",
+    });
+  } else if (toolName === "game_studio_upload_wechat") {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "wx-upload", version: args.version, desc: args.desc,
+      appid: result?.appid, uploadStatus: result?.status === "uploaded" ? "uploaded" : "confirmation_required",
+      source: "wechat-cli",
+    });
+  } else if (toolName === "game_studio_restore_version") {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "build", title: `恢复版本 v${args.version}`, source: "agent",
+    });
+  } else if (toolName === "game_studio_publish" && !args.wall && !args.remove) {
+    await onStudioEvent({
+      projectPath: cwd, gameDir, kind: "release",
+      githubPagesUrl: result?.siteUrl || result?.url, githubRepo: result?.repo, source: "agent",
+    });
   }
 }

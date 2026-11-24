@@ -1,0 +1,46 @@
+---
+status: current
+updated: 2026-11-24
+---
+# 游戏中心与微信小游戏生命周期契约
+
+**游戏中心**（`view=game-center`）是 Work 顶层主菜单之一，统一记录每款游戏从**设计 → 开发中 → 提审 → 发布 → 迭代**的完整生命周期，并与微信小游戏打通实时及定时状态同步。
+
+## 1. 自动收录与生命周期五阶段
+
+每次在 `dsh-work` 新建游戏（通过「游戏中心 → 新建游戏」、「游戏工坊」`game-studio/create` 或 Agent 工具 `game_studio_create`），工作台都会自动在游戏中心创建或更新对应记录；执行构建、自动试玩、素材应用、微信包导出、体验版上传与 GitHub Pages 发布时同步追加时间线节点。点击「扫描工作区」可自动发现已绑定本地项目中的 Studio 工程与原生微信小游戏（含 `compileType: "game"` 的 `project.config.json`、`game.json` 与 `game.js`）。
+
+| 阶段 | 标识 | 自动判定依据（`stageMode: "auto"`） | 核心展示信息 |
+| --- | --- | --- | --- |
+| 设计 | `design` | 新建工程或立项登记，尚未进入多版本/素材/微信导出迭代 | 设计简述、2D/3D/原生规格、屏幕方向、素材槽位、关联来源与待办 |
+| 开发中 | `developing` | 存在多版本快照、定制素材、自动试玩、微信包导出或体验版上传 | 最新 `buildId`、包体大小、试玩结果与 FPS、微信包预检、体验版上传记录 |
+| 提审 | `review` | 存在非 `none` 的微信审核状态（`pending` / `approved` / `rejected` / `withdrawn` / `delayed`） | 正式 AppID、提审版本号、审核单号、审核状态与驳回原因 |
+| 发布 | `released` | 微信线上版本为 `live` / `gray`（或纯网页游戏已发布 GitHub Pages） | 微信线上版本号、发布时间、体验版对比、GitHub Pages 公开试玩链接 |
+| 迭代 | `iterating` | 已上线游戏出现更新的开发/体验/提审版本或发布后新构建 | 线上版本 vs 当前开发版本、微信日趋势运营数据、迭代待办与备注 |
+
+用户或 Agent 可随时切换为 `manual` 指定阶段，或恢复 `auto` 自动推进。
+
+## 2. 微信小游戏实时与定时打通
+
+- **凭据隔离**：`AppSecret`、第三方平台 `authorizer_access_token` 与自定义状态网关令牌仅保存在 DSH 原生凭据库（服务名 `amr-test-work.wechat-minigame.v1`，按 `gameId` 索引），不写入 `state.json`、`game.json` 或日志。
+- **官方接口（`https://api.weixin.qq.com`）**：
+  - 凭据换取：优先 `POST /cgi-bin/stable_token`，不支持时回退 `GET /cgi-bin/token`，内存缓存至过期前 120 秒。
+  - 运营概况：`POST /datacube/getweanalysisappiddailysummarytrend`（查询 `Asia/Shanghai` T-1 / T-2 日趋势：访问次数、UV、新增 UV、人均停留、分享人数）。
+  - 版本与审核：`POST /wxa/getversioninfo` 与 `GET /wxa/get_latest_auditstatus`。若普通 `client_credential` 凭据返回 `errcode: 48001`（需第三方平台授权令牌），同步结果如实标记 `unauthorized` 能力边界，保留数据分析与本地微信包事实，不伪造审核或线上状态。
+- **可选自定义状态网关**：支持配置 HTTPS（或本机 `localhost` / `127.0.0.1`）状态接口，按 `?appid=...` 拉取 `experience`、`audit`、`release`、`analytics`。
+- **实时与定时同步**：
+  - 实时同步：界面点击「立即同步微信」/「同步微信」，或调用 `POST /amr-test-work/api/game-center/sync` / Agent 工具 `game_center_sync_wechat`。
+  - 定时同步：`Workbench` 启动 `PeriodicTask`（每 60 秒检查一次），按全局开关与单游戏 `syncIntervalMinutes`（默认 15 分钟）自动拉取启用同步的游戏状态；`workbench.stop()` 时停止调度。
+
+## 3. HTTP 接口与 Agent 工具
+
+- **HTTP 路由**（均需 `x-hikwork-client: 1` 与宿主 owner 鉴权）：
+  - `GET game-center/games`：读取游戏列表（含五阶段检查清单、封面缩略图与凭据存在标记）、同步配置与本地项目列表。
+  - `POST game-center/scan`：扫描已绑定本地项目中的 Studio 与原生微信小游戏。
+  - `POST game-center/create`：新建双端工程（`mode: "studio"`）或登记设计/原生小游戏（`mode: "register"`）。
+  - `POST game-center/update`：更新阶段、设计简述、阶段备注、手工提审/发布状态或追加时间线节点。
+  - `POST game-center/wechat-config`：保存 AppID、密钥（写入原生凭据库）、网关地址与定时同步周期。
+  - `POST game-center/sync` / `POST game-center/sync-settings` / `POST game-center/remove`。
+- **Agent 工具**（仅普通本地项目工作区会话可用，主控与调查 Agent 禁用）：
+  - `game_center_list`、`game_center_register`、`game_center_update`、`game_center_sync_wechat`。
+  - `GameStudioTools` 执行 `create` / `build` / `playtest` / `apply_asset` / `revert_asset` / `export_wechat` / `upload_wechat` / `restore_version` / `publish` 后自动同步更新游戏中心。

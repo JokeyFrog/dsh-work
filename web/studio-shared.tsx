@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive, Box, Download, FolderOpen, FolderPlus, Gamepad2,
-  Lightbulb, Play, RefreshCw, Rocket,
+  LayoutGrid, Lightbulb, Play, RefreshCw, Rocket,
 } from "lucide-react";
 import { useStudioRead, type StudioProjects } from "./game-studio-data.js";
 import { Modal } from "./modal.js";
 import { ProjectBinding } from "./projects.js";
 import { api, loadSnapshot, type Catalog, type Snapshot } from "./ui.js";
 
-export type StudioSection = "studio" | "research" | "todos" | "publish" | "controller";
+export type StudioSection = "game-center" | "studio" | "research" | "todos" | "publish" | "controller";
 export type PreflightStatus = "pass" | "warn" | "fail";
 export type Preflight = {
   verdict: PreflightStatus;
@@ -202,7 +202,7 @@ export function StudioHeader({
   onRefreshProjects,
   onBindProject,
 }: {
-  section: "studio" | "research" | "publish";
+  section: "game-center" | "studio" | "research" | "publish";
   title: string;
   subtitle: string;
   rows: Array<{ id: string; name: string }>;
@@ -217,7 +217,7 @@ export function StudioHeader({
   onNavigate?: (view: StudioSection, projectId?: string) => void;
   onOpenController?: () => void;
 }) {
-  const Icon = section === "research" ? Lightbulb : section === "publish" ? Rocket : Gamepad2;
+  const Icon = section === "game-center" ? LayoutGrid : section === "research" ? Lightbulb : section === "publish" ? Rocket : Gamepad2;
   return <header className="studio-top">
     <div className="studio-identity">
       <span className="studio-mark"><Icon size={24} strokeWidth={1.6} aria-hidden="true" /></span>

@@ -66,6 +66,7 @@
     ".agents/skills/xlsx": ".agents/skills/xlsx"
   },
   "project_skills": [
+    "game-center",
     "github-pr",
     "release-dsh-workbench"
   ],

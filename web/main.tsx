@@ -39,11 +39,13 @@ import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { GameResearchPage } from "./game-research.js";
+import { GameCenterPage } from "./game-center-page.js";
 import { GameStudioPage } from "./game-studio-page.js";
 import { GamePublishPage } from "./game-publish-page.js";
 import type { StudioSection } from "./studio-shared.js";
 followHostTheme();
 type View =
+  | "game-center"
   | "studio"
   | "research"
   | "todos"
@@ -126,7 +128,7 @@ function App() {
     const value = new URLSearchParams(location.search).get("view");
     if (value === "messages") return "research";
     if (value === "memory") return "studio";
-    return ["studio", "research", "todos", "publish", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
+    return ["game-center", "studio", "research", "todos", "publish", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
   });
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [error, setError] = useState("");
@@ -154,7 +156,7 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if ((view === "studio" || view === "research" || view === "publish") && !creatingProject) return;
+    if ((view === "game-center" || view === "studio" || view === "research" || view === "publish") && !creatingProject) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -164,7 +166,7 @@ function App() {
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [refresh, view, creatingProject]);
-  const studioView = view === "studio" || view === "research" || view === "publish";
+  const studioView = view === "game-center" || view === "studio" || view === "research" || view === "publish";
   const needsModelCatalog = creatingProject || !studioView && (binding || view === "controller" || view === "project-settings");
   useEffect(() => {
     if (!needsModelCatalog) return;
@@ -219,6 +221,7 @@ function App() {
     return () => observer.disconnect();
   }, [creatingProject, !!s]);
   const primaryNav: [View, string][] = [
+    ["game-center", "游戏中心"],
     ["studio", "游戏工坊"],
     ["research", "灵感素材"],
     ["todos", "开发待办"],
@@ -257,6 +260,7 @@ function App() {
           <nav>{systemNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { setProjectId(undefined); setView(id); }}>{title}</button>)}</nav>
         </aside>}
         <div className="workspace"><main aria-label={label} className="content studio-content">
+          {view === "game-center" && <GameCenterPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
           {view === "studio" && <GameStudioPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
           {view === "research" && <GameResearchPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
           {view === "publish" && <GamePublishPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
@@ -378,7 +382,7 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="project-page-bar">
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["studio", "游戏工坊"], ["research", "灵感素材"], ["todos", "开发待办"], ["publish", "预览发布"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "studio" || id === "research" || id === "publish") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
+                  {([["game-center", "游戏中心"], ["studio", "游戏工坊"], ["research", "灵感素材"], ["todos", "开发待办"], ["publish", "预览发布"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "game-center" || id === "studio" || id === "research" || id === "publish") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
                 </nav></div>
               </>}
                             {view === "controller" && (
