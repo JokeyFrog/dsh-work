@@ -1,3 +1,4 @@
+import type { NativeMemoryService } from './native-memory-mcp.js';
 import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -57,6 +58,29 @@ export class MemoryTools {
       aliases.add(server.alias);
     }
     return this.w.s.account?.username === owner && !memoryPaused(this.w.s) ? allowed : [];
+  }
+  async nativeServices(agent: any, signal: AbortSignal): Promise<NativeMemoryService[]> {
+    const owner = this.w.s.account?.username, platformOwner = this.w.memory.username;
+    const workspace = this.ctx.workspaceRegistry?.list().find((row: any) => row.sessionIds?.includes(agent.id));
+    const project = workspace && this.w.s.projects.find(p => !p.controller && p.target.kind === 'local' && p.target.workspaceId === String(workspace.id));
+    if (!owner || !platformOwner || !project || this.w.controller.project?.chatSessionId === agent.id) return [];
+    const servers = await this.projectServers(agent, project, owner, signal);
+    return servers.map(server => ({
+      name: 'amr_memory_' + createHash('sha256').update(server.alias).digest('hex').slice(0, 12),
+      binding: JSON.stringify([owner, platformOwner, project.id, server.id, server.url]),
+      toolTimeoutSeconds: new URL(server.url).pathname === '/skill-mcp' ? 300 : undefined,
+      rpc: async (method, params, execution) => {
+        execution.throwIfAborted();
+        if (this.ctx.agents?.get(agent.id) !== agent || this.w.memory.username !== platformOwner)
+          throw Error('对话或平台账号已变化');
+        const allowed = await this.projectServers(agent, project, owner, execution).catch(() => []);
+        if (!allowed.some(current => current.id === server.id && current.alias === server.alias && current.url === server.url))
+          throw Error('项目或账号已变化，或记忆服务安装授权已撤销');
+        const pathname = new URL(server.url).pathname;
+        if (pathname !== '/mcp' && pathname !== '/skill-mcp') throw Error('项目 MCP 地址无效');
+        return this.w.memory.rpc(pathname, method, params, execution, false, platformOwner);
+      },
+    }));
   }
   async finished(id: string) { await this.w.memory.finishConversation(id); }
   async bind(agent: any, signal: AbortSignal, projectAllowed = true, phase: "current" | "creating" | "installation" = "current", preparingController = false) {

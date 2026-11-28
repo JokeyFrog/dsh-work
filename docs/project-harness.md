@@ -1,8 +1,10 @@
 ---
 status: current
-updated: 2026-11-20
+updated: 2026-11-28
 ---
 # 项目执行底座
+
+2026-11-28：本仓 Codex 接入以当前源码和本文为准。DSH 保留原生执行；外部 CLI 仅接入 Codex，使用同一 app-server 驱动处理对话、任务和工作台素材生成。旧版本记录仅用于追溯。
 
 ## 会话归属与切换
 
@@ -14,13 +16,13 @@ updated: 2026-11-20
 
 [五项审查发现](analysis/2026-11-17-codex-simplicity-audit.md)已按[修复验证](verification/2026-11-17-codex-native-boundaries.md)收敛。`codex-conversation` 从 DSH 对话的 send/inbox 接收输入，直接调用 Codex app-server；只维护 DSH 的排队、状态、回合边界和持久显示记录。停止保留待发队列但不自动续跑，取消后的新输入才能重新唤醒；收尾期间追加输入不会丢失唤醒。DSH 生成的工作目录、权限等通知在输入入口丢弃，恢复队列和 steer 也只接受真实用户输入。Codex 回合不进入 DSH 的 pre-step、工具条件解析、提示装配、记忆绑定、请求重试、turn-stopping 或自动压缩。DSH 会话仍由原 driver 执行；模型目录与凭据解析、附件、工作目录及权限转交保留。
 
-适配器复用 DSH 0.2.2 的会话对象与生命周期。为保证切回 DSH 后回合编号不重复，仅同步闲置 driver 的 `phase.lastTurn` 游标；输入前检查其结构，不兼容时拒绝 Codex 发送。该游标属于已安装 SDK 的内部契约，升级 DSH 必须运行真实 SDK/CLI 契约测试。SDK 缺少事件接口时也明确失败，不能退回 DSH 执行。插件卸载恢复原方法并释放自有 Codex 进程。
+适配器在会话实例上委派 DSH driver 的回合执行，保留宿主的回合预留、停止、空闲状态与输入队列；不再单独维护旧回合游标。宿主 driver 或事件接口不兼容时拒绝 Codex 执行。插件卸载恢复原方法并释放自有 Codex 进程。DSH 升级后需重跑真实 SDK/CLI 契约测试。
 
-普通对话仅发送本次用户输入；即使在 DSH 与 Codex 间来回切换，也不补入中途的 DSH 历史。Work 的 Codex 任务直接提交任务正文。任务结束后，工作台保留原答复，使用单独的无工具模型调用提取结论、验收项和原文证据。原有结构化答复直接验收，证据缺失转人工复核。DSH 派发仍使用原来的独立报告消息；业务报告读取和验收条件不变。任务简报不再指定 DSH 专属工具名，原生 CLI 按自己的工具和权限完成任务。
+普通续聊只发送本次用户输入；显式从 DSH 切换到 Codex 时，补入当前可见对话中自上次 Codex 完成以来的近期文字摘录，最多 24000 字符，不读取旧附件或工具结果。Work 的 Codex 任务直接提交任务正文。任务结束后，工作台保留原答复，使用单独的无工具模型调用提取结论、验收项和原文证据。原有结构化答复直接验收，证据缺失转人工复核。DSH 派发仍使用原来的独立报告消息；业务报告读取和验收条件不变。任务简报不再指定 DSH 专属工具名，原生 CLI 按自己的工具和权限完成任务。
 
 ## 原生输入边界（2026-11-17）
 
-用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，首次进入 Codex 仅发送当前回合输入；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://github.com/JokeyFrog/czj-home/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
+用户明确要求 DSH 只提供界面、模型配置及输入输出转交，Codex 自行加载项目提示词与能力。本轮清理 DSH 生成消息和 Windows 操作建议，普通续聊只发送当前回合输入，显式切换时按上文补入可见历史摘录；具体源码及真实 CLI 验收见[原生输入验证](verification/2026-11-17-codex-native-input.md)。Home 多项目 MCP 按 [Home 接入契约](https://github.com/JokeyFrog/czj-home/blob/main/docs/mcp/project-integration.md)由共享定义和接入脚本生成原生客户端配置，DSH 不复制 MCP 配置或实现工具代理。
 
 ## Windows Shell 与运行统计（2026-11-17）
 
@@ -82,7 +84,7 @@ Codex 覆盖待办执行、主控派发的调查/实现、获批的合入执行�
 
 后台用 `llm.listConfigurableProviders()` 定位当前配置，使用 `resolveCallConfig/resolveModelInfo` 解析模型和思考等级映射，`apiKeyEnv` 继续经 `ctx.credentials.resolve` 解析。每个 DSH 回合开始读取配置，运行中保持该回合的快照。思考等级关闭映射为原生 none；恢复默认时保留当前完整 collaborationMode，只恢复已保存的原生默认 effort。输出与压缩策略由原生 Codex 管理。
 
-当前 CLI 0.147.0 不能热更新已加载线程的上下文容量。相同容量的模型、端点和思考等级可在续聊时更新；切换不同容量时，在提交回合前明确提示新建对话，保留原线程及后台终端。适配器不通过重启或重建线程绕过该限制。
+工作台从 DSH Responses 目录生成当前 app-server 专用的原生模型目录，包括模型名称、输入能力和上下文容量；Codex 使用该容量计算原生压缩。相同容量可继续使用存活进程。显式切换 CLI 后选择不同容量，或同一模型容量扩大时，可重新连接并恢复线程；连接释放后旧后台终端不再可控。其他无法安全热切换的容量变化先提示用户，保留原线程和正在运行的终端。
 
 子进程连接带随机令牌的回环入口，宿主将请求转给 DSH 配置的第三方 API。DSH 解析出的密钥和自定义认证头不注入子进程、不写入 Codex 配置，也不交给网页。转接支持 `/responses`、`/responses/compact` 和 `/models`，透传原生请求、成功响应和协议头，拒绝重定向；错误响应保留状态码、原生 code/type/message 与 Retry-After、请求标识、限流头，已知认证值脱敏，错误正文最多读取 64 KiB。成功 SSE 中途断开时结束连接，由 Codex 处理连接失败，不向 SSE 追加 JSON。无需另配 OpenAI 账号。转接先鉴权再解析 URL，非法请求只结束该请求。认证后的 `thread-id`、`x-codex-turn-metadata` 选择不可变的回合路由，子线程沿 parent_thread_id/parent_turn_id 继承原回合；父对话切换后，旧子线程和延迟到达的旧回合请求仍使用原提供方。配置过原生线程后，身份不明的写请求拒绝转发。第三方网关须接受该 CLI 实际使用的 Responses 工具类型、命名空间、SSE、图像和压缩协议。
 
@@ -92,7 +94,7 @@ Codex 回合结束时，DSH 助手消息使用模型来源类型，保留实际�
 
 [DSH 宿主](../src/dsh.ts)安装[桥接器](../src/dsh-codex-bridge.ts)及[对话 I/O 适配](../src/codex-conversation.ts)，在输入入口选择执行归属；不再拦截 `llm/stream`。标题等辅助推理与 DSH 会话保留原链路。SDK 缺少必要接口时明确拒绝 Codex 执行。
 
-每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。首次切换到 Codex 从当前回合已提交的用户输入开始；旧 DSH 历史继续留在界面，不打包导入原生上下文。已有 Codex 线程保留自身历史；升级前已进入旧线程的内容不能追溯清除，核验新边界应新建对话。
+每个 DSH 会话对应一个持久的原生 app-server 和 thread，权限未变时正常回合结束不关闭进程，后台终端可跨轮次继续使用。插件卸载、会话销毁或普通对话权限切换时释放对应 executor。DSH 权限菜单允许运行中切换；桥接器监听同一 Session 的 `session/event` 中 `sandbox/mode` 与 `approval/policy`，待同步权限事件发布完成后在微任务中处理，中止旧 run 并释放旧 executor，旧代 Session 的事件不影响新会话。下次通过原生 `thread/resume` 恢复持久历史，但不重新接入旧权限的后台终端。释放路径有独立的两秒 stop 截止计时，不因挂起的 `turn/steer` 或展示收尾回调无限保留旧 RPC 通道；已发生的操作不能撤回，未确认完成的提交保留 unknown/待核对。该截止计时不代表 Windows npm wrapper 的整个进程树已验收清理。显式切换到 Codex 时按前述范围补入当前可见历史摘录。已有 Codex 线程保留自身历史；升级前已进入旧线程的内容不能追溯清除，核验新边界应新建对话。
 
 运行中 Steer 使用 `turn/steer` 和 `expectedTurnId`，取得准入回执后才通过 SDK 原子批次将对应输入写入可见记录并移出队列，后来插入的输入不受影响；DSH 最终完成等待本轮准入落盘。失败的追加输入留在 DSH 队列并提示核对，不自动重复发送。停止在提交前会阻止 `turn/start`；已提交但确认尚未返回时记住取消意图，在通知或 ACK 提供 turnId 后只发送一次 `turn/interrupt`。正常的 serverRequest/resolved 或父回合完成只撤销问题的等待，不转换成用户停止。子线程完成不结束父回合，父回合结束也不撤销原生子线程的独立交互。
 
@@ -108,7 +110,7 @@ Codex 回合结束时，DSH 助手消息使用模型来源类型，保留实际�
 
 ## 输入与聊天渲染
 
-[输入适配](../src/codex-input.ts)只转发当前回合新增的真实用户输入及附件；文字保持原文，多条排队输入按顺序衔接。根据消息来源排除 DSH 注入的项目规则、技能目录/展开正文、时间/运行提醒及其他生成内容，旧 assistant/tool 消息也不作为用户输入传入。项目 AGENTS、技能发现/加载、MCP 及 developer instructions 均由原生 Codex 决定，不再额外生成历史 JSON 包装或 Windows 操作提示。文件以 CLI 可读的宿主副本路径提交，上传完成后输入区展示该路径。图片按原顺序使用 Codex 原生图像输入和当前模型的尺寸规则，已卸载图片保留路径或原附件标识。没有针对整段历史的固定八图限制，纯文字续聊不重新加载旧图片。
+[输入适配](../src/codex-input.ts)转发当前回合新增的真实用户输入及附件；显式切换 CLI 时还按上文补入有限的可见文字摘录。文字保持原文，多条排队输入按顺序衔接。根据消息来源排除 DSH 注入的项目规则、技能目录/展开正文、时间/运行提醒及其他生成内容，旧 assistant/tool 消息也不作为用户输入传入。项目 AGENTS、技能发现/加载、MCP 及 developer instructions 均由原生 Codex 决定，不再额外生成历史 JSON 包装或 Windows 操作提示。文件以 CLI 可读的宿主副本路径提交，上传完成后输入区展示该路径。图片按原顺序使用 Codex 原生图像输入和当前模型的尺寸规则，已卸载图片保留路径或原附件标识。没有针对整段历史的固定八图限制，纯文字续聊不重新加载旧图片。
 
 [事件镜像](../src/codex-mirror.ts)只保存展示事件，使用 SDK `appendPluginRecord` 的 ignorable 扩展记录，不伪造 DSH 工具执行。`plugin:amr-codex/start` 标识步骤；`item` 按 runId/itemId 保存原生事件与增量；`thread/checkpoint` 保存线程边界；`subagent` 保留子线程事件。展示写入失败不停止 Codex，原生最终消息仍作为后备。
 
@@ -120,9 +122,17 @@ Codex 回合结束时，DSH 助手消息使用模型来源类型，保留实际�
 
 `POST projects/create` 和 `POST projects/assistant` 接受可选 `harness: "dsh" | "codex"`；省略时创建用 DSH、修改保留原值。`WorkProject.harness` 保存项目选择，`Run.harness` 保存派发快照，`harness-sessions/<会话 ID>.json` 保存底座及自动任务的原生权限策略。
 
-`POST sessions/harness` 接受 `{sessionId}`，返回 `{selection: {harness, source, running, available, reason?} | null}`。来源 source 为 project、conversation 或 task；available 为允许选择的底座数组。`POST sessions/harness/select` 接受 `{sessionId, harness: "dsh" | "codex"}`，成功返回同一 selection 结构。两者复用现有 owner Peer、登录及客户端请求头校验；会话 ID 只允许 1–256 个字母、数字、下划线或连字符，额外字段拒绝。运行中、自动任务与兼容性错误通过现有 HTTP 400 和 error 文案返回。普通对话在原子文件中标记 `source: "conversation"`；旧无标记文件继续视为派发快照，禁止该入口覆盖。
+`POST sessions/harness/models` 接受 `{sessionId}` 并返回当前底座及可选的服务商兼容过滤规则。`POST sessions/harness` 接受 `{sessionId, forHarness?}`，返回 `{selection: {harness, source, running, available, requiresModel?, modelChoices?, hasCodexThread?, reason?} | null}`；`forHarness` 可指定 `dsh`、`codex`、`current` 或 `selection`。来源 source 为 project、conversation 或 task。`POST sessions/harness/select` 接受 `{sessionId, harness: "dsh" | "codex", model?: {provider, model}}`，成功返回同一 selection 结构。两者复用现有 owner Peer、登录及客户端请求头校验；会话 ID 只允许 1–256 个字母、数字、下划线或连字符，额外字段拒绝。请求格式错误返回 HTTP 400；运行中、自动任务与兼容性冲突返回 HTTP 409 及 error 文案。普通对话在原子文件中标记 `source: "conversation"`；旧无标记文件继续视为派发快照，禁止该入口覆盖。
 
 主机需安装 Codex CLI；安装识别统一经平台适配器，支持 PATH、常用位置及 Windows npm/pnpm cmd/ps1 入口，也可用绝对路径 `AMR_CODEX_BIN` 指定，见[更新与 Windows 验收](plugin-updates.md)。网页使用 DSH 后台主机的 CLI。此前 macOS 本机及隔离验证版本为 DSH **0.2.2-rc.2**、Codex CLI **0.147.0**；Windows 的 DSH **0.2.2-rc.3** / Codex CLI **0.169.0** 已完成下节所列的全权模式固定命令差分，受限模式仍有 1385，不沿用旧环境或其他模式的通过结论。实际 CLI、原生 DSH driver 与原生界面组件分别验证；真实桌面及 Grok 4.5 Responses 路由已按[部署证据](verification/2026-11-16-codex-grok45-deployment.md)通过，其他提供方和长期运行需独立验收。
+
+## 原生菜单、终端与素材生成（2026-11-28）
+
+对话菜单基于 DSH 当前模型目录筛选 Responses 模型，运行中或自动派发对话保持锁定。Codex 主线程计划与目标在原生任务区展示，子线程与后台终端接入宿主顶部菜单；停止终端时使用当前会话签发的行标识。手动 Codex 对话支持 `/review` 和 `/compact`，按原生回执保存结果。已关联的项目记忆 MCP 在每次请求时复核项目、工作区和平台身份。
+
+`GET codex-runtime/cli` 和 `GET codex-runtime/settings` 分别返回 CLI 探测与宿主设置；`POST codex-runtime/terminals` 使用 `{sessionId, observedId?}` 读取后台终端，`POST codex-runtime/stop-terminal` 使用 `{sessionId, id}` 停止该会话内的终端。各接口复用宿主访问控制和客户端请求头。
+
+小游戏工作台的 Codex 生图复用同一 DSH Responses 模型路由和 app-server，在单次素材临时目录执行，使用 `workspace-write` / `never`，只在成功回执后接收该目录的 `image.png`。项目模型和服务商必须支持实际生图请求。独立 Studio Engine CLI 不再自行运行旧的 `codex exec`；独立使用时可通过 OpenAI 图片 API 生图。实际生图能力需按所选服务商单独验证。
 
 ## Windows 权限映射与差分验收（2026-11-16）
 

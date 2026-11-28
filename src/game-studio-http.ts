@@ -63,7 +63,7 @@ async function enrichStateWithThumbnails(gameDir: string, state: any, assetsMod:
   return { ...state, slots };
 }
 
-async function detectEnvironment(eng: Awaited<ReturnType<typeof loadStudioEngine>>) {
+async function detectEnvironment(eng: Awaited<ReturnType<typeof loadStudioEngine>>, w: Workbench, project: import("./types.js").WorkProject) {
   const ghBin = eng.github.findGh();
   let ghLogin: string | null = null;
   if (ghBin) {
@@ -72,11 +72,7 @@ async function detectEnvironment(eng: Awaited<ReturnType<typeof loadStudioEngine
   const cloudflared = Boolean(eng.tunnel.findCloudflared());
   const wechatCli = Boolean(eng.wechat.findWechatCli());
   const openai = Boolean(process.env.OPENAI_API_KEY?.trim());
-  let codex = false;
-  try {
-    await eng.codex.resolveCodex();
-    codex = true;
-  } catch { codex = false; }
+  const codex = await w.host.studioCodexAvailable?.(project.assistant).catch(() => false) ?? false;
   return { gh: Boolean(ghBin), ghLogin, cloudflared, wechatCli, openai, codex };
 }
 
@@ -157,7 +153,7 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
   if (route === 'game-studio/list') {
     z.object({ projectId: z.string().trim().min(1).max(200) }).strict().parse(raw);
     const realRoot = await realpath(target.path);
-    const [scan, env] = await Promise.all([eng.operations.listGames(realRoot), detectEnvironment(eng)]);
+    const [scan, env] = await Promise.all([eng.operations.listGames(realRoot), detectEnvironment(eng, w, project)]);
     const games = await Promise.all((scan.games ?? []).map(async (g: any) => ({
       ...g,
       relativePath: relative(realRoot, g.project).replace(/\\/g, '/') || '.',
@@ -343,6 +339,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       referencePath: v.reference,
       openaiApiKey: process.env.OPENAI_API_KEY,
       openaiBaseUrl: process.env.OPENAI_BASE_URL,
+      codexGenerate: w.host.generateStudioAsset ? (input: import("./codex-studio-generation.js").StudioCodexInput) => {
+        ensureSameProject();
+        return w.host.generateStudioAsset!(project.assistant, input);
+      } : undefined,
     });
     const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();

@@ -1,12 +1,12 @@
+import { stockCodexTurn } from "./stock-codex-turn.mjs";
 // Real CLI harness preservation: native tools, skills/MCP, live terminal and persistent thread.
 // Synthetic model and local fixtures only; no user Codex home, live account or business tool.
 import assert from "node:assert/strict";
+import template from "../vendor/codex/model-template.json" with { type: "json" };
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { CodexHarness,codexExecutable } from "../src/codex-harness.ts";
 import { codexInteraction } from "../src/codex-interactions.ts";
 
@@ -38,10 +38,11 @@ const result=m.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:
 m.method==='tools/list'?{tools:[{name:'native_ping',description:'Return NATIVE_MCP_RESULT_MARKER',inputSchema:{type:'object',properties:{}}}]}:
 {};
 send({jsonrpc:'2.0',id:m.id,result});});`);
-await writeFile(join(home,"config.toml"),`model_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\napproval_policy = "on-request"\n[mcp_servers.fixture]\nrequired = true\nstartup_timeout_sec = 120\ncommand = "node"\nargs = [${JSON.stringify(mcp)}]\n`);
+const enablePlan = process.argv.includes("--update-plan");
+await writeFile(join(home,"config.toml"),`${enablePlan ? "tools.update_plan.enabled = true\n" : ""}model_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\napproval_policy = "on-request"\n[mcp_servers.fixture]\nrequired = true\nstartup_timeout_sec = 120\ncommand = "node"\nargs = [${JSON.stringify(mcp)}]\n`);
 const requests=[],notifications=[],interactions=[];
 let stage=0, terminalSession, proxiedCatalog,baselineCatalog,savedDefaultEffort;
-let baseline=false;
+let baseline=false, stockInstructions, pluginInstructions;
 const server=createServer(async(req,res)=>{
  try {
   const chunks=[];for await(const c of req)chunks.push(c);
@@ -50,13 +51,16 @@ const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,"Bearer fixture-dsh-secret");
   const names=body.tools?.map(t=>t.name);
   await writeFile(".runtime/native-chat-compat/native-tool-catalog.json",JSON.stringify(body.tools,null,2));
+  const instructions=body.instructions ?? body.input.find(item=>item.role==="developer")?.content[0]?.text;
   let output;
   const call=(name,args,namespace)=>({type:"function_call",id:"fc-"+stage,call_id:"call-"+stage,name,...(namespace?{namespace}:{}),arguments:JSON.stringify(args),status:"completed"});
   const message=text=>({type:"message",id:"msg-"+stage,role:"assistant",phase:"final_answer",status:"completed",content:[{type:"output_text",text,annotations:[]}]});
-  if(baseline){baselineCatalog=body.tools;output=[message("原生基线完成。")];}
+  if(baseline){stockInstructions=instructions;baselineCatalog=body.tools;output=[message("原生基线完成。")];}
   else if(stage===0){
    assert.equal(body.reasoning.effort,"medium");
    proxiedCatalog=body.tools;
+   if (enablePlan) assert.ok(JSON.stringify(body.tools).includes('"update_plan"'));
+   pluginInstructions=instructions;
    assert.ok(JSON.stringify(proxiedCatalog).includes("native_ping"), "required MCP missing from first turn");
    assert.ok(names.includes("exec_command"),"native exec_command must remain available");
    assert.ok(JSON.stringify(body.input).includes("NATIVE_SKILL_BODY_MARKER"),"native CLI must load the explicit skill body");
@@ -93,6 +97,10 @@ const server=createServer(async(req,res)=>{
    assert.ok(JSON.stringify(body.input).includes("data:image/"),"native MCP image must reach the native model input");
    if(stage===9)assert.equal(interactions.filter(i=>i.params?._meta?.codex_approval_kind==="mcp_tool_call").length,1,"native MCP session approval must persist");
    output=[message("原生 MCP 调用完成。")];
+  } else if(stage===12){
+   output=[call("exec_command",{cmd:"node -e 'setTimeout(()=>{},30000)'",yield_time_ms:100,max_output_tokens:100})];
+  } else if(stage===13){
+   output=[message("等待用户从顶部面板停止终端。")];
   } else if(stage===11){
    assert.ok(!JSON.stringify(body.input).includes("原生文件修改完成"),"native fork must exclude later turns");output=[message("原生分支完成。")];
   } else {
@@ -113,11 +121,13 @@ const server=createServer(async(req,res)=>{
  }catch(error){console.error(error);res.writeHead(400,{"Content-Type":"application/json"}).end('{}');}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
-let harness=new CodexHarness({home});
-const model={model:"fixture-coder",baseURL:`http://127.0.0.1:${server.address().port}/v1`,headers:{Authorization:"Bearer fixture-dsh-secret"},contextWindow:131072};
+const { CodexRuntime } = await import("../src/codex-runtime.js");
+const runtime = new CodexRuntime(root);
+let harness=new CodexHarness({home,runtime});
+const model={model:"fixture-coder",baseURL:`http://127.0.0.1:${server.address().port}/v1`,headers:{Authorization:"Bearer fixture-dsh-secret"},contextWindow:1_000_000,catalogPeers:async()=>[{model:"fixture-native-peer",contextWindow:1_000_000}]};
 const run=async(prompt,extra={})=>{
  let complete;const done=new Promise(r=>complete=r);
- const control=await harness.start({id:"native-runtime",sessionId:"native-runtime",root,cwd,model,prompt,images:[],message(){},notification:e=>notifications.push(e),threadReady:async(_id,effort)=>{savedDefaultEffort=effort;},request:async(method,params)=>{
+ const control=await harness.start({id:"native-runtime",sessionId:"native-runtime",dshSessionId:extra.sessionId ?? "native-runtime",root,cwd,model,prompt,images:[],message(){},notification:e=>notifications.push(e),threadReady:async(_id,effort)=>{savedDefaultEffort=effort;},request:async(method,params)=>{
    interactions.push({method,params});await writeFile(".runtime/native-chat-compat/native-requests.json",JSON.stringify(interactions,null,2));
    if(method==="item/tool/requestUserInput" || method==="tool/requestUserInput")return {answers:Object.fromEntries(params.questions.map(q=>[q.id,{answers:[q.options[0].label]}]))};
    if(method==="mcpServer/elicitation/request")return codexInteraction({ctx:{userQuestions:{ask:async r=>({answers:r.questions.map(q=>({id:q.id,selected:q.id==="scopes"?["read","write"]:q.id==="optionalScopes"?[]:["本会话允许"]}))})}}},method,params,new AbortController().signal);
@@ -126,35 +136,50 @@ const run=async(prompt,extra={})=>{
  const outcome=await Promise.race([done,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error("native harness contract timeout")),45000);t.unref();})]);
  assert.equal(outcome.state,"done",JSON.stringify(outcome));await control.settled;return control;
 };
-async function directBaseline(){
- // Invoke the stock CLI directly with the same provider config, bypassing all plugin code.
- const provider={name:"DSH Responses",base_url:model.baseURL,wire_api:"responses",env_key:"FIXTURE_NATIVE_BASELINE_KEY",requires_openai_auth:false,supports_websockets:false};
- const args=["app-server","--listen","stdio://","-c",'model_provider="amr_dsh"',"-c",'model="fixture-coder"',"-c","model_context_window=131072","-c","model_providers.amr_dsh="+JSON.stringify(provider).replace(/"([a-z_]+)":/g,'$1=').replace(/,/g,', ')];
- const child=spawn(await codexExecutable(),args,{cwd,env:{...process.env,CODEX_HOME:home,FIXTURE_NATIVE_BASELINE_KEY:"fixture-dsh-secret"},stdio:"pipe"});
- const pending=new Map();let id=0,complete;const done=new Promise(r=>complete=r);
- const send=m=>child.stdin.write(JSON.stringify(m)+"\n");
- const request=(method,params)=>new Promise((resolve,reject)=>{pending.set(++id,{resolve,reject});send({id,method,params});});
- child.stderr.resume();
- createInterface({input:child.stdout}).on("line",line=>{const m=JSON.parse(line);if(m.id!==undefined&&!m.method){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}}else if(m.method==="turn/completed")complete();});
- try{
-  await request("initialize",{clientInfo:{name:"fixture_baseline",version:"1"},capabilities:{experimentalApi:true}});send({method:"initialized",params:{}});
-  const {thread}=await request("thread/start",{cwd,model:"fixture-coder",modelProvider:"amr_dsh",sandbox:"workspace-write",approvalPolicy:"on-request"});
-  await request("turn/start",{threadId:thread.id,input:[{type:"text",text:"原生工具目录基线",text_elements:[]}]});
-  await Promise.race([done,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error("baseline timeout")),30000);t.unref();})]);
- }finally{child.stdin.end();child.kill();}
+async function directBaseline() {
+ await stockCodexTurn({executable:await codexExecutable(),cwd,home,baseURL:model.baseURL,key:"fixture-dsh-secret",
+   model:"fixture-coder",prompt:"原生工具目录基线"});
 }
 try{
  const first=await run("按 $fixture-native-skill 启动一个后台终端");
+ assert.equal(notifications.findLast(e=>e.method==="thread/tokenUsage/updated")?.params.tokenUsage.modelContextWindow,950_000);
+ const roster = runtime.terminals.get("native-runtime");
+ const {rows: live} = await roster.list();
+ assert.equal(live.length, 1, "the native header lists the actual surviving PTY");
+ assert.equal(live[0].processId, terminalSession);
+ assert.equal(await roster.stop("codex:missing"), false);
  const beforeRejected=requests.length;await assert.rejects(run("尝试热切换到较小容量",{model:{...model,contextWindow:32768}}),/上下文容量/);assert.equal(requests.length,beforeRejected);
- const second=await run("继续读取后台终端",{model:{...model,effort:"high"}});assert.equal(second.threadId,first.threadId);
+ await assert.rejects(run("使用尚未加载目录的新模型",{model:{...model,model:"new-custom-model"}}),/后台任务/);
+ const second=await run("继续读取后台终端",{model:{...model,model:"fixture-native-peer",effort:"high"}});assert.equal(second.threadId,first.threadId);
+ const ended = (await roster.list(live[0].id)).rows.find(row => row.id === live[0].id);
+ assert.equal(ended?.status, "completed");
+ assert.match(ended.text, /BACKGROUND_DONE/);
  await run("修改文件");await run("调用本地 MCP",{model:{...model,effort:"none"}});await run("再次调用 MCP，沿用原生会话审批",{model:{...model,effort:"high"}});
  assert.ok((await readFile(mcpLog,"utf8")).includes("tools/call"));
  harness.dispose();await new Promise(r=>setTimeout(r,100));
- harness=new CodexHarness({home});await run("恢复后继续",{thread:{id:first.threadId,defaultEffort:savedDefaultEffort}});
+ harness=new CodexHarness({home,runtime});await run("恢复后继续",{thread:{id:first.threadId,defaultEffort:savedDefaultEffort}});
  const firstTurn=notifications.find(e=>e.method==="turn/completed").params.turn.id;
  await run("在第一轮建立分支",{sessionId:"native-fork",thread:{id:first.threadId,fork:true,lastTurnId:firstTurn}});
  assert.equal(stage,12);
- baseline=true;await directBaseline();assert.deepEqual(proxiedCatalog,baselineCatalog,"plugin must preserve the stock CLI native tool catalog exactly");
- await writeFile(".runtime/native-chat-compat/native-runtime-results.json",JSON.stringify({result:"PASS",realCodex:true,liveModel:false,requests:requests.length,nativeExec:true,nativeFileEdit:true,nativeSkill:true,nativeMcp:true,nativeMcpImage:true,nativeToolCatalogUnchanged:true,nativeMcpSessionApproval:true,nativeMcpTypedForm:true,nativeFork:true,nativeEffortReset:true,contextSwitchKeepsLiveThread:true,terminalAcrossTurns:true,threadResume:true,threadId:first.threadId,notifications:notifications.map(e=>e.method)},null,2));
- console.log(JSON.stringify({result:"PASS",nativeExec:true,nativeFileEdit:true,nativeSkill:true,nativeMcp:true,nativeMcpImage:true,nativeToolCatalogUnchanged:true,nativeMcpSessionApproval:true,nativeMcpTypedForm:true,nativeFork:true,nativeEffortReset:true,contextSwitchKeepsLiveThread:true,terminalAcrossTurns:true,threadResume:true}));
+ await run("启动可停止的后台终端", {sessionId:"native-fork"});
+ const current = runtime.terminals.get("native-fork");
+ const [target] = (await current.list()).rows;
+ assert.ok(target);
+ assert.equal(await runtime.terminals.get("native-runtime").stop(target.id), false);
+ assert.equal(await current.stop(target.id), true);
+ for (let attempt=0; attempt<50 && !(await current.list()).rows[0]?.finishedAt; attempt++) await new Promise(r=>setTimeout(r,100));
+ assert.equal((await current.list()).rows[0]?.status, "killed");
+ baseline=true;await directBaseline();
+ assert.ok(stockInstructions);
+ assert.equal(pluginInstructions.trim(),template.base_instructions.trim(),"DSH models use the bundled CLI instructions");
+ // The CLI describes picker-visible models inside its native spawn_agent tool.
+ for(const group of baselineCatalog) {
+   for(const tool of group.tools ?? [group]) {
+     if(tool.name==="spawn_agent") tool.description=tool.description.replace(
+       /Available model overrides[^\n]*\n(?:- `[^\n]*\n)+/, "No picker-visible model overrides are currently loaded.\n");
+   }
+ }
+ assert.deepEqual(proxiedCatalog,baselineCatalog,"native tools differ only in the model picker supplied by DSH");
+ await writeFile(".runtime/native-chat-compat/native-runtime-results.json",JSON.stringify({result:"PASS",realCodex:true,liveModel:false,requests:requests.length,nativeExec:true,nativeFileEdit:true,nativeSkill:true,nativeMcp:true,nativeMcpImage:true,nativeToolsPreserved:true,nativeMcpSessionApproval:true,nativeMcpTypedForm:true,nativeFork:true,nativeEffortReset:true,contextSwitchKeepsLiveThread:true,terminalAcrossTurns:true,threadResume:true,threadId:first.threadId,notifications:notifications.map(e=>e.method)},null,2));
+ console.log(JSON.stringify({result:"PASS",nativeExec:true,nativeFileEdit:true,nativeSkill:true,nativeMcp:true,nativeMcpImage:true,nativeToolsPreserved:true,nativeMcpSessionApproval:true,nativeMcpTypedForm:true,nativeFork:true,nativeEffortReset:true,contextSwitchKeepsLiveThread:true,terminalAcrossTurns:true,threadResume:true}));
 }finally{await writeFile(".runtime/native-chat-compat/native-mcp-log.txt",await readFile(mcpLog,"utf8").catch(()=>""));harness.dispose();server.closeAllConnections();server.close();await new Promise(r=>setTimeout(r,100));await rm(root,{recursive:true,force:true});}

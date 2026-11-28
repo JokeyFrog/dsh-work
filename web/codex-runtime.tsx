@@ -1,27 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Terminal } from "lucide-react";
 import { api } from "./ui.js";
 import type { CodexRuntimeStatus } from "../src/codex-runtime.js";
 
+type Settings = Omit<CodexRuntimeStatus, "cli">;
+
 export function CodexRuntimeSettings() {
-  const [status, setStatus] = useState<CodexRuntimeStatus>();
+  const [status, setStatus] = useState<Settings>();
+  const [cli, setCli] = useState<CodexRuntimeStatus["cli"]>();
+  const [cliError, setCliError] = useState("");
+  const revision = useRef(0);
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [path, setPath] = useState("");
   const [interval, setIntervalDraft] = useState("15");
   const [providers, setProviders] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [notice, setNotice] = useState("");
-  const accept = (value: CodexRuntimeStatus) => { setStatus(value); setMode(value.config.mode); setPath(value.config.mode === "manual" ? value.config.path : value.selected?.path ?? ""); };
+  const accept = (value: Settings) => { setStatus(value); setMode(value.config.mode); setPath(value.config.mode === "manual" ? value.config.path : value.selected?.path ?? ""); };
   useEffect(() => {
-    let live = true;
-    api<CodexRuntimeStatus>("codex-runtime/status").then(value => {
-      if (live) { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", ")); }
-    }, e => { if (live) setError(e.message); });
-    return () => { live = false; };
+    const initial = revision.current;
+    const current = () => initial === revision.current;
+    api<CodexRuntimeStatus["cli"]>("codex-runtime/cli").then(value => {
+      if (current()) setCli(value);
+    }, e => { if (current()) setCliError(e.message); });
+    api<Settings>("codex-runtime/settings").then(value => {
+      if (current()) { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", ")); }
+    }, e => { if (current()) setError(e.message); });
+    return () => { revision.current++; };
   }, []);
   async function update(action: "configure" | "retry" | "install" | "detect", data: unknown = {}) {
     setBusy(action); setError(""); setNotice("");
     try {
       const value = await api<CodexRuntimeStatus>("codex-runtime/" + action, data);
+      revision.current++;
+      setCli(value.cli); setCliError("");
       if (status) setStatus(value);
       else { accept(value); setIntervalDraft(String(value.retry.intervalSeconds)); setProviders((value.retry.idempotentProviders ?? []).join(", ")); }
       if (action === "configure") { accept(value); setNotice("已保存，下次发送消息时生效。"); }
@@ -37,19 +48,25 @@ export function CodexRuntimeSettings() {
     finally { setBusy(""); }
   }
   const providerIds = [...new Set(providers.split(/[,，\n]/).map(value => value.trim()).filter(Boolean))];
-  return <section className="account-settings-section codex-runtime-settings" aria-labelledby="codex-runtime-title">
+  return <section className="account-settings-section cli-runtime-settings codex-runtime-settings" aria-labelledby="codex-runtime-title">
     <div className="settings-section-heading"><Terminal size={18} aria-hidden="true" /><h2 id="codex-runtime-title">Codex CLI 运行环境</h2>
       <button type="button" disabled={!!busy} onClick={() => void update("detect")}>重新检测</button></div>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {cliError && <p role="alert">{cliError}</p>}
+    <dl className="account-sync-details cli-path">
+      {status && <div><dt>DSH 主机</dt><dd>{{win32:"Windows",darwin:"macOS"}[status.platform] ?? status.platform}</dd></div>}
+      {cli && <>
+        <div><dt>CLI 状态</dt><dd>{{ready:"可用",broken:"需要修复",missing:"未检测到"}[cli.health]} {cli.version}</dd></div>
+        {cli.origin && <div><dt>来源</dt><dd>{{managed:"插件专用",configured:"指定路径",system:"系统安装"}[cli.origin]}</dd></div>}
+        <div><dt>Codex CLI 路径</dt><dd>{cli.path ?? "未检测到 Codex CLI"}</dd></div>
+      </>}
+    </dl>
+    {!cli && !cliError && <p role="status">正在检测 Codex CLI…</p>}
+    {cli?.error && <p role="alert">{cli.error}</p>}
+    {cli?.installable && <button type="button" disabled={!!busy} onClick={() => void update("install")}>{busy === "install" ? "正在下载安装…" : cli.health === "broken" || cli.path ? "修复 Codex CLI" : "安装 Codex CLI"}</button>}
+    {cli && !cli.path && !cli.installable && !cli.error && <p>请在此主机上手动安装 Codex CLI。</p>}
     {!status ? !error && <p role="status">正在读取运行环境…</p> : <>
-      <dl className="account-sync-details codex-cli-path"><div><dt>DSH 主机</dt><dd>{{win32:"Windows",darwin:"macOS"}[status.platform] ?? status.platform}</dd></div>
-        <div><dt>CLI 状态</dt><dd>{{ready:"可用",broken:"需要修复",missing:"未检测到"}[status.cli.health]} {status.cli.version}</dd></div>
-        {status.cli.origin && <div><dt>来源</dt><dd>{{managed:"插件专用",configured:"指定路径",system:"系统安装"}[status.cli.origin]}</dd></div>}
-        <div><dt>Codex CLI 路径</dt><dd>{status.cli.path ?? "未检测到 Codex CLI"}</dd></div></dl>
-      {status.cli.error && <p role="alert">{status.cli.error}</p>}
-      {status.cli.installable && <button type="button" disabled={!!busy} onClick={() => void update("install")}>{busy === "install" ? "正在下载安装…" : status.cli.health === "broken" || status.cli.path ? "修复 Codex CLI" : "安装 Codex CLI"}</button>}
-      {!status.cli.path && !status.cli.installable && !status.cli.error && <p>请在此主机上手动安装 Codex CLI。</p>}
       <div className="codex-retry-settings">
         {status.retryError && <p role="alert">{status.retryError}</p>}
         <label className="codex-retry-toggle"><input type="checkbox" checked={status.retry.enabled} disabled={!!busy}

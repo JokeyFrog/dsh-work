@@ -102,3 +102,19 @@ test('custom SVG export explains the optional dependency and preserves previous 
     call('export-wechat'); const updated = await readFile(join(wx,'images','hero.png')); assert.equal(updated.subarray(1,4).toString(),'PNG'); assert.notDeepEqual(updated,old)
   }
 })
+
+test('Codex asset generation delegates to the host adapter and standalone mode never starts an old CLI', async t => {
+  const {dir, call} = await fixture(t)
+  const { generateSlotAsset } = await import('../studio-engine/core/operations.mjs')
+  const image = await readFile(join(kit, 'template', 'collector', 'assets', 'hero.png'))
+  const calls = []
+  const result = await generateSlotAsset({ dir, slot: 'hero', prompt: '提灯精灵', count: 1, provider: 'codex',
+    codexGenerate: async input => { calls.push(input); return { image, tokens: null, model: 'selected-responses' } } })
+  assert.equal(result.provider, 'codex')
+  assert.equal(result.model, 'selected-responses')
+  assert.equal(result.candidates.length, 1)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].workDir, /codex-runs/u)
+  const rejected = call('generate-asset', ['--slot', 'hero', '--prompt', 'test', '--provider', 'codex'], 1, { OPENAI_API_KEY: '' })
+  assert.match(JSON.stringify(rejected), /DSH/u)
+})

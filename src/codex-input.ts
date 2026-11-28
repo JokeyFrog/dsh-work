@@ -2,6 +2,7 @@ import type { WorkerImage } from "./types.js";
 
 /** Event APIs come from the installed DSH SDK. */
 export interface CodexInputSdk {
+  builtinModels?: import("./dsh-codex-model.js").BuiltinModels;
   parseSessionReferenceText?(text: string): { text: string; references: { sessionId: string; label?: string }[] };
   appendRecord(session: any, type: string, data: unknown): unknown;
   emitAgentEvent?(ctx: any, agent: any, name: string, data: unknown): void;
@@ -10,6 +11,38 @@ export interface CodexInputSdk {
 /** DSH-generated rules and runtime notices are not native user input. */
 export function codexUserMessage(message: any): boolean {
   return message.role === "user" && (!message.source || message.source.kind === "user");
+}
+
+/** Supply visible dialogue since this CLI last completed a turn, only at an explicit switch. */
+export function switchHistory(session: any, harness: "codex", resume: boolean): string | undefined {
+  const log = session.snapshotEvents();
+  const boundary = log.findLastIndex((e: any) => e.type === "plugin:amr-codex/selection" && e.data?.inheritHistory);
+  if (boundary < (session.inheritedEventCount ?? 0) || log[boundary].data.harness !== harness) return;
+  const threadEvent = "plugin:amr-" + harness + "/thread";
+  let nativeTurn: number | undefined, lastCompleted = -1;
+  for (let i = 0; resume && i < log.length; i++) {
+    const { type, data } = log[i];
+    if (type === threadEvent) nativeTurn = data.turn;
+    if (type === "turn/end" && nativeTurn !== undefined && nativeTurn === data.turn && data.reason?.kind === "completed")
+      lastCompleted = i;
+  }
+  if (lastCompleted >= boundary) return;
+  // Prefer recent messages within a bounded transfer. Files and tool results are never reopened.
+  const messages: { role: string; text: string }[] = [];
+  let remaining = 24000;
+  for (let i = boundary - 1; i > lastCompleted && remaining > 0; i--) {
+    const event = log[i];
+    const message = event.type === "user/message" && codexUserMessage(event.data) ? event.data :
+      event.type === "assistant/message" && event.data.message?.role === "assistant" ? event.data.message : undefined;
+    if (!message) continue;
+    const text = message.content?.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
+    if (!text) continue;
+    const excerpt = text.length > remaining ? "…" + text.slice(text.length - remaining + 1) : text;
+    messages.push({ role: message.role, text: excerpt });
+    remaining -= excerpt.length + 32;
+  }
+  // An empty transfer still marks the first turn after an explicit switch.
+  return messages.length ? "以下是当前对话切换 CLI 前的历史摘录，仅作上下文。当前请求和工具授权以本轮为准。\n" + JSON.stringify(messages.reverse()) : "";
 }
 
 // The Codex port bypasses DSH pre-step. Expand only mentions in this direct user message
@@ -40,6 +73,7 @@ export async function codexInput(
   reference?: { agent: any; parse: CodexInputSdk["parseSessionReferenceText"] },
 ) {
   const images: WorkerImage[] = [], submitted: string[] = [];
+  const attachments: { index: number; path: string; name: string }[] = [];
   const orderedInputs: Record<string, unknown>[] = [];
   for (const message of messages.filter(codexUserMessage)) {
     const texts: string[] = [];
@@ -58,6 +92,7 @@ export async function codexInput(
       else if (block.type === "file" || block.type === "image") {
         const path = block.type === "file" ? ctx.attachments.fileHostPath(block.attachment) : (ctx.attachments.imageHostPath?.(block.attachment) ?? block.attachment.attachmentId);
         if (!path) throw Error("无法取得附件的本机路径：" + block.attachment.name);
+        attachments.push({ index: orderedInputs.length, path, name: block.attachment.name ?? "attachment" });
         text = path;
       } else continue;
       texts.push(text);
@@ -65,5 +100,5 @@ export async function codexInput(
     }
     if (texts.length) submitted.push(texts.join("\n"));
   }
-  return { prompt: submitted.join("\n\n"), images, orderedInputs };
+  return { prompt: submitted.join("\n\n"), images, orderedInputs, attachments };
 }

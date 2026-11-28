@@ -20,6 +20,8 @@ parser.add_argument('--memory-center-only', action='store_true')
 parser.add_argument('--session-reference-only', action='store_true')
 parser.add_argument('--native-chat-only', action='store_true')
 parser.add_argument('--codex-runtime-only', action='store_true')
+parser.add_argument('--codex-header-only', action='store_true')
+parser.add_argument('--codex-model-only', action='store_true')
 parser.add_argument('--conversation-cli-only', action='store_true')
 parser.add_argument('--native-chat-audit-only', action='store_true')
 parser.add_argument('--base-url', default='http://127.0.0.1:4324')
@@ -150,6 +152,22 @@ with sync_playwright() as p:
         assert not errors, errors
         browser.close()
         print(json.dumps(result,ensure_ascii=False))
+        sys.exit(0)
+
+    if args.codex_model_only:
+        from codex_model_browser import verify_codex_model
+        result = verify_codex_model(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0)
+
+    if args.codex_header_only:
+        from codex_header_browser import verify_codex_header
+        result = verify_codex_header(page, base, out)
+        assert not errors, errors
+        browser.close()
+        print(json.dumps(result, ensure_ascii=False))
         sys.exit(0)
 
     if args.codex_runtime_only:

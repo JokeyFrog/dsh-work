@@ -5,6 +5,7 @@ export interface GameStudioToolsOptions {
   packageRoot: string;
   ctx: any;
   isAllowedAgent: (agentId: string) => boolean;
+  generateCodexAsset?: (agent: any, input: import("./codex-studio-generation.js").StudioCodexInput) => Promise<unknown>;
   onStudioEvent?: (event: import("./game-center.js").StudioLifecycleEventInput) => Promise<unknown> | unknown;
 }
 
@@ -184,6 +185,8 @@ export class GameStudioTools {
             dir, slot: v.slot, prompt: v.prompt, count: v.count ?? 2, quality: v.quality ?? "medium",
             provider: v.provider ?? "auto", referencePath: v.reference,
             attachments: this.opts.ctx?.attachments, openaiApiKey, openaiBaseUrl: process.env.OPENAI_BASE_URL,
+            codexGenerate: this.opts.generateCodexAsset ? (input: import("./codex-studio-generation.js").StudioCodexInput) =>
+              this.opts.generateCodexAsset!(exec.agent, input) : undefined,
             signal: exec?.signal,
           });
         },

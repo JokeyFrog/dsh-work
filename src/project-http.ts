@@ -74,9 +74,14 @@ export async function projectRoute(
     if (handoff !== w.platformHandoff || scope !== w.memoryOwner) throw Error("平台身份已变化");
     return handoff.status;
   }
-  if (!read && route === "sessions/harness") {
+  if (!read && route === "sessions/harness/models") {
     const { sessionId } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/) }).strict().parse(await readInput());
-    return { selection: await w.host.conversationHarness?.(sessionId) ?? null };
+    return { menu: await w.host.conversationModelMenu?.(sessionId) ?? null };
+  }
+  if (!read && route === "sessions/harness") {
+    const { sessionId, forHarness } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/),
+      forHarness: z.enum(["dsh", "codex", "current", "selection"]).optional() }).strict().parse(await readInput());
+    return { selection: await w.host.conversationHarness?.(sessionId, forHarness) ?? null };
   }
   if (!read && route === "sessions/harness/files") {
     const file = z.object({ attachmentId: z.string().regex(/^sha256:[a-f0-9]{64}$/), bytes: z.number().int().nonnegative(),
@@ -85,9 +90,10 @@ export async function projectRoute(
     return { paths: await w.host.codexFilePaths?.(sessionId, files) ?? [] };
   }
   if (!read && route === "sessions/harness/select") {
-    const { sessionId, harness } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), harness: z.enum(["dsh", "codex"]) }).strict().parse(await readInput());
+    const { sessionId, harness, model } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), harness: z.enum(["dsh", "codex"]),
+      model: z.object({ provider: z.string().min(1).max(256), model: z.string().min(1).max(256) }).strict().optional() }).strict().parse(await readInput());
     if (!w.host.selectConversationHarness) throw Error("当前宿主不支持对话 CLI 切换");
-    return { selection: await w.host.selectConversationHarness(sessionId, harness) };
+    return { selection: await w.host.selectConversationHarness(sessionId, harness, model) };
   }
   if(!read && route==="controller/segments")return controllerSegments(w,z.object({before:text.optional()}).strict().parse(await readInput()).before);
   if (!read && route === "controller/transcript") return controllerTranscript(w,z.object({

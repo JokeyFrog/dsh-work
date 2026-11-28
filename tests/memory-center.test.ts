@@ -320,3 +320,30 @@ test('each selected project receives its own installation conversation and works
   assert.deepEqual(calls.map(c=>c.p.workspaceId),['workspace-one','workspace-two']);
   assert.equal(new Set(calls.map(c=>c.id)).size,2); assert.equal(request.jobs?.length,2);
 });
+
+test('Codex native MCP checks both the workbench user and platform identity on every request', async t => {
+  const { center, w, project, root } = await fixture();
+  center.stop();
+  t.after(() => center.stop());
+  Object.assign(w, { memoryOwner: 'platform-user' });
+  const target = { id: project.id, workspaceId: project.target.workspaceId, path: root };
+  const server = { id: 'wiki', alias: 'wiki', url: 'http://memory.test/mcp' };
+  await mkdir(join(root, '.dsh'), { recursive: true });
+  await writeFile(join(root, '.dsh/memory-center.json'), JSON.stringify({ version: 1, servers: [server] }));
+  await writeFile(join(root, 'memory-installs.json'), JSON.stringify([{ id: 'one', owner: 'platform-user', state: 'completed', projects: [target], mcpIds: ['wiki'], results: [{ projectId: project.id, kind: 'mcp', status: 'installed', ...server }] }]));
+  const agent = { id: 'conversation' };
+  const ctx = { agents: { get: () => agent }, workspaceRegistry: { list: () => [{ id: 'workspace-one', sessionIds: [agent.id] }] }, workingDirectory: { ensure: async () => root } };
+  const tools = new MemoryTools(w, ctx);
+  const calls: unknown[] = [];
+  center.rpc = async (...args: any[]) => { calls.push(args); return { tools: [] }; };
+  const services = await tools.nativeServices(agent, signal());
+  assert.equal(services.length, 1);
+  assert.deepEqual(await services[0]!.rpc('tools/list', {}, signal()), { tools: [] });
+  assert.equal((calls[0] as any[])[5], 'platform-user');
+  Object.assign(w, { memoryOwner: 'different-user' });
+  await assert.rejects(services[0]!.rpc('tools/list', {}, signal()), /账号已变化/);
+  Object.assign(w, { memoryOwner: 'platform-user' });
+  w.s.account!.username = 'different-local-user';
+  await assert.rejects(services[0]!.rpc('tools/list', {}, signal()), /授权已撤销/);
+  assert.equal(calls.length, 1);
+});

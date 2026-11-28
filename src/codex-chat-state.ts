@@ -1,16 +1,22 @@
+import type { TurnPlanStep } from "./codex-protocol.generated.js";
+import { codexProjectionKey } from "./codex-projection-key.js";
 /** UI-only projection of native app-server items. Original items remain in the session log. */
 export interface CodexItemState {
   item: any;
   status: "running" | "settled" | "interrupted";
+  threadId?: string;
   nativeMessage?: { seq: number; messageId: string; time: number };
 }
 export function reduceCodexItem(previous: CodexItemState | undefined, event: { method: string; params?: any }): CodexItemState {
   const p = event.params ?? {};
-  let item = { ...(previous?.item ?? { id: p.itemId }) };
+  let item = { ...(previous?.item ?? { id: codexProjectionKey(event) }) };
   let status = previous?.status ?? "running";
   if (event.method === "item/started" || event.method === "item/completed") {
     item = { ...item, ...p.item };
     status = event.method === "item/completed" ? "settled" : "running";
+    if (p.item?.type === "enteredReviewMode") item = { id: item.id, type: "activity", label: "开始代码审查", text: p.item.review };
+    if (p.item?.type === "exitedReviewMode") item = { id: item.id, type: "activity", label: "代码审查完成" };
+    if (p.item?.type === "contextCompaction") item = { id: item.id, type: "activity", label: status === "settled" ? "上下文压缩完成" : "正在压缩上下文" };
   } else if (event.method === "item/agentMessage/delta") {
     item.type = "agentMessage";
     item.text = (item.text ?? "") + p.delta;
@@ -19,7 +25,30 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item.text = (item.text ?? "") + p.delta;
   } else if (event.method === "turn/plan/updated") {
     item.type = "plan";
-    item.text = [p.explanation, ...(p.plan ?? []).map((step: any) => `${step.status === "completed" ? "✓" : step.status === "inProgress" ? "→" : "○"} ${step.step}`)].filter(Boolean).join("\n\n");
+    item.text = [p.explanation, ...(p.plan ?? []).map((step: TurnPlanStep) => `${step.status === "completed" ? "✓" : step.status === "inProgress" ? "→" : "○"} ${step.step}`)].filter(Boolean).join("\n\n");
+  } else if (event.method === "amr/warning") {
+    item = { id: item.id, type: "warning", label: p.label, text: p.text, count: (item.count ?? 0) + 1 };
+    status = "settled";
+  } else if (event.method === "amr/turn-diff-gzip") {
+    item = { id: item.id, type: "turnDiff", gzip: p.gzip };
+    status = "settled";
+  } else if (event.method === "turn/diff/updated") {
+    item = { id: item.id, type: "turnDiff", text: p.diff };
+    status = "settled";
+  } else if (event.method === "thread/goal/updated" || event.method === "thread/goal/cleared") {
+    item = { id: item.id, type: "activity", label: "线程目标", text: p.goal?.objective ?? "目标已清除", detail: p.goal?.status };
+  } else if (event.method === "hook/started" || event.method === "hook/completed") {
+    item = { id: item.id, type: "activity", label: p.run?.eventName ?? "Codex Hook", text: p.run?.statusMessage, detail: p.run?.status };
+  } else if (event.method === "item/autoApprovalReview/started" || event.method === "item/autoApprovalReview/completed") {
+    item = { id: item.id, type: "activity", label: "权限审查", text: p.review?.rationale, detail: p.review?.status };
+  } else if (event.method === "model/rerouted") {
+    item = { id: item.id, type: "activity", label: "模型切换", text: [p.fromModel, p.toModel].join(" → ") };
+  } else if (event.method === "item/fileChange/patchUpdated") {
+    item.type = "fileChange";
+    item.changes = p.changes;
+  } else if (event.method === "item/fileChange/outputDelta") {
+    item.type = "fileChange";
+    item.output = (item.output ?? "") + p.delta;
   } else if (event.method === "item/mcpToolCall/progress") {
     item.progress = p.message;
   } else if (event.method === "amr/plan-completed") {
@@ -37,9 +66,9 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
   } else if (event.method === "amr/media") {
     item.preview = p.image;
   } else if (event.method === "amr/settled") {
-    return { item, status: "settled", nativeMessage: p };
+    return { ...previous, item, status: "settled", nativeMessage: p };
   } else if (event.method === "amr/interrupted" && status === "running") status = "interrupted";
-  return { item, status, ...(previous?.nativeMessage ? { nativeMessage: previous.nativeMessage } : {}) };
+  return { item, status, threadId: p.threadId ?? previous?.threadId, ...(previous?.nativeMessage ? { nativeMessage: previous.nativeMessage } : {}) };
 }
 
 /** Only embedded raster images are previewed; no SVG, remote fetch or executable URL. */
@@ -47,10 +76,14 @@ export function codexImages(item: any): { src: string; alt: string }[] {
   const blocks = item.type === "mcpToolCall" ? item.result?.content ?? []
     : item.type === "imageGeneration" && item.result ? [{ type: "image", mimeType: "image/png", data: item.result.replace(/^data:image\/png;base64,/, "") }]
     : item.preview ? [{ type: "image", ...item.preview }] : [];
+  return chatImages(blocks, index => item.type === "mcpToolCall" ? `${item.server}/${item.tool} · 图片 ${index + 1}` : item.type === "imageView" ? `查看图片 · ${item.path}` : "Codex 生成图片");
+}
+
+export function chatImages(blocks: any[], alt: (index: number) => string): { src: string; alt: string }[] {
   return blocks.flatMap((block: any, index: number) =>
     block.type === "image" && /^image\/(png|jpeg|gif|webp)$/.test(block.mimeType) &&
       typeof block.data === "string" && block.data.length > 0 && block.data.length <= 16 * 1024 * 1024 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(block.data)
-      ? [{ src: `data:${block.mimeType};base64,${block.data}`, alt: item.type === "mcpToolCall" ? `${item.server}/${item.tool} · 图片 ${index + 1}` : item.type === "imageView" ? `查看图片 · ${item.path}` : "Codex 生成图片" }] : []);
+      ? [{ src: `data:${block.mimeType};base64,${block.data}`, alt: alt(index) }] : []);
 }
 
 /** The native UI's tool argument reader is presentation-only, never an executor. */

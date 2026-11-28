@@ -83,8 +83,10 @@ def verify_codex_runtime(page, base, out):
     sample = page.request.get(base + '/amr-test-work/api/codex-runtime/status').json()
     for os, path in [('win32', r'C:\DSH\codex-cli\bin\codex.exe'), ('darwin', '/Users/test/DSH/codex-cli/bin/codex')]:
         current = dict(sample, platform=os, cli={'installable': True, 'health': 'broken' if os == 'darwin' else 'missing', **({'path': path} if os == 'darwin' else {})})
-        def status_route(route):
-            route.fulfill(json=current)
+        def settings_route(route):
+            route.fulfill(json={key: value for key, value in current.items() if key != 'cli'})
+        def cli_route(route):
+            route.fulfill(json=current['cli'])
         calls = []
         def install_route(route):
             calls.append(route.request.post_data_json)
@@ -93,7 +95,8 @@ def verify_codex_runtime(page, base, out):
             else:
                 current['cli'] = {'path': path, 'installable': False, 'health': 'ready', 'version': '0.169.0', 'origin': 'managed'}
                 route.fulfill(json=current)
-        page.route('**/api/codex-runtime/status', status_route)
+        page.route('**/api/codex-runtime/settings', settings_route)
+        page.route('**/api/codex-runtime/cli', cli_route)
         page.route('**/api/codex-runtime/install', install_route)
         page.reload()
         button = section.get_by_role('button', name='修复 Codex CLI' if os == 'darwin' else '安装 Codex CLI')
@@ -104,7 +107,8 @@ def verify_codex_runtime(page, base, out):
         expect(button).to_have_count(0)
         assert calls == [{}, {}]
         page.screenshot(path=str(out / ('codex-cli-settings-' + os + '.png')), full_page=True)
-        page.unroute('**/api/codex-runtime/status', status_route)
+        page.unroute('**/api/codex-runtime/settings', settings_route)
+        page.unroute('**/api/codex-runtime/cli', cli_route)
         page.unroute('**/api/codex-runtime/install', install_route)
     snapshot = page.request.get(base + '/amr-test-work/api/state').json()
     snapshot['runs'] = [{'id':'model-wait-run', 'todoIds': [], 'target': {'kind':'local','workspaceId':'fixture','name':'等待验收项目','path':'/fixture'}, 'state':'running', 'harness':'codex', 'modelWaiting':True, 'createdAt':1}]

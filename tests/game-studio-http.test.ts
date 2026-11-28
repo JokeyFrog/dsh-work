@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync, unzipSync } from 'fflate';
@@ -19,11 +19,21 @@ test('Work admission precedes game routes; kits, embedded demos and project file
 
   let target: { kind: 'local'; path: string; workspaceId: string } = { kind: 'local', path: source, workspaceId: 'open' };
   let opened = true;
+  const assistant = { name: 'fixture', provider: 'responses', model: 'image-model', path: workspace };
+  const image = await readFile(resolve('studio-engine/template/collector/assets/hero.png'));
+  const generated: unknown[] = [];
   const work = {
+    host: {
+      studioCodexAvailable: async (selected: unknown) => selected === assistant,
+      generateStudioAsset: async (selected: unknown, input: unknown) => {
+        generated.push({ selected, input });
+        return { image, model: 'image-model', tokens: null, seconds: 1 };
+      },
+    },
     s: {
       account: { username: 'owner' },
       projects: [
-        { id: 'game', get target() { return target; } },
+        { id: 'game', assistant, get target() { return target; } },
         { id: 'control', controller: {}, target },
         { id: 'cloud', target: { kind: 'cloud' } },
       ],
@@ -84,6 +94,12 @@ test('Work admission precedes game routes; kits, embedded demos and project file
   const listedJson = await listed.json();
   assert.equal(listedJson.games.length, 1);
   assert.equal(listedJson.games[0].title, '提灯测试');
+  assert.equal(listedJson.env.codex, true);
+  const asset = await post('generate-asset', { projectId: 'game', gamePath: 'lantern', slot: 'hero', prompt: '提灯精灵', count: 1, provider: 'codex' });
+  assert.equal(asset.status, 200);
+  assert.equal((await asset.json()).model, 'image-model');
+  assert.equal(generated.length, 1);
+  assert.equal((generated[0] as any).selected, assistant);
 
   const built = await post('build', { projectId: 'game', gamePath: 'lantern', note: '第二版' });
   assert.equal(built.status, 200);

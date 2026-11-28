@@ -1,13 +1,20 @@
+import type { ReviewStartParams, ThreadCompactStartParams } from "./codex-protocol.generated.js";
+import type { CodexSessionCommand } from "./codex-session-command.js";
+import { UnsupportedCodexRequest } from "./codex-client-request.js";
+import type { NativeMemoryService } from './native-memory-mcp.js';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
 import { codexDiagnostic, codexDiagnosticValue } from "./codex-diagnostics.js";
+import { codexContextWindow, writeCodexModelCatalog } from "./codex-model-catalog.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
 import type { Host, WorkerImage } from "./types.js";
-import { CodexRuntime, powershellEnvironment } from "./codex-runtime.js";
+import { CodexRuntime, powershellEnvironment, type CodexShellLaunch } from "./codex-runtime.js";
+import { archiveStoredThread, setThreadArchived } from "./codex-thread-archive.js";
+import { CodexTerminals } from "./codex-terminals.js";
 import packageInfo from "../package.json" with { type: "json" };
 
 export type CodexNotification = { method: string; params?: any };
@@ -23,6 +30,8 @@ function textAndImages(prompt: string, images: WorkerImage[]) {
   ];
 }
 type Outcome = Awaited<ReturnType<Host["observe"]>>;
+const initializeParams = { clientInfo: { name: "amr_test_work", title: "AMR Test Work", version: packageInfo.version }, capabilities: { experimentalApi: true } };
+
 type Pending = {
   resolve: (value: any) => void;
   reject: (error: Error) => void;
@@ -34,6 +43,7 @@ export async function codexExecutable(managedRoot?: string) {
 }
 
 export interface CodexHarnessInput {
+  command?: CodexSessionCommand;
   id: string;
   sessionId?: string;
   dshSessionId?: string;
@@ -44,8 +54,9 @@ export interface CodexHarnessInput {
   images: WorkerImage[];
   nativeInputs?: Record<string, unknown>[];
   orderedInputs?: Record<string, unknown>[];
+  resumeAfterSwitch?: boolean;
   message(text: string): void;
-  finished(outcome: Outcome): Promise<void>;
+  finished(outcome: Outcome, nativeTurn?: { id: string; status: string }): Promise<void>;
   delta?: (text: string) => void;
   signal?: AbortSignal;
   notification?: (event: CodexNotification) => void;
@@ -53,33 +64,103 @@ export interface CodexHarnessInput {
   thread?: { id: string; fork?: boolean; lastTurnId?: string; defaultEffort?: string | null };
   threadReady?: (id: string, defaultEffort: string | null) => Promise<void>;
   policy?: CodexPolicy;
+  memory?: NativeMemoryService[];
+}
+
+interface LiveClient {
+  begin(input: CodexHarnessInput, shell?: CodexShellLaunch): Promise<CodexRun>;
+  dispose(): void;
+  fingerprint: string;
+  shell?: CodexShellLaunch;
+  contextWindow: number;
+  supportsModel(model: CodexModel): boolean;
+  model(): string;
+  hasBackgroundWork(): boolean;
+  idle(): boolean;
+  archive(): Promise<void>;
+  thread(): NonNullable<CodexHarnessInput["thread"]>;
 }
 
 /** A persistent, unmodified app-server per DSH conversation; Codex owns its live harness. */
 export class CodexHarness {
-  private clients = new Map<string, { begin(input: CodexHarnessInput): Promise<CodexRun>; dispose(): void; fingerprint: string; idle(): boolean; thread(): NonNullable<CodexHarnessInput["thread"]> }>();
+  private clients = new Map<string, LiveClient>();
+  private starting = new Map<string, AbortController>();
   private disposers = new Set<() => void>();
   constructor(private options: { home?: string; runtime?: CodexRuntime } = {}) {}
   dispose() { for (const dispose of this.disposers) dispose(); }
   release(sessionId: string) {
+    this.starting.get(sessionId)?.abort();
     const client=this.clients.get(sessionId);
     this.clients.delete(sessionId);
     client?.dispose();
   }
 
+  async setArchived(root: string, sessionKey: string, threadId: string, archived: boolean) {
+    const client = this.clients.get(sessionKey);
+    if (archived && client?.thread().id === threadId) {
+      await client.archive();
+      client.dispose();
+      return;
+    }
+    const launch = await (this.options.runtime?.cliLaunch() ?? codexLaunch({ managedRoot: root }));
+    const env = this.options.home ? { ...launch.env, CODEX_HOME: this.options.home } : launch.env;
+    const child = spawn(launch.command, [...launch.args, "app-server", "--listen", "stdio://"], {
+      cwd: root, env, stdio: "pipe", windowsHide: true,
+    });
+    const abort = new AbortController();
+    const dispose = () => abort.abort();
+    this.disposers.add(dispose);
+    try {
+      await archiveStoredThread(child, threadId, archived, initializeParams, AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]));
+    } finally {
+      this.disposers.delete(dispose);
+      stopCodexProcess(child);
+    }
+  }
+
   async start(initial: CodexHarnessInput): Promise<CodexRun> {
+    const key = initial.sessionId;
+    if (key && this.starting.has(key)) throw Error("Codex CLI 上一轮尚未结束");
+    const pending = new AbortController();
+    const stop = () => pending.abort();
+    if (key) this.starting.set(key, pending);
+    this.disposers.add(stop);
+    try {
+      const signal = initial.signal ? AbortSignal.any([initial.signal, pending.signal]) : pending.signal;
+      return await this.startClient({ ...initial, signal });
+    } finally {
+      this.disposers.delete(stop);
+      if (key) this.starting.delete(key);
+    }
+  }
+
+  private async startClient(initial: CodexHarnessInput): Promise<CodexRun> {
     initial.signal?.throwIfAborted();
     if (!/^[\w-]+$/.test(initial.id)) throw Error("Codex CLI 任务标识无效");
     const key = initial.sessionId;
-    const runtime = await this.options.runtime?.launch();
+    const cached = key ? this.clients.get(key) : undefined;
+    if (cached && !cached.idle()) throw Error("Codex CLI 上一轮尚未结束");
+    const runtime = await this.options.runtime?.launch(cached?.shell, initial.signal);
+    initial.signal?.throwIfAborted();
+    const preference = this.options.runtime?.cliPreference ?? [process.env.AMR_CODEX_BIN];
+    const fingerprint = JSON.stringify([preference, runtime?.fingerprint, initial.memory?.map(s => [s.name, s.binding])]);
+    const sameRuntime = cached?.fingerprint === fingerprint;
+    const contextWindow = codexContextWindow(initial.model);
+    if (cached && sameRuntime) {
+      const sameWindow = cached.contextWindow === contextWindow;
+      if (sameWindow && cached.supportsModel(initial.model)) {
+        cached.shell = runtime;
+        return cached.begin(initial, runtime);
+      }
+      const expandingCurrentModel = cached.model() === initial.model.model && contextWindow > cached.contextWindow;
+      if (!initial.resumeAfterSwitch && !sameWindow && !expandingCurrentModel)
+        throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
+    }
     const launch = await (this.options.runtime?.cliLaunch() ?? codexLaunch({ managedRoot: initial.root }));
-    const fingerprint = JSON.stringify([launch.executable, runtime?.fingerprint]);
-    const cached = key && this.clients.get(key);
-    if (cached && cached.fingerprint === fingerprint) return cached.begin(initial);
+    initial.signal?.throwIfAborted();
     if (cached) {
       if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束，运行环境设置将在下一轮生效");
       initial = { ...initial, thread: initial.thread ?? cached.thread() };
-      cached.dispose();
     }
     const childTurns = new Map<string, string>();
     const lifetime = new AbortController();
@@ -109,24 +190,51 @@ export class CodexHarness {
           try { observer?.({ method: "amr/retry503", params: { threadId: thread, turnId: nativeTurn, waiting, waitId, ...details } }); } catch {}
         },
       };
-    });
+    }, initial.memory);
     const config: Record<string, unknown> = {
-      model_provider: "amr_dsh", model: initial.model.model,
+      model_provider: "amr_dsh", model: initial.model.model, model_context_window: contextWindow,
       "model_providers.amr_dsh": {
         name: "DSH Responses", base_url: relay.url, wire_api: "responses",
         env_key: "AMR_CODEX_RELAY_TOKEN", requires_openai_auth: false,
         supports_websockets: false,
       },
-      ...(initial.model.contextWindow ? { model_context_window: initial.model.contextWindow } : {}),
     };
+    for (const service of initial.memory ?? []) {
+      config['mcp_servers.' + service.name] = {
+        url: new URL('/mcp/' + service.name, relay.url).href, bearer_token_env_var: 'AMR_PROJECT_MCP_TOKEN',
+        ...(service.toolTimeoutSeconds ? {tool_timeout_sec: service.toolTimeoutSeconds} : {}),
+      };
+    }
     const env: NodeJS.ProcessEnv = { ...(runtime?.shell ? powershellEnvironment(launch.env, runtime.shell.path) : launch.env), AMR_CODEX_RELAY_TOKEN: relay.token };
+    if (relay.memoryToken) env.AMR_PROJECT_MCP_TOKEN = relay.memoryToken;
     if (this.options.home) env.CODEX_HOME = this.options.home;
+    if (initial.signal?.aborted) {
+      relay.close();
+      initial.signal.throwIfAborted();
+    }
     let child: ChildProcessWithoutNullStreams;
+    let catalog: Awaited<ReturnType<typeof writeCodexModelCatalog>> | undefined;
     try {
-      child = spawn(launch.command, [...launch.args, "app-server", "--listen", "stdio://", ...Object.entries(config).flatMap(([k,v]) => ["-c", k + "=" + toml(v)])], {
+      catalog = await writeCodexModelCatalog(initial.model);
+      initial.signal?.throwIfAborted();
+      config.model_catalog_json = catalog.path;
+      const args = Object.entries(config).flatMap(([k, v]) => ["-c", k + "=" + toml(v)]);
+      if (cached) {
+        if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束");
+        if (sameRuntime && !initial.resumeAfterSwitch && cached.hasBackgroundWork())
+          throw Error("应用上下文容量需要重新加载 Codex 模型目录，请等后台任务结束后再发送，或新建对话");
+        cached.dispose();
+      }
+      child = spawn(launch.command, [...launch.args, "app-server", "--listen", "stdio://", ...args], {
         cwd: initial.cwd, env, stdio: "pipe", windowsHide: true,
       });
-    } catch { relay.close(); throw Error("Codex CLI 启动失败"); }
+      const { remove } = catalog;
+      child.once("close", () => { void remove().catch(() => {}); });
+    } catch (error) {
+      relay.close();
+      await catalog?.remove();
+      throw error;
+    }
     let input = initial, abort = new AbortController();
     let terminal = false, submitted = false, closed = false, disposing = false;
     let nextId = 1, buffer = "", threadId = "", turnId = "";
@@ -138,6 +246,7 @@ export class CodexHarness {
     let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let disposeTimer: ReturnType<typeof setTimeout> | undefined;
+    let reviewStart: Promise<{ turn: { id: string } }> | undefined;
     const pending = new Map<number, Pending>();
     const interactions = new Map<string | number, AbortController>();
     const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
@@ -149,9 +258,18 @@ export class CodexHarness {
       pending.set(id, {resolve, reject, timer});
       send({id, method, params});
     });
+    const rosters = this.options.runtime?.terminals, owner = initial.dshSessionId;
+    const terminals = new CodexTerminals(request);
     const stop = () => {
       if (closed) return;
       closed = true;
+      if (owner && rosters?.get(owner) === terminals) {
+        rosters.delete(owner);
+        try { input.notification?.({ method: "amr/disconnected", params: { threadId } }); } catch {}
+        for (const [childId, nativeTurnId] of childTurns) {
+          try { observers.get(nativeTurnId)?.({ method: "amr/child-offline", params: { threadId: childId } }); } catch {}
+        }
+      }
       clearTimeout(cancelTimer); clearTimeout(disposeTimer);
       lifetime.abort(); abort.abort(); relay.close();
       for (const p of pending.values()) { clearTimeout(p.timer); p.reject(Error("Codex CLI 已退出")); }
@@ -163,7 +281,7 @@ export class CodexHarness {
       if (key && this.clients.get(key)?.dispose === dispose) this.clients.delete(key);
       this.disposers.delete(dispose);
     };
-    const finish = (outcome: Outcome): Promise<void> => {
+    const finish = (outcome: Outcome, nativeTurn?: { id: string; status: string }): Promise<void> => {
       if (finishing) return finishing;
       terminal = true;
       clearTimeout(cancelTimer);
@@ -171,7 +289,7 @@ export class CodexHarness {
       abort.abort();
       const completing = input;
       finishing = (async () => {
-        try { await completing.finished(outcome); }
+        try { await completing.finished(outcome, nativeTurn); }
         finally { resolveSettled(); if (!key || disposing || outcome.state === "unknown" || closed) stop(); }
       })();
       return finishing;
@@ -229,7 +347,12 @@ export class CodexHarness {
               : code === "CALLER_NOT_LIVE" ? "CALLER_NOT_LIVE：原 DSH 会话已失效，请在仍活动的会话重新发起审批。"
               : code === "DELEGATED_CALLER" ? "DELEGATED_CALLER：DSH 子代理不能直接申请人工审批，请交由父代理发起。"
               : "check the DSH client connection and user-question service before retrying.";
-            send({id:message.id,error:cancelled
+            if (error instanceof UnsupportedCodexRequest && message.method === "mcpServer/elicitation/request") {
+              try { input.notification?.({ method: "warning", params: { threadId: message.params?.threadId ?? null, message: error.message } }); } catch {}
+            }
+            send({id:message.id,error:error instanceof UnsupportedCodexRequest
+              ? {code:-32601,message:"Unsupported client interaction"}
+              : cancelled
               ? {code:-32800,message:"Client interaction cancelled"}
               : {code:-32603,message:"Client interaction failed: " + detail}});
           }
@@ -245,17 +368,33 @@ export class CodexHarness {
       if (!parentThread && message.method === "turn/started" && message.params.turn?.id) childTurns.set(message.params.threadId, message.params.turn.id);
       if (!parentThread && message.method === "turn/completed" && childTurns.get(message.params.threadId) === message.params.turn?.id) childTurns.delete(message.params.threadId);
       if (message.method === "turn/started" && parentThread) {
-        turnId = message.params?.turn?.id ?? turnId;
-        if (input.notification) observers.set(turnId,input.notification);
+        // Inline review can announce its internal reviewer with a different turn id.
+        // The review/start acknowledgement identifies the parent completion and cancellation.
+        if (input.command?.name !== "review") turnId = message.params?.turn?.id ?? turnId;
+        if (turnId && input.notification) observers.set(turnId,input.notification);
         interrupt();
       }
       if (message.method === "turn/started" && !parentThread && !terminal && input.notification && typeof message.params?.turn?.id === "string") observers.set(message.params.turn.id, input.notification);
+      if (parentThread && reviewStart && message.method === "turn/completed") {
+        const receipt = await reviewStart;
+        if (message.params.turn?.id !== receipt.turn?.id) return;
+        turnId = receipt.turn.id;
+      }
       const observer = observers.get(message.params?.turnId ?? message.params?.turn?.id) ?? input.notification;
       // Resume/start may publish the previous thread sample before a new turn exists.
       if (message.method !== "thread/tokenUsage/updated" || (parentThread
         ? submitted && !terminal && !!turnId && (!message.params?.turnId || message.params.turnId === turnId)
         : observers.has(message.params?.turnId))) {
         try {
+          terminals.accept(message);
+          const collab = message.params?.item;
+          if (owner && observer && message.method === "item/completed" && collab?.type === "collabAgentToolCall" && collab.tool === "spawnAgent") {
+            for (const id of collab.receiverThreadIds ?? []) {
+              void request("thread/read", { threadId: id, includeTurns: false }).then(({ thread }) => {
+                if (!closed && thread?.agentNickname) observer({ method: "amr/child-name", params: { threadId: id, name: thread.agentNickname } });
+              }).catch(() => {});
+            }
+          }
           const params = message.params;
           observer?.(message.method === "error" ? { ...message, params: { ...params, error: codexDiagnosticValue(params.error, Object.values(input.model.headers)) } }
             : message.method === "turn/completed" && params.turn?.error ? { ...message, params: { ...params, turn: { ...params.turn, error: codexDiagnosticValue(params.turn.error, Object.values(input.model.headers)) } } } : message);
@@ -263,16 +402,19 @@ export class CodexHarness {
       }
       if (message.method === "serverRequest/resolved") interactions.get(message.params?.requestId)?.abort();
       if (terminal || !parentThread || message.params?.turnId && turnId && message.params.turnId !== turnId) return;
+      if (input.command?.name === "review" && message.method === "item/completed" && message.params?.item?.type === "exitedReviewMode")
+        result = message.params.item.review || result;
       if (message.method === "item/completed" && message.params?.item?.type === "agentMessage") {
-        if (message.params.item.phase !== "commentary") result = message.params.item.text || undefined;
+        if (message.params.item.phase !== "commentary" && message.params.item.delivery !== "async") result = message.params.item.text || undefined;
         try { input.message(message.params.item.text ?? ""); } catch {}
       }
       if (message.method === "item/agentMessage/delta" && typeof message.params?.delta === "string") { try { input.delta?.(message.params.delta); } catch {} }
       if (message.method === "turn/completed") {
         const status = message.params?.turn?.status;
         if (turnId && message.params?.turn?.id && message.params.turn.id !== turnId) return;
+        if (input.command?.name === "compact" && status === "completed") result = "Codex 已压缩当前线程的上下文。";
         await finish({state: status === "completed" && !cancelling ? "done" : "failed",result,
-          ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : codexDiagnostic(message.params?.turn?.error ?? "Codex CLI 本轮执行失败，请核对模型连接与工具回执", Object.values(input.model.headers))})});
+          ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : codexDiagnostic(message.params?.turn?.error ?? "Codex CLI 本轮执行失败，请核对模型连接与工具回执", Object.values(input.model.headers))})}, message.params.turn);
       }
     };
     child.stdout.setEncoding("utf8");
@@ -296,21 +438,26 @@ export class CodexHarness {
       if (!terminal) void finish({state:submitted?"unknown":"failed",result,error:codexDiagnostic("Codex CLI 已退出，尚未取得本轮完成回执，请核对执行记录" + (stderr ? "\n" + stderr : ""), Object.values(input.model.headers))}).catch(() => {});
       stop();
     });
-    const begin = async (next: CodexHarnessInput): Promise<CodexRun> => {
+    const begin = async (next: CodexHarnessInput, turnShell = runtime): Promise<CodexRun> => {
       if (finishing) await finishing;
       if (closed || disposing) throw Error("Codex CLI 会话已关闭");
       if (!terminal) throw Error("Codex CLI 上一轮尚未结束");
       next.signal?.throwIfAborted();
-      // 0.147 cannot hot-update a loaded thread's context window. Preserve its live
-      // harness rather than restart it or send a smaller model an oversized history.
-      if(next.model.contextWindow !== initial.model.contextWindow) throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
       input = next; abort = new AbortController();
-      terminal=false; submitted=false; cancelling=false; interruptSent=false; result=undefined; turnId=""; finishing=undefined;
+      reviewStart=undefined; terminal=false; submitted=false; cancelling=false; interruptSent=false; result=undefined; turnId=""; finishing=undefined;
       settled = new Promise<void>(resolve => { resolveSettled = resolve; });
-      relay.updateModel(input.model, threadId);
+      relay.updateModel(input.model, threadId, input.memory);
       input.signal?.addEventListener("abort",cancel,{once:true});
       try {
         await input.threadReady?.(threadId,defaultEffort);
+        if (next === initial && initial.thread && input.notification && !abort.signal.aborted) {
+          // Reconcile persisted goals on resume/fork before the new turn can change them.
+          try {
+            const snapshot = await request("thread/goal/get", { threadId }, 2000);
+            if (snapshot && Object.hasOwn(snapshot, "goal"))
+              input.notification({ method: "amr/goal-snapshot", params: { threadId, goal: snapshot.goal } });
+          } catch { /* A missing goal snapshot or display subscriber cannot block native work. */ }
+        }
         abort.signal.throwIfAborted();
         input.signal?.throwIfAborted();
         if(input.model.effort === undefined && currentEffort !== defaultEffort) {
@@ -322,15 +469,32 @@ export class CodexHarness {
         abort.signal.throwIfAborted();
         input.signal?.throwIfAborted();
         currentEffort=input.model.effort ?? defaultEffort;
-        try { input.notification?.({ method: "amr/runtime", params: { threadId, cli: launch.executable, userAgent, pluginVersion: packageInfo.version, model: input.model.model, effort: currentEffort, contextWindow: input.model.contextWindow, policy: codexTurnPolicy(input.policy, input.cwd), shell: runtime?.shell ?? null, pythonUtf8: runtime?.shell ? true : undefined } }); } catch {}
-        submitted=true;
-        const started = await request("turn/start", {
-          threadId, cwd:input.cwd, model:input.model.model,
-          ...codexTurnPolicy(input.policy, input.cwd),
-          ...(input.model.effort ? {effort:input.model.effort} : {}),
-          input: [...(input.orderedInputs ?? textAndImages(input.prompt, input.images)), ...(input.nativeInputs ?? [])],
-        });
-        turnId=started.turn?.id ?? turnId;
+        try {
+          input.notification?.({ method: "amr/runtime", params: {
+            threadId, cli: launch.executable, pluginVersion: packageInfo.version, model: input.model.model,
+            effort: currentEffort, policy: codexTurnPolicy(input.policy, input.cwd), shell: turnShell?.shell ?? null,
+            ...(userAgent !== undefined ? { userAgent } : {}),
+            ...(input.model.contextWindow !== undefined ? { contextWindow: input.model.contextWindow } : {}),
+            ...(turnShell?.shell ? { pythonUtf8: true } : {}),
+            ...(turnShell?.warning ? { shellWarning: turnShell.warning } : {}),
+          } });
+        } catch {}
+        const settings = { threadId, cwd: input.cwd, model: input.model.model,
+          ...codexTurnPolicy(input.policy, input.cwd), ...(input.model.effort ? { effort: input.model.effort } : {}) };
+        // Review and compact accept a thread id, but no per-turn permission or model overrides.
+        if (input.command) await request("thread/settings/update", settings);
+        abort.signal.throwIfAborted();
+        submitted = true;
+        if (input.command?.name === "compact") {
+          await request("thread/compact/start", { threadId } satisfies ThreadCompactStartParams);
+        } else if (input.command?.name === "review") {
+          reviewStart = request("review/start", { threadId, target: input.command.target, delivery: "inline" } satisfies ReviewStartParams);
+          turnId = (await reviewStart).turn.id;
+        } else {
+          const items = [...(input.orderedInputs ?? textAndImages(input.prompt, input.images)), ...(input.nativeInputs ?? [])];
+          const started = await request("turn/start", { ...settings, input: items });
+          turnId = started.turn?.id ?? turnId;
+        }
         if (input.notification && turnId) observers.set(turnId,input.notification);
         if (input.signal?.aborted) cancel();
         interrupt();
@@ -347,7 +511,7 @@ export class CodexHarness {
     initial.signal?.addEventListener("abort", stop, {once:true});
     try {
       initial.signal?.throwIfAborted();
-      const initialized = await request("initialize",{clientInfo:{name:"amr_test_work",title:"AMR Test Work",version:packageInfo.version},capabilities:{experimentalApi:true}});
+      const initialized = await request("initialize",initializeParams);
       if (typeof initialized?.userAgent === "string") userAgent = initialized.userAgent.slice(0, 256);
       initial.signal?.throwIfAborted();
       send({method:"initialized",params:{}});
@@ -362,15 +526,24 @@ export class CodexHarness {
       initial.signal?.removeEventListener("abort", stop);
       initial.signal?.throwIfAborted();
       threadId=created.thread.id;
+      if (rosters && owner) rosters.set(owner, terminals);
       defaultEffort=initial.thread?.defaultEffort !== undefined ? initial.thread.defaultEffort : created.reasoningEffort ?? null;
       currentEffort=created.reasoningEffort ?? null;
       terminal=true;
-      if(key)this.clients.set(key,{begin,dispose,fingerprint,idle:()=>terminal && !disposing,thread:()=>({id:threadId,defaultEffort,lastTurnId:turnId || undefined})});
+      if (key) this.clients.set(key, {
+        begin, dispose, fingerprint, shell: runtime, contextWindow,
+        supportsModel: catalog.supports, model: () => input.model.model,
+        hasBackgroundWork: () => childTurns.size > 0 || terminals.watching, idle: () => terminal && !disposing,
+        archive: () => setThreadArchived(request, threadId, true),
+        thread: () => ({ id: threadId, defaultEffort, lastTurnId: turnId || undefined }),
+      });
       return await begin(initial);
     } catch(error) {
       initial.signal?.removeEventListener("abort", stop);
       if(!finishing)await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
       stop();
+      if (initial.thread?.fork && error instanceof Error && /session .* is archived/i.test(error.message))
+        throw Error("分叉的来源对话已归档，请先在 DSH 恢复来源对话，再继续此分支");
       throw error;
     }
   }

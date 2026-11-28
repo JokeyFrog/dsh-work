@@ -10,12 +10,18 @@ export type Target =
       name: string;
     };
 export type Action = "answer" | "summarize" | "investigate" | "test" | "change";
-export type Harness = "dsh" | "codex";
+import type { Harness } from "./harness-options.js";
+export type { Harness } from "./harness-options.js";
+export type ModelProviderFilter = { provider: string; name?: string; includeByDefault: boolean; exceptions: string[] };
+export type ConversationModelMenu = { harness: Harness; providers?: ModelProviderFilter[] };
 export type ConversationHarness = {
   harness: Harness;
   source: "project" | "conversation" | "task";
   running: boolean;
   available: Harness[];
+  requiresModel?: Harness[];
+  hasCodexThread?: boolean;
+  modelChoices?: Partial<Record<Harness, CatalogModelChoice[]>>;
   reason?: string;
 };
 export interface Message {
@@ -428,7 +434,10 @@ export interface State {
   syncStatus: "idle" | "syncing" | "error";
   coverage?: string;
 }
+export type CatalogModelChoice = Pick<Model, "provider" | "providerName" | "id" | "name">;
 export interface Model {
+  deploymentDefault?: { reasoningEffort?: string };
+  providerName?: string;
   harnesses?: Harness[];
   reasoning?: { efforts: { id: string; name: string }[]; defaultEffort?: string };
   provider: string;
@@ -455,6 +464,8 @@ export interface Host {
   projectConversations?(target: Extract<Target, { kind: "local" }>, signal: AbortSignal): Promise<{ id: string; title: string; running: boolean }[]>;
   promptProjectConversation?(target: Extract<Target, { kind: "local" }>, sessionId: string, text: string, requestId: string, signal: AbortSignal): Promise<string>;
   models(): Promise<Model[]>;
+  studioCodexAvailable?(assistant: Assistant): Promise<boolean>;
+  generateStudioAsset?(assistant: Assistant, input: import("./codex-studio-generation.js").StudioCodexInput): Promise<{ image: Uint8Array; tokens: number | null; seconds: number; model: string }>;
   openWorkspace(path: string, name: string): Promise<string>;
   renameWorkspace?(id: string, name: string): Promise<void>;
   triage(
@@ -480,8 +491,9 @@ export interface Host {
   dispose?(): void;
   bindProjectHarness?(resolve:(workspaceId:string)=>{harness:Harness;assistant:Assistant}|undefined):void;
   codexFilePaths?(sessionId: string, files: { attachmentId: string; name: string; bytes: number }[]): Promise<string[]>;
-  conversationHarness?(sessionId: string): Promise<ConversationHarness | undefined>;
-  selectConversationHarness?(sessionId: string, harness: Harness): Promise<ConversationHarness>;
+  conversationModelMenu?(sessionId: string): Promise<ConversationModelMenu | undefined>;
+  conversationHarness?(sessionId: string, forHarness?: Harness | "current" | "selection"): Promise<ConversationHarness | undefined>;
+  selectConversationHarness?(sessionId: string, harness: Harness, model?: Pick<Assistant, "provider" | "model">): Promise<ConversationHarness>;
   observe(
     sessionId: string,
   ): Promise<{ state: Run["state"]; result?: string; error?: string }>;

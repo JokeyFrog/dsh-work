@@ -7,7 +7,7 @@ import { CodexHarness, type CodexHarnessInput } from "../src/codex-harness.js";
 import { codexInteraction } from "../src/codex-interactions.js";
 
 // Exercise the public harness/stdio boundary, not its private message handler.
-async function interactionReply(request: NonNullable<CodexHarnessInput["request"]>, options: { method?: string; resolved?: boolean } = {}) {
+async function interactionReply(request: NonNullable<CodexHarnessInput["request"]>, options: { method?: string; resolved?: boolean; notification?: CodexHarnessInput["notification"] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "codex-interaction-errors-"));
   const executable = join(root, "codex.mjs");
   await writeFile(executable, `import { createInterface } from "node:readline";
@@ -23,7 +23,7 @@ createInterface({ input: process.stdin }).on("line", line => {
   if (message.method === "turn/start") {
     send({ id: message.id, result: { turn: { id: "turn" } } });
     send({ method: "turn/started", params: { threadId: "thread", turn: { id: "turn" } } });
-    send({ id: "approval", method: ${JSON.stringify(options.method ?? "item/commandExecution/requestApproval")}, params: { threadId: "thread", turnId: "turn", command: "Write-Output fixture" } });
+    send({ id: "approval", method: ${JSON.stringify(options.method ?? "item/commandExecution/requestApproval")}, params: { threadId: "thread", turnId: "turn", command: "Write-Output fixture", mode: "openai/userVerification", challenge: "PRIVATE_CHALLENGE" } });
     ${options.resolved ? 'send({ method: "serverRequest/resolved", params: { requestId: "approval" } });' : ""}
     return;
   }
@@ -38,6 +38,7 @@ createInterface({ input: process.stdin }).on("line", line => {
       id: "interaction-errors", root, cwd: root,
       model: { model: "fixture", baseURL: "https://unused.invalid", headers: {} },
       prompt: "fixture", images: [], message(text) { reply = text; }, request,
+      notification: options.notification,
       finished: async outcome => { assert.equal(outcome.state, "done"); },
     });
     await run.settled;
@@ -61,10 +62,12 @@ test("failed DSH approvals are reported as interaction failures, not client canc
   assert.doesNotMatch(reply.error.message, /cancelled/i);
 });
 
-test("empty structured confirmations retain the native client cancellation response", { timeout: 10000 }, async () => {
-  const agent = { ctx: { userQuestions: { ask: async () => ({ answers: [] }) } } };
+test("unsupported native requests return method-not-found without opening a question", { timeout: 10000 }, async () => {
+  let questions = 0;
+  const agent = { ctx: { userQuestions: { ask: () => { questions++; } } } };
   const reply = await interactionReply((method, params, signal) => codexInteraction(agent, method, params, signal), { method: "future/confirmation" });
-  assert.deepEqual(reply.error, { code: -32800, message: "Client interaction cancelled" });
+  assert.deepEqual(reply.error, { code: -32601, message: "Unsupported client interaction" });
+  assert.equal(questions, 0);
 });
 
 for (const code of ["ASK_CANCELLED", "ASK_ABORTED"]) {
@@ -120,4 +123,22 @@ test("unknown exception codes and arbitrary credential-bearing values never cros
     message: "Client interaction failed: check the DSH client connection and user-question service before retrying.",
   });
   assert.doesNotMatch(JSON.stringify(reply), /SYNTHETIC_PRIVATE_CODE|SYNTHETIC_CREDENTIAL|Authorization/);
+});
+
+test("native clock replies use whole Unix seconds without accessing the DSH question service", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const reply = await interactionReply((method, params, signal) => codexInteraction({}, method, params, signal), { method: "currentTime/read" });
+  assert.ok(Number.isInteger(reply.result.currentTimeAt));
+  assert.ok(reply.result.currentTimeAt >= before && reply.result.currentTimeAt <= Math.floor(Date.now() / 1000));
+});
+
+test("unavailable device signatures produce a native RPC error and a challenge-free warning", async () => {
+  const warnings: object[] = [];
+  const reply = await interactionReply((method, params, signal) => codexInteraction({}, method, params, signal), {
+    method: "mcpServer/elicitation/request", notification: e => { if (e.method === "warning") warnings.push(e); },
+  });
+  assert.equal(reply.error.code, -32601);
+  assert.equal(warnings.length, 1);
+  assert.match(JSON.stringify(warnings), /设备签名/);
+  assert.doesNotMatch(JSON.stringify([warnings, reply]), /PRIVATE_CHALLENGE/);
 });

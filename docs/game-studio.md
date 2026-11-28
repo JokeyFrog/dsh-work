@@ -45,7 +45,7 @@ node cli.mjs publish-wall ..
 
 - **目录预检**：只读检查当前关联本地项目中的 `wx-minigame/` 或工程根（启动文件、开发者工具游戏类型、配置、4 MiB 本地预警预算、SVG 等）。
 - **单页导出与游戏墙**：在「制作工具」页可将单款游戏导出为离线单页 HTML，或扫描工作区多款已构建游戏合并导出为离线 `game-wall.html`（3D 游戏共享一份 Three.js 运行时）。
-- **素材槽位与 AI 生图**：支持查看槽位缩略图、通过 `OPENAI_API_KEY` 或本机已登录 Codex CLI 为指定槽位生成候选图，选中应用后自动保留历史以便一键退回。
+- **素材槽位与 AI 生图**：支持查看槽位缩略图、通过 `OPENAI_API_KEY`，或工作台配置的 DSH Responses 模型与 Codex CLI 为指定槽位生成候选图，选中应用后自动保留历史以便一键退回。
 - **局域网 / 公网临时预览**：启动只读临时 HTTP 服务并生成二维码（默认局域网）；配合本机 `cloudflared` 可开通临时 `trycloudflare.com` 公网试玩链接，支持随时停止。
 - **一键发布到 GitHub Pages**：使用本机已登录的 GitHub CLI（`gh`）将单款游戏或整面游戏墙一键发布到公开 GitHub Pages 仓库（默认 `dsh-games`，带 `.dsh-game-studio.json` 标记；已有非标记仓库拒绝写入），支持更新与下架。
 - **上传微信体验版**：导出 `wx-minigame/` 后可调用本机微信开发者工具 CLI（`wechatide` 或 `cli`）上传为体验版；遇到二次确认弹窗时返回确认码，点击确认后再继续完成核验。

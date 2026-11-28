@@ -22,7 +22,7 @@ const help = `Studio Engine · 本地小游戏工具包（Node.js 20+）
   node cli.mjs share <项目> [--minutes 30] [--scope lan|public] [--cloudflared 路径]
   node cli.mjs publish <项目> [--repo dsh-games] [--lang zh|en] [--remove] [--gh 路径]
   node cli.mjs publish-wall <工作区目录> [--projects a,b] [--repo dsh-games] [--lang zh|en] [--remove] [--gh 路径]
-  node cli.mjs generate-asset <项目> --slot hero --prompt 描述 [--count 2] [--quality medium] [--provider auto|openai|codex] [--reference 路径]
+  node cli.mjs generate-asset <项目> --slot hero --prompt 描述 [--count 2] [--quality medium] [--provider auto|openai] [--reference 路径]
   node cli.mjs apply-asset <项目> --slot hero --candidate 1
   node cli.mjs revert-asset <项目> --slot hero
   node cli.mjs playtest <项目> [--seconds 1..60] [--platform wechat|web]`

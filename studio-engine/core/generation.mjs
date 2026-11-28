@@ -2,7 +2,6 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { addCandidate, recordJob, writeState } from './assets.mjs'
 import { loadManifest, paths } from './project.mjs'
-import { codexGenerate } from './providers/codex.mjs'
 import { openaiGenerate } from './providers/openai.mjs'
 import { shortId, StudioError } from './util.mjs'
 
@@ -72,7 +71,7 @@ export async function generateOpenaiBatch({ dir, generation, count, quality, mod
   return candidates
 }
 
-export async function generateCodexBatch({ dir, generation, count, batch, reference, signal }) {
+export async function generateCodexBatch({ dir, generation, count, generate, reference, signal }) {
   const jobId = `job-${shortId(4)}`
   const startedAt = new Date().toISOString()
   await recordJob(dir, { id: jobId, slot: generation.slot, provider: 'codex', count, status: 'running', hostPid: process.pid, startedAt })
@@ -89,21 +88,17 @@ export async function generateCodexBatch({ dir, generation, count, batch, refere
         referenceFile = `reference${reference.ext}`
         await writeFile(join(workDir, referenceFile), reference.bytes)
       }
-      const res = await codexGenerate({
-        command: batch.command,
+      const res = await generate({
         workDir,
         prompt: generation.fullPrompt,
         transparent: generation.spec.transparent,
         referenceFile,
-        effort: batch.effort,
-        model: batch.model,
-        timeoutMs: batch.timeoutMs,
         signal,
       })
       const meta = await addCandidate(dir, generation, {
         image: res.image,
         provider: 'codex',
-        model: batch.model ?? 'codex',
+        model: res.model ?? 'codex',
         agentTokens: res.tokens,
         fullPrompt: generation.fullPrompt,
         ...(reference ? { reference: reference.name } : {}),

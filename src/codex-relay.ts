@@ -1,3 +1,4 @@
+import { serveNativeMemory, type NativeMemoryService } from './native-memory-mcp.js';
 import { createServer } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
@@ -10,15 +11,17 @@ import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
 export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void,
-  retryContext?: (thread: string | undefined, turn: string | undefined, model: CodexModel) => Retry503Context | undefined) {
+  retryContext?: (thread: string | undefined, turn: string | undefined, model: CodexModel) => Retry503Context | undefined, memory?: NativeMemoryService[]) {
   const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
   let route = snapshot(model);
   const threads = new Map<string, CodexModel>();
   const turns = new Map<string, CodexModel>();
   const turnKey = (thread: string, turn: string) => JSON.stringify([thread, turn]);
   const token = randomBytes(32).toString("hex");
+  const memoryToken = memory?.length ? randomBytes(32).toString("hex") : undefined;
   const controllers = new Set<AbortController>();
   const server = createServer(async (req, res) => {
+    if (req.url?.startsWith('/mcp/')) return serveNativeMemory(memory, req, res, signal, memoryToken);
     const auth = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from("Bearer " + token);
     if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
@@ -121,8 +124,9 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
   let closed = false;
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
-    token,
-    updateModel(model: CodexModel, threadId?: string) {
+    token, memoryToken,
+    updateModel(model: CodexModel, threadId?: string, services?: NativeMemoryService[]) {
+      memory = services;
       route = snapshot(model);
       if (threadId) threads.set(threadId, route);
     },

@@ -1,5 +1,6 @@
 // @ts-nocheck -- imports refer to the externally installed SDK, resolved by native-chat-fixture.mjs.
 import React,{useRef,useState} from "react";
+import {headerFixture} from "./codex-header-fixture";
 const SessionReferenceCase = React.lazy(() => import("./session-reference-fixture").then(module => ({ default: module.SessionReferenceCase })));
 import {createRoot} from "react-dom/client";
 import {Context} from "@deepseek-ai/cordis";
@@ -23,7 +24,8 @@ import {codexMetricsProjection} from "../src/codex-metrics.js";
 import {AssistantNodeView} from "@native/chat/chat/AssistantNodeView.tsx";
 import {ToolCallTree} from "@native/tool/tool/ToolCallTree.tsx";
 import {UserContent} from "@native/chat/chat/UserContent.tsx";
-import {UserMessageNodeView} from "@native/chat/chat/MessageItem.tsx";
+import {TurnErrorNodeView,UserMessageNodeView} from "@native/chat/chat/MessageItem.tsx";
+import {TurnProcessNodeView} from "@native/chat/chat/TurnProcessNodeView.tsx";
 import {presentationPolicyFor} from "@native/chat/presentation-policy.ts";
 import {zh as chatLocale} from "@native/chat/locale.ts";
 import {zh as toolLocale} from "@native/conversation/locales.ts";
@@ -34,6 +36,9 @@ import {installConversationHarness} from "../src/conversation-harness-client.js"
 import {codexQuestionId} from "../src/codex-question.js";
 import {codexInteraction} from "../src/codex-interactions.js";
 import {QuestionComposer} from "@native/user-questions/QuestionComposer.tsx";
+import {ModelSelect} from "@native/model-selection/ModelSelect.tsx";
+import {zh as modelLocale} from "@native/model-selection/locales.ts";
+import {createSnapshotStore} from "@deepseek-ai/dsh-client-store";
 import {AgentPresetSeat} from "@native/agent-preset/AgentPresetSeat.tsx";
 import {AgentPresetLabel} from "@native/agent-preset/AgentPresetLabel.tsx";
 import {zh as questionLocale} from "@native/user-questions/locales.ts";
@@ -45,11 +50,12 @@ const ctx=new Context();
 installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);installControllerRecordChat(events);
+let Header, todoWrap;
 let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
-installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}}, async (route, data) => { const response = await fetch("/amr-test-work/api/"+route, {method:"POST", headers:{"Content-Type":"application/json","x-hikwork-client":"1"},body:JSON.stringify(data)}); return response.json(); });
+installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.input.dock")todoWrap=wrap;if(name==="conversation.session.header.actions")Header=headerFixture(wrap,todoWrap);if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}}, async (route, data) => { const response = await fetch("/amr-test-work/api/"+route, {method:"POST", headers:{"Content-Type":"application/json","x-hikwork-client":"1"},body:JSON.stringify(data)}); return response.json(); });
 const audit=new URLSearchParams(location.search).get("audit");
-const dataset=audit==="session-reference"?{}:await(await fetch("/native-codex-evidence.json")).json();
-const data=audit&&!["questions","form","cli","metrics","session-reference"].includes(audit)?dataset.auditCases[audit]:dataset;
+const dataset=["session-reference","header"].includes(audit)?{}:await(await fetch("/native-codex-evidence.json")).json();
+const data=audit&&!["questions","form","cli","metrics","session-reference","header"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
 const dictionary={"number.thousand":"{value}K","number.million":"{value}M",...chatLocale,...toolLocale,...questionLocale};
 const t=(key,values={})=>String(dictionary[key]??key).replace(/\{([^}]+)\}/g,(_m,k)=>String(values[k]??k));
@@ -64,13 +70,34 @@ function MetricsCase(){
  return <section data-native-case="metrics"><h2>Codex CLI 运行统计</h2><div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:24,padding:24,marginBottom:16}}><p>发消息或创建任务，/ 调用指令，@ 文件或对话</p><div style={{display:'flex',justifyContent:'space-between',marginTop:50}}><span>完全权限</span><span>Codex CLI</span></div></div><div data-composer-dock style={{display:'flex',alignItems:'center',justifyContent:'center',gap:28}}><Activity {...props}/><Usage {...props}/><Meter {...props}/></div></section>;
 }
 const noop=()=>{};
-let HeroWithCli,HeaderCli,FilePreview;
+let HeroWithCli,HeaderCli,FilePreview,NativeModel;
 installConversationHarness({slots:{inject:(_name,install)=>install(),register:(_options,component)=>{HeaderCli=component;}}},React,primitives,
  async(path,input)=>{
   const response=await fetch('/amr-test-work/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','x-hikwork-client':'1'},body:JSON.stringify(input)});
   const result=await response.json();if(!response.ok)throw Error(result.error);if(path.endsWith('/select'))localStorage.setItem('fixture-session-projection',crypto.randomUUID());return result;
  },()=>true,(name,wrap)=>{if(name==='conversation.hero.agentPreset')HeroWithCli=wrap(AgentPresetSeat);
+ if(name==='conversation.input.model') NativeModel=wrap(ModelSelect);
  if(name==='conversation.composer.bar') FilePreview=wrap(props=>props.renderSlot('conversation.input.attachments',{attachments:[{kind:'file',id:'sample'}],uploads:{sample:{status:'ready',file:{attachmentId:'sha256:'+'a'.repeat(64),bytes:1,name:'示例.txt'}}}}));});
+const fixtureModels = [
+ {id:'responses',name:'Responses provider',models:[{id:'shared',name:'Responses model'}]},
+ {id:'messages',name:'Messages provider',models:[{id:'shared',name:'Messages model'}]},
+];
+function FixtureModelSeat({sessionId,...props}) {
+ const store=React.useMemo(()=>createSnapshotStore({
+   current:JSON.parse(localStorage.getItem('fixture-model/'+sessionId)??'null')??{provider:sessionId==='other'?'messages':'responses',model:'shared'},
+   groups:fixtureModels,failures:[],routable:true,status:'ready',pending:null,error:null,
+ }),[sessionId]);
+ const select=async choice=>{
+   const response=await fetch('/fixture/select-model',{method:'POST',body:JSON.stringify({sessionId,...choice})});
+   if(!response.ok)return {ok:false,error:{code:'fixture',message:'模型保存失败'}};
+   localStorage.setItem('fixture-model/'+sessionId,JSON.stringify(choice));
+   store.set({...store.getSnapshot(),current:choice});
+   return {ok:true};
+ };
+ return <NativeModel {...props} sessionId={sessionId} available directory={store} load={noop} select={select}
+   t={(key,values)=>String(modelLocale[key]??key).replace(/\{([^}]+)\}/g,(_,k)=>String(values?.[k]))}
+   renderSlot={(_name,_owner,options)=>options?.fallback??null}/>;
+}
 const standardPreset={id:'standard',name:'标准模式',description:'完整工具与原生对话'};
 function CliCase(){
  const [sessionId,setSessionId]=useState('conversation'),[running,setRunning]=useState(false),[blank,setBlank]=useState(true);
@@ -80,7 +107,7 @@ function CliCase(){
    window.addEventListener('storage',changed);return ()=>window.removeEventListener('storage',changed);
  },[]);
  globalThis.__cliFixture={select:setSessionId,running:setRunning,blank:setBlank,updated:()=>setRevision(n=>n+1)};
- const props={sessionId,useProjection:()=>({revision}),useSession:select=>select({running,blank}),useSessionRetainInfo:select=>select({retainedBy:{mainView:1}}),load:async()=>{},select:async()=>{},dismissRefusal:noop,introduced:noop,useAgentPresetSeat:select=>select({options:[standardPreset],current:'standard',busy:false,error:null,introduce:false}),useDeveloperTools:select=>select(false),t:key=>key};
+ const props={sessionId,useProjection:()=>({revision,harness:localStorage.getItem('fixture-model-harness/'+sessionId) ?? (sessionId==='conversation'?'codex':'dsh')}),useSession:select=>select({running,blank}),useSessionRetainInfo:select=>select({retainedBy:{mainView:1}}),load:async()=>{},select:async()=>{},dismissRefusal:noop,introduced:noop,useAgentPresetSeat:select=>select({options:[standardPreset],current:'standard',busy:false,error:null,introduce:false}),useDeveloperTools:select=>select(false),t:key=>key};
  return <section data-native-case="cli"><h2>对话设置</h2>
   <div data-native-cli-row style={{display:'flex',alignItems:'center',gap:2,padding:'0 16px 8px 20px'}}>
    <span style={{marginRight:12,fontSize:13}}>question-answer</span>
@@ -89,7 +116,7 @@ function CliCase(){
   <FilePreview {...props} renderSlot={()=>null}/>
   <div data-composer-card style={{border:'1px solid var(--dsw-alias-border-l3,#ccc)',borderRadius:16,padding:16}}>
    <textarea aria-label="对话草稿" defaultValue="保留当前草稿" style={{width:'100%',height:90,background:'transparent',color:'inherit',border:0,resize:'none'}}/>
-   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16}}><span>完全权限</span><span>MiniMax-M3.1-Flash</span></div>
+   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16}}><span>完全权限</span><FixtureModelSeat {...props}/></div>
   </div>
  </section>;
 }
@@ -132,12 +159,14 @@ function Case({name}){
   if(current.kind==="assistant-step")return <AssistantNodeView {...common}/>;
   if(current.kind==="tool-call")return <ToolCallTree {...common}/>;
   if(current.kind==="user")return <UserMessageNodeView {...common}/>;
+  if(current.kind==="turn-error")return <TurnErrorNodeView {...common}/>;
+  if(current.kind==="turn-process" && props.turnProcess)return <TurnProcessNodeView {...common}/>;
   return null;
  };
  globalThis.__nativeProjections??={};
  globalThis.__nativeProjections[name]=snapshot.order.map(key=>snapshot.nodes.get(key)).map(n=>({kind:n.kind,key:n.key,anchorSeq:n.anchorSeq,codex:n.data.codex,blocks:n.data.blocks,toolContent:n.data.root?.content}));
- return <section data-native-case={name}><h2>{name}</h2><Flow entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
-  useSession={select=>select({running:name==="live"})} useChat={select=>select(snapshot)} useChatNode={node} useChatNodeBottom={()=>true} useChatNodeProcess={()=>undefined}
+ return <section data-native-case={name}><h2>{name}</h2><Flow sessionId="native-ui" useAccess={()=>true} useProjection={()=>null} entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
+  useSession={select=>select({running:name==="live"})} useChat={select=>select(snapshot)} useChatNode={node} useChatNodeBottom={()=>true} useChatNodeProcess={key=>{ const row=snapshot.nodes.get(key); if(row?.kind==="turn-process")return {spec:row.data,turn:row.data.turn,turnClosed:row.location.turn?.status==="closed"}; }}
   useChatGroup={(key,select=v=>v)=>select(grouped?.groupSource(key).getSnapshot())} usePresentation={select=>select(policy)} useConnectionState={select=>select("connected")}
   useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
   t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;
@@ -176,4 +205,4 @@ function FormCase(){
  return pending?<Questions key={pending.key} matched={pending} t={t} actions={actions} useStore={select=>select(store)}
   useQuestionCard={(_key,select)=>select(React.useSyncExternalStore(pending.subscribe,pending.getSnapshot))}/>:<p>等待表单或已提交</p>;
 }
-createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="session-reference"?<SessionReferenceCase/>:audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay","controller-record"]).map(name=><Case key={name} name={name}/>)}</main>);
+createRoot(document.getElementById("root")).render(<main><h1>Codex · DSH 原生聊天验证</h1>{audit==="header"?<Header/>:audit==="session-reference"?<SessionReferenceCase/>:audit==="metrics"?<MetricsCase/>:audit==="cli"?<CliCase/>:audit==="questions"?<QuestionCase/>:audit==="form"?<FormCase/>:(audit?["replay"]:["live","answer-live","settled","closed","replay","controller-record"]).map(name=><Case key={name} name={name}/>)}</main>);

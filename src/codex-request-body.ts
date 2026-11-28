@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, open, readdir, rm, type FileHandle } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { addAbortSignal, type Readable } from "node:stream";
@@ -7,18 +7,7 @@ import { addAbortSignal, type Readable } from "node:stream";
 const memoryLimit = 2 * 1024 * 1024;
 const remove = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
-export async function cleanDeadRequestBodies(root: string) {
-  const entries = await readdir(root, { withFileTypes: true }).catch(error => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  for (const entry of entries) {
-    const match = /^(\d+)-[A-Za-z0-9]{6}$/.exec(entry.name);
-    if (!entry.isDirectory() || !match) continue;
-    try { process.kill(Number(match[1]), 0); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") await remove(join(root, entry.name)); }
-  }
-}
+export { cleanDeadProcessDirectories as cleanDeadRequestBodies } from "./process-temporary-directories.js";
 
 /** Spill by observed bytes. The key for a spill exists only in the live host. */
 export async function captureRequestBody(req: Readable, root: string, signal: AbortSignal) {

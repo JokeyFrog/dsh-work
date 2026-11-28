@@ -4,6 +4,8 @@ updated: 2026-11-19
 ---
 # 项目执行底座
 
+2026-11-28，外网仓库将 Codex 对话和小游戏生图统一到 DSH Responses 路由与 Codex app-server。会话驱动、显式切换时的可见历史、模型目录与容量、后台活动和记忆 MCP 以[执行契约](../../../docs/project-harness.md)为准；独立素材引擎不再启动旧 CLI 入口。验证和范围见[迁移记录](../history/20261128-github-codex-migration.md)。
+
 Codex 回合写入 DSH 的最终回复包含模型来源与宿主流数组。原生 CLI 的过程、线程及工具结果由插件事件留存。真实旧会话和项目选模已复核。[恢复记录](../../../docs/verification/2026-11-18-controller-session-recovery.md#codex-项目旧对话)
 
 
@@ -55,7 +57,7 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 
 用户明确完整保留 Codex 原生能力。官方 app-server 拥有工具循环、shell/终端、文件修改、skills/MCP、审批和压缩，DSH 负责 UI、会话入口、模型路由及当前会话的权限选择。生产继承原有 Codex home/config/env，但普通对话不继承 Codex 默认权限，而是显式映射 DSH 的两个原生权限旋钮；自动任务的受限快照优先。不移除内置工具、不改写 Responses 载荷、不使用 DSH/PTC 执行 Codex 工具；DSH 工具守卫本身不属于 Codex 执行边界。
 
-每个 DSH 会话在权限未变时保持原生进程、线程及后台终端，正常结束不关闭；权限切换释放旧 executor，进程恢复用 thread/resume 保留持久历史而非旧权限终端。线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。思考等级默认值使用原生完整 collaborationMode 无损还原；CLI 0.147.0 不支持 live 线程容量热改，不同容量模型在提交前提示新建对话，保持既有终端。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
+每个 DSH 会话在权限未变时保持原生进程、线程及后台终端，正常结束不关闭；权限切换释放旧 executor，进程恢复用 thread/resume 保留持久历史而非旧权限终端。线程映射独立原子持久化。运行中 Steer 进入 turn/steer，停止进入 turn/interrupt；子线程事件与父回合隔离。思考等级默认值使用原生完整 collaborationMode 无损还原；CLI 不能热改已加载的线程容量；显式切换和同模型容量扩大时可按当前契约重连，其他无法安全热切换的情况保留原线程和终端并提示。DSH fork 使用可见前缀中的已完成 native checkpoint，排除源线程未来内容。
 
 只投影新增文件/图片，附件仅保留名称/路径信息和路由尺寸/大小规则，去重并跳过 offloaded 图片解码。原生 item 通过 ignorable 插件记录交给 DSH 公开 registry 和原生聊天组件，固定锚点保留过程/最终顺序，收尾和重放不重复答复。展示失败不终止 CLI。
 

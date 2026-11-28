@@ -244,3 +244,23 @@ test("login binds the Codex driver on an existing blank project conversation", a
   await bridge.dispose();
   assert.equal(agent.send,nativeSend);
 });
+
+test("model-menu and selection routes pass only validated Codex choices to the host", async () => {
+  const calls: unknown[] = [];
+  const menu = { harness: "codex", providers: [{ provider: "fixture", includeByDefault: true, exceptions: [] }] };
+  const selection = { harness: "codex", source: "conversation", running: false, available: ["dsh", "codex"] };
+  const w = { host: {
+    conversationModelMenu: async (...args: unknown[]) => { calls.push(args); return menu; },
+    conversationHarness: async (...args: unknown[]) => { calls.push(args); return selection; },
+    selectConversationHarness: async (...args: unknown[]) => { calls.push(args); return selection; },
+  } } as any;
+  assert.deepEqual(await projectRoute(w, "sessions/harness/models", false, { sessionId: "conversation" }), { menu });
+  assert.deepEqual(await projectRoute(w, "sessions/harness", false, { sessionId: "conversation", forHarness: "selection" }), { selection });
+  assert.deepEqual(await projectRoute(w, "sessions/harness/select", false, { sessionId: "conversation", harness: "codex", model: { provider: "fixture", model: "one" } }), { selection });
+  assert.deepEqual(calls, [["conversation"], ["conversation", "selection"], ["conversation", "codex", { provider: "fixture", model: "one" }]]);
+  await assert.rejects(projectRoute(w, "sessions/harness/models", false, { sessionId: "../escape" }));
+  await assert.rejects(projectRoute(w, "sessions/harness", false, { sessionId: "conversation", forHarness: "claude" }));
+  await assert.rejects(projectRoute(w, "sessions/harness/select", false, { sessionId: "conversation", harness: "claude" }));
+  await assert.rejects(projectRoute(w, "sessions/harness/select", false, { sessionId: "conversation", harness: "codex", model: { provider: "fixture", model: "one", credential: "no" } }));
+  assert.equal(calls.length, 3);
+});

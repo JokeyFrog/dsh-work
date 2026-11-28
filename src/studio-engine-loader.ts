@@ -13,7 +13,6 @@ export interface StudioEngineModules {
   project: any;
   png: any;
   wall: any;
-  codex: any;
   qrcode: any;
   generation: any;
 }
@@ -32,7 +31,7 @@ export function loadStudioEngine(packageRoot: string): Promise<StudioEngineModul
   if (existing) return existing;
   const load = (async () => {
     const mod = (rel: string) => import(pathToFileURL(join(coreRoot, rel)).href);
-    const [operations, assets, github, tunnel, wechat, share, util, project, png, wall, codex, qrcode, generation] = await Promise.all([
+    const [operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation] = await Promise.all([
       mod("operations.mjs"),
       mod("assets.mjs"),
       mod("github.mjs"),
@@ -43,11 +42,10 @@ export function loadStudioEngine(packageRoot: string): Promise<StudioEngineModul
       mod("project.mjs"),
       mod("png.mjs"),
       mod("wall.mjs"),
-      mod("providers/codex.mjs"),
       mod("qrcode.mjs"),
       mod("generation.mjs"),
     ]);
-    return { operations, assets, github, tunnel, wechat, share, util, project, png, wall, codex, qrcode, generation };
+    return { operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation };
   })();
   cache.set(coreRoot, load);
   return load;

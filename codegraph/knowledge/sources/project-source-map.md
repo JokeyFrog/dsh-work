@@ -4,6 +4,8 @@ updated: 2026-11-20
 ---
 # 项目源映射
 
+2026-11-28，Codex 原生接入和小游戏生图迁移以[执行契约](../../../docs/project-harness.md)及[迁移记录](../history/20261128-github-codex-migration.md)为准。
+
 > 当前仓库、Issue 和 Release 位于 GitHub；OA、HikLink CLI 与消息功能已退役（见[清理记录](../history/20261121-retire-oa-hiklink-gitlab.md)）。旧 GitLab 发布及认证验收均属于各自版本的历史记录。
 
 2026-11-24，游戏中心八阶段生命周期视图、自动收录与微信小游戏实时/定时同步以[游戏中心规范](../../../docs/game-center.md)和[开发记录](../history/20261124-game-center.md)为准。

@@ -1,8 +1,10 @@
+import { codexRequestHandler, UnsupportedCodexRequest } from "./codex-client-request.js";
+import type { CurrentTimeReadResponse } from "./codex-protocol.generated.js";
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { Ajv2019 } from "ajv/dist/2019.js";
 import addFormats from "ajv-formats";
-import { codexQuestionId, codexQuestionPolicy } from "./codex-question.js";
+import { codexQuestionId } from "./codex-question.js";
 
 function singleChoice(answers: {id:string;selected:string[]}[], id: string, labels: string[]) {
   const matching=answers.filter(answer=>answer.id===id);
@@ -12,6 +14,13 @@ function singleChoice(answers: {id:string;selected:string[]}[], id: string, labe
 
 /** Present Codex-owned decisions through DSH; do not replace Codex permission policy. */
 export async function codexInteraction(agent: any, method: string, params: any, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (codexRequestHandler(method) === "clock")
+    return { currentTimeAt: Math.floor(Date.now() / 1000) } satisfies CurrentTimeReadResponse;
+  if (method === "mcpServer/elicitation/request" && !["form", "openai/form", "openaiForm", "url"].includes(params.mode))
+    throw new UnsupportedCodexRequest(params.mode === "openai/userVerification"
+      ? "此 MCP 操作需要在已绑定的设备上验证身份。当前 DSH 客户端无法提供设备签名。"
+      : "当前 DSH 客户端无法处理此 MCP 交互类型。");
   const ctx = agent.ctx;
   const questions = typeof ctx?.get === "function" ? ctx.get("userQuestions") : ctx?.userQuestions;
   if (typeof questions?.ask !== "function") throw Object.assign(Error("当前 DSH 缺少原生交互服务"), {code:"NO_PROVIDER"});
@@ -21,14 +30,16 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     signal.throwIfAborted();
     return result.answers as { id: string; selected: string[]; custom?: string }[];
   };
-  if (method === "item/tool/requestUserInput" || method === "tool/requestUserInput") {
+  if (method === "item/tool/requestUserInput") {
     const answers = await ask(params.questions.map((q: any) => ({
-      id: codexQuestionId(q), header: q.header, question: q.question,
-      ...(q.options ? { options: q.options.map((o: any) => ({ label: o.label, description: o.description })) } : {}),
+      id: codexQuestionId(q), ...(q.header != null ? { header: q.header } : {}), question: q.question,
+      ...(q.options ? { options: q.options.map((o: any) => ({ label: o.label, ...(o.description != null ? { description: o.description } : {}) })) } : {}),
     })));
+    if (new Set(answers.map(a => a.id)).size !== answers.length || answers.length !== params.questions.length)
+      throw Error("Codex 问题与回答数量不一致");
     return { answers: Object.fromEntries(answers.map(a => {
-      const policy = codexQuestionPolicy(a.id), question = params.questions.find((q: any) => q.id === policy?.id);
-      if (!question || a.selected.some(label => !question.options?.some((o: any) => o.label === label)) ||
+      const question = params.questions.find((q: any) => codexQuestionId(q) === a.id);
+      if (!question || !Array.isArray(a.selected) || a.selected.some(label => !question.options?.some((o: any) => o.label === label)) ||
           question.options?.length && question.isOther !== true && a.custom) throw Error("Codex 回答不符合允许的选项");
       return [question.id, { answers: [...a.selected, ...(a.custom ? [a.custom] : [])] }];
     })) };
@@ -36,7 +47,9 @@ export async function codexInteraction(agent: any, method: string, params: any, 
   if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(method)) {
     const decisions: unknown[] = params.availableDecisions ?? ["accept", "acceptForSession", "decline", "cancel"];
     const labels: Record<string, string> = { accept: "允许一次", acceptForSession: "本会话允许", decline: "拒绝此次操作", cancel: "拒绝并结束本轮" };
-    const options = decisions.map((value, index) => ({ label: typeof value === "string" ? labels[value] ?? value : "应用规则 " + (index + 1), description: typeof value === "string" ? undefined : JSON.stringify(value) }));
+    const options = decisions.map((value, index) => typeof value === "string"
+      ? { label: labels[value] ?? value }
+      : { label: "应用规则 " + (index + 1), description: JSON.stringify(value) });
     const answers = await ask([{ id: "decision", question: params.reason ?? "Codex 请求批准以下操作", detail: JSON.stringify({command:params.command,cwd:params.cwd,grantRoot:params.grantRoot,networkApprovalContext:params.networkApprovalContext,additionalPermissions:params.additionalPermissions},null,2), options }]);
     const selected = singleChoice(answers,"decision",options.map(option=>option.label));
     const index = options.findIndex(o => o.label === selected);
@@ -48,7 +61,7 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     return {permissions:choice==="允许本轮"||choice==="本会话允许"?params.permissions:{},scope:choice==="本会话允许"?"session":"turn"};
   }
   if (method === "mcpServer/elicitation/request") {
-    if (params._meta?.codex_approval_kind === "mcp_tool_call") {
+    if (params.mode === "form" && params._meta?.codex_approval_kind === "mcp_tool_call") {
       const scopes: Record<string,string>={"本会话允许":"session","始终允许":"always"};
       const options=[{label:"允许一次"},...Object.entries(scopes).filter(([,scope])=>params._meta.persist?.includes(scope)).map(([label])=>({label})),{label:"拒绝"}];
       const answers = await ask([{id:"mcp-approval",question:params.message,detail:JSON.stringify({description:params._meta.tool_description,arguments:params._meta.tool_params},null,2),options}]);
@@ -62,14 +75,9 @@ export async function codexInteraction(agent: any, method: string, params: any, 
     const schema = params.requestedSchema;
     const fields = Object.entries(schema?.properties ?? {});
     if (schema !== undefined) return mcpForm(ask,params,fields);
-    const answers = await ask([{id:"elicitation",question:params.message??"MCP 服务请求确认",options:[{label:"确认"},{label:"拒绝"}]}]);
-    return {action:singleChoice(answers,"elicitation",["确认","拒绝"])==="确认"?"accept":"decline",content:{}};
+    throw Error("MCP 表单缺少 requestedSchema");
   }
-  // Keep new/structured CLI requests usable without guessing their response protocol.
-  const answers = await ask([{ id: "response", question: "Codex 需要结构化确认，请填写响应 JSON", detail: JSON.stringify({ method, request: params }, null, 2) }]);
-  const raw = answers.find(a => a.id === "response")?.custom;
-  if (!raw) throw new DOMException("Codex 交互已取消", "AbortError");
-  return JSON.parse(raw);
+  throw Error("缺少 Codex 问答处理器");
 }
 
 /** Preserve the typed values in the CLI's MCP elicitation schema. */
@@ -84,7 +92,7 @@ async function mcpForm(ask: (items:any[])=>Promise<{id:string;selected:string[];
   const validate=validator.compile(schema);
   // The native openai/form mode permits arbitrary schemas, including properties
   // outside `properties`. Keep a complete JSON answer rather than guessing its fields.
-  const structured=params.mode==="openai/form" || !fields.length || ["allOf","anyOf","oneOf","$ref","if","dependentSchemas"].some(key=>key in schema);
+  const structured=["openai/form","openaiForm"].includes(params.mode) || !fields.length || ["allOf","anyOf","oneOf","$ref","if","dependentSchemas"].some(key=>key in schema);
   const choices=(field:any):{label:string;value:unknown}[] => {
     if(field.type==="boolean")return [{label:"是",value:true},{label:"否",value:false}];
     const source=field.type==="array"?field.items:field;

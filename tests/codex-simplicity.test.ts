@@ -12,6 +12,17 @@ import { CodexMirror } from "../src/codex-mirror.js";
 import { codexImages, reduceCodexItem } from "../src/codex-chat-state.js";
 import { installCodexChat } from "../src/codex-chat-client.js";
 import { codexDiagnostic } from "../src/codex-diagnostics.js";
+import { codexErrorMessage } from "../src/codex-error-message.js";
+
+test("Codex chat extracts a provider reason from stored, embedded and truncated error bodies", () => {
+  const message = 'unexpected status 400 Bad Request: {"error":{"message":"上下文过长"}}, url: http://127.0.0.1/v1/responses, request id: example';
+  assert.equal(codexErrorMessage(JSON.stringify({ message })), "HTTP 400 · 上下文过长");
+  const multiline = 'Reconnecting... 1/5\nunexpected status 429 Too Many Requests: ' + JSON.stringify({error:{message:"稍后重试"}}, null, 2);
+  assert.equal(codexErrorMessage(multiline), "HTTP 429 · 稍后重试");
+  assert.equal(codexErrorMessage('stream disconnected: {"error":{"message":"模型连接中断"}}'), "stream disconnected · 模型连接中断");
+  assert.equal(codexErrorMessage({message: "unexpected status 502 Bad Gateway: {\"error\":"}), "HTTP 502");
+  assert.equal(codexErrorMessage("[Errno 2] 文件不存在"), "[Errno 2] 文件不存在");
+});
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==";
 test("Codex Work handoffs preserve user input and extract acceptance after completion", async t => {

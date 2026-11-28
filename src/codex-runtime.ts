@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rename, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, readlink, lstat, access, rename, writeFile, rm } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -30,12 +30,20 @@ export const powershellConfigSchema = z.discriminatedUnion("mode", [
 ]);
 type Config = z.infer<typeof powershellConfigSchema>;
 export type PowerShell = { path: string; version: string };
+/** PowerShell chosen for one Codex executor; reused while the executor stays alive. */
+export type CodexShellLaunch = { shell?: PowerShell; fingerprint: string; manual?: { path: string; identity?: string }; revision: number; checkedAt: number; warning?: string };
 export type CodexRuntimeStatus = { platform: string; cli: {path?: string; version?: string; origin?: "configured" | "managed" | "system"; health: "ready" | "broken" | "missing"; installable: boolean; error?: string}; retry: CodexRetryConfig; retryError?: string; config: Config; candidates: PowerShell[]; selected?: PowerShell; error?: string };
-type Options = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; arch?: string; candidates?: () => Promise<string[]>; probe?: (path: string) => Promise<PowerShell> };
+type Options = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; arch?: string; candidates?: () => Promise<string[]>; probe?: (path: string, signal?: AbortSignal) => Promise<PowerShell>; exists?: (path: string) => Promise<boolean> };
+type ManualProbe = { path: string; result: Promise<{ selected: PowerShell; error?: undefined } | { selected?: undefined; error: string }> };
+type Discovery = { found: PowerShell[]; failure?: string };
+const probeTimeout = 15_000;
+const fallbackRecheck = 60_000;
 
 function validPath(path: string) {
   return win32.isAbsolute(path) && /^pwsh\.exe$/i.test(win32.basename(path)) && !/[\x00-\x1f]/.test(path);
 }
+function reason(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function exists(path: string) { return access(path).then(() => true, () => false); }
 function version(value: string) { return /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(value); }
 function validated(shell: PowerShell): PowerShell {
   if (!validPath(shell.path) || !version(shell.version) || Number(version(shell.version)![1]) < 7) throw Error("请选择有效的 PowerShell 7 或更高版本 pwsh.exe 路径");
@@ -48,13 +56,13 @@ function newest(a: PowerShell, b: PowerShell) {
   for (const i of [1, 2, 3]) if (Number(av[i]) !== Number(bv[i])) return Number(bv[i]) - Number(av[i]);
   return b.version.localeCompare(a.version, undefined, { numeric: true }) || a.path.localeCompare(b.path);
 }
-async function probe(path: string): Promise<PowerShell> {
+async function probe(path: string, signal?: AbortSignal): Promise<PowerShell> {
   if (!validPath(path)) throw Error("请选择 PowerShell 7 或更高版本的 pwsh.exe 绝对路径");
   const command = '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @{ path = (Join-Path $PSHOME "pwsh.exe"); version = $PSVersionTable.PSVersion.ToString() } | ConvertTo-Json -Compress';
   const output = await new Promise<string>((resolve, reject) => execFile(path,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
-    { windowsHide: true, timeout: 5000, maxBuffer: 8192, encoding: "utf8" },
-    (error, stdout) => error ? reject(Error("PowerShell 路径不可用，请重新检测或选择路径")) : resolve(stdout)));
+    { signal, windowsHide: true, timeout: probeTimeout, maxBuffer: 8192, encoding: "utf8" },
+    (error, stdout) => error ? reject(Error("PowerShell 路径不可用（" + (error.killed ? probeTimeout / 1000 + " 秒内未响应" : "启动失败" + (error.code !== undefined ? " " + error.code : "")) + "），请重新检测或选择路径")) : resolve(stdout)));
   return validated(z.object({ path: z.string(), version: z.string() }).parse(JSON.parse(output.replace(/^\uFEFF/, "").trim())));
 }
 async function candidates(env: NodeJS.ProcessEnv) {
@@ -65,15 +73,43 @@ async function candidates(env: NodeJS.ProcessEnv) {
     paths.push(win32.join(get("LOCALAPPDATA")!, "Microsoft", "WindowsApps", "pwsh.exe"));
     roots.push(win32.join(get("LOCALAPPDATA")!, "Microsoft", "PowerShell"));
   }
+  let failure: string | undefined;
   for (const root of new Set(roots)) {
     try { for (const entry of (await readdir(root, { withFileTypes: true })).slice(0, 64)) if (entry.isDirectory()) paths.push(win32.join(root, entry.name, "pwsh.exe")); }
-    catch (error) { if (!["ENOENT", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") failure ??= reason(error); }
   }
-  return [...new Map(paths.map(p => [p.toLowerCase(), p])).values()].slice(0, 128);
+  const unique = [...new Map(paths.map(p => [p.toLowerCase(), p])).values()].slice(0, 128);
+  // Most PATH entries contain no pwsh.exe. Check the files before starting processes.
+  const present = await Promise.all(unique.map(path => access(path).then(() => true, () => false)));
+  const existing = unique.filter((_, i) => present[i]);
+  // Store aliases are links to one package executable; probe each installation once.
+  const targets = await Promise.all(existing.map(async path => {
+    const link = await readlink(path).catch(() => undefined);
+    const target = link ? win32.resolve(win32.dirname(path), link) : path;
+    return win32.toNamespacedPath(target).toLowerCase();
+  }));
+  return { paths: existing.filter((_, i) => targets.indexOf(targets[i]!) === i), failure };
+}
+
+// File identity also detects a replaced Store alias while its old PSHOME remains installed.
+async function entryIdentity(path: string) {
+  const stat = await lstat(path, { bigint: true }).catch(() => undefined);
+  return stat && [stat.dev, stat.ino, stat.ctimeNs, stat.size, await readlink(path).catch(() => "")].join("/");
+}
+
+function waitForProbe<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 /** Local plugin preference. No global PATH, Terminal defaults or Codex config are changed. */
 export class CodexRuntime {
+  readonly terminals = new Map<string, import("./codex-terminals.js").CodexTerminals>();
   private retryValue: CodexRetryConfig = defaultRetry;
   private cleanupError?: string;
   private retryLoaded?: Promise<void>;
@@ -95,7 +131,10 @@ export class CodexRuntime {
   private installation?: Promise<void>;
   private readonly platform;
   private readonly env;
-  private discovery?: { at: number; value: Promise<PowerShell[]> };
+  private discovery?: { revision: number; at: number; value: Promise<Discovery>; control: AbortController; waiting: number; complete: boolean };
+  private installRevision = 0;
+  get cliPreference() { return [this.env.AMR_CODEX_BIN, this.installRevision]; }
+  private revision = 0;
   private writes: Promise<unknown> = Promise.resolve();
   constructor(private root: string, private options: Options = {}) {
     this.bodyRoot = join(root, "codex-requests");
@@ -157,6 +196,7 @@ export class CodexRuntime {
       if (current.health === "ready") return;
       if (!current.installable) throw Error(current.error ?? "此主机暂不支持自动安装 Codex CLI");
       await installCodex(this.root, this.platform, this.options.arch ?? process.arch, this.env.AMR_CODEX_BIN);
+      this.installRevision++;
       if ((await this.cliStatus(true)).health !== "ready") throw Error("安装完成后 CLI 仍无法启动，请重新检测");
     })().finally(() => { this.installation = undefined; });
     await this.installation;
@@ -170,65 +210,138 @@ export class CodexRuntime {
     try { return powershellConfigSchema.parse(JSON.parse(await readFile(join(this.root, "codex-runtime.json"), "utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { mode: "auto" }; throw Error("PowerShell 设置无法读取，请重新保存设置"); }
   }
-  private async discover(refresh: boolean) {
-    if (refresh || !this.discovery || Date.now() - this.discovery.at > 60_000) this.discovery = { at: Date.now(), value: (async () => {
-      const found: PowerShell[] = [], paths = await (this.options.candidates?.() ?? candidates(this.env));
-      // Bound simultaneous process probes, including unavailable Store aliases.
-      for (let i = 0; i < paths.length; i += 8) {
-        const results = await Promise.allSettled(paths.slice(i, i + 8).map(p => (this.options.probe ?? probe)(p).then(validated)));
-        for (const result of results) if (result.status === "fulfilled") found.push(result.value);
+  private async scan(signal: AbortSignal, manual?: ManualProbe): Promise<Discovery> {
+    const entries = this.options.candidates ? { paths: await this.options.candidates(), failure: undefined } : await candidates(this.env);
+    const found = new Map<string, PowerShell>();
+    let failure = entries.failure;
+    for (let i = 0; i < entries.paths.length; i += 8) {
+      signal.throwIfAborted();
+      const results = await Promise.allSettled(entries.paths.slice(i, i + 8).map(async path => {
+        if (manual && path.toLowerCase() === manual.path.toLowerCase()) {
+          const result = await manual.result;
+          if (result.selected) return result.selected;
+          throw Error(result.error);
+        }
+        return this.probeShell(path, signal);
+      }));
+      for (const result of results) {
+        if (result.status === "fulfilled") found.set(result.value.path.toLowerCase(), result.value);
+        else failure ??= reason(result.reason);
       }
-      return [...new Map(found.map(p => [p.path.toLowerCase(), p])).values()].sort(newest);
-    })() };
-    return this.discovery.value;
+    }
+    return { found: [...found.values()].sort(newest), failure };
   }
-  async status(refresh = false): Promise<CodexRuntimeStatus> {
+  private async probeShell(path: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    return validated(await (this.options.probe ?? probe)(path, signal));
+  }
+  private checkManual(path: string, signal?: AbortSignal): ManualProbe {
+    const result = this.probeShell(path, signal).then(selected => ({ selected }),
+      error => ({ error: "所选 PowerShell 路径不可用：" + reason(error) }));
+    return { path, result };
+  }
+  private async discover(refresh: boolean, signal?: AbortSignal, manual?: ManualProbe) {
+    signal?.throwIfAborted();
+    let entry = this.discovery;
+    const stale = entry?.complete && Date.now() - entry.at >= fallbackRecheck;
+    if (!entry || entry.revision !== this.revision || stale || (refresh && entry.complete)) {
+      const control = new AbortController();
+      const value = this.scan(control.signal, manual).catch(error => ({ found: [], failure: reason(error) }));
+      const current = { revision: this.revision, at: Date.now(), value, control, waiting: 0, complete: false };
+      this.discovery = entry = current;
+      void value.then(result => {
+        current.complete = true;
+        current.at = Date.now();
+        if (!result.found.length && this.discovery === current) this.discovery = undefined;
+      });
+    }
+    entry.waiting++;
+    try { return await waitForProbe(entry.value, signal); }
+    finally {
+      if (--entry.waiting === 0 && !entry.complete) {
+        if (this.discovery === entry) this.discovery = undefined;
+        entry.control.abort();
+      }
+    }
+  }
+  settingsStatus(refresh = false) { return this.readSettings(refresh); }
+  private async readSettings(refresh: boolean, saved?: ManualProbe): Promise<Omit<CodexRuntimeStatus, "cli">> {
+    if (refresh) this.revision++;
     if (refresh && this.cleanupError) await this.cleanRequests();
-    const [shell, cli] = await Promise.all([this.shellStatus(refresh), this.cliStatus(refresh), this.loadRetry()]);
+    const [shell] = await Promise.all([this.shellStatus(refresh, true, undefined, saved), this.loadRetry()]);
     const retryError = [this.retryError, this.cleanupError].filter(Boolean).join(" ");
-    return { ...shell, cli, retry: { ...this.retryValue }, ...(retryError ? { retryError } : {}) };
+    return { ...shell, retry: { ...this.retryValue }, ...(retryError ? { retryError } : {}) };
   }
-  private async shellStatus(refresh = false): Promise<Omit<CodexRuntimeStatus, "cli" | "retry" | "retryError">> {
+  status(refresh = false) { return this.readStatus(refresh); }
+  private async readStatus(refresh: boolean, saved?: ManualProbe): Promise<CodexRuntimeStatus> {
+    const [settings, cli] = await Promise.all([this.readSettings(refresh, saved), this.cliStatus(refresh)]);
+    return { ...settings, cli };
+  }
+  private async shellStatus(refresh = false, manualList = true, signal?: AbortSignal, saved?: ManualProbe): Promise<Omit<CodexRuntimeStatus, "cli" | "retry" | "retryError">> {
     await this.writes.catch(() => {});
+    if (this.platform !== "win32") return { platform: this.platform, config: { mode: "auto" }, candidates: [] };
     const config = await this.config();
-    if (this.platform !== "win32") return { platform: this.platform, config, candidates: [] };
-    const found = await this.discover(refresh);
-    try {
-      const selected = config.mode === "manual" ? validated(await (this.options.probe ?? probe)(config.path)) : found[0];
-      if (!selected) throw Error("未找到可用的 PowerShell 7，请先安装或填写 pwsh.exe 路径");
-      return { platform: this.platform, config, candidates: found, selected };
-    } catch { return { platform: this.platform, config, candidates: found, error: config.mode === "manual" ? "所选 PowerShell 路径不可用，请重新检测或切换路径" : "未找到可用的 PowerShell 7，请先安装或填写 pwsh.exe 路径" }; }
+    signal?.throwIfAborted();
+    const manual = config.mode === "manual" ? (saved?.path === config.path ? saved : this.checkManual(config.path, signal)) : undefined;
+    const { found, failure } = manualList || !manual ? await this.discover(refresh, signal, manual) : { found: [], failure: undefined };
+    if (manual) return { platform: this.platform, config, candidates: found, ...await manual.result };
+    if (found[0]) return { platform: this.platform, config, candidates: found, selected: found[0] };
+    return { platform: this.platform, config, candidates: found, error: failure
+      ? "PowerShell 7 检测失败：" + failure
+      : "未找到可用的 PowerShell 7，请先安装或填写 pwsh.exe 路径" };
   }
   async configure(value: unknown) {
     const config = powershellConfigSchema.parse(value);
+    let saved: ManualProbe | undefined;
     const operation = this.writes.catch(() => {}).then(async () => {
       if (this.platform !== "win32") throw Error("PowerShell 设置仅适用于 Windows 主机");
       if (config.mode === "manual") {
         if (!validPath(config.path)) throw Error("请选择 PowerShell 7 或更高版本的 pwsh.exe 绝对路径");
-        validated(await (this.options.probe ?? probe)(config.path));
+        saved = this.checkManual(config.path);
+        const check = await saved.result;
+        if (!check.selected) throw Error(check.error);
       }
       await saveConfig(this.root, "codex-runtime.json", config);
+      this.revision++;
+      this.discovery = undefined;
     });
     this.writes = operation;
     await operation;
-    return this.status();
+    return this.readStatus(false, saved);
   }
-  async launch() {
-    let [status] = await Promise.all([this.shellStatus(), this.loadRetry()]);
-    if (status.error) throw Error(status.error);
-    // Re-probe even a cached automatic candidate before launching a new turn.
-    let verified: PowerShell | undefined;
-    if (status.selected) {
-      try { verified = validated(await (this.options.probe ?? probe)(status.selected.path)); }
-      catch {
-        if (status.config.mode === "manual") throw Error("所选 PowerShell 路径不可用，请重新检测或切换路径");
-        status = await this.shellStatus(true);
-        if (!status.selected || status.error) throw Error(status.error ?? "未找到可用的 PowerShell 7");
-        verified = validated(await (this.options.probe ?? probe)(status.selected.path));
-      }
+  /**
+   * Choose the PowerShell for a Codex executor. An idle executor keeps its shell without a
+   * new process probe until settings or detection change, or its pwsh.exe disappears.
+   */
+  async launch(current?: CodexShellLaunch, signal?: AbortSignal): Promise<CodexShellLaunch> {
+    signal?.throwIfAborted();
+    return waitForProbe(this.selectShell(current, signal), signal);
+  }
+  private async selectShell(current?: CodexShellLaunch, signal?: AbortSignal): Promise<CodexShellLaunch> {
+    await Promise.all([this.writes.catch(() => {}), this.loadRetry()]);
+    signal?.throwIfAborted();
+    const revision = this.revision;
+    if (this.platform !== "win32") return current ?? { fingerprint: "null", revision, checkedAt: Date.now() };
+    const present = this.options.exists ?? exists;
+    const shellExists = current?.shell && await present(current.shell.path);
+    if (current && current.revision === revision && (!current.shell || shellExists)
+        && (!current.warning || Date.now() - current.checkedAt < fallbackRecheck)) {
+      const entry = current.manual;
+      if (!entry || (await present(entry.path) && entry.identity === await entryIdentity(entry.path))) return current;
     }
-    return { shell: verified, fingerprint: JSON.stringify(verified ?? null),
-      env: verified ? powershellEnvironment(this.env, verified.path) : this.env };
+
+    // A previously verified automatic candidate may have been uninstalled since discovery.
+    const cached = this.discovery?.complete ? this.discovery : undefined;
+    let status = await this.shellStatus(Boolean(current?.shell && !shellExists), false, signal);
+    if (cached && this.discovery === cached && status.config.mode === "auto" && status.selected && !await present(status.selected.path))
+      status = await this.shellStatus(true, false, signal);
+    signal?.throwIfAborted();
+    if (status.config.mode === "manual" && !status.selected) throw Error(status.error);
+    const shell = status.selected ?? (shellExists ? current?.shell : undefined);
+    const manual = status.config.mode === "manual" ? { path: status.config.path, identity: await entryIdentity(status.config.path) } : undefined;
+    const result: CodexShellLaunch = { shell, manual, fingerprint: JSON.stringify(shell ?? null), revision, checkedAt: Date.now() };
+    if (status.error) result.warning = status.error + (shell ? "。继续使用当前 PowerShell " + shell.version : "。本轮未指定 PowerShell，由 Codex 按主机默认环境运行");
+    return result;
   }
 }
 

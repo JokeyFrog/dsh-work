@@ -1,3 +1,7 @@
+import { cliTodosProjection } from "./cli-todos.js";
+import { codexAdvisoriesProjection } from "./codex-advisories.js";
+import { codexHeaderProjection } from "./codex-header.js";
+import { loadBuiltinModels } from "./dsh-codex-model.js";
 import { ControllerHandoff } from "./controller-handoff.js";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -20,6 +24,7 @@ export const name = "amr-test-work";
 export const inject = [
   "webServer",
   "connection",
+  "commands",
   "workspaceRegistry",
   "workingDirectory",
   "sessionController",
@@ -58,9 +63,15 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     if (typeof agent.emitAgentEvent === "function") codexSdk = { ...llm, appendRecord, emitAgentEvent:agent.emitAgentEvent } as unknown as CodexInputSdk;
   } catch { /* Older SDKs retain DSH execution; Codex refuses without the native marker. */ }
   if (codexSdk) try {
+    codexSdk.builtinModels = await loadBuiltinModels(hostRequire.resolve("@deepseek-ai/dsh-llm-pi-ai"));
+  } catch { /* Explicit Responses profiles remain available without the optional catalog. */ }
+  if (codexSdk) try {
     const references = await import(pathToFileURL(hostRequire.resolve("@deepseek-ai/dsh-session-reference")).href);
     codexSdk.parseSessionReferenceText = references.parseSessionReferenceText;
   } catch { /* Older SDKs can still run Codex conversations without references. */ }
+  await ctx.sessionProjections.register(codexHeaderProjection);
+  await ctx.sessionProjections.register(cliTodosProjection);
+  await ctx.sessionProjections.register(codexAdvisoriesProjection);
   await ctx.sessionProjections.register(codexMetricsProjection);
   await ctx.sessionProjections.register(conversationHarnessProjection);
   const codexRuntime = new CodexRuntime(root);
@@ -83,6 +94,10 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     packageRoot,
     ctx,
     isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+    generateCodexAsset: (agent, input) => {
+      const model = agent.model.current();
+      return host.generateStudioAsset({ ...model, name: "Codex CLI", path: input.workDir }, input);
+    },
     onStudioEvent: ev => workbench.gameCenter.recordStudioEvent(ev),
   });
   gameStudioTools.registerAll();

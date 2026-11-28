@@ -12,7 +12,6 @@ import {
 } from './github.mjs'
 import { playtest } from './playtest.mjs'
 import { create, loadManifest, paths, statOptional } from './project.mjs'
-import { CODEX_EFFORTS, resolveCodex } from './providers/codex.mjs'
 import { OPENAI_DEFAULT_MODEL } from './providers/openai.mjs'
 import { loadReference } from './reference.mjs'
 import { startShare, stopShare } from './share.mjs'
@@ -322,7 +321,7 @@ export async function generateSlotAsset(opts) {
   const {
     dir, slot, prompt, count = 2, quality = 'medium', provider: requestedProvider,
     referencePath, attachments, openaiApiKey, openaiBaseUrl, openaiModel = OPENAI_DEFAULT_MODEL,
-    codexPath, codexModel, codexEffort = 'low', codexTimeoutMinutes = 15, signal,
+    codexGenerate, signal,
   } = opts
   const clampedCount = Math.min(4, Math.max(1, Math.round(Number(count) || 2)))
   if (!['low', 'medium', 'high'].includes(quality)) throw new StudioError('生图质量仅支持 low、medium、high。', 'BAD_ARG')
@@ -332,10 +331,8 @@ export async function generateSlotAsset(opts) {
   let chosen = requestedProvider && requestedProvider !== 'auto' ? requestedProvider : undefined
   if (!chosen) {
     if (openaiApiKey) chosen = 'openai'
-    else {
-      try { await resolveCodex(codexPath); chosen = 'codex' }
-      catch { throw new StudioError('未配置生图服务：请在环境变量/DSH 凭据设置 OPENAI_API_KEY，或安装并登录 Codex CLI。', 'NO_PROVIDER') }
-    }
+    else if (codexGenerate) chosen = 'codex'
+    else throw new StudioError('未配置生图服务：请设置 OPENAI_API_KEY，或在 DSH 中配置 Responses 模型和 Codex CLI。', 'NO_PROVIDER')
   }
   if (chosen === 'openai') {
     if (!openaiApiKey) throw new StudioError('未找到 OpenAI API Key（OPENAI_API_KEY）。', 'NO_KEY')
@@ -346,14 +343,9 @@ export async function generateSlotAsset(opts) {
     return { provider: 'openai', model: openaiModel, slot, candidates }
   }
   if (chosen === 'codex') {
-    if (!CODEX_EFFORTS.includes(codexEffort)) throw new StudioError('codexEffort 无效。', 'BAD_CONFIG')
-    const command = await resolveCodex(codexPath)
-    const candidates = await generateCodexBatch({
-      dir, generation, count: clampedCount,
-      batch: { command, effort: codexEffort, model: codexModel, timeoutMs: Math.max(1, codexTimeoutMinutes) * 60_000 },
-      reference, signal,
-    })
-    return { provider: 'codex', model: codexModel ?? 'codex', slot, candidates }
+    if (!codexGenerate) throw new StudioError('Codex 生图需要从 DSH 工作台运行并使用当前项目的 Responses 模型。', 'NO_PROVIDER')
+    const candidates = await generateCodexBatch({ dir, generation, count: clampedCount, generate: codexGenerate, reference, signal })
+    return { provider: 'codex', model: candidates[0]?.model ?? 'codex', slot, candidates }
   }
   throw new StudioError(`不支持的生图提供方：${chosen}`, 'BAD_PROVIDER')
 }

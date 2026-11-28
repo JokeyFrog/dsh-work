@@ -273,6 +273,8 @@ const server = createServer(async (req, res) => {
     const route = path.split("/api/")[1];
     let output: any = { ok: true };
     if (route === "codex-runtime/status") output = await codexRuntime.status();
+    else if (route === "codex-runtime/settings") output = await codexRuntime.settingsStatus();
+    else if (route === "codex-runtime/cli") output = await codexRuntime.cliStatus();
     else if (route === "codex-runtime/detect") output = await codexRuntime.status(true);
     else if (route === "codex-runtime/retry") output = await codexRuntime.configureRetry(input);
     else if (route === "codex-runtime/configure") output = await codexRuntime.configure(input);

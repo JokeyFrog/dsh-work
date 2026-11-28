@@ -20,10 +20,11 @@ import { z } from "zod";
 import { controllerMemoryToolName } from './memory-tools.js';
 import { DshCodexBridge } from "./dsh-codex-bridge.js";
 import { CodexHarness } from "./codex-harness.js";
+import { generateStudioWithCodex, type StudioCodexInput } from "./codex-studio-generation.js";
 import type { CodexRuntime } from "./codex-runtime.js";
 import { DshConversations } from "./dsh-conversations.js";
 import type { CodexInputSdk } from "./codex-input.js";
-import { codexProfile, codexProviders } from "./dsh-codex-model.js";
+import { codexProfile, cliModelCatalog } from "./dsh-codex-model.js";
 import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
 function controllerPromptReceipt(session: any, requestId: string): Result | undefined {
@@ -87,16 +88,18 @@ type InvestigationContext = z.infer<typeof investigationContextSchema>;
 export class DshHost implements Host {
   available = true;
   private codex: DshCodexBridge;
+  private studioCodex: CodexHarness;
   private conversations: DshConversations;
   projectConversations: NonNullable<Host["projectConversations"]> = (target, signal) => this.conversations.list(target, signal);
   promptProjectConversation: NonNullable<Host["promptProjectConversation"]> = (target, id, text, requestId, signal) => this.conversations.prompt(target, id, text, requestId, signal);
   bindProjectHarness(resolve:Parameters<NonNullable<Host["bindProjectHarness"]>>[0]) {this.codex.bind(resolve);}
   async codexFilePaths(id: string, files: Parameters<NonNullable<Host["codexFilePaths"]>>[1]): Promise<string[]> {
-    const selection = await this.codex.conversation(id);
+    const selection = await this.codex.conversation(id, "selection");
     return selection?.harness === "codex" ? files.map(file => this.ctx.attachments.fileHostPath(file)) : [];
   }
-  conversationHarness(id: string) { return this.codex.conversation(id); }
-  selectConversationHarness(id: string, harness: Harness) { return this.codex.selectConversation(id, harness); }
+  conversationModelMenu(id: string) { return this.codex.conversationModelMenu(id); }
+  conversationHarness(id: string, forHarness?: Harness | "current" | "selection") { return this.codex.conversation(id, forHarness); }
+  selectConversationHarness(id: string, harness: Harness, model?: Pick<Assistant, "provider" | "model">) { return this.codex.selectConversation(id, harness, model); }
   async ready() {
     await this.codex.ready;
     await this.refreshProjectSessions();
@@ -125,7 +128,7 @@ export class DshHost implements Host {
       this.ctx.logger?.warn?.('会话记忆工具未加载', String(error));
     }
   }
-  dispose() { this.conversations.dispose(); return this.codex.dispose(); }
+  dispose() { this.conversations.dispose(); this.studioCodex.dispose(); return this.codex.dispose(); }
   private results = new Map<string, Result>();
   private watchers = new Map<string, (r: Result) => void>();
   private owned = new Set<string>();
@@ -157,11 +160,23 @@ export class DshHost implements Host {
     private ctx: any,
     private root: string,
     private packageRoot: string,
-    codexSdk?: CodexInputSdk,
-    codexRuntime?: CodexRuntime,
+    private codexSdk?: CodexInputSdk,
+    private codexRuntime?: CodexRuntime,
     private readonly appendRecord = codexSdk?.appendRecord,
   ) {
-    this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}),codexRuntime);
+    this.studioCodex = new CodexHarness({ runtime: codexRuntime });
+    this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}),codexRuntime,
+      async (agent, signal) => {
+        if (!this.memoryTools || this.owned.has(agent.id)) return [];
+        try {
+          if (await this.investigationContext(agent.id)) return [];
+          return await this.memoryTools.nativeServices(agent, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          this.ctx.logger?.warn?.('本轮跳过项目记忆 MCP', (error as NodeJS.ErrnoException).code);
+          return [];
+        }
+      });
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/created", async ({ agent }: any) => {
       if (this.memoryTools && !await this.codex.enabled(agent.id)) await this.bindMemory(agent, AbortSignal.timeout(15000), true);
@@ -356,13 +371,20 @@ export class DshHost implements Host {
       .list()
       .map((p: any) => ({ id: String(p.id), name: p.title, path: p.path }));
   }
+  async studioCodexAvailable(assistant: Assistant) {
+    if (!codexProfile(this.ctx, assistant.provider)) return false;
+    try { return Boolean(await this.studioCli()); } catch { return false; }
+  }
+  private async studioCli() {
+    if (this.codexRuntime) return (await this.codexRuntime.cliStatus()).health === "ready";
+    return Boolean(await import("./codex-harness.js").then(m => m.codexExecutable(this.root)));
+  }
+  async generateStudioAsset(assistant: Assistant, input: StudioCodexInput) {
+    const result = await generateStudioWithCodex(this.ctx, this.studioCodex, this.root, assistant, input);
+    return { ...result, model: assistant.model };
+  }
   async models(): Promise<Model[]> {
-    const { groups } = await this.ctx.sessionController.modelCatalog();
-    const codex = codexProviders(this.ctx);
-    return groups.flatMap((group: { id: string; models: Omit<Model, "provider">[] }) =>
-      group.models.map(({ id, name, reasoning }) => ({ provider: group.id, id, name, reasoning,
-        harnesses: codex.has(group.id) ? ["dsh", "codex"] as Harness[] : ["dsh"] as Harness[] })),
-    );
+    return cliModelCatalog(this.ctx, this.codexSdk?.builtinModels);
   }
   async openWorkspace(path: string, name: string) {
     const w = await this.ctx.workspaceRegistry.create(path, name);

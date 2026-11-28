@@ -55,6 +55,16 @@
   ],
   "retired_paths": [
     {
+      "path": "web/messages.tsx",
+      "reason": "小游戏工作台接替旧消息占位页；保留历史引用用于追溯。",
+      "evidence": "docs/game-studio.md"
+    },
+    {
+      "path": "web/memory-center.tsx",
+      "reason": "工作台已移除记忆中心页面入口，后台记忆检索保留；旧页面仅供历史追溯。",
+      "evidence": "README.md"
+    },
+    {
       "path": "src/reply-suggestion.ts",
       "reason": "2026-11-10 最新事项推荐直接构建并复核，删除历史二次润色实现；旧验收仅保留历史引用。",
       "evidence": "docs/verification/2026-11-10-latest-reply-recommendations.md"

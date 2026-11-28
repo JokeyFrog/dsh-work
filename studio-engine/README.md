@@ -61,6 +61,7 @@ node cli.mjs apply-asset ../我的草甸 --slot hero --candidate 1
 node cli.mjs revert-asset ../我的草甸 --slot hero
 ```
 
+- 独立 CLI 的 `generate-asset` 通过 `OPENAI_API_KEY` 使用 OpenAI 图片 API；Codex 生图由 DSH 工作台提供，使用项目 Responses 模型及原生 app-server。
 - `publish` / `publish-wall` 需要本机安装并登录 `gh`（只写入带 `.dsh-game-studio.json` 标记的仓库）。
 - `share --scope public` 需要本机安装 `cloudflared`。
 - `upload-wechat` 需要本机微信开发者工具 CLI 并配置正式小游戏 AppID。

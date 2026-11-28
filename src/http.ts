@@ -126,6 +126,15 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       if (route.startsWith("codex-runtime/")) {
         if (!codexRuntime) throw Error("请从 DSH 打开 Codex 运行设置");
         if (read && route === "codex-runtime/status") result = await codexRuntime.status();
+        else if (read && route === "codex-runtime/settings") result = await codexRuntime.settingsStatus();
+        else if (read && route === "codex-runtime/cli") result = await codexRuntime.cliStatus();
+        else if (!read && route === "codex-runtime/terminals") {
+          const { sessionId, observedId } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), observedId: z.string().max(64).optional() }).strict().parse(await readInput());
+          result = await codexRuntime.terminals.get(sessionId)?.list(observedId) ?? { rows: [], watching: false };
+        } else if (!read && route === "codex-runtime/stop-terminal") {
+          const { sessionId, id } = z.object({ sessionId: z.string().regex(/^[\w-]{1,256}$/), id: z.string().regex(/^codex:[0-9a-f-]{36}$/) }).strict().parse(await readInput());
+          result = { stopped: await codexRuntime.terminals.get(sessionId)?.stop(id) ?? false };
+        }
         else if (!read && route === "codex-runtime/detect") { z.object({}).strict().parse(await readInput()); result = await codexRuntime.status(true); }
         else if (!read && route === "codex-runtime/retry") result = await codexRuntime.configureRetry(await readInput());
         else if (!read && route === "codex-runtime/wait-status") result = { active: codexRuntime.hasWait(z.object({ id: z.string().uuid() }).strict().parse(await readInput()).id) };

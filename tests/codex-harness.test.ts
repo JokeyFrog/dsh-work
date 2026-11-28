@@ -1,3 +1,4 @@
+import { writeCodexModelCatalog } from "../src/codex-model-catalog.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -5,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { codexRelay } from "../src/codex-relay.js";
 import { codexProfile, resolveCodexModel } from "../src/dsh-codex-model.js";
 import type { Assistant } from "../src/types.js";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexHarness } from "../src/codex-harness.js";
@@ -50,6 +51,45 @@ function context(overrides: Record<string, unknown> = {}) {
     credentials: { resolve: async () => ({ value: "secret-key" }) },
   };
 }
+test("the injected catalog contains only resolved DSH Responses models, even below the native window", async t => {
+  const providers = {
+    gateway: { api: "openai-responses", models: [{ id: assistant.model }], modelOverrides: { peer: {} } },
+    second: { api: "openai-responses", models: [{ id: "peer" }, { id: "large" }] },
+    messages: { api: "anthropic-messages", models: [{ id: "claude" }] },
+  };
+  const ctx = {
+    llm: {
+      listConfigurableProviders: () => Object.keys(providers).map(provider => ({ provider, settingsNs: "models", settingsPath: [provider] })),
+      resolveCallConfig: async (value: unknown) => value,
+      resolveModelInfo: async (provider: string, id: string) => ({
+        name: provider + "/" + id, inputModalities: ["text"],
+        context: { contextWindow: id === "large" ? 1_000_000 : 32_000 },
+      }),
+    },
+    settings: { describe: () => [{ ns: "models", value: Object.fromEntries(Object.entries(providers)
+      .map(([id, profile]) => [id, { ...profile, baseURL: "https://gateway.invalid/v1", headers: { Authorization: "fixture-secret" } }])) }] },
+  };
+  const route = await resolveCodexModel(ctx, assistant);
+  const catalog = await writeCodexModelCatalog(route);
+  t.after(catalog.remove);
+  const json = await readFile(catalog.path, "utf8");
+  const entries = JSON.parse(json).models.map((m: any) => [m.slug, m.display_name, m.context_window, m.max_context_window, m.input_modalities]);
+  assert.deepEqual(entries.sort(), [
+    ["custom-coder", "gateway/custom-coder", 32_000, 32_000, ["text"]],
+    ["large", "second/large", 1_000_000, 1_000_000, ["text"]],
+    ["peer", "gateway/peer", 32_000, 32_000, ["text"]],
+  ]);
+  assert.doesNotMatch(json, /fixture-secret|gateway\.invalid/);
+  assert.equal(catalog.supports(route), true);
+  assert.equal(catalog.supports({ ...route, inputModalities: ["text", "image"] }), false);
+  assert.equal(catalog.supports({ ...route, model: "personal-only" }), false);
+  await assert.rejects(writeCodexModelCatalog({ ...route, contextWindow: 0 }), /正整数/);
+  ctx.llm.resolveCallConfig = async () => ({ provider: "second", model: "large" });
+  assert.equal((await resolveCodexModel(ctx, assistant)).provider, "second");
+  ctx.llm.resolveCallConfig = async () => ({ provider: "messages", model: "claude" });
+  await assert.rejects(resolveCodexModel(ctx, assistant), /Responses/);
+});
+
 test("Codex reads the active DSH Responses profile and resolves its credential only on execution", async () => {
   const ctx = context();
   let resolves = 0;
@@ -231,10 +271,12 @@ test("a lost turn-start acknowledgement remains unknown through the native DSH b
     executable,
     `#!/usr/bin/env node
 import {createInterface} from 'node:readline';
+if(!process.argv.includes("app-server")) process.exit(2);
 createInterface({input:process.stdin}).on('line',line=>{
  const m=JSON.parse(line);if(!m.id)return;
+ if(m.method==='config/read')process.exit(2);
  if(m.method==='turn/start')process.exit(0);
- process.stdout.write(JSON.stringify({id:m.id,result:m.method==='thread/start'?{thread:{id:'fixture'}}:{}})+'\\n');
+ process.stdout.write(JSON.stringify({id:m.id,result:m.method==='thread/start'?{thread:{id:'fixture'}}:{userAgent:'codex/0.169.0'}})+'\\n');
 });\n`,
     { mode: 0o700 },
   );

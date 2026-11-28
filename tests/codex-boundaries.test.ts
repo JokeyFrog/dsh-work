@@ -20,6 +20,15 @@ const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
 createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);appendFileSync(${JSON.stringify(log)},line+'\\n');if(m.id===undefined||!m.method)return;
 if(m.method==='thread/start'){send({id:m.id,result:{thread:{id:'parent'}}});return;}
 if(m.method==='turn/start'){setTimeout(()=>{send({id:m.id,result:{turn:{id:'late-turn'}}});send({method:'turn/started',params:{threadId:'parent',turn:{id:'late-turn'}}});},80);return;}
+if(m.method==='review/start'){
+ send({method:'turn/started',params:{threadId:'parent',turn:{id:'reviewer'}}});
+ send({method:'turn/completed',params:{threadId:'parent',turn:{id:'reviewer',status:'interrupted'}}});
+ setTimeout(()=>{
+  send({id:m.id,result:{turn:{id:'review-parent'},reviewThreadId:'parent'}});
+  send({method:'item/completed',params:{threadId:'parent',turnId:'review-parent',item:{type:'exitedReviewMode',id:'review',review:'canonical review'}}});
+  send({method:'turn/completed',params:{threadId:'parent',turn:{id:'review-parent',status:'completed'}}});
+ },20);return;
+}
 if(m.method==='turn/interrupt')send({method:'turn/completed',params:{threadId:'parent',turn:{id:'late-turn',status:'interrupted'}}});
 send({id:m.id,result:{}});});`,{mode:0o700});
  const prior=process.env.AMR_CODEX_BIN;process.env.AMR_CODEX_BIN=executable;
@@ -35,6 +44,14 @@ send({id:m.id,result:{}});});`,{mode:0o700});
  const requests=(await readFile(log,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
  assert.equal(requests.filter(e=>e.method==='turn/interrupt').length,1);
  assert.equal(requests.find(e=>e.method==='turn/interrupt').params.turnId,'late-turn');
+ await t.test('inline review waits for its acknowledged parent even when the internal reviewer ends first', async () => {
+   let completedTurn;
+   const review = await harness.start({...base,command:{name:"review",target:{type:"uncommittedChanges"}},finished:async (value, turn) => {outcome=value; completedTurn=turn?.id;}});
+   await review.settled;
+   assert.equal(outcome.state, "done");
+   assert.equal(outcome.result, "canonical review");
+   assert.equal(completedTurn, "review-parent");
+ });
 });
 
 test('relay survives malformed unauthenticated and authenticated URLs',async t=>{
