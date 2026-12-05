@@ -8,6 +8,7 @@ import type { Assistant, Harness, Model, ModelProviderFilter } from "./types.js"
 const profileSchema = z.object({
   api: z.enum(["openai-responses", "anthropic-messages"]),
   baseURL: z.url(),
+  timeoutMs: z.number().positive().optional(),
   apiKeyEnv: z
     .string()
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
@@ -50,6 +51,7 @@ export interface CliModel extends DshCatalogModel {
   credentialEnv?: string[];
   provider?: string;
   baseURL: string;
+  timeoutMs?: number;
   headers: Record<string, string>;
   effort?: string;
   catalogPeers?: () => Promise<DshCatalogModel[]>;
@@ -233,6 +235,7 @@ export async function resolveCliModel(ctx: any, assistant: Assistant, api: "open
     provider: selected.provider,
     model: effectiveModel,
     baseURL: profile.baseURL.replace(/\/+$/, ""),
+    ...(profile.timeoutMs ? { timeoutMs: profile.timeoutMs } : {}),
     headers,
     effort,
     name: info?.name,

@@ -1,3 +1,4 @@
+import { executeCodexDirectCommand } from "./codex-rpc-reports.js";
 import type { ReviewStartParams, ThreadCompactStartParams } from "./codex-protocol.generated.js";
 import type { CodexSessionCommand } from "./codex-session-command.js";
 import { UnsupportedCodexRequest } from "./codex-client-request.js";
@@ -237,7 +238,7 @@ export class CodexHarness {
     }
     let input = initial, abort = new AbortController();
     let terminal = false, submitted = false, closed = false, disposing = false;
-    let nextId = 1, buffer = "", threadId = "", turnId = "";
+    let nextId = 1, buffer = "", threadId = "", turnId = "", lastNativeTurnId = initial.thread?.lastTurnId;
     let cancelling = false, interruptSent = false, result: string | undefined;
     let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
     let userAgent: string | undefined;
@@ -288,6 +289,7 @@ export class CodexHarness {
       input.signal?.removeEventListener("abort", cancel);
       abort.abort();
       const completing = input;
+      if (nativeTurn?.id) lastNativeTurnId = nativeTurn.id;
       finishing = (async () => {
         try { await completing.finished(outcome, nativeTurn); }
         finally { resolveSettled(); if (!key || disposing || outcome.state === "unknown" || closed) stop(); }
@@ -485,7 +487,24 @@ export class CodexHarness {
         if (input.command) await request("thread/settings/update", settings);
         abort.signal.throwIfAborted();
         submitted = true;
-        if (input.command?.name === "compact") {
+        if (input.command && (input.command.name === "mcp" || input.command.name === "skills" || input.command.name === "diff-remote")) {
+          const directTurnId = "direct-" + randomUUID();
+          const messageId = "msg-" + directTurnId;
+          try { input.notification?.({ method: "turn/started", params: { threadId, turn: { id: directTurnId, status: "inProgress", items: [] } } }); } catch {}
+          const directOutcome = await executeCodexDirectCommand(input.command, { request, threadId, cwd: input.cwd });
+          if (directOutcome.diff) {
+            try { input.notification?.({ method: "turn/diff/updated", params: { threadId, turnId: directTurnId, diff: directOutcome.diff } }); } catch {}
+          }
+          const messageItem = { id: messageId, type: "agentMessage", phase: "final_answer", text: directOutcome.report };
+          try {
+            input.notification?.({ method: "item/started", params: { threadId, turnId: directTurnId, item: { ...messageItem, text: "" } } });
+            input.notification?.({ method: "item/completed", params: { threadId, turnId: directTurnId, item: messageItem } });
+            input.message(directOutcome.report);
+            input.notification?.({ method: "turn/completed", params: { threadId, turn: { id: directTurnId, status: "completed", items: [] } } });
+          } catch {}
+          result = directOutcome.report;
+          await finish({ state: "done", result: directOutcome.report });
+        } else if (input.command?.name === "compact") {
           await request("thread/compact/start", { threadId } satisfies ThreadCompactStartParams);
         } else if (input.command?.name === "review") {
           reviewStart = request("review/start", { threadId, target: input.command.target, delivery: "inline" } satisfies ReviewStartParams);
@@ -535,7 +554,7 @@ export class CodexHarness {
         supportsModel: catalog.supports, model: () => input.model.model,
         hasBackgroundWork: () => childTurns.size > 0 || terminals.watching, idle: () => terminal && !disposing,
         archive: () => setThreadArchived(request, threadId, true),
-        thread: () => ({ id: threadId, defaultEffort, lastTurnId: turnId || undefined }),
+        thread: () => ({ id: threadId, defaultEffort, lastTurnId: lastNativeTurnId || turnId || undefined }),
       });
       return await begin(initial);
     } catch(error) {

@@ -77,6 +77,7 @@ const route = {
   "thread/realtime/transcript/delta": "service",
   "thread/realtime/transcript/done": "service",
   "thread/reverted": "service",
+  "thread/search/partial": "service",
   "thread/section/changed": "service",
   "thread/settings/updated": "service",
   "thread/started": "lifecycle",

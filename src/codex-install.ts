@@ -7,13 +7,13 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-export const codexInstallVersion = "0.169.0";
+export const codexInstallVersion = "0.171.0";
 // SHA-512 of the official @openai/codex platform distributions for this tested CLI.
 const packages: Record<string, [string, string]> = {
-  "darwin-arm64": ["aarch64-apple-darwin", "5WsWFBbVP78D+6FvNo1MMVxLPZdmcoQlqVJFrF4qx/TmvneLnMQKtLyXkUo54XOTDfoYKpNouTJ/F7gTVA8FnQ=="],
-  "darwin-x64": ["x86_64-apple-darwin", "K1FKSsSLl9v3z5TeagBQXyQRDBIGB5Jncy5dxsRxwT3aaTqN3AI8VrCfoxBxKMOOU9O2QX1vg7WkBwNVth/s9A=="],
-  "win32-arm64": ["aarch64-pc-windows-msvc", "nTN9SpkacGohq60+I80R3t0R8Mhbnlt3OVYNahgAv1Gu77KFwhPc0vz9Ou/DAGDtYhKVWA/jiYXJXnlzkwb/JA=="],
-  "win32-x64": ["x86_64-pc-windows-msvc", "nC+McFU8xRNL9tk3IhxcKdhcyOElwF/HhPO+gzSQCY7yjh3XdzSajX+MYWcHUVHWRHajfwn3/WgJYJK2wS+XWg=="],
+  "darwin-arm64": ["aarch64-apple-darwin", "hIYTkRUpuYpkVfTq4cpby0PXqhAVcIgE7f6FoyY1lt2RyARj3GXS1Can/dIYUBItVhXzhb98HYHZNzCX74QRlQ=="],
+  "darwin-x64": ["x86_64-apple-darwin", "pwN5uNEKx/mZjwBEf/6CKq6SJMfJS5kruV3sJQAk7ebIPvC58Ote3CicIxETDZtjLj35rNv3PLPd7mHCg6hGPw=="],
+  "win32-arm64": ["aarch64-pc-windows-msvc", "kkavDHtAkkNaYtO7eBw4IdBbE/PsWP+Ezp9JXcr/mBu/Cc7EevzFVIVC3sZYvWsF9xuvyjIUv9CKeN0LU0+N9Q=="],
+  "win32-x64": ["x86_64-pc-windows-msvc", "HKWBK25tLQxdEg6svw0CrBf+v0bQhRyF8EBVdNqeRxErqpfFa/dfSar6r3sJt6tyPqozOtgz2BH8B2G3n/+gnQ=="],
 };
 export function supportsCodexInstall(platform: string, arch: string) { return Object.hasOwn(packages, platform + "-" + arch); }
 

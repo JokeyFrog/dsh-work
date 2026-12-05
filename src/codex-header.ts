@@ -25,6 +25,16 @@ function fold(state: Header, event: any, childId: string | undefined, time: numb
     else children[index] = next;
     state = { ...state, children };
   };
+  if (item?.type === "subAgentActivity" && typeof item.agentThreadId === "string") {
+    const statusMap: Record<string, string> = { started: "running", interacted: "running", interrupted: "interrupted", completed: "completed" };
+    const mappedStatus = statusMap[item.kind];
+    const existing = state.children.find(child => child.id === item.agentThreadId);
+    const label = typeof item.agentPath === "string" && item.agentPath.trim() ? item.agentPath.split("/").filter(Boolean).at(-1) : undefined;
+    update(item.agentThreadId, {
+      ...(mappedStatus ? { status: mappedStatus } : {}),
+      ...(label && (!existing || existing.name.startsWith("Codex · ")) ? { name: label } : {}),
+    });
+  }
   if (item && ["collabAgentToolCall", "collabToolCall"].includes(item.type)) {
     for (const id of new Set<string>([...(item.receiverThreadIds ?? []), ...Object.keys(item.agentsStates ?? {})])) {
       const agent = item.agentsStates?.[id];

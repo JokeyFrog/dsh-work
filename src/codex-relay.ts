@@ -1,3 +1,4 @@
+import { createCodexUpstreamPool } from "./codex-upstream-fetch.js";
 import { serveNativeMemory, type NativeMemoryService } from './native-memory-mcp.js';
 import { createServer } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -20,6 +21,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
   const token = randomBytes(32).toString("hex");
   const memoryToken = memory?.length ? randomBytes(32).toString("hex") : undefined;
   const controllers = new Set<AbortController>();
+  const upstreamPool = createCodexUpstreamPool();
   const server = createServer(async (req, res) => {
     if (req.url?.startsWith('/mcp/')) return serveNativeMemory(memory, req, res, signal, memoryToken);
     const auth = Buffer.from(req.headers.authorization ?? "");
@@ -79,7 +81,9 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       }
       const meter = metric && url.pathname === "/v1/responses" ? responseMeter(receipt => metric(thread, turn, receipt)) : undefined;
       const target = selected.baseURL + url.pathname.slice(3) + url.search;
-      const upstream = retry ? await fetchWith503Wait(target, options, req, retry) : await fetch(target, options);
+      const connectTimeoutMs = Math.max(30_000, Math.min(selected.timeoutMs ?? 30_000, 300_000));
+      const sendUpstream = (requestUrl: string, requestInit: RequestInit & { duplex?: "half" }) => upstreamPool.fetch(requestUrl, requestInit, connectTimeoutMs);
+      const upstream = retry ? await fetchWith503Wait(target, options, req, { ...retry, send: retry.send ?? sendUpstream }) : await sendUpstream(target, options);
       if (!upstream.ok || !upstream.body) {
         // Preserve native error codes/types and backoff/request identities. Bound an untrusted body.
         const chunks: Uint8Array[] = []; let length = 0;
@@ -108,10 +112,18 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
         if (!res.write(chunk)) await once(res, "drain", { signal: options.signal! });
       }
       res.end();
-    } catch {
+    } catch (error) {
       if (res.headersSent) { res.destroy(); return; }
+      const errCode = String((error as NodeJS.ErrnoException)?.code ?? (error as { cause?: NodeJS.ErrnoException })?.cause?.code ?? "");
+      const detail = errCode === "UND_ERR_CONNECT_TIMEOUT" || errCode === "ETIMEDOUT"
+        ? "DSH Responses API 连接超时，请检查模型服务地址或网络"
+        : errCode === "ENOTFOUND" || errCode === "EAI_AGAIN"
+          ? "DSH Responses API 域名解析失败，请检查模型服务地址"
+          : errCode === "ECONNRESET" || errCode === "EPIPE" || errCode === "UND_ERR_SOCKET"
+            ? "DSH Responses API 连接中断，请检查模型服务网络稳定性"
+            : "DSH Responses API 请求失败，请检查模型配置或连接";
       res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "DSH Responses API 请求失败，请检查模型配置或连接", type: "server_error" } }));
+      res.end(JSON.stringify({ error: { message: detail, type: "server_error" } }));
     } finally {
       abort.abort();
       controllers.delete(abort);
@@ -134,6 +146,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       if (closed) return;
       closed = true;
       for (const controller of controllers) controller.abort();
+      upstreamPool.close();
       server.closeAllConnections();
       server.close();
     },

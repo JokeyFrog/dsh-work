@@ -12,6 +12,7 @@ export interface Retry503Context {
   disabled: AbortSignal;
   turnSignal?: AbortSignal;
   bodyRoot?: string;
+  send?: (url: string, init: RequestInit & { duplex?: "half" }) => Promise<Response>;
   idempotent?: boolean;
   worker?: WorkerWait;
   onWait?(stop: () => void): () => void;
@@ -45,7 +46,7 @@ export async function fetchWith503Wait(url: string, options: RequestInit & { dup
       const stream = body.stream?.();
       let response: Response;
       try {
-        response = await fetch(url, { ...options, signal: attemptSignal, body: stream ? Readable.toWeb(stream) as ReadableStream<Uint8Array> : body.bytes });
+        response = await (ctx.send ?? fetch)(url, { ...options, signal: attemptSignal, body: stream ? Readable.toWeb(stream) as ReadableStream<Uint8Array> : body.bytes });
       } finally {
         if (stream) { stream.destroy(); await finished(stream).catch(() => {}); }
       }

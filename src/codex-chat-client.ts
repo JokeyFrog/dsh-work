@@ -90,7 +90,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     update: (c: any, match: any) => reduce(c.state, match),
     buildViewNode: (c: any) => {
       const state: CodexItemState | undefined = c.state;
-      if (!state?.item.type || state.item.type === "userMessage") return null;
+      if (!state?.item.type || state.item.type === "userMessage" || state.item.type === "functionCallOutput") return null;
       const first = c.start ?? c.matches[0], { turn, step } = first.event.data;
       const location = first.location;
       const base = { key: c.key, id: c.id, target: "chat", anchorSeq: first.event.seq, location, visibility: "visible" };
@@ -113,6 +113,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       }
       if (["warning", "turnDiff", "activity"].includes(item.type)) {
         if (item.type === "turnDiff" && !item.text && !item.gzip) return null;
+        if (item.type === "activity" && item.label === "Hook 提示" && !item.text) return null;
         return { ...base, kind: "amr-codex-activity", groupTree: "turn", data: item };
       }
       if (["collabAgentToolCall", "collabToolCall"].includes(item.type)) return { ...base, kind: "amr-codex-collaboration", groupTree: "process", data: item };
@@ -123,7 +124,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       const root = state.status === "running" ? { ...call, phase: "start" } : {
         kind: "tool-result", callId, seq: first.event.seq, time, name: tool.name, args,
         call: { name: tool.name, argsRaw }, callTime: first.event.time,
-        content: [{ type: "text", text: tool.output }], isError: item.status === "failed" || item.status === "declined",
+        content: [{ type: "text", text: tool.output }], isError: item.status === "failed" || item.status === "declined" || item.success === false,
         subCalls: [], ...(state.status === "interrupted" ? { interrupted: true } : {}),
       };
       return { ...base, kind: "tool-call", data: { root, codexImages: codexImages(item), codexProgress: state.status === "running" ? item.progress : undefined } };
@@ -281,7 +282,8 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
               child.error && React.createElement("div", { style: cliStatusStyle }, codexErrorMessage(child.error)),
               ...Object.entries(child.items).flatMap(([key, state]: any) => {
                 const item = state.item;
-                if (["warning", "turnDiff", "activity"].includes(item.type)) return item.type === "turnDiff" && !item.text && !item.gzip ? [] : [activity(item, key)];
+                if (item.type === "userMessage" || item.type === "functionCallOutput") return [];
+                if (["warning", "turnDiff", "activity"].includes(item.type)) return (item.type === "turnDiff" && !item.text && !item.gzip) || (item.type === "activity" && item.label === "Hook 提示" && !item.text) ? [] : [activity(item, key)];
                 return [paragraph(item.text ?? item.aggregatedOutput ?? item.command ?? item.progress ?? (item.type === "reasoning" ? (item.summary ?? []).join("\n") : codexTool(item)?.output ?? ""), key),
                   ...(item.questions?.length ? [React.createElement(AsyncQuestions, { key: key + ":questions", questions: item.questions, child: true })] : []),
                   ...codexImages(item).map((image, i) => React.createElement("img", { key: item.id + ":" + i, src: image.src, alt: image.alt, loading: "lazy", style: { maxWidth: "100%", maxHeight: 480 } }))];
@@ -303,7 +305,21 @@ function codexTool(item: any): { name: string; args: Record<string, any>; output
   if (item.type === "fileChange") return { name: "apply_patch", args: { input: item.changes?.map((c: any) => c.diff ?? "").join("\n") ?? "" }, output: item.output || JSON.stringify(item.changes ?? [], null, 2) };
   if (item.type === "mcpToolCall") {
     const result = item.result?.content ? { ...item.result, content: item.result.content.map((block: any) => block.type === "image" ? { ...block, data: "[图片]" } : block) } : item.result;
-    return { name: `${item.server}/${item.tool}`, args: item.arguments ?? {}, output: JSON.stringify(result ?? item.error ?? {}, null, 2) };
+    const uiResource = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri;
+    const serialized = JSON.stringify(result ?? item.error ?? {}, null, 2);
+    return { name: `${item.server}/${item.tool}`, args: item.arguments ?? {}, output: uiResource ? `${serialized}\nUI 资源: ${uiResource}` : serialized };
+  }
+  if (item.type === "dynamicToolCall") {
+    const toolName = item.namespace ? `${item.namespace}/${item.tool}` : (item.tool ?? "dynamic_tool");
+    const lines = Array.isArray(item.contentItems)
+      ? item.contentItems.map((entry: any) => entry?.type === "inputText" ? entry.text : entry?.type === "inputImage" ? "[图片]" : entry?.type === "inputAudio" ? "[音频]" : JSON.stringify(entry))
+      : [];
+    return { name: toolName, args: item.arguments ?? {}, output: lines.filter(Boolean).join("\n") || statusLabel(item.status) };
+  }
+  if (item.type === "sleep") {
+    const durationMs = typeof item.durationMs === "number" ? item.durationMs : 0;
+    const seconds = (durationMs / 1000).toFixed(durationMs % 1000 === 0 ? 0 : 1);
+    return { name: "sleep", args: { duration_ms: durationMs }, output: `等待 ${seconds} 秒` };
   }
   if (item.type === "webSearch") return { name: "web_search", args: { query: item.query ?? "" }, output: JSON.stringify(item.action ?? {}, null, 2) };
   if (item.type === "imageView") return { name: "view_image", args: { path: item.path }, output: item.path ?? "" };

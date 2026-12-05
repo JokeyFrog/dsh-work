@@ -1,6 +1,12 @@
 import type { TurnPlanStep } from "./codex-protocol.generated.js";
 import { codexProjectionKey } from "./codex-projection-key.js";
 /** UI-only projection of native app-server items. Original items remain in the session log. */
+const subAgentActivityLabels: Record<string, string> = {
+  started: "已启动",
+  interacted: "交互更新",
+  interrupted: "已中断",
+  completed: "已完成",
+};
 export interface CodexItemState {
   item: any;
   status: "running" | "settled" | "interrupted";
@@ -17,6 +23,15 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     if (p.item?.type === "enteredReviewMode") item = { id: item.id, type: "activity", label: "开始代码审查", text: p.item.review };
     if (p.item?.type === "exitedReviewMode") item = { id: item.id, type: "activity", label: "代码审查完成" };
     if (p.item?.type === "contextCompaction") item = { id: item.id, type: "activity", label: status === "settled" ? "上下文压缩完成" : "正在压缩上下文" };
+    if (p.item?.type === "subAgentActivity") {
+      const kindLabel = subAgentActivityLabels[p.item.kind] ?? p.item.kind ?? "活动";
+      const detail = [p.item.agentPath || p.item.agentThreadId, p.item.model, p.item.reasoningEffort].filter(Boolean).join(" · ");
+      item = { id: item.id, type: "activity", label: "子代理 · " + kindLabel, text: detail };
+    }
+    if (p.item?.type === "hookPrompt") {
+      const fragments = Array.isArray(p.item.fragments) ? p.item.fragments.map((fragment: any) => fragment?.text ?? "").filter(Boolean).join("\n") : "";
+      item = { id: item.id, type: "activity", label: "Hook 提示", text: fragments };
+    }
   } else if (event.method === "item/agentMessage/delta") {
     item.type = "agentMessage";
     item.text = (item.text ?? "") + p.delta;
@@ -73,10 +88,21 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
 
 /** Only embedded raster images are previewed; no SVG, remote fetch or executable URL. */
 export function codexImages(item: any): { src: string; alt: string }[] {
+  const dynamicBlocks = item.type === "dynamicToolCall" && Array.isArray(item.contentItems)
+    ? item.contentItems.flatMap((entry: any) => {
+        if (entry?.type !== "inputImage" || typeof entry.imageUrl !== "string") return [];
+        const matched = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(entry.imageUrl);
+        return matched ? [{ type: "image", mimeType: matched[1], data: matched[2] }] : [];
+      })
+    : [];
   const blocks = item.type === "mcpToolCall" ? item.result?.content ?? []
+    : item.type === "dynamicToolCall" ? dynamicBlocks
     : item.type === "imageGeneration" && item.result ? [{ type: "image", mimeType: "image/png", data: item.result.replace(/^data:image\/png;base64,/, "") }]
     : item.preview ? [{ type: "image", ...item.preview }] : [];
-  return chatImages(blocks, index => item.type === "mcpToolCall" ? `${item.server}/${item.tool} · 图片 ${index + 1}` : item.type === "imageView" ? `查看图片 · ${item.path}` : "Codex 生成图片");
+  const dynamicTitle = item.namespace ? `${item.namespace}/${item.tool}` : (item.tool ?? "dynamic_tool");
+  return chatImages(blocks, index => item.type === "mcpToolCall" ? `${item.server}/${item.tool} · 图片 ${index + 1}`
+    : item.type === "dynamicToolCall" ? `${dynamicTitle} · 图片 ${index + 1}`
+    : item.type === "imageView" ? `查看图片 · ${item.path}` : "Codex 生成图片");
 }
 
 export function chatImages(blocks: any[], alt: (index: number) => string): { src: string; alt: string }[] {

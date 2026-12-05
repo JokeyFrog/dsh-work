@@ -1,4 +1,4 @@
-import { commandMessage, registerCodexCommands, queuedCodexCommand, type CodexSessionCommand } from "./codex-session-command.js";
+import { codexCommandRequiresHistory, commandMessage, registerCodexCommands, queuedCodexCommand, type CodexSessionCommand } from "./codex-session-command.js";
 import type { NativeMemoryService } from './native-memory-mcp.js';
 import type { CodexRuntime } from "./codex-runtime.js";
 import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
@@ -296,8 +296,8 @@ export class DshCodexBridge {
       throw Error("此命令用于手动 Codex 项目对话");
     if (this.selections.has(agent.id) || dshSessionBusy(agent) || agent.inbox.hasPending)
       throw Error("请在当前回合与队列完成后使用此命令");
-    if (!agent.session.snapshotEvents().some((e: any) => e.type === "plugin:amr-codex/checkpoint") ||
-        switchHistory(agent.session, "codex", true))
+    if (codexCommandRequiresHistory(command) && (!agent.session.snapshotEvents().some((e: any) => e.type === "plugin:amr-codex/checkpoint") ||
+        switchHistory(agent.session, "codex", true)))
       throw Error("请先在当前 Codex 线程完成一轮对话");
     agent.followup(commandMessage(command, commandId));
   }
