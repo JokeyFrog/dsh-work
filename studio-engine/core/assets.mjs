@@ -1,10 +1,11 @@
 import { copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkSprite, decodePng, encodePng, fitToDimensions } from './png.mjs'
+import { checkSprite, decodePng, encodePng, fitToDimensions, removeSolidBackdrop } from './png.mjs'
 import { openaiCost } from './pricing.mjs'
 import { isObject, loadLedger, loadManifest, paths, saveLedger, statOptional } from './project.mjs'
 import { shareInfo } from './share-state.mjs'
 import { readJson, sha256, shortId, StudioError, writeFileAtomic, writeJson } from './util.mjs'
+import { evaluateGameQuality, readDesignSpec, readLatestPlaytestReport } from './quality.mjs'
 import { listVersions } from './versions.mjs'
 
 const MAX_CANDIDATES_IN_STATE = 20
@@ -64,12 +65,13 @@ export async function reconcileLedger(dir) {
   return ledger
 }
 
-export async function addCandidate(dir, generation, { image, provider, model, usage = null, agentTokens = null, fullPrompt, number, reference }) {
+export async function addCandidate(dir, generation, { image, provider, model, usage = null, agentTokens = null, fullPrompt, number, reference, removeBackdrop = false }) {
   const manifest = await loadManifest(dir)
   const spec = manifest.slots[generation.slot]
   if (!spec) throw new StudioError(`素材槽位不存在：${generation.slot}`, 'BAD_SLOT')
-  const decoded = decodePng(image)
+  let decoded = decodePng(image)
   const transparent = spec.transparent !== false
+  if (transparent && removeBackdrop) decoded = removeSolidBackdrop(decoded)
   const fitted = fitToDimensions(decoded, spec.size[0], spec.size[1], transparent)
   const encoded = encodePng(fitted)
   const checks = transparent
@@ -193,7 +195,7 @@ async function writeStateNow(dir, build) {
   let published = null
   try { published = await readJson(paths.published(dir)) } catch { published = null }
   const slots = {}
-  const spend = { openaiImages: 0, openaiUsd: 0, codexImages: 0, codexTokens: 0 }
+  const spend = { openaiImages: 0, openaiUsd: 0, geminiImages: 0, geminiTokens: 0, codexImages: 0, codexTokens: 0 }
 
   for (const [slot, spec] of Object.entries(manifest.slots)) {
     const candidates = await listCandidateMetas(dir, slot)
@@ -201,6 +203,9 @@ async function writeStateNow(dir, build) {
       if (meta.provider === 'openai') {
         spend.openaiImages += 1
         spend.openaiUsd += openaiCost(meta.model, meta.usage) ?? 0
+      } else if (meta.provider === 'gemini') {
+        spend.geminiImages += 1
+        spend.geminiTokens += (meta.usage?.inputTokens ?? 0) + (meta.usage?.outputTokens ?? 0)
       } else if (meta.provider === 'codex') {
         spend.codexImages += 1
         spend.codexTokens += meta.agentTokens ?? 0
@@ -237,15 +242,42 @@ async function writeStateNow(dir, build) {
   }))
   const wxExported = Boolean(await statOptional(join(dir, 'wx-minigame', 'game.js')))
   const builtHtmlExists = Boolean(await statOptional(paths.artifact(dir)))
+  const resolvedBuild = build ?? (builtHtmlExists ? previous?.build ?? null : null)
+  const [design, latestPlaytest, rawWxPreview, hasWxQr] = await Promise.all([
+    readDesignSpec(dir),
+    readLatestPlaytestReport(dir),
+    readJson(join(dir, '.studio', 'wechat-preview.json')).catch(() => null),
+    statOptional(join(dir, '.studio', 'preview-qr.png')),
+  ])
+  const wechatPreview = isObject(rawWxPreview) && hasWxQr && typeof rawWxPreview.expiresAt === 'string'
+    ? {
+        appid: String(rawWxPreview.appid ?? ''),
+        qrFile: '.studio/preview-qr.png',
+        createdAt: String(rawWxPreview.createdAt ?? ''),
+        expiresAt: String(rawWxPreview.expiresAt ?? ''),
+        packageBytes: Number(rawWxPreview.packageBytes ?? 0),
+      }
+    : null
+  const quality = await evaluateGameQuality({
+    dir,
+    manifest,
+    design,
+    playtestReport: latestPlaytest,
+    versionsCount: versions.length,
+    buildBytes: resolvedBuild?.bytes ?? 0,
+  })
   const state = {
     schema: 1,
     project: dir,
     title: manifest.title,
     template: manifest.template,
     orientation: manifest.orientation === 'landscape' ? 'landscape' : 'portrait',
-    build: build ?? (builtHtmlExists ? previous?.build ?? null : null),
+    build: resolvedBuild,
     wxExported,
+    wechatPreview,
     published,
+    design,
+    quality,
     slots,
     spend,
     jobs,

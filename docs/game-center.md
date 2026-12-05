@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-24
+updated: 2026-12-02
 ---
 # 游戏中心与微信小游戏生命周期契约
 
@@ -8,7 +8,7 @@ updated: 2026-11-24
 
 ## 1. 自动收录与生命周期八阶段
 
-每次在 `dsh-work` 新建游戏（通过「游戏中心 → 新建游戏」、「游戏工坊」`game-studio/create` 或 Agent 工具 `game_studio_create`），工作台都会自动在游戏中心创建或更新对应记录；执行构建、自动试玩、素材应用、微信包导出、体验版上传与 GitHub Pages 发布时同步追加时间线节点。点击「扫描工作区」可自动发现已绑定本地项目中的 Studio 工程与原生微信小游戏（含 `compileType: "game"` 的 `project.config.json`、`game.json` 与 `game.js`）。
+每次在 `dsh-work` 新建游戏（通过「游戏中心 → 新建游戏」、「游戏工坊」`game-studio/create` 或 DSH 原生会话工具 `game_studio_create`），工作台都会自动在游戏中心创建或更新对应记录；执行构建、自动试玩、素材应用、微信包导出、体验版上传与 GitHub Pages 发布时同步追加时间线节点。打开「游戏中心」或点击「扫描工作区」时，工作台会自动扫描**已绑定本地项目与 DSH 已打开的本地工作区**中的 Studio 工程（含 `.studio/playtest/run-*/report.json` 试玩结果）与原生微信小游戏（含 `compileType: "game"` 的 `project.config.json`、`game.json` 与 `game.js`）。若通过终端或 Codex CLI 直接运行 `studio-engine/cli.mjs` 建游，请将工程放在 DSH 已打开的工作区或已绑定的本地项目中，打开「游戏中心」或触发扫描即可自动接续其八阶段生命周期。
 
 | 阶段 | 标识 | 自动判定依据（`stageMode: "auto"`） | 核心展示与核对信息 |
 | --- | --- | --- | --- |
@@ -43,7 +43,8 @@ updated: 2026-11-24
   - `POST game-center/create`：新建双端工程（`mode: "studio"`）或登记立项/原生小游戏（`mode: "register"`）。
   - `POST game-center/update`：更新阶段、真机验收（`qa`）、合规资质（`compliance`）、归档状态、设计简述、阶段备注、手工提审/发布状态或追加时间线节点。
   - `POST game-center/wechat-config`：保存 AppID、密钥（写入原生凭据库）、网关地址与定时同步周期。
+  - `POST game-center/ensure-project`：将已打开 DSH 本地工作区中扫描发现的小游戏一键自动绑定为 Work 本地项目，并关联相对路径直达游戏工坊。
   - `POST game-center/sync` / `POST game-center/sync-settings` / `POST game-center/remove`。
-- **Agent 工具**（仅普通本地项目工作区会话可用，主控与调查 Agent 禁用）：
+- **Agent 工具**（仅普通本地项目工作区会话可用，DSH 原生会话与 Codex `amr_game_workbench` MCP 均自动提供，主控与调查 Agent 禁用）：
   - `game_center_list`、`game_center_register`、`game_center_update`、`game_center_sync_wechat`。
-  - `GameStudioTools` 执行 `create` / `build` / `playtest` / `apply_asset` / `revert_asset` / `export_wechat` / `upload_wechat` / `restore_version` / `publish` 后自动同步更新游戏中心。
+  - `GameStudioTools` 执行 `create` / `save_design` / `audit` / `build` / `playtest` / `apply_asset` / `revert_asset` / `export_wechat` / `preview_wechat` / `upload_wechat` / `restore_version` / `publish` 后自动同步更新游戏中心。

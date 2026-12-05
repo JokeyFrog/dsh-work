@@ -45,6 +45,11 @@ function errorText(value: unknown, depth: number): string {
 }
 
 export function codexErrorMessage(error: unknown): string {
-  const message = errorText(error, 0) || "请查看 Codex CLI 执行记录。";
+  let message = errorText(error, 0) || "请查看 Codex CLI 执行记录。";
+  if (/^HTTP 413\b/.test(message) && !message.includes("/compact")) {
+    message += "（请求体超限，常因多轮截图累积；可发送 /compact 压缩上下文或新建会话继续）";
+  } else if ((message.includes("stream closed before response.completed") || message.includes("idle timeout waiting for SSE")) && !message.includes("分步")) {
+    message += "（单步生成超出网关流式空闲上限；继续时请拆分为小步增量写入）";
+  }
   return message.length > 400 ? message.slice(0, 399) + "…" : message;
 }

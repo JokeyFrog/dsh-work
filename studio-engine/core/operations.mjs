@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { applyCandidate, readState, revertSlot, withProjectLock, writeState } from './assets.mjs'
 import { buildProject } from './build.mjs'
-import { generateCodexBatch, generateOpenaiBatch, prepareGeneration } from './generation.mjs'
+import { generateCodexBatch, generateGeminiBatch, generateOpenaiBatch, prepareGeneration } from './generation.mjs'
 import {
   createRepo, DEFAULT_GITHUB_REPO, DEFAULT_PAGES_TIMEOUT_MS, emptyRepoManifest,
   ensurePages, GAMES_FEED_FILE, ghLogin, guessDirectoryLang, loadRepoManifest,
@@ -11,14 +11,16 @@ import {
   REPO_MARKER_FILE, repoExists, requireGh, siteBaseUrl, waitForPages,
 } from './github.mjs'
 import { playtest } from './playtest.mjs'
+import { evaluateGameQuality, formatDesignBrief, readDesignSpec, saveDesignSpec } from './quality.mjs'
 import { create, loadManifest, paths, statOptional } from './project.mjs'
+import { GEMINI_DEFAULT_IMAGE_MODEL } from './providers/gemini.mjs'
 import { OPENAI_DEFAULT_MODEL } from './providers/openai.mjs'
 import { loadReference } from './reference.mjs'
 import { startShare, stopShare } from './share.mjs'
 import { resolveInside, sha256, StudioError, writeJson } from './util.mjs'
 import { listVersions, restoreFiles } from './versions.mjs'
 import { describeProject, exportWall, isPlainFile, listGames, readCoverAsset, renderOnlineWallPage } from './wall.mjs'
-import { exportWechat, uploadWechat } from './wechat.mjs'
+import { exportWechat, previewWechat, uploadWechat } from './wechat.mjs'
 
 export {
   applyCandidate,
@@ -29,10 +31,36 @@ export {
   exportWechat,
   listGames,
   listVersions,
+  evaluateGameQuality,
+  formatDesignBrief,
   playtest,
+  readDesignSpec,
   readState,
+  saveDesignSpec,
+  previewWechat,
   revertSlot,
   uploadWechat,
+}
+
+export async function previewProjectWechat(dir, options = {}) {
+  return withProjectLock(dir, async () => {
+    const res = await previewWechat(dir, options)
+    await writeState(dir)
+    return res
+  })
+}
+
+export async function saveProjectDesign(dir, spec) {
+  return withProjectLock(dir, async () => {
+    const design = await saveDesignSpec(dir, spec)
+    const state = await writeState(dir)
+    return { design, state }
+  })
+}
+
+export async function auditProjectQuality(dir) {
+  const state = await readState(dir)
+  return { quality: state.quality, design: state.design, state }
 }
 
 export async function restoreProjectVersion(dir, version) {
@@ -321,19 +349,23 @@ export async function generateSlotAsset(opts) {
   const {
     dir, slot, prompt, count = 2, quality = 'medium', provider: requestedProvider,
     referencePath, attachments, openaiApiKey, openaiBaseUrl, openaiModel = OPENAI_DEFAULT_MODEL,
+    geminiApiKey, geminiBaseUrl, geminiHeaders, geminiModel = GEMINI_DEFAULT_IMAGE_MODEL,
     codexGenerate, signal,
   } = opts
   const clampedCount = Math.min(4, Math.max(1, Math.round(Number(count) || 2)))
   if (!['low', 'medium', 'high'].includes(quality)) throw new StudioError('生图质量仅支持 low、medium、high。', 'BAD_ARG')
   const reference = await loadReference(dir, referencePath, attachments)
-  const generation = await prepareGeneration(dir, slot, prompt, reference)
 
   let chosen = requestedProvider && requestedProvider !== 'auto' ? requestedProvider : undefined
   if (!chosen) {
     if (openaiApiKey) chosen = 'openai'
+    else if (geminiApiKey && geminiBaseUrl) chosen = 'gemini'
     else if (codexGenerate) chosen = 'codex'
-    else throw new StudioError('未配置生图服务：请设置 OPENAI_API_KEY，或在 DSH 中配置 Responses 模型和 Codex CLI。', 'NO_PROVIDER')
+    else throw new StudioError('未配置生图服务：请在 DSH 配置 Gemini/OpenAI 凭据、设置 OPENAI_API_KEY，或在 DSH 中配置 Responses 模型和 Codex CLI。', 'NO_PROVIDER')
   }
+  const generation = await prepareGeneration(dir, slot, prompt, reference, {
+    backdrop: chosen === 'gemini' ? 'solid-white' : 'transparent',
+  })
   if (chosen === 'openai') {
     if (!openaiApiKey) throw new StudioError('未找到 OpenAI API Key（OPENAI_API_KEY）。', 'NO_KEY')
     const candidates = await generateOpenaiBatch({
@@ -341,6 +373,15 @@ export async function generateSlotAsset(opts) {
       apiKey: openaiApiKey, baseUrl: openaiBaseUrl, reference, signal,
     })
     return { provider: 'openai', model: openaiModel, slot, candidates }
+  }
+  if (chosen === 'gemini') {
+    if (!geminiApiKey) throw new StudioError('未找到 Gemini API Key（GEMINI_API_KEY）。', 'NO_KEY')
+    if (!geminiBaseUrl) throw new StudioError('未配置 Gemini Responses API 地址。', 'NO_PROVIDER')
+    const candidates = await generateGeminiBatch({
+      dir, generation, count: clampedCount, model: geminiModel,
+      apiKey: geminiApiKey, baseUrl: geminiBaseUrl, headers: geminiHeaders, reference, signal,
+    })
+    return { provider: 'gemini', model: geminiModel, slot, candidates }
   }
   if (chosen === 'codex') {
     if (!codexGenerate) throw new StudioError('Codex 生图需要从 DSH 工作台运行并使用当前项目的 Responses 模型。', 'NO_PROVIDER')

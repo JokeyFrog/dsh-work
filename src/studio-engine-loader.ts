@@ -15,6 +15,7 @@ export interface StudioEngineModules {
   wall: any;
   qrcode: any;
   generation: any;
+  quality: any;
 }
 
 const cache = new Map<string, Promise<StudioEngineModules>>();
@@ -31,7 +32,7 @@ export function loadStudioEngine(packageRoot: string): Promise<StudioEngineModul
   if (existing) return existing;
   const load = (async () => {
     const mod = (rel: string) => import(pathToFileURL(join(coreRoot, rel)).href);
-    const [operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation] = await Promise.all([
+    const [operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation, quality] = await Promise.all([
       mod("operations.mjs"),
       mod("assets.mjs"),
       mod("github.mjs"),
@@ -44,8 +45,9 @@ export function loadStudioEngine(packageRoot: string): Promise<StudioEngineModul
       mod("wall.mjs"),
       mod("qrcode.mjs"),
       mod("generation.mjs"),
+      mod("quality.mjs"),
     ]);
-    return { operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation };
+    return { operations, assets, github, tunnel, wechat, share, util, project, png, wall, qrcode, generation, quality };
   })();
   cache.set(coreRoot, load);
   return load;

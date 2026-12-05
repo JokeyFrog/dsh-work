@@ -25,6 +25,8 @@ export class CodexMirror {
   private pending = new Map<string, CodexNotification[]>();
   private timer?: ReturnType<typeof setTimeout>;
   private ids = new Set<string>();
+  private completedIds = new Set<string>();
+  private ended = false;
   private lastAnswer?: { id: string; text: string };
   private failed = false;
   private hasDiagnostic = false;
@@ -85,7 +87,10 @@ export class CodexMirror {
     }
     const id = codexProjectionKey(event);
     if (typeof id !== "string") return metrics;
-    if (event.method === "item/completed" && p.item?.type === "agentMessage" && p.item.phase !== "commentary" && p.item.delivery !== "async") this.lastAnswer = { id, text: p.item.text };
+    if (event.method === "item/completed") {
+      this.completedIds.add(id);
+      if (p.item?.type === "agentMessage" && p.item.phase !== "commentary" && p.item.delivery !== "async") this.lastAnswer = { id, text: p.item.text };
+    }
     this.ids.add(id);
     const list = this.pending.get(id) ?? [];
     const last = list.at(-1);
@@ -119,8 +124,17 @@ export class CodexMirror {
     this.flush();
   }
   end(interrupted = false) {
-    if (interrupted) for (const itemId of this.ids) this.accept({ method: "amr/interrupted", params: { itemId } });
-    else for (const itemId of this.ids) if (itemId.startsWith("turn-plan:")) this.accept({ method: "amr/plan-completed", params: { itemId } });
+    if (this.ended) { this.flush(); return; }
+    this.ended = true;
+    if (interrupted) {
+      for (const itemId of this.ids) {
+        if (!this.completedIds.has(itemId)) this.accept({ method: "amr/interrupted", params: { itemId } });
+      }
+    } else {
+      for (const itemId of this.ids) {
+        if (itemId.startsWith("turn-plan:")) this.accept({ method: "amr/plan-completed", params: { itemId } });
+      }
+    }
     this.flush();
   }
 }

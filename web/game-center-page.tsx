@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertCircle, CheckCircle2, Clock, ExternalLink,
-  FolderPlus, Gamepad2, LayoutGrid, Plus, RefreshCw, Search,
-  Settings2, ShieldCheck, Sparkles, Trash2,
+  FolderPlus, Gamepad2, LayoutGrid, Play, Plus, RefreshCw, RotateCcw, Search,
+  Settings2, ShieldCheck, Sparkles, Square, Trash2,
 } from "lucide-react";
 import type {
   GameCenterSyncConfig,
@@ -11,7 +11,7 @@ import type {
   WechatAuditStatus,
 } from "../src/game-center-types.js";
 import { Modal } from "./modal.js";
-import { BindLocalProjectModal, formatBytes, type StudioSection } from "./studio-shared.js";
+import { BindLocalProjectModal, formatBytes, type StudioNavigateOptions, type StudioSection } from "./studio-shared.js";
 import { api } from "./ui.js";
 import "./game-studio.css";
 
@@ -23,6 +23,8 @@ type GamesResponse = {
   projects: LocalProjectOption[];
   env: CenterEnv;
 };
+
+let cachedGamesResponse: GamesResponse | undefined;
 
 const STAGES: Array<{ id: GameLifecycleStage; label: string; hint: string }> = [
   { id: "ideation", label: "立项调研", hint: "灵感来源与变现评估" },
@@ -93,11 +95,11 @@ export function GameCenterPage({
 }: {
   projectId?: string;
   onSelectProject: (id: string | undefined) => void;
-  onNavigate: (view: StudioSection, projectId?: string) => void;
+  onNavigate: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   onOpenController?: () => void;
 }) {
-  const [data, setData] = useState<GamesResponse>();
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<GamesResponse | undefined>(() => cachedGamesResponse);
+  const [loading, setLoading] = useState(() => !cachedGamesResponse);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -158,9 +160,13 @@ export function GameCenterPage({
   const [manualReleaseStatus, setManualReleaseStatus] = useState<"unreleased" | "live" | "gray" | "offline">("unreleased");
   const [manualReleaseVersion, setManualReleaseVersion] = useState("");
 
-  // Inline edits
+  // Inline edits & playable sandbox
   const [briefDraft, setBriefDraft] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
+  const [playingLive, setPlayingLive] = useState(false);
+  const [liveUrl, setLiveUrl] = useState("");
+  const [liveMeta, setLiveMeta] = useState<{ bytes?: number; buildId?: string; orientation?: "portrait" | "landscape" }>({});
+  const [liveKey, setLiveKey] = useState(0);
 
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -169,26 +175,41 @@ export function GameCenterPage({
     if (projectId) setProjectFilter(projectId);
   }, [projectId]);
 
+  const applyResponse = useCallback((res: Partial<GamesResponse> & { games: GameCenterViewEntry[]; sync: GameCenterSyncConfig }) => {
+    setData(prev => {
+      const merged: GamesResponse = {
+        games: res.games,
+        sync: res.sync,
+        projects: res.projects ?? prev?.projects ?? [],
+        env: res.env ?? prev?.env ?? { wechatCli: false, gh: false, ghLogin: null },
+      };
+      cachedGamesResponse = merged;
+      setGlobalSyncEnabled(merged.sync.enabled);
+      setGlobalSyncInterval(merged.sync.intervalMinutes);
+      setCreateProjectId(cur => (cur && merged.projects.some(p => p.id === cur)) ? cur : (merged.projects[0]?.id ?? ""));
+      setSelectedId(cur => (cur && merged.games.some(g => g.id === cur)) ? cur : (merged.games[0]?.id ?? ""));
+      return merged;
+    });
+  }, []);
+
   const loadGames = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent && !cachedGamesResponse) setLoading(true);
     try {
       const res = await api<GamesResponse>("game-center/games");
       if (!alive.current) return;
-      setData(res);
+      applyResponse(res);
       setError("");
-      setGlobalSyncEnabled(res.sync.enabled);
-      setGlobalSyncInterval(res.sync.intervalMinutes);
-      setCreateProjectId(prev => (prev && res.projects.some(p => p.id === prev)) ? prev : (res.projects[0]?.id ?? ""));
-      setSelectedId(prev => (prev && res.games.some(g => g.id === prev)) ? prev : (res.games[0]?.id ?? ""));
     } catch (e) {
-      if (alive.current && !silent) setError(e instanceof Error ? e.message : "无法读取游戏中心数据");
+      if (alive.current && (!silent || !cachedGamesResponse)) {
+        setError(e instanceof Error ? e.message : "无法读取游戏中心数据");
+      }
     } finally {
-      if (alive.current && !silent) setLoading(false);
+      if (alive.current) setLoading(false);
     }
-  }, []);
+  }, [applyResponse]);
 
   useEffect(() => {
-    void loadGames();
+    void loadGames(Boolean(cachedGamesResponse));
     const timer = setInterval(() => {
       if (document.visibilityState !== "hidden") void loadGames(true);
     }, 30_000);
@@ -215,6 +236,11 @@ export function GameCenterPage({
   );
 
   useEffect(() => {
+    setPlayingLive(false);
+    setLiveUrl("");
+  }, [selected?.id]);
+
+  useEffect(() => {
     if (!selected) return;
     setBriefDraft(selected.designBrief ?? "");
     setFocusedStage(selected.stage);
@@ -232,6 +258,18 @@ export function GameCenterPage({
     } finally {
       if (alive.current) setBusy("");
     }
+  };
+
+  const loadPlayable = async (gameId: string) => {
+    const res = await api<{ url: string; bytes: number; buildId?: string; orientation?: "portrait" | "landscape" }>(
+      "game-center/playable",
+      { gameId },
+    );
+    if (!alive.current) return;
+    setLiveUrl(res.url);
+    setLiveMeta({ bytes: res.bytes, buildId: res.buildId, orientation: res.orientation });
+    setLiveKey(k => k + 1);
+    setPlayingLive(true);
   };
 
   const openWechatModal = (game: GameCenterViewEntry) => {
@@ -278,40 +316,104 @@ export function GameCenterPage({
   const wechatConnectedCount = games.filter(g => g.hasSecret || g.hasAuthorizerToken || Boolean(g.wechat.customStatusUrl)).length;
   const focusedSummary = selected?.stages.find(s => s.stage === focusedStage) ?? selected?.stages[0];
 
+  const canEnterStudio = (game: GameCenterViewEntry) =>
+    Boolean(game.projectId || game.local.exists || game.workspacePath || game.absolutePath);
+
+  const openGameInStudio = (game: GameCenterViewEntry, tab: "design" | "craft" | "publish") => {
+    if (game.projectId) {
+      onNavigate("studio", game.projectId, { tab, gamePath: game.gamePath });
+      return;
+    }
+    void runAction("ensure-" + game.id, async () => {
+      const res = await api<GamesResponse & { projectId: string; gamePath: string }>("game-center/ensure-project", {
+        gameId: game.id,
+      });
+      if (!alive.current) return;
+      applyResponse(res);
+      onNavigate("studio", res.projectId, { tab, gamePath: res.gamePath });
+    });
+  };
+
+  const renderQuickStageAction = (stage: GameLifecycleStage, game: GameCenterViewEntry) => {
+    if (stage === "testing") {
+      return <>
+        {game.local.built && (
+          <button onClick={() => {
+            if (playingLive) { setPlayingLive(false); return; }
+            void runAction("playable", () => loadPlayable(game.id));
+          }}>
+            {playingLive ? "收起试玩" : "试玩验证"}
+          </button>
+        )}
+        {canEnterStudio(game) && (
+          <button disabled={!!busy} onClick={() => openGameInStudio(game, "publish")}>微信扫码预览</button>
+        )}
+        <button onClick={() => openManualStatusModal(game)}>录入真机验收</button>
+      </>;
+    }
+    if (stage === "review") {
+      return <>
+        <button onClick={() => openManualStatusModal(game)}>填写备案与审核</button>
+        <button onClick={() => openWechatModal(game)}>配置微信接入</button>
+      </>;
+    }
+    if ((stage === "ideation" || stage === "design") && canEnterStudio(game)) {
+      return <button disabled={!!busy} onClick={() => openGameInStudio(game, "design")}>前往立项确认</button>;
+    }
+    if (stage === "developing" && canEnterStudio(game)) {
+      return <button disabled={!!busy} onClick={() => openGameInStudio(game, "craft")}>进入工坊打磨</button>;
+    }
+    if (stage === "released" && canEnterStudio(game)) {
+      return <button disabled={!!busy} onClick={() => openGameInStudio(game, "publish")}>前往预览发布</button>;
+    }
+    if (stage === "iterating") {
+      return <button disabled={!!busy} onClick={() => void runAction("sync-one", async () => {
+        const res = await api<GamesResponse>("game-center/sync", { gameId: game.id });
+        if (alive.current) {
+          if (res?.games) applyResponse(res);
+          else await loadGames(true);
+          setStatus(`已同步《${game.title}》最新数据。`);
+        }
+      })}>刷新运营数据</button>;
+    }
+    return null;
+  };
+
   return <div className="game-studio gc-page">
-    <header className="studio-top">
+    <header className="studio-top gc-top">
       <div className="studio-identity">
-        <span className="studio-mark"><LayoutGrid size={24} strokeWidth={1.6} aria-hidden="true" /></span>
+        <span className="studio-mark"><LayoutGrid size={22} strokeWidth={1.6} aria-hidden="true" /></span>
         <div>
           <h2>游戏中心</h2>
-          <p>全生命周期总览：立项调研 → 原型设计 → 开发制作 → 测试验收 → 合规提审 → 发布上线 → 运营迭代 → 下架归档</p>
+          <p>从立项到线上运营的全生命周期总览，自动同步工程构建与微信小游戏状态</p>
         </div>
       </div>
-      <div className="studio-buttons">
+      <div className="studio-buttons gc-top-actions">
         <button className="primary" disabled={!!busy} onClick={() => setCreateOpen(true)}>
           <Plus size={15} aria-hidden="true" />新建游戏
         </button>
         <button disabled={!!busy} onClick={() => void runAction("scan", async () => {
           const res = await api<GamesResponse>("game-center/scan", {});
           if (alive.current) {
-            setData(res);
+            applyResponse(res);
             setStatus(`已扫描工作区，当前共收录 ${res.games.length} 款游戏。`);
           }
         })}>
-          <RefreshCw size={14} aria-hidden="true" />{busy === "scan" ? "扫描中…" : "扫描工作区"}
+          <RefreshCw size={14} className={busy === "scan" ? "gc-spin" : undefined} aria-hidden="true" />
+          {busy === "scan" ? "扫描中…" : "扫描工作区"}
         </button>
         <button disabled={!!busy || !games.length} onClick={() => void runAction("sync-all", async () => {
           const res = await api<GamesResponse & { synced: number; errors: number }>("game-center/sync", {});
           if (alive.current) {
-            setData(res);
+            applyResponse(res);
             setStatus(`已同步 ${res.synced} 款游戏${res.errors ? `（${res.errors} 款存在提示或异常）` : ""}。`);
           }
         })}>
-          <Activity size={14} aria-hidden="true" />{busy === "sync-all" ? "同步中…" : "立即同步微信"}
+          <Activity size={14} className={busy === "sync-all" ? "gc-spin" : undefined} aria-hidden="true" />
+          {busy === "sync-all" ? "同步中…" : "立即同步微信"}
         </button>
-        <button disabled={!!busy} onClick={() => setSyncModalOpen(true)}>
-          <Clock size={14} aria-hidden="true" />
-          {data?.sync.enabled ? `定时同步 · ${data.sync.intervalMinutes}分钟` : "定时同步 · 已暂停"}
+        <button className="icon" title={data?.sync.enabled ? `定时同步设置（每 ${data.sync.intervalMinutes} 分钟）` : "定时同步已暂停（点击设置）"} aria-label="定时同步设置" disabled={!!busy} onClick={() => setSyncModalOpen(true)}>
+          <Clock size={15} aria-hidden="true" />
         </button>
         {!projects.length && (
           <button onClick={() => setBinding(true)}>
@@ -327,58 +429,64 @@ export function GameCenterPage({
     <section className="gc-kpis" aria-label="游戏中心概览">
       <article className="gc-kpi">
         <span>全部游戏</span>
-        <b>{games.length} <small>款</small></b>
+        <b>{games.length}<small>款</small></b>
         <small className="studio-muted">活跃 {games.length - stageCounts.archived} · 归档 {stageCounts.archived}</small>
       </article>
       <article className="gc-kpi">
         <span>立项与研发</span>
-        <b>{stageCounts.ideation + stageCounts.design + stageCounts.developing + stageCounts.testing} <small>款</small></b>
-        <small className="studio-muted">调研 {stageCounts.ideation} · 设计 {stageCounts.design} · 开发 {stageCounts.developing} · 验收 {stageCounts.testing}</small>
+        <b>{stageCounts.ideation + stageCounts.design + stageCounts.developing + stageCounts.testing}<small>款</small></b>
+        <small className="studio-muted">调研 {stageCounts.ideation} · 原型 {stageCounts.design} · 开发 {stageCounts.developing} · 验收 {stageCounts.testing}</small>
       </article>
       <article className="gc-kpi">
         <span>提审与上线</span>
-        <b>{stageCounts.review + stageCounts.released + stageCounts.iterating} <small>款</small></b>
+        <b>{stageCounts.review + stageCounts.released + stageCounts.iterating}<small>款</small></b>
         <small className="studio-muted">提审 {stageCounts.review} · 上线 {stageCounts.released} · 迭代 {stageCounts.iterating}</small>
       </article>
       <article className="gc-kpi">
         <span>微信小游戏打通</span>
-        <b>{wechatConnectedCount} <small>/ {games.length} 款</small></b>
+        <b>{wechatConnectedCount}<small>/ {games.length} 款</small></b>
         <small className="studio-muted">最近同步 {formatTime(data?.sync.lastRunAt)}</small>
       </article>
     </section>
 
-    <section className="gc-toolbar" aria-label="筛选与搜索">
-      <div className="studio-pills" role="group" aria-label="生命周期筛选">
-        <button className={stageFilter === "all" ? "active" : ""} onClick={() => setStageFilter("all")}>
-          全部 ({games.length})
-        </button>
-        {STAGES.map(st => (
-          <button key={st.id} className={stageFilter === st.id ? "active" : ""} onClick={() => setStageFilter(st.id)}>
-            {st.label} ({stageCounts[st.id]})
-          </button>
-        ))}
-      </div>
-      <div className="gc-toolbar-right">
-        {projects.length > 0 && (
-          <select aria-label="按项目筛选" value={projectFilter} onChange={e => setProjectFilter(e.target.value)}>
-            <option value="all">全部项目</option>
-            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+    {(games.length > 1 || stageFilter !== "all" || projectFilter !== "all" || query.trim() !== "") && (
+      <section className="gc-toolbar" aria-label="筛选与搜索">
+        <div className="gc-toolbar-filters">
+          <select aria-label="按阶段筛选" value={stageFilter} onChange={e => setStageFilter(e.target.value as "all" | GameLifecycleStage)}>
+            <option value="all">全部阶段 ({games.length})</option>
+            {STAGES.map(st => (
+              <option key={st.id} value={st.id}>{st.label} ({stageCounts[st.id]})</option>
+            ))}
           </select>
-        )}
-        <label className="studio-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            aria-label="搜索游戏"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="搜索游戏名、AppID 或路径…"
-          />
-        </label>
-      </div>
-    </section>
+          {projects.length > 0 && (
+            <select aria-label="按项目筛选" value={projectFilter} onChange={e => setProjectFilter(e.target.value)}>
+              <option value="all">全部项目</option>
+              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          )}
+        </div>
+        <div className="gc-toolbar-right">
+          <label className="studio-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              aria-label="搜索游戏"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="搜索游戏名、AppID 或路径…"
+            />
+          </label>
+        </div>
+      </section>
+    )}
 
     {loading && !data ? (
-      <p role="status" className="studio-note">正在读取游戏中心…</p>
+      <div className="gc-skeleton" role="status" aria-label="正在读取游戏中心…">
+        <div className="gc-skeleton-card" />
+        <div className="gc-skeleton-grid">
+          <div className="gc-skeleton-box" />
+          <div className="gc-skeleton-box" />
+        </div>
+      </div>
     ) : !games.length ? (
       <section className="studio-welcome">
         <Gamepad2 size={30} aria-hidden="true" />
@@ -389,7 +497,7 @@ export function GameCenterPage({
           {projects.length > 0 ? (
             <button onClick={() => void runAction("scan", async () => {
               const res = await api<GamesResponse>("game-center/scan", {});
-              if (alive.current) setData(res);
+              if (alive.current) applyResponse(res);
             })}><RefreshCw size={14} aria-hidden="true" />扫描工作区</button>
           ) : (
             <button onClick={() => setBinding(true)}><FolderPlus size={14} aria-hidden="true" />绑定本地项目</button>
@@ -397,137 +505,209 @@ export function GameCenterPage({
         </div>
       </section>
     ) : (
-      <div className="gc-layout">
-        <section className="gc-list" aria-label="游戏列表">
-          {!filteredGames.length ? (
-            <div className="studio-blank">
-              <h3>没有匹配的游戏</h3>
-              <p>调整生命周期筛选或搜索关键词。</p>
-              <button onClick={() => { setStageFilter("all"); setProjectFilter("all"); setQuery(""); }}>清除筛选</button>
-            </div>
-          ) : filteredGames.map(g => {
-            const isSelected = selected?.id === g.id;
-            const auditStatus = g.wechat.audit?.status ?? "none";
-            const stageIdx = STAGES.findIndex(s => s.id === g.stage) + 1;
-            const totalChecks = g.stages.reduce((n, s) => n + s.checklist.length, 0);
-            const doneChecks = g.stages.reduce((n, s) => n + s.checklist.filter(c => c.done).length, 0);
-            return (
-              <article key={g.id} className={"gc-card" + (isSelected ? " selected" : "")}>
-                <button
-                  type="button"
-                  className="gc-card-trigger"
-                  aria-current={isSelected ? "true" : undefined}
-                  onClick={() => setSelectedId(g.id)}
-                >
-                  <div className="gc-card-head">
-                    <div className="gc-thumb">
-                      {g.coverPreview
-                        ? <img src={g.coverPreview} alt="" />
-                        : <span>{g.template === "native" ? "原生" : g.dimension.toUpperCase()}</span>}
-                    </div>
-                    <div className="gc-card-title">
-                      <div className="gc-title-row">
-                        <strong>《{g.title}》</strong>
-                        <span className={"gc-stage-pill stage-" + g.stage + (auditStatus === "rejected" && g.stage === "review" ? " blocked" : "")}>
-                          {STAGE_LABEL[g.stage]}
-                        </span>
+      <div className={"gc-layout" + (games.length <= 1 && filteredGames.length <= 1 ? " single" : "")}>
+        {(games.length > 1 || !filteredGames.length) && (
+          <section className="gc-list" aria-label="游戏列表">
+            {!filteredGames.length ? (
+              <div className="studio-blank">
+                <h3>没有匹配的游戏</h3>
+                <p>调整生命周期筛选或搜索关键词。</p>
+                <button onClick={() => { setStageFilter("all"); setProjectFilter("all"); setQuery(""); }}>清除筛选</button>
+              </div>
+            ) : filteredGames.map(g => {
+              const isSelected = selected?.id === g.id;
+              const auditStatus = g.wechat.audit?.status ?? "none";
+              const stageIdx = STAGES.findIndex(s => s.id === g.stage) + 1;
+              return (
+                <article key={g.id} className={"gc-card" + (isSelected ? " selected" : "")}>
+                  <button
+                    type="button"
+                    className="gc-card-trigger"
+                    aria-current={isSelected ? "true" : undefined}
+                    onClick={() => setSelectedId(g.id)}
+                  >
+                    <div className="gc-card-head">
+                      <div className="gc-thumb">
+                        {g.coverPreview
+                          ? <img src={g.coverPreview} alt="" />
+                          : <span>{g.template === "native" ? "原生" : g.dimension.toUpperCase()}</span>}
                       </div>
-                      <p className="studio-muted">
-                        {g.projectName ? `${g.projectName} · ` : ""}{g.gamePath} · {g.orientation === "landscape" ? "横屏" : "竖屏"}
-                      </p>
+                      <div className="gc-card-title">
+                        <div className="gc-title-row">
+                          <strong>《{g.title}》</strong>
+                          <span className={"gc-stage-pill stage-" + g.stage + (auditStatus === "rejected" && g.stage === "review" ? " blocked" : "")}>
+                            {STAGE_LABEL[g.stage]}
+                          </span>
+                        </div>
+                        <p className="studio-muted">
+                          {g.projectName ? `${g.projectName} · ` : ""}{g.gamePath} · {g.orientation === "landscape" ? "横屏" : "竖屏"}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="gc-progress-wrap" aria-label={`生命周期进度 ${stageIdx}/8`}>
-                    <div className="gc-progress-track">
-                      {g.stages.map(st => (
-                        <span key={st.stage} title={`${st.label}：${st.summary}`} className={"gc-progress-seg " + st.status} />
-                      ))}
+                    <div className="gc-progress-wrap" aria-label={`生命周期进度 ${stageIdx}/8`}>
+                      <div className="gc-progress-track">
+                        {g.stages.map(st => (
+                          <span key={st.stage} title={`${st.label}：${st.summary}`} className={"gc-progress-seg " + st.status} />
+                        ))}
+                      </div>
+                      <div className="gc-card-metrics">
+                        <span>第 {stageIdx}/8 阶段</span>
+                        {g.local.designConfirmed && <span className="gc-fact-ok">立项已确认</span>}
+                        {g.local.qualityGrade && <span>品质 {g.local.qualityGrade}{typeof g.local.qualityScore === "number" ? `(${g.local.qualityScore})` : ""}</span>}
+                        <span>{g.local.built ? (g.local.buildId ?? "已构建") : "待构建"}</span>
+                        {g.local.wxExported && <span>已导出微信包</span>}
+                        {g.wechat.release?.version && <span>线上 v{g.wechat.release.version}</span>}
+                      </div>
                     </div>
-                    <small className="studio-muted">第 {stageIdx}/8 阶段 · 核对 {doneChecks}/{totalChecks} 项</small>
-                  </div>
-
-                  <div className="gc-card-metrics">
-                    <span>AppID: {g.wechat.appid || "未绑定"}</span>
-                    <span>构建: {g.local.built ? (g.local.buildId ?? "已构建") : "待构建"}</span>
-                    <span>审核: {AUDIT_LABEL[auditStatus]}</span>
-                    <span>线上: {g.wechat.release?.version ? `v${g.wechat.release.version}` : "未发布"}</span>
-                    {g.wechat.analytics?.visitUv !== undefined && <span>日UV: {g.wechat.analytics.visitUv}</span>}
-                    <span>微信: {syncStatusText(g)}</span>
-                  </div>
-                </button>
-              </article>
-            );
-          })}
-        </section>
+                  </button>
+                </article>
+              );
+            })}
+          </section>
+        )}
 
         {selected && (
           <section className="gc-detail studio-sheet" aria-label={`游戏详情：${selected.title}`}>
-            <header className="studio-section-head">
-              <div>
-                <h2><Gamepad2 size={19} aria-hidden="true" />《{selected.title}》</h2>
-                <p>
-                  {selected.projectName ? `${selected.projectName} · ` : ""}{selected.gamePath}
-                  {" · "}{selected.template === "voxel" ? "3D 体素" : selected.template === "collector" ? "2D 收集" : "原生小游戏"}
-                  {" · "}{selected.orientation === "landscape" ? "横屏" : "竖屏"}
-                  {selected.wechat.appid ? ` · ${selected.wechat.appid}` : ""}
-                </p>
+            <header className="gc-detail-header">
+              <div className="gc-detail-identity">
+                <div className="gc-thumb gc-thumb-lg">
+                  {selected.coverPreview
+                    ? <img src={selected.coverPreview} alt="" />
+                    : <span>{selected.template === "native" ? "原生" : selected.dimension.toUpperCase()}</span>}
+                </div>
+                <div>
+                  <div className="gc-title-row">
+                    <h2>《{selected.title}》</h2>
+                    <span className={"gc-stage-pill stage-" + selected.stage + ((selected.wechat.audit?.status ?? "none") === "rejected" && selected.stage === "review" ? " blocked" : "")}>
+                      {STAGE_LABEL[selected.stage]}
+                    </span>
+                    {selected.local.designConfirmed && (
+                      <span className="gc-stage-pill stage-released">立项已确认</span>
+                    )}
+                    {selected.local.qualityGrade && (
+                      <span className={"gc-stage-pill " + (selected.local.qualityReady ? "stage-released" : "stage-testing")}>
+                        品质 {selected.local.qualityGrade}{typeof selected.local.qualityScore === "number" ? ` · ${selected.local.qualityScore}分` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <p>
+                    {selected.projectName ? `${selected.projectName} · ` : ""}{selected.gamePath}
+                    {" · "}{selected.template === "voxel" ? "3D 体素" : selected.template === "collector" ? "2D 收集" : "原生小游戏"}
+                    {" · "}{selected.orientation === "landscape" ? "横屏" : "竖屏"}
+                    {selected.wechat.appid ? ` · ${selected.wechat.appid}` : ""}
+                  </p>
+                </div>
               </div>
-              <div className="studio-buttons">
-                {selected.projectId && (
+              <div className="studio-buttons gc-detail-actions">
+                {selected.local.built && (
+                  <button
+                    className={playingLive ? undefined : "primary"}
+                    disabled={!!busy}
+                    onClick={() => {
+                      if (playingLive) { setPlayingLive(false); return; }
+                      void runAction("playable", () => loadPlayable(selected.id));
+                    }}
+                  >
+                    {playingLive
+                      ? <><Square size={14} aria-hidden="true" />关闭试玩</>
+                      : <><Play size={14} aria-hidden="true" />{busy === "playable" ? "载入中…" : "试玩当前版本"}</>}
+                  </button>
+                )}
+                {canEnterStudio(selected) && (
                   <>
-                    <button onClick={() => onNavigate("studio", selected.projectId)}>进入工坊</button>
-                    <button onClick={() => onNavigate("research", selected.projectId)}>灵感素材</button>
-                    <button onClick={() => onNavigate("publish", selected.projectId)}>预览发布</button>
-                    <button onClick={() => onNavigate("todos", selected.projectId)}>开发待办</button>
+                    <button disabled={!!busy} onClick={() => openGameInStudio(
+                      selected,
+                      selected.local.designConfirmed === false ? "design" : "craft",
+                    )}>
+                      {busy === "ensure-" + selected.id ? "接入工坊中…" : "进入工坊打磨"}
+                    </button>
+                    <button disabled={!!busy} onClick={() => openGameInStudio(selected, "publish")}>预览发布</button>
                   </>
                 )}
-                <button className="primary" disabled={!!busy} onClick={() => void runAction("sync-one", async () => {
-                  await api("game-center/sync", { gameId: selected.id });
-                  await loadGames(true);
-                  if (alive.current) setStatus(`已同步《${selected.title}》最新状态。`);
+                <button onClick={() => openManualStatusModal(selected)}>真机与合规登记</button>
+                <button disabled={!!busy} onClick={() => void runAction("sync-one", async () => {
+                  const res = await api<GamesResponse>("game-center/sync", { gameId: selected.id });
+                  if (alive.current) {
+                    if (res?.games) applyResponse(res);
+                    else await loadGames(true);
+                    setStatus(`已同步《${selected.title}》最新状态。`);
+                  }
                 })}>
-                  <RefreshCw size={14} aria-hidden="true" />{busy === "sync-one" ? "同步中…" : "同步微信"}
+                  <RefreshCw size={14} className={busy === "sync-one" ? "gc-spin" : undefined} aria-hidden="true" />
+                  {busy === "sync-one" ? "同步中…" : "同步微信"}
                 </button>
               </div>
             </header>
 
-            <div className="gc-pipeline-bar">
-              <div className="studio-pipeline" role="group" aria-label="切换生命周期阶段">
-                {STAGES.map(st => (
-                  <button
-                    key={st.id}
-                    className={"studio-stage" + (selected.stage === st.id ? " active" : "")}
-                    disabled={!!busy}
-                    onClick={() => void runAction("stage-" + st.id, async () => {
-                      const res = await api<GamesResponse>("game-center/update", {
-                        gameId: selected.id, stage: st.id, stageMode: "manual",
-                      });
-                      if (alive.current) { setData(res); setStatus(`已将《${selected.title}》阶段设为「${st.label}」。`); }
-                    })}
-                  >
-                    {st.label}
-                  </button>
-                ))}
+            {playingLive && liveUrl && (
+              <section className="gc-player-section" aria-label={`试玩：${selected.title}`}>
+                <div className="gc-player-bar">
+                  <div>
+                    <strong>在线试玩 · 《{selected.title}》</strong>
+                    <span className="studio-muted">
+                      {liveMeta.buildId ? `构建 ${liveMeta.buildId}` : "已构建"}
+                      {liveMeta.bytes ? ` · ${formatBytes(liveMeta.bytes)}` : ""}
+                      {" · "}独立沙箱运行（禁止外联）
+                    </span>
+                  </div>
+                  <div className="studio-buttons">
+                    <button onClick={() => setLiveKey(k => k + 1)}>
+                      <RotateCcw size={13} aria-hidden="true" />重开一局
+                    </button>
+                    <button onClick={() => setPlayingLive(false)}>
+                      <Square size={13} aria-hidden="true" />收起
+                    </button>
+                  </div>
+                </div>
+                <div className={"gc-player-frame " + ((liveMeta.orientation ?? selected.orientation) === "landscape" ? "landscape" : "portrait")}>
+                  <iframe key={liveKey} sandbox="allow-scripts" src={`${liveUrl}?v=${liveKey}`} title={`试玩：${selected.title}`} />
+                </div>
+              </section>
+            )}
+
+            <div className="gc-stage-head">
+              <div className="gc-stage-head-info">
+                <strong>生命周期总览</strong>
+                <span className="studio-muted">
+                  当前：{STAGE_LABEL[selected.stage]}（{selected.stageMode === "auto" ? "自动判定" : "手动指定"}）· 点击卡片查看对应阶段核对清单
+                </span>
               </div>
               <div className="studio-buttons">
-                <button
-                  disabled={!!busy || selected.stageMode === "auto"}
-                  onClick={() => void runAction("stage-auto", async () => {
-                    const res = await api<GamesResponse>("game-center/update", {
-                      gameId: selected.id, stageMode: "auto",
+                <select
+                  aria-label="调整生命周期阶段"
+                  disabled={!!busy}
+                  value={selected.stage}
+                  onChange={e => {
+                    const nextStage = e.target.value as GameLifecycleStage;
+                    const label = STAGE_LABEL[nextStage];
+                    void runAction("stage-" + nextStage, async () => {
+                      const res = await api<GamesResponse>("game-center/update", {
+                        gameId: selected.id, stage: nextStage, stageMode: "manual",
+                      });
+                      if (alive.current) { applyResponse(res); setStatus(`已将《${selected.title}》阶段设为「${label}」。`); }
                     });
-                    if (alive.current) { setData(res); setStatus("已恢复按工程与微信状态自动推进阶段。"); }
-                  })}
+                  }}
                 >
-                  {selected.stageMode === "auto" ? "自动推进中" : "恢复自动推进"}
-                </button>
-                <button onClick={() => openManualStatusModal(selected)}>真机与合规登记</button>
+                  {STAGES.map(st => <option key={st.id} value={st.id}>{st.label}</option>)}
+                </select>
+                {selected.stageMode === "manual" && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void runAction("stage-auto", async () => {
+                      const res = await api<GamesResponse>("game-center/update", {
+                        gameId: selected.id, stageMode: "auto",
+                      });
+                      if (alive.current) { applyResponse(res); setStatus("已恢复按工程与微信状态自动推进阶段。"); }
+                    })}
+                  >
+                    恢复自动推进
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="gc-stage-matrix" role="group" aria-label="八阶段生命周期总览">
-              {selected.stages.map(st => {
+              {selected.stages.map((st, idx) => {
                 const doneCount = st.checklist.filter(c => c.done).length;
                 const isFocused = focusedStage === st.stage;
                 return (
@@ -539,9 +719,16 @@ export function GameCenterPage({
                     onClick={() => setFocusedStage(st.stage)}
                   >
                     <div className="gc-matrix-head">
-                      <strong>{st.label}</strong>
-                      <span className={"studio-status " + (st.status === "done" ? "pass" : st.status === "blocked" ? "fail" : st.status === "active" ? "warn" : "")}>
-                        {doneCount}/{st.checklist.length}
+                      <span className="gc-matrix-title">
+                        <span className="gc-step-num">{String(idx + 1).padStart(2, "0")}</span>
+                        <strong>{st.label}</strong>
+                      </span>
+                      <span className={"gc-matrix-badge status-" + st.status}>
+                        {st.status === "done"
+                          ? <><CheckCircle2 size={12} aria-hidden="true" />{doneCount}/{st.checklist.length}</>
+                          : st.status === "active"
+                            ? <>当前 · {doneCount}/{st.checklist.length}</>
+                            : <>{doneCount}/{st.checklist.length}</>}
                       </span>
                     </div>
                     <small>{st.summary}</small>
@@ -552,20 +739,23 @@ export function GameCenterPage({
 
             {focusedSummary && (
               <section className="studio-card gc-focused-stage" aria-label={`阶段详情：${focusedSummary.label}`}>
-                <header className="studio-section-head">
+                <header className="gc-card-head-row">
                   <div>
                     <h3>{focusedSummary.label} · 核对清单</h3>
-                    <p>{focusedSummary.summary}</p>
+                    <p className="studio-muted">{focusedSummary.summary}</p>
                   </div>
-                  <span className={"studio-status " + (focusedSummary.status === "done" ? "pass" : focusedSummary.status === "blocked" ? "fail" : focusedSummary.status === "active" ? "warn" : "")}>
-                    {focusedSummary.status === "done" ? "已完成" : focusedSummary.status === "active" ? "当前阶段" : focusedSummary.status === "blocked" ? "需处理" : "待进入"}
-                  </span>
+                  <div className="gc-focused-actions">
+                    {renderQuickStageAction(focusedSummary.stage, selected)}
+                    <span className={"studio-status " + (focusedSummary.status === "done" ? "pass" : focusedSummary.status === "blocked" ? "fail" : focusedSummary.status === "active" ? "warn" : "")}>
+                      {focusedSummary.status === "done" ? "已完成" : focusedSummary.status === "active" ? "当前阶段" : focusedSummary.status === "blocked" ? "需处理" : "待进入"}
+                    </span>
+                  </div>
                 </header>
                 <ul className="gc-checklist">
                   {focusedSummary.checklist.map((item, idx) => (
-                    <li key={idx}>
+                    <li key={idx} className={item.done ? "done" : undefined}>
                       {item.done
-                        ? <CheckCircle2 size={14} className="gc-check-done" aria-hidden="true" />
+                        ? <CheckCircle2 size={15} className="gc-check-done" aria-hidden="true" />
                         : <span className="gc-check-dot" aria-hidden="true" />}
                       <div>
                         <b>{item.label}</b>
@@ -579,25 +769,59 @@ export function GameCenterPage({
 
             <div className="gc-detail-columns">
               <section className="studio-card">
-                <header className="studio-section-head">
+                <header className="gc-card-head-row">
                   <div>
                     <h3><ShieldCheck size={16} aria-hidden="true" />微信小游戏实时状态</h3>
-                    <p>最近同步：{formatTime(selected.wechat.lastSyncAt)} · {syncStatusText(selected)}</p>
+                    <p className="studio-muted">最近同步：{formatTime(selected.wechat.lastSyncAt)} · {syncStatusText(selected)}</p>
                   </div>
-                  <button onClick={() => openWechatModal(selected)}>
+                  <button className="gc-compact-btn" onClick={() => openWechatModal(selected)}>
                     <Settings2 size={14} aria-hidden="true" />配置微信接入
                   </button>
                 </header>
 
                 <dl className="gc-facts">
-                  <div><dt>AppID</dt><dd>{selected.wechat.appid || "未绑定"}</dd></div>
-                  <div><dt>密钥凭据</dt><dd>{selected.hasSecret ? "AppSecret 已保存" : selected.hasAuthorizerToken ? "授权令牌已保存" : "未配置密钥"}</dd></div>
-                  <div><dt>本地微信包</dt><dd>{selected.local.wxExported ? `${formatBytes(selected.local.wxPackageBytes ?? 0)} · ${selected.local.preflightSummary ?? "已导出"}` : "未导出"}</dd></div>
-                  <div><dt>体验版</dt><dd>{selected.wechat.experience?.version ? `v${selected.wechat.experience.version}` : selected.wechat.devUpload ? `v${selected.wechat.devUpload.version} (${selected.wechat.devUpload.status === "uploaded" ? "已上传" : "待确认"})` : "暂无"}</dd></div>
-                  <div><dt>审核状态</dt><dd>{AUDIT_LABEL[selected.wechat.audit?.status ?? "none"]}{selected.wechat.audit?.version ? ` · v${selected.wechat.audit.version}` : ""}</dd></div>
-                  <div><dt>线上版本</dt><dd>{selected.wechat.release?.version ? `v${selected.wechat.release.version}` : "未发布"}</dd></div>
-                  <div><dt>公开试玩</dt><dd>{selected.local.githubPagesUrl ? <a href={selected.local.githubPagesUrl} target="_blank" rel="noreferrer">GitHub Pages <ExternalLink size={12} aria-hidden="true" /></a> : "未发布"}</dd></div>
-                  <div><dt>定时同步</dt><dd>{selected.wechat.syncEnabled ? `每 ${selected.wechat.syncIntervalMinutes} 分钟` : "已关闭"}</dd></div>
+                  <div>
+                    <dt>AppID</dt>
+                    <dd>
+                      {selected.wechat.appid
+                        ? <>{selected.wechat.appid}{selected.wechat.appid === "touristappid" ? <span className="gc-inline-tag">测试号</span> : null}</>
+                        : <span className="studio-muted">未绑定</span>}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>密钥凭据</dt>
+                    <dd>
+                      {selected.hasSecret
+                        ? <span className="gc-fact-ok">AppSecret 已保存</span>
+                        : selected.hasAuthorizerToken
+                          ? <span className="gc-fact-ok">授权令牌已保存</span>
+                          : <span className="studio-muted">未配置密钥</span>}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>本地微信包</dt>
+                    <dd>{selected.local.wxExported ? `${formatBytes(selected.local.wxPackageBytes ?? 0)} · ${selected.local.preflightSummary ?? "已导出"}` : "未导出"}</dd>
+                  </div>
+                  <div>
+                    <dt>体验版</dt>
+                    <dd>{selected.wechat.experience?.version ? `v${selected.wechat.experience.version}` : selected.wechat.devUpload ? `v${selected.wechat.devUpload.version} (${selected.wechat.devUpload.status === "uploaded" ? "已上传" : "待确认"})` : "暂无"}</dd>
+                  </div>
+                  <div>
+                    <dt>审核状态</dt>
+                    <dd>{AUDIT_LABEL[selected.wechat.audit?.status ?? "none"]}{selected.wechat.audit?.version ? ` · v${selected.wechat.audit.version}` : ""}</dd>
+                  </div>
+                  <div>
+                    <dt>线上版本</dt>
+                    <dd>{selected.wechat.release?.version ? `v${selected.wechat.release.version}` : "未发布"}</dd>
+                  </div>
+                  <div>
+                    <dt>公开试玩</dt>
+                    <dd>{selected.local.githubPagesUrl ? <a href={selected.local.githubPagesUrl} target="_blank" rel="noreferrer">GitHub Pages <ExternalLink size={12} aria-hidden="true" /></a> : "未发布"}</dd>
+                  </div>
+                  <div>
+                    <dt>定时同步</dt>
+                    <dd>{selected.wechat.syncEnabled ? `每 ${selected.wechat.syncIntervalMinutes} 分钟` : "已关闭"}</dd>
+                  </div>
                 </dl>
 
                 {selected.qrCodePreview && (
@@ -627,17 +851,17 @@ export function GameCenterPage({
                 )}
 
                 {selected.wechat.lastSyncError && (
-                  <p className="studio-muted" role="status">
+                  <p className="studio-muted gc-sync-error" role="status">
                     <AlertCircle size={13} aria-hidden="true" /> {selected.wechat.lastSyncError}
                   </p>
                 )}
               </section>
 
               <section className="studio-card">
-                <header className="studio-section-head">
+                <header className="gc-card-head-row">
                   <div>
                     <h3><Sparkles size={16} aria-hidden="true" />设计定位与生命周期记录</h3>
-                    <p>记录玩法目标、版本迭代备注与关键里程碑</p>
+                    <p className="studio-muted">记录玩法目标、版本迭代备注与关键里程碑</p>
                   </div>
                   <button className="icon" aria-label="移除游戏记录" title="从游戏中心移除记录" onClick={() => setRemoveTarget(selected)}>
                     <Trash2 size={15} aria-hidden="true" />
@@ -654,14 +878,14 @@ export function GameCenterPage({
                       placeholder="例如：单手竖屏收集躲避，30 秒一局，支持复活与皮肤解锁"
                     />
                   </label>
-                  <div className="studio-buttons">
+                  <div className="gc-brief-actions">
                     <button
                       disabled={!!busy || briefDraft.trim() === (selected.designBrief ?? "")}
                       onClick={() => void runAction("save-brief", async () => {
                         const res = await api<GamesResponse>("game-center/update", {
                           gameId: selected.id, designBrief: briefDraft.trim(),
                         });
-                        if (alive.current) { setData(res); setStatus("已保存设计简述。"); }
+                        if (alive.current) { applyResponse(res); setStatus("已保存设计简述。"); }
                       })}
                     >
                       保存设计简述
@@ -682,7 +906,7 @@ export function GameCenterPage({
                       const res = await api<GamesResponse>("game-center/update", {
                         gameId: selected.id, note: noteDraft.trim(),
                       });
-                      if (alive.current) { setData(res); setNoteDraft(""); setStatus("已记录生命周期节点。"); }
+                      if (alive.current) { applyResponse(res); setNoteDraft(""); setStatus("已记录生命周期节点。"); }
                     })}
                   >
                     记录节点
@@ -690,7 +914,7 @@ export function GameCenterPage({
                 </div>
 
                 <ul className="gc-timeline" aria-label="生命周期时间线">
-                  {selected.timeline.slice(0, 12).map(ev => (
+                  {selected.timeline.length ? selected.timeline.slice(0, 12).map(ev => (
                     <li key={ev.id}>
                       <span className="gc-tl-badge">{STAGE_LABEL[ev.stage]}</span>
                       <div>
@@ -699,7 +923,9 @@ export function GameCenterPage({
                       </div>
                       <small>{SOURCE_LABEL[ev.source] ?? ev.source} · {formatTime(ev.at)}</small>
                     </li>
-                  ))}
+                  )) : (
+                    <li className="gc-timeline-empty">暂无生命周期动态，可上方记录里程碑或同步微信状态。</li>
+                  )}
                 </ul>
               </section>
             </div>
@@ -725,7 +951,7 @@ export function GameCenterPage({
               ...(createAppId.trim() ? { appid: createAppId.trim() } : {}),
             });
             if (alive.current) {
-              setData(res);
+              applyResponse(res);
               if (res.game?.id) setSelectedId(res.game.id);
               setCreateOpen(false);
               setStatus(`已添加游戏《${createTitle.trim()}》到游戏中心。`);
@@ -835,8 +1061,11 @@ export function GameCenterPage({
               syncIntervalMinutes: wxInterval,
               ...(wxClearSecret ? { clearSecret: true } : {}),
             });
-            await api("game-center/sync", { gameId: selected.id });
-            await loadGames(true);
+            const synced = await api<GamesResponse>("game-center/sync", { gameId: selected.id });
+            if (alive.current) {
+              if (synced?.games) applyResponse(synced);
+              else await loadGames(true);
+            }
             if (alive.current) {
               setWechatModalOpen(false);
               setStatus(`已保存《${selected.title}》微信配置并完成同步。`);
@@ -919,7 +1148,11 @@ export function GameCenterPage({
               intervalMinutes: globalSyncInterval,
             });
             if (alive.current) {
-              setData(prev => prev ? { ...prev, sync: res.sync } : prev);
+              setData(prev => {
+                const next = prev ? { ...prev, sync: res.sync } : prev;
+                if (next) cachedGamesResponse = next;
+                return next;
+              });
               setSyncModalOpen(false);
               setStatus(res.sync.enabled ? `已开启定时同步（默认每 ${res.sync.intervalMinutes} 分钟）。` : "已暂停后台定时同步。");
             }
@@ -981,7 +1214,7 @@ export function GameCenterPage({
               stageMode: "auto",
             });
             if (alive.current) {
-              setData(res);
+              applyResponse(res);
               setManualStatusOpen(false);
               setStatus(`已更新《${selected.title}》真机验收、合规与提审发布状态。`);
             }
@@ -1089,7 +1322,7 @@ export function GameCenterPage({
               void runAction("remove-game", async () => {
                 const res = await api<GamesResponse>("game-center/remove", { gameId: target.id });
                 if (alive.current) {
-                  setData(res);
+                  applyResponse(res);
                   setSelectedId(res.games[0]?.id ?? "");
                   setStatus(`已移除《${target.title}》记录。`);
                 }

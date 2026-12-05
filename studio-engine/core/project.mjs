@@ -17,6 +17,7 @@ export const paths = {
   artifact: d => join(d, 'dist', 'index.html'),
   exportDir: d => join(d, 'exports'),
   state: d => join(d, '.studio', 'state.json'),
+  design: d => join(d, '.studio', 'design.json'),
   published: d => join(d, '.studio', 'published.json'),
   snapshots: d => join(d, '.studio', 'snapshots'),
   versions: d => join(d, '.studio', 'versions'),

@@ -458,6 +458,7 @@ export interface WorkerImage {
 }
 export interface Host {
   analyzeGameSources?(assistant: Assistant, input: string, signal: AbortSignal): Promise<unknown>;
+  studioImageConfig?(): Promise<import("./studio-image-config.js").StudioImageConfig>;
   stopControllerTurns?(): Promise<void>;
   available: boolean;
   projects(): Promise<{ id: string; name: string; path: string }[]>;

@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { ServerResponse } from "node:http";
 import { z } from "zod";
+import { builtHtml } from "./game-preflight.js";
 import { loadStudioEngine } from "./studio-engine-loader.js";
 import type { Workbench } from "./workbench.js";
 
@@ -39,6 +42,48 @@ async function resolveNewGameDir(projectPath: string, gamePath: string) {
   return { realRoot, gameDir: candidate };
 }
 
+async function loadPlayableForGame(w: Workbench, gameId: string) {
+  const entry = w.gameCenter.ensureState().games.find(g => g.id === gameId);
+  if (!entry) throw Error("找不到指定的游戏记录。");
+  if (!entry.absolutePath) throw Error("该游戏尚未绑定本地工程目录，无法本地试玩。");
+  const realGame = await realpath(entry.absolutePath).catch(() => null);
+  if (!realGame) throw Error("游戏目录不存在或无法访问。");
+  const boundRoots = w.s.projects
+    .filter(p => !p.controller && p.target.kind === "local")
+    .map(p => p.target.kind === "local" ? p.target.path : "")
+    .filter(Boolean);
+  const openedRoots = (await w.localProjects().catch(() => [])).map(ws => ws.path);
+  let allowed = false;
+  for (const root of [...boundRoots, ...openedRoots]) {
+    const realRoot = await realpath(root).catch(() => null);
+    if (realRoot && isContained(realRoot, realGame)) { allowed = true; break; }
+  }
+  if (!allowed) throw Error("游戏目录不在当前 DSH 已打开的工作区或已关联项目中。");
+  const result = await builtHtml(realGame);
+  return { entry, result };
+}
+
+export async function gameCenterPlayableFrame(w: Workbench, path: string, res: ServerResponse) {
+  const id = /^\/hikwork\/playable\/([0-9a-f-]{36})\.html$/i.exec(path)?.[1];
+  if (!id) return false;
+  try {
+    w.requireLogin();
+    const { result } = await loadPlayableForGame(w, id);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader(
+      "Content-Security-Policy",
+      "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+    );
+    res.end(result.html);
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
+  return true;
+}
+
+const envCache = new Map<string, { at: number; value: { wechatCli: boolean; gh: boolean; ghLogin: string | null } }>();
+
 export async function gameCenterRoute(
   w: Workbench,
   packageRoot: string,
@@ -55,24 +100,22 @@ export async function gameCenterRoute(
       .map(p => ({ id: p.id, name: p.name, path: p.target.kind === "local" ? p.target.path : "" }));
 
   const detectEnv = async () => {
+    const now = Date.now();
+    const cached = envCache.get(packageRoot);
+    if (cached && now - cached.at < 60_000) return cached.value;
     const eng = await loadStudioEngine(packageRoot);
     const ghBin = eng.github.findGh();
-    let ghLogin: string | null = null;
-    if (ghBin) {
-      try { ghLogin = await eng.github.ghLogin(ghBin); } catch { ghLogin = null; }
-    }
-    return {
+    const value = {
       wechatCli: Boolean(eng.wechat.findWechatCli()),
       gh: Boolean(ghBin),
-      ghLogin,
+      ghLogin: null as string | null,
     };
+    envCache.set(packageRoot, { at: now, value });
+    return value;
   };
 
   if (read && route === "game-center/games") {
-    const state = w.gameCenter.ensureState();
-    if (!state.games.length && localProjects().length) {
-      await w.gameCenter.scanWorkspaceGames();
-    }
+    await w.gameCenter.scanWorkspaceGamesIfStale();
     const [view, env] = await Promise.all([w.gameCenter.listViewEntries(), detectEnv()]);
     return { ...view, projects: localProjects(), env };
   }
@@ -130,7 +173,7 @@ export async function gameCenterRoute(
         await w.gameCenter.updateGame({ gameId: entry.id, compliance: v.compliance, source: "user" });
       }
       const view = await w.gameCenter.listViewEntries();
-      return { game: view.games.find(g => g.id === entry.id) ?? entry, ...view };
+      return { game: view.games.find(g => g.id === entry.id) ?? entry, ...view, projects: localProjects(), env: await detectEnv() };
     }
 
     const entry = await w.gameCenter.registerGame({
@@ -148,7 +191,7 @@ export async function gameCenterRoute(
       source: "user",
     });
     const view = await w.gameCenter.listViewEntries();
-    return { game: view.games.find(g => g.id === entry.id) ?? entry, ...view };
+    return { game: view.games.find(g => g.id === entry.id) ?? entry, ...view, projects: localProjects(), env: await detectEnv() };
   }
 
   if (route === "game-center/update") {
@@ -180,7 +223,7 @@ export async function gameCenterRoute(
     }).strict().parse(raw);
     const updated = await w.gameCenter.updateGame({ ...v, source: "user" });
     const view = await w.gameCenter.listViewEntries();
-    return { game: view.games.find(g => g.id === updated.id) ?? updated, ...view };
+    return { game: view.games.find(g => g.id === updated.id) ?? updated, ...view, projects: localProjects(), env: await detectEnv() };
   }
 
   if (route === "game-center/wechat-config") {
@@ -199,7 +242,7 @@ export async function gameCenterRoute(
     }).strict().parse(raw);
     const updated = await w.gameCenter.configureWechat(v);
     const view = await w.gameCenter.listViewEntries();
-    return { game: view.games.find(g => g.id === updated.id) ?? updated, ...view };
+    return { game: view.games.find(g => g.id === updated.id) ?? updated, ...view, projects: localProjects(), env: await detectEnv() };
   }
 
   if (route === "game-center/sync") {
@@ -212,7 +255,7 @@ export async function gameCenterRoute(
       summary = await w.gameCenter.syncAll({ scheduledOnly: false });
     }
     const view = await w.gameCenter.listViewEntries();
-    return { ...summary, ...view };
+    return { ...summary, ...view, projects: localProjects(), env: await detectEnv() };
   }
 
   if (route === "game-center/sync-settings") {
@@ -224,11 +267,139 @@ export async function gameCenterRoute(
     return { sync };
   }
 
+  if (route === "game-center/ensure-project") {
+    const v = z.object({ gameId: z.string().uuid() }).strict().parse(raw);
+    const state = w.gameCenter.ensureState();
+    const entry = state.games.find(g => g.id === v.gameId);
+    if (!entry) throw Error("找不到指定的游戏记录。");
+
+    if (entry.projectId) {
+      const existingProj = w.s.projects.find(p => p.id === entry.projectId && !p.controller && p.target.kind === "local");
+      if (existingProj) {
+        const view = await w.gameCenter.listViewEntries();
+        return {
+          bound: false,
+          projectId: existingProj.id,
+          gamePath: entry.gamePath,
+          game: view.games.find(g => g.id === entry.id) ?? entry,
+          ...view,
+          projects: localProjects(),
+          env: await detectEnv(),
+        };
+      }
+    }
+
+    if (!entry.absolutePath) throw Error("该游戏尚未关联本地目录，请先在 DSH 打开对应工作区后扫描。");
+    const realGame = await realpath(entry.absolutePath).catch(() => null);
+    if (!realGame) throw Error("游戏本地目录不存在或无法访问。");
+
+    for (const proj of w.s.projects) {
+      if (proj.controller || proj.target.kind !== "local") continue;
+      const realProj = await realpath(proj.target.path).catch(() => null);
+      if (realProj && (realProj.toLowerCase() === realGame.toLowerCase() || isContained(realProj, realGame))) {
+        await w.gameCenter.scanWorkspaceGames(proj.id, { forcePreflight: false });
+        const view = await w.gameCenter.listViewEntries();
+        const refreshed = view.games.find(g => g.id === entry.id) ?? entry;
+        return {
+          bound: false,
+          projectId: proj.id,
+          gamePath: refreshed.gamePath,
+          game: refreshed,
+          ...view,
+          projects: localProjects(),
+          env: await detectEnv(),
+        };
+      }
+    }
+
+    const opened = await w.localProjects().catch(() => []);
+    let matchedWs: { id: string; name: string; path: string } | undefined;
+    for (const ws of opened) {
+      const realWs = await realpath(ws.path).catch(() => null);
+      if (!realWs) continue;
+      if (realWs.toLowerCase() === realGame.toLowerCase() || isContained(realWs, realGame)) {
+        if (!matchedWs || realWs.length > matchedWs.path.length) {
+          matchedWs = { id: ws.id, name: ws.name, path: ws.path };
+        }
+      }
+    }
+    if (!matchedWs) {
+      throw Error("请先在 DSH 中打开包含该游戏的工作区目录，再执行一键接入。");
+    }
+
+    let chosen: { provider: string; model: string; reasoningEffort?: string; harness: "dsh" | "codex" } | undefined;
+    for (const candidate of w.s.projects.filter(p => !p.controller && p.assistant)) {
+      const h = candidate.harness === "codex" ? "codex" : "dsh";
+      try {
+        await w.validateModel(candidate.assistant.provider, candidate.assistant.model, candidate.assistant.reasoningEffort, h);
+        chosen = {
+          provider: candidate.assistant.provider,
+          model: candidate.assistant.model,
+          reasoningEffort: candidate.assistant.reasoningEffort,
+          harness: h,
+        };
+        break;
+      } catch { /* try next */ }
+    }
+    if (!chosen) {
+      const models = await w.host.models().catch(() => []);
+      const codexModel = models.find(m => m.harnesses?.includes("codex"));
+      const fallbackModel = codexModel ?? models[0];
+      if (!fallbackModel) {
+        throw Error("当前 DSH 未配置可用模型，请先在 DSH 模型设置中配置至少一个模型后再绑定项目。");
+      }
+      chosen = {
+        provider: fallbackModel.provider,
+        model: fallbackModel.id,
+        harness: codexModel ? "codex" : "dsh",
+      };
+    }
+
+    const created = await w.createProject({
+      id: randomUUID(),
+      target: {
+        kind: "local",
+        workspaceId: matchedWs.id,
+        path: matchedWs.path,
+        name: matchedWs.name,
+      },
+      chatIds: [],
+      provider: chosen.provider,
+      model: chosen.model,
+      reasoningEffort: chosen.reasoningEffort,
+      harness: chosen.harness,
+    });
+    await w.gameCenter.scanWorkspaceGames(created.id, { forcePreflight: false });
+    const view = await w.gameCenter.listViewEntries();
+    const refreshed = view.games.find(g => g.id === entry.id) ?? entry;
+    return {
+      bound: true,
+      projectId: created.id,
+      gamePath: refreshed.gamePath,
+      game: refreshed,
+      ...view,
+      projects: localProjects(),
+      env: await detectEnv(),
+    };
+  }
+
+  if (route === "game-center/playable") {
+    const v = z.object({ gameId: z.string().uuid() }).strict().parse(raw);
+    const { entry, result } = await loadPlayableForGame(w, v.gameId);
+    return {
+      bytes: result.bytes,
+      title: entry.title,
+      orientation: entry.orientation,
+      buildId: entry.local.buildId,
+      url: `./playable/${encodeURIComponent(entry.id)}.html`,
+    };
+  }
+
   if (route === "game-center/remove") {
     const v = z.object({ gameId: z.string().uuid() }).strict().parse(raw);
     await w.gameCenter.removeGame(v.gameId);
     const view = await w.gameCenter.listViewEntries();
-    return { ok: true, ...view };
+    return { ok: true, ...view, projects: localProjects(), env: await detectEnv() };
   }
 
   return undefined;

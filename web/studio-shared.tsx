@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive, Box, Download, FolderOpen, FolderPlus, Gamepad2,
-  LayoutGrid, Lightbulb, Play, RefreshCw, Rocket,
+  LayoutGrid, Lightbulb, Play, Plus, RefreshCw, Rocket,
 } from "lucide-react";
 import { useStudioRead, type StudioProjects } from "./game-studio-data.js";
 import { Modal } from "./modal.js";
@@ -9,6 +9,8 @@ import { ProjectBinding } from "./projects.js";
 import { api, loadSnapshot, type Catalog, type Snapshot } from "./ui.js";
 
 export type StudioSection = "game-center" | "studio" | "research" | "todos" | "publish" | "controller";
+export type StudioTab = "design" | "craft" | "publish";
+export type StudioNavigateOptions = { tab?: StudioTab; gamePath?: string };
 export type PreflightStatus = "pass" | "warn" | "fail";
 export type Preflight = {
   verdict: PreflightStatus;
@@ -23,7 +25,18 @@ export type StudioEnv = {
   cloudflared: boolean;
   wechatCli: boolean;
   openai: boolean;
+  gemini?: boolean;
   codex: boolean;
+  isWorkbenchRepo?: boolean;
+};
+
+export type WechatPreviewState = {
+  appid: string;
+  qrFile: string;
+  qrDataUrl?: string;
+  createdAt: string;
+  expiresAt: string;
+  packageBytes: number;
 };
 export type ListedGame = {
   project: string;
@@ -61,6 +74,33 @@ export type GameSlotInfo = {
   currentPreview?: string;
   candidates: GameSlotCandidate[];
 };
+export type DesignSpec = {
+  schema?: number;
+  confirmed: boolean;
+  confirmedBy?: string;
+  coreLoop: string;
+  touchControls: string;
+  artStyle: string;
+  juiceAndAudio: string;
+  sessionAndGoal: string;
+  referenceNotes: string;
+  updatedAt?: string;
+};
+export type QualityCheck = {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+};
+export type GameQuality = {
+  score: number;
+  grade: "S" | "A" | "B" | "C";
+  readyForShelf: boolean;
+  checks: QualityCheck[];
+  blockers: string[];
+  suggestions: string[];
+  evaluatedAt?: string;
+};
 export type GameState = {
   relativePath: string;
   project: string;
@@ -69,9 +109,12 @@ export type GameState = {
   orientation: string;
   build: { buildId: string; bytes: number; builtAt: string } | null;
   wxExported: boolean;
+  wechatPreview?: WechatPreviewState | null;
   published: { url: string; siteUrl: string; repo: string; slug: string; publishedAt: string; buildId?: string; status: string } | null;
+  design?: DesignSpec | null;
+  quality?: GameQuality | null;
   slots: Record<string, GameSlotInfo>;
-  spend: { openaiImages: number; openaiUsd: number; codexImages: number; codexTokens: number };
+  spend: { openaiImages: number; openaiUsd: number; geminiImages?: number; geminiTokens?: number; codexImages: number; codexTokens: number };
   versions: Array<{ number: number; note: string; createdAt: string; buildId: string; bytes: number }>;
   share: { url: string; qrSvg: string; expiresAt: string; scope: "lan" | "public" } | null;
   updatedAt: string;
@@ -128,7 +171,7 @@ export function useStudioProjects(selectedProjectId: string | undefined, onSelec
   return { query, rows, project, effectiveId, select };
 }
 
-export function useWorkspaceGames(projectId: string | undefined) {
+export function useWorkspaceGames(projectId: string | undefined, preferredGamePath?: string) {
   const [games, setGames] = useState<ListedGame[]>([]);
   const [env, setEnv] = useState<StudioEnv>();
   const [selectedPath, setSelectedPath] = useState("");
@@ -148,7 +191,7 @@ export function useWorkspaceGames(projectId: string | undefined) {
       setGames(list);
       setEnv(res?.env);
       setSelectedPath(prev => {
-        const target = keepPath ?? prev;
+        const target = keepPath ?? preferredGamePath ?? prev;
         if (target && list.some(g => g.relativePath === target)) return target;
         return list[0]?.relativePath ?? "";
       });
@@ -157,7 +200,7 @@ export function useWorkspaceGames(projectId: string | undefined) {
     } finally {
       if (alive.current) setLoadingList(false);
     }
-  }, [projectId]);
+  }, [projectId, preferredGamePath]);
 
   const refreshState = useCallback(async (gamePath: string) => {
     if (!projectId || !gamePath) { setGameState(undefined); return; }
@@ -201,6 +244,8 @@ export function StudioHeader({
   onSelectProject,
   onRefreshProjects,
   onBindProject,
+  onCreateGame,
+  creatingGame,
 }: {
   section: "game-center" | "studio" | "research" | "publish";
   title: string;
@@ -214,7 +259,9 @@ export function StudioHeader({
   onSelectProject: (id: string) => void;
   onRefreshProjects: () => void;
   onBindProject: () => void;
-  onNavigate?: (view: StudioSection, projectId?: string) => void;
+  onCreateGame?: () => void;
+  creatingGame?: boolean;
+  onNavigate?: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   onOpenController?: () => void;
 }) {
   const Icon = section === "game-center" ? LayoutGrid : section === "research" ? Lightbulb : section === "publish" ? Rocket : Gamepad2;
@@ -235,7 +282,7 @@ export function StudioHeader({
           {rows.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
         </select>
       </label>
-      {games && games.length > 1 && onSelectGamePath && (
+      {games && games.length > 0 && onSelectGamePath && (
         <label className="studio-project">
           <Gamepad2 size={16} aria-hidden="true" />
           <span className="studio-sr">游戏工程</span>
@@ -243,6 +290,11 @@ export function StudioHeader({
             {games.map(g => <option key={g.relativePath} value={g.relativePath}>{g.title}（{g.relativePath}）</option>)}
           </select>
         </label>
+      )}
+      {project && onCreateGame && (
+        <button onClick={onCreateGame}>
+          <Plus size={15} aria-hidden="true" />{creatingGame ? "收起新建" : "新建工程"}
+        </button>
       )}
       <button disabled={loading} className="icon" onClick={onRefreshProjects} aria-label="刷新项目列表" title="刷新项目列表">
         <RefreshCw size={16} aria-hidden="true" />

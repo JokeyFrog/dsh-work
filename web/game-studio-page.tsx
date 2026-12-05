@@ -1,59 +1,156 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight, Download, Gamepad2, Hammer, ImagePlus,
-  Play, Plus, RefreshCw, RotateCcw, Sparkles, Square,
+  AlertTriangle, ArrowRight, BookOpen, Check, CheckCircle2, ClipboardCheck,
+  Copy, Download, ExternalLink, FileCheck2, Gamepad2, Globe, Hammer,
+  ImagePlus, Lightbulb, Play, Plus, Rocket, RotateCcw, ShieldCheck,
+  Sparkles, Square, Upload,
 } from "lucide-react";
+import { GameLibrary } from "./game-library.js";
+import { useStudioRead, type GameProjectData, type StudioModel } from "./game-studio-data.js";
 import {
-  BindLocalProjectModal, downloadBlob, formatBytes, StarterTemplatesSection,
-  StudioHeader, useStudioProjects, useWorkspaceGames,
-  type GameState, type StudioSection,
+  BindLocalProjectModal, downloadBlob, formatBytes, preflightStatusNames,
+  StarterTemplatesSection, StudioHeader, useStudioProjects, useWorkspaceGames,
+  type DesignSpec, type GameState, type Preflight, type StudioNavigateOptions,
+  type StudioSection, type StudioTab, type WechatPreviewState,
 } from "./studio-shared.js";
+import type { GameCenterViewEntry } from "../src/game-center-types.js";
 import { api } from "./ui.js";
 import "./game-studio.css";
 
+function ProjectLibrarySection({
+  id, model, onTodos, onController, onReloadProjects,
+}: {
+  id: string;
+  model: StudioModel;
+  onTodos: () => void;
+  onController: () => void;
+  onReloadProjects: () => void;
+}) {
+  const route = "game-library/projects/" + encodeURIComponent(id);
+  const detail = useStudioRead<GameProjectData>(route);
+  return <>
+    {detail.loading && <p role="status" className="studio-note">正在读取项目资料…</p>}
+    {detail.error && <div className="studio-warning" role="alert">
+      <strong>无法读取这个项目的资料</strong>
+      <p>{detail.error}</p>
+      <div className="studio-buttons">
+        <button onClick={() => void detail.refresh()}>重试读取</button>
+        <button onClick={onReloadProjects}>刷新项目列表</button>
+      </div>
+    </div>}
+    {detail.value && detail.value.projectId === id && <GameLibrary
+      data={detail.value}
+      route={route}
+      model={model}
+      disabled={detail.loading || !!detail.error}
+      onData={detail.replace}
+      onRefresh={() => void detail.refresh()}
+      onTodos={onTodos}
+      onController={onController}
+    />}
+  </>;
+}
+
+const SHOT_LABELS: Record<string, string> = {
+  title: "标题开场 · title",
+  mid: "局中交互 · mid",
+  end: "结算表现 · end",
+};
+
+function emptyDesignDraft(design?: DesignSpec | null) {
+  return {
+    coreLoop: design?.coreLoop ?? "",
+    touchControls: design?.touchControls ?? "",
+    artStyle: design?.artStyle ?? "",
+    juiceAndAudio: design?.juiceAndAudio ?? "",
+    sessionAndGoal: design?.sessionAndGoal ?? "",
+    referenceNotes: design?.referenceNotes ?? "",
+  };
+}
+
 export function GameStudioPage({
   projectId,
+  initialTab,
+  initialGamePath,
   onSelectProject,
   onNavigate,
+  onOpenController,
 }: {
   projectId?: string;
+  initialTab?: StudioTab;
+  initialGamePath?: string;
   onSelectProject: (id: string | undefined) => void;
-  onNavigate: (view: StudioSection, projectId?: string) => void;
+  onNavigate: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   onOpenController?: () => void;
 }) {
   const { query, rows, project, select } = useStudioProjects(projectId, onSelectProject);
-  const ws = useWorkspaceGames(project?.id);
+  const ws = useWorkspaceGames(project?.id, initialGamePath);
+
+  const [activeTab, setActiveTab] = useState<StudioTab>(initialTab ?? "craft");
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+  useEffect(() => {
+    if (initialGamePath && ws.games.some(g => g.relativePath === initialGamePath)) {
+      ws.setSelectedPath(initialGamePath);
+    }
+  }, [initialGamePath, ws.games, ws.setSelectedPath]);
 
   const [binding, setBinding] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
+  // Create game drawer
   const [showCreate, setShowCreate] = useState(false);
   const [newPath, setNewPath] = useState("my-game");
   const [newTitle, setNewTitle] = useState("提灯草甸");
   const [newTemplate, setNewTemplate] = useState<"collector" | "voxel">("collector");
   const [newOrientation, setNewOrientation] = useState<"portrait" | "landscape">("portrait");
 
+  // Step 1: Design spec form
+  const [designDraft, setDesignDraft] = useState(() => emptyDesignDraft(undefined));
+
+  // Step 2: Craft, live preview, playtest, assets
   const [buildNote, setBuildNote] = useState("");
   const [restoreVersion, setRestoreVersion] = useState<number>(1);
   const [liveHtml, setLiveHtml] = useState("");
   const [liveKey, setLiveKey] = useState(0);
   const [playingLive, setPlayingLive] = useState(false);
-
   const [activeSlot, setActiveSlot] = useState("");
   const [assetPrompt, setAssetPrompt] = useState("");
   const [playtestShots, setPlaytestShots] = useState<Record<string, string>>();
   const [playtestSummary, setPlaytestSummary] = useState("");
 
+  // Step 3: Publish & WeChat delivery
+  const [report, setReport] = useState<Preflight>();
+  const [ghRepo, setGhRepo] = useState("dsh-games");
+  const [wxAppId, setWxAppId] = useState("");
+  const [wxVersion, setWxVersion] = useState("1.0.0");
+  const [wxDesc, setWxDesc] = useState("");
+  const [wxConfirmToken, setWxConfirmToken] = useState("");
+  const [wxPreview, setWxPreview] = useState<WechatPreviewState | null>(null);
+  const [discoveredGames, setDiscoveredGames] = useState<GameCenterViewEntry[]>([]);
+  const [pendingAdoptPath, setPendingAdoptPath] = useState("");
+
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  useEffect(() => {
+    if (pendingAdoptPath && ws.games.some(g => g.relativePath === pendingAdoptPath)) {
+      ws.setSelectedPath(pendingAdoptPath);
+      setPendingAdoptPath("");
+    }
+  }, [pendingAdoptPath, ws.games, ws.setSelectedPath]);
 
   useEffect(() => {
     setPlayingLive(false);
     setLiveHtml("");
     setPlaytestShots(undefined);
     setPlaytestSummary("");
+    setReport(undefined);
+    setWxConfirmToken("");
+    setWxPreview(null);
     setError("");
     setStatus("");
   }, [project?.id, ws.selectedPath]);
@@ -63,7 +160,28 @@ export function GameStudioPage({
     setActiveSlot(prev => (prev && keys.includes(prev)) ? prev : (keys[0] ?? ""));
     const firstVer = ws.gameState?.versions[0]?.number ?? 1;
     setRestoreVersion(firstVer);
+    setDesignDraft(emptyDesignDraft(ws.gameState?.design));
+    setWxPreview(ws.gameState?.wechatPreview ?? null);
+    if (ws.gameState?.wechatPreview?.appid) {
+      setWxAppId(cur => cur || ws.gameState!.wechatPreview!.appid);
+    }
   }, [ws.gameState]);
+
+  useEffect(() => {
+    if (ws.loadingList || ws.games.length > 0) {
+      setDiscoveredGames([]);
+      return;
+    }
+    let active = true;
+    void api<{ games: GameCenterViewEntry[] }>("game-center/games")
+      .then(res => {
+        if (!active || !alive.current) return;
+        const candidates = (res.games ?? []).filter(g => g.local.exists && g.projectId !== project?.id);
+        setDiscoveredGames(candidates);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [ws.loadingList, ws.games.length, project?.id]);
 
   const runAction = async (tag: string, fn: () => Promise<void>) => {
     if (!project || busy) return;
@@ -82,13 +200,95 @@ export function GameStudioPage({
     }
   };
 
+  const copyPrompt = async (text: string, notice: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(notice);
+    } catch {
+      setError("浏览器未授予剪贴板权限，请手动选择复制。");
+    }
+  };
+
   const game = ws.gameState;
+  const env = ws.env;
+  const quality = game?.quality;
+  const designConfirmed = Boolean(game?.design?.confirmed);
+
+  const designBadge = game
+    ? (designConfirmed ? "已确认" : game.design?.coreLoop ? "草案待确认" : "待立项")
+    : "需求与案例";
+  const craftBadge = quality
+    ? `品质 ${quality.grade} · ${quality.score}分`
+    : game?.build
+      ? `v${game.versions[0]?.number ?? 1}`
+      : "构建与体检";
+  const publishBadge = game?.published
+    ? "已上线"
+    : game?.wxExported
+      ? "已导微信包"
+      : "扫码与交付";
+
+  const adoptDiscoveredGame = async (target: GameCenterViewEntry) => {
+    if (busy) return;
+    setBusy("adopt-" + target.id);
+    setError("");
+    setStatus("");
+    try {
+      const res = await api<{ projectId: string; gamePath: string; bound: boolean }>("game-center/ensure-project", {
+        gameId: target.id,
+      });
+      if (!alive.current) return;
+      await query.refresh();
+      setPendingAdoptPath(res.gamePath);
+      select(res.projectId);
+      setStatus(`已接入《${target.title}》所在工作区并切换至工坊。`);
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : "接入工作区失败");
+    } finally {
+      if (alive.current) setBusy("");
+    }
+  };
+
+  const buildPolishDirective = () => {
+    const targetPath = game?.relativePath ?? ws.selectedPath ?? ".";
+    const title = game?.title ?? project?.name ?? "当前小游戏";
+    const blockerLines = quality?.blockers?.length
+      ? "当前上架阻塞项：\n" + quality.blockers.map(b => "- " + b).join("\n")
+      : "当前无硬性阻塞项，请重点诊断交互手感、可玩性深度与视听精致度。";
+    const suggestionLines = quality?.suggestions?.length
+      ? "\n改进建议：\n" + quality.suggestions.map(s => "- " + s).join("\n")
+      : "";
+    return [
+      `请遵循 .agents/skills/game-studio/SKILL.md，按工程题材读取 CRAFT-RUBRIC.md（全题材通用稳帧与模拟/3D/解谜准则）及 GAME-FEEL.md（动作/肉鸽/平台/街机手感与留存准则），诊断并打磨《${title}》（路径：${targetPath}）：`,
+      !designConfirmed
+        ? "1. 先与我核对《游戏立项设计确认单》5要素及 2–4 个垂直切片路线，确认后调用 game_studio_save_design(confirmed=true)。"
+        : "1. 对照已确认的 .studio/design.json 先量化定位玩法、手感或掉帧根因，映射到对应准则条目后制定最小重构方案。",
+      "2. 逐项落实当前体检反馈与对应题材手感/稳帧标准（不抢操控流转、分级顿帧与多层声效或 360° 成果展示、标题页分帧预热与对象池稳帧）：",
+      blockerLines + suggestionLines,
+      "3. 按模块分步增量修改，执行 game_studio_build + game_studio_playtest（wechat 视口），单轮 view_image 控制在关键帧（<=12 张），达标后如需真机验收直接调用 game_studio_preview_wechat 在对话内展示预览二维码。",
+    ].join("\n");
+  };
+
+  const buildIdeationDirective = () => {
+    const targetPath = game?.relativePath ?? (ws.selectedPath || "my-game");
+    const title = game?.title ?? newTitle ?? "新小游戏";
+    return [
+      `我们要立项共创小游戏《${title}》（目录：${targetPath}）。请遵循 .agents/skills/game-studio/SKILL.md，先读取 CRAFT-RUBRIC.md（涉及动作/肉鸽/平台/街机时一并读取 GAME-FEEL.md）：`,
+      "1. 结合我的想法或参考案例输出精炼的 5 项《游戏立项设计确认单》与 2–4 个垂直切片路线：",
+      "   - 核心循环与节奏 (coreLoop)：30秒核心钩子与推进节拍（波浪节奏+三选一构筑 / 多工序手作 / <3% 防乱点解谜规则）",
+      "   - 操控手感 (touchControls)：土狼时间+输入预存+松键变速跳+转向牵引，或双指并发+下握持直觉触控",
+      "   - 轮廓光影与材质 (artStyle)：清晰剪影、暖光反差、不透明有机材质与来袭边缘渐亮等场景化提示",
+      "   - 打击反馈与声效层次 (juiceAndAudio)：分级顿帧+击退微震+双频打击音/拾取上行音阶，或松手 360° 展示+舒适混音",
+      "   - 流转体验、暗箱平衡与切片路线 (sessionAndGoal)：不抢操控原则、偏向玩家判定/残血保护/DDA、稳帧预算、胶囊避让与切片顺序",
+      "2. 等我确认后调用 game_studio_save_design(confirmed=true) 落盘，随后每次交付 1 个垂直切片（初稿骨架 <=250 行）并出图验收。",
+    ].join("\n");
+  };
 
   return <div className="game-studio">
     <StudioHeader
       section="studio"
       title="游戏工坊"
-      subtitle="人机协同创作：在对话中让 AI 改代码，在工坊实时试玩、生图与管理版本"
+      subtitle="立项确认、多轮品质打磨与微信扫码交付工作台"
       rows={rows}
       project={project}
       loading={query.loading}
@@ -98,224 +298,846 @@ export function GameStudioPage({
       onSelectProject={select}
       onRefreshProjects={() => void query.refresh()}
       onBindProject={() => setBinding(true)}
+      onCreateGame={() => setShowCreate(v => !v)}
+      creatingGame={showCreate}
+      onNavigate={onNavigate}
+      onOpenController={onOpenController}
     />
 
+    <nav className="studio-step-bar" aria-label="游戏工坊流程">
+      <button
+        type="button"
+        className={"studio-step-tab" + (activeTab === "design" ? " active" : "")}
+        aria-current={activeTab === "design" ? "step" : undefined}
+        onClick={() => setActiveTab("design")}
+      >
+        <span className="studio-step-num">1</span>
+        <Lightbulb size={15} aria-hidden="true" />
+        <strong>立项与灵感</strong>
+        <span className={"studio-step-pill" + (designConfirmed ? " pass" : "")}>{designBadge}</span>
+      </button>
+      <button
+        type="button"
+        className={"studio-step-tab" + (activeTab === "craft" ? " active" : "")}
+        aria-current={activeTab === "craft" ? "step" : undefined}
+        onClick={() => setActiveTab("craft")}
+      >
+        <span className="studio-step-num">2</span>
+        <Hammer size={15} aria-hidden="true" />
+        <strong>制作与打磨</strong>
+        <span className={"studio-step-pill" + (quality?.readyForShelf ? " pass" : quality ? " warn" : "")}>{craftBadge}</span>
+      </button>
+      <button
+        type="button"
+        className={"studio-step-tab" + (activeTab === "publish" ? " active" : "")}
+        aria-current={activeTab === "publish" ? "step" : undefined}
+        onClick={() => setActiveTab("publish")}
+      >
+        <span className="studio-step-num">3</span>
+        <Rocket size={15} aria-hidden="true" />
+        <strong>预览与发布</strong>
+        <span className={"studio-step-pill" + (game?.published || game?.wxExported ? " pass" : "")}>{publishBadge}</span>
+      </button>
+    </nav>
+
+    {query.loading && <p role="status" className="studio-note">正在读取本地项目…</p>}
+    {query.error && <div className="studio-warning" role="alert">
+      <strong>无法读取本地项目列表</strong>
+      <p>{query.error}</p>
+      <button onClick={() => void query.refresh()}>重试读取</button>
+    </div>}
     {error && <div className="studio-warning" role="alert"><strong>操作未完成</strong><p>{error}</p></div>}
     {status && <p className="studio-feedback" role="status">{status}</p>}
 
-    {project && (
-      <section className="studio-sheet">
+    {project && showCreate && (
+      <section className="studio-sheet studio-create-sheet" aria-label="新建双端游戏工程">
         <header className="studio-section-head">
           <div>
-            <h2><Gamepad2 size={19} aria-hidden="true" />{game ? `《${game.title}》` : `工作区工程 · ${project.name}`}</h2>
-            <p>
-              {game
-                ? `${game.relativePath} · ${game.template === "voxel" ? "3D 体素" : "2D 收集"} · ${game.orientation === "landscape" ? "横屏" : "竖屏"}${game.build ? ` · 最新构建 ${game.build.buildId} (${formatBytes(game.build.bytes)})` : " · 待构建"}`
-                : "当前项目尚未发现双端 Studio 工程，可一键新建，或直接使用下方原生模板。"}
-            </p>
-          </div>
-          <div className="studio-buttons">
-            {game && (
-              <button className="primary" disabled={!!busy || !game.build} onClick={() => {
-                if (playingLive) { setPlayingLive(false); return; }
-                void runAction("live", () => loadLivePreview(ws.selectedPath));
-              }}>
-                {playingLive ? <><Square size={14} aria-hidden="true" />关闭试玩</> : <><Play size={14} aria-hidden="true" />{busy === "live" ? "载入中…" : "试玩当前版本"}</>}
-              </button>
-            )}
-            <button className={!game ? "primary" : undefined} disabled={!!busy} onClick={() => setShowCreate(v => !v)}>
-              <Plus size={15} aria-hidden="true" />{showCreate ? "收起新建" : "新建双端工程"}
-            </button>
-            <button disabled={!!busy || ws.loadingList} onClick={() => void runAction("scan", () => ws.refreshList(ws.selectedPath))}>
-              <RefreshCw size={15} aria-hidden="true" />刷新
-            </button>
-            {game && (
-              <button onClick={() => onNavigate("publish", project.id)}>
-                预览与发布<ArrowRight size={15} aria-hidden="true" />
-              </button>
-            )}
+            <h2><Plus size={18} aria-hidden="true" />新建双端游戏工程</h2>
+            <p>创建后请先在「① 立项与灵感」确认核心循环、触控手势与美术质感，再交给 AI 编码打磨。</p>
           </div>
         </header>
-
-        {showCreate && <form className="studio-inline-form" onSubmit={e => {
+        <form className="studio-create-form" onSubmit={e => {
           e.preventDefault();
           void runAction("create", async () => {
-            const res = await api<{ relativePath: string; title: string }>("game-studio/create", {
-              projectId: project.id,
-              gamePath: newPath.trim(),
-              title: newTitle.trim(),
-              template: newTemplate,
-              orientation: newOrientation,
+            const created = await api<{ relativePath: string }>("game-studio/create", {
+              projectId: project.id, gamePath: newPath.trim(), title: newTitle.trim(),
+              template: newTemplate, orientation: newOrientation,
             });
-            setShowCreate(false);
-            await ws.refreshList(res.relativePath);
-            if (alive.current) setStatus(`已创建并完成首次构建：《${res.title}》（${res.relativePath}）。`);
+            await ws.refreshList(created.relativePath);
+            if (alive.current) {
+              setShowCreate(false);
+              setActiveTab("design");
+              setStatus(`已创建《${newTitle.trim()}》（${created.relativePath}），请先确认立项规格再开始编码。`);
+            }
           });
         }}>
-          <label>子目录<input required value={newPath} onChange={e => setNewPath(e.target.value)} placeholder="my-game" /></label>
-          <label>游戏标题<input required value={newTitle} onChange={e => setNewTitle(e.target.value)} placeholder="提灯草甸" /></label>
-          <label>模板
+          <label>项目内子目录<input value={newPath} onChange={e => setNewPath(e.target.value)} placeholder="如 lantern-meadow" required /></label>
+          <label>游戏标题<input value={newTitle} onChange={e => setNewTitle(e.target.value)} placeholder="中文游戏名" required /></label>
+          <label>基底模板
             <select value={newTemplate} onChange={e => setNewTemplate(e.target.value as "collector" | "voxel")}>
-              <option value="collector">2D · 俯视收集</option>
-              <option value="voxel">3D · 体素关卡</option>
+              <option value="collector">2D 收集（Canvas）</option>
+              <option value="voxel">3D 体素（Three.js）</option>
             </select>
           </label>
-          <label>方向
+          <label>屏幕方向
             <select value={newOrientation} onChange={e => setNewOrientation(e.target.value as "portrait" | "landscape")}>
-              <option value="portrait">竖屏</option>
+              <option value="portrait">竖屏（推荐小游戏）</option>
               <option value="landscape">横屏</option>
             </select>
           </label>
-          <button className="primary" type="submit" disabled={!!busy}>{busy === "create" ? "创建中…" : "创建并构建"}</button>
-        </form>}
-
-        {playingLive && liveHtml && <div className="studio-player">
-          <iframe key={liveKey} sandbox="allow-scripts" srcDoc={liveHtml} title={`实时试玩：${game?.title ?? ""}`} />
-        </div>}
-
-        {game && <>
-          <div className="studio-tool-row">
-            <div>
-              <h3>构建与导出</h3>
-              <p>重新打包 <code>dist/index.html</code> 并自动保存版本快照。</p>
-            </div>
-            <div className="studio-buttons">
-              <input value={buildNote} onChange={e => setBuildNote(e.target.value)} placeholder="版本说明（可选）" aria-label="版本说明" style={{ width: 180 }} />
-              <button disabled={!!busy} onClick={() => void runAction("build", async () => {
-                const r = await api<{ build: { buildId: string }; state: GameState }>("game-studio/build", {
-                  projectId: project.id, gamePath: ws.selectedPath, note: buildNote.trim() || undefined,
-                });
-                if (alive.current) {
-                  ws.setGameState(r.state);
-                  setBuildNote("");
-                  setStatus(`构建完成：${r.build.buildId}`);
-                  if (playingLive) await loadLivePreview(ws.selectedPath);
-                }
-              })}><Hammer size={14} aria-hidden="true" />{busy === "build" ? "构建中…" : "重新构建 HTML"}</button>
-              <button disabled={!!busy || !game.build} onClick={() => void runAction("export-html", async () => {
-                const r = await api<{ bytes: number; html: string }>("game-studio/export", { projectId: project.id, gamePath: ws.selectedPath });
-                downloadBlob(new Blob([r.html], { type: "text/html;charset=utf-8" }), `${game.title}.html`);
-                if (alive.current) setStatus(`已导出独立离线 HTML（${formatBytes(r.bytes)}）。`);
-              })}><Download size={14} aria-hidden="true" />导出单页</button>
-            </div>
+          <div className="studio-buttons">
+            <button className="primary" type="submit" disabled={!!busy}>{busy === "create" ? "创建中…" : "创建并进入立项"}</button>
+            <button type="button" onClick={() => setShowCreate(false)}>取消</button>
           </div>
-
-          <div className="studio-tool-row">
-            <div>
-              <h3>版本快照与自动体检</h3>
-              <p>已记录 {game.versions.length} 个快照版本；可运行无头浏览器验证开局、脚本错误与外联。</p>
-            </div>
-            <div className="studio-buttons">
-              {game.versions.length > 0 && <>
-                <select aria-label="历史版本" value={restoreVersion} onChange={e => setRestoreVersion(Number(e.target.value))}>
-                  {game.versions.slice(0, 12).map(v => <option key={v.number} value={v.number}>v{v.number} · {v.note || "构建"} ({v.buildId})</option>)}
-                </select>
-                <button disabled={!!busy} onClick={() => void runAction("restore", async () => {
-                  const r = await api<{ restored: number; state: GameState }>("game-studio/restore", {
-                    projectId: project.id, gamePath: ws.selectedPath, version: restoreVersion,
-                  });
-                  if (alive.current) {
-                    ws.setGameState(r.state);
-                    setStatus(`已还原到 v${r.restored}。`);
-                    if (playingLive) await loadLivePreview(ws.selectedPath);
-                  }
-                })}><RotateCcw size={14} aria-hidden="true" />还原</button>
-              </>}
-              <button disabled={!!busy || !game.build} onClick={() => void runAction("playtest", async () => {
-                const r = await api<{ passed: boolean; errors: unknown[]; phases: unknown[]; shotPreviews?: Record<string, string> }>("game-studio/playtest", {
-                  projectId: project.id, gamePath: ws.selectedPath, platform: "wechat", seconds: 8,
-                });
-                if (alive.current) {
-                  setPlaytestShots(r.shotPreviews);
-                  setPlaytestSummary(`自动试玩${r.passed ? "通过" : "未通过"}（页面错误 ${r.errors.length}，阶段记录 ${r.phases.length}）`);
-                }
-              })}><Play size={14} aria-hidden="true" />{busy === "playtest" ? "试玩中…" : "Playwright 体检"}</button>
-            </div>
-          </div>
-
-          {playtestSummary && <div className="studio-report" role="status">
-            <p>{playtestSummary}</p>
-            {playtestShots && <div className="studio-shots">
-              {Object.entries(playtestShots).map(([k, src]) => <figure key={k}><img src={src} alt={k} /><figcaption>{k}</figcaption></figure>)}
-            </div>}
-          </div>}
-        </>}
+        </form>
       </section>
     )}
 
-    {project && game && (
-      <section className="studio-sheet">
-        <header className="studio-section-head">
-          <div>
-            <h2><ImagePlus size={18} aria-hidden="true" />素材槽位与 AI 生图</h2>
-            <p>选择槽位生成候选图（OpenAI / Codex），选中即应用并保留上一版回退。</p>
-          </div>
-          <div className="studio-buttons">
-            <select aria-label="素材槽位" value={activeSlot} onChange={e => setActiveSlot(e.target.value)}>
-              {Object.entries(game.slots).map(([k, s]) => <option key={k} value={k}>{s.label} ({k} · {s.size[0]}×{s.size[1]})</option>)}
-            </select>
-            <input
-              value={assetPrompt}
-              onChange={e => setAssetPrompt(e.target.value)}
-              placeholder="描述画面，如：手绘Q版发光小灯笼精灵"
-              aria-label="生图描述"
-              style={{ width: 240 }}
-            />
-            <button
-              className="primary"
-              disabled={!!busy || !activeSlot || !assetPrompt.trim() || (!ws.env?.openai && !ws.env?.codex)}
-              onClick={() => void runAction("gen-asset", async () => {
-                const r = await api<{ state: GameState; candidates: unknown[] }>("game-studio/generate-asset", {
-                  projectId: project.id, gamePath: ws.selectedPath, slot: activeSlot, prompt: assetPrompt.trim(), count: 2,
-                });
-                if (alive.current) { ws.setGameState(r.state); setStatus(`已为「${activeSlot}」生成 ${r.candidates.length} 张候选图。`); }
-              })}
-            >
-              <Sparkles size={15} aria-hidden="true" />{busy === "gen-asset" ? "生图中…" : "生成候选"}
-            </button>
-          </div>
-        </header>
-
-        <div className="studio-slots-grid">
-          {Object.entries(game.slots).map(([slotKey, slot]) => <article
-            key={slotKey}
-            className={"studio-slot-card" + (activeSlot === slotKey ? " selected" : "")}
-            onClick={() => setActiveSlot(slotKey)}
-          >
-            <header>
-              <strong>{slot.label}</strong>
-              <span className="badge">{slot.record?.source ?? "template"}</span>
-              {slot.history > 0 && <button type="button" disabled={!!busy} onClick={e => {
-                e.stopPropagation();
-                void runAction("revert-" + slotKey, async () => {
-                  const r = await api<{ state: GameState }>("game-studio/revert-asset", {
-                    projectId: project.id, gamePath: ws.selectedPath, slot: slotKey,
-                  });
-                  if (alive.current) { ws.setGameState(r.state); setStatus(`已退回「${slotKey}」上一版素材。`); }
-                });
-              }}>退回</button>}
-            </header>
-            {slot.currentPreview && <img className="studio-slot-thumb" src={slot.currentPreview} alt={slot.label} />}
-            {slot.candidates.length > 0 && <div className="studio-candidates">
-              {slot.candidates.slice(-4).map(c => <div key={c.id} className="studio-candidate">
-                {c.preview && <img src={c.preview} alt={`候选 #${c.number}`} />}
-                <button type="button" disabled={!!busy} onClick={e => {
-                  e.stopPropagation();
-                  void runAction("apply-" + c.id, async () => {
-                    const r = await api<{ state: GameState }>("game-studio/apply-asset", {
-                      projectId: project.id, gamePath: ws.selectedPath, slot: slotKey, candidate: c.id,
-                    });
-                    if (alive.current) { ws.setGameState(r.state); setStatus(`已将候选 #${c.number} 应用到「${slotKey}」。`); }
-                  });
-                }}>应用 #{c.number}</button>
-              </div>)}
-            </div>}
-          </article>)}
+    {!query.loading && !query.error && !project && (
+      <section className="studio-welcome">
+        {activeTab === "design" ? <BookOpen size={28} aria-hidden="true" /> : activeTab === "publish" ? <Rocket size={28} aria-hidden="true" /> : <Gamepad2 size={28} aria-hidden="true" />}
+        <h2>{projectId && !project ? "原项目已不可用" : rows.length ? "先选择一个本地项目" : "从绑定本地项目开始"}</h2>
+        <p>{projectId && !project
+          ? "项目可能已移除，或不是可用的本地业务项目。请从上方重新选择项目，或绑定本地项目。"
+          : rows.length
+            ? "从右上方选择项目，即可立项确认需求、采集参考案例、实时试玩体检并导出微信小游戏包。"
+            : "先绑定一个本地游戏目录，即可开始立项共创、品质打磨与微信扫码发布；也可直接在下方试玩内置样例。"}</p>
+        <div className="studio-buttons">
+          <button className="primary" onClick={() => setBinding(true)}>绑定本地项目</button>
+          {activeTab !== "craft" && <button onClick={() => setActiveTab("craft")}>试玩内置样例与下载模板</button>}
         </div>
       </section>
     )}
 
-    <StarterTemplatesSection defaultOpen={!game} />
+    {/* ==================== STEP 1: 立项与灵感 ==================== */}
+    {!query.error && project && activeTab === "design" && (
+      <div className="studio-step-pane">
+        {game ? (
+          <section className="studio-sheet" aria-label="游戏立项与需求确认单">
+            <header className="studio-section-head">
+              <div>
+                <h2>
+                  <ClipboardCheck size={19} aria-hidden="true" />
+                  游戏立项与需求确认单 · 《{game.title}》
+                  <span className={"studio-status " + (designConfirmed ? "pass" : "warn")}>
+                    {designConfirmed ? "已明确确认" : "待确认需求"}
+                  </span>
+                </h2>
+                <p>开写核心代码前先明确 5 大设计支柱，杜绝盲写导致的死板按钮墙、塑料暗沉材质与玩法跑偏。</p>
+              </div>
+              <div className="studio-buttons">
+                <button type="button" onClick={() => void copyPrompt(buildIdeationDirective(), "已复制 AI 立项共创指令，可粘贴到工作对话让 Agent 与你确认需求。")}>
+                  <Copy size={14} aria-hidden="true" />复制 AI 立项指令
+                </button>
+                <button type="button" disabled={!!busy} onClick={() => void runAction("save-draft", async () => {
+                  const r = await api<{ state: GameState }>("game-studio/save-design", {
+                    projectId: project.id, gamePath: ws.selectedPath, ...designDraft, confirmed: false,
+                  });
+                  if (alive.current) { ws.setGameState(r.state); setStatus("已保存立项设计草案。"); }
+                })}>{busy === "save-draft" ? "保存中…" : "保存草案"}</button>
+                <button type="button" className="primary" disabled={!!busy} onClick={() => void runAction("confirm-design", async () => {
+                  const r = await api<{ state: GameState }>("game-studio/save-design", {
+                    projectId: project.id, gamePath: ws.selectedPath, ...designDraft, confirmed: true, confirmedBy: "user",
+                  });
+                  if (alive.current) {
+                    ws.setGameState(r.state);
+                    setStatus("已确认《游戏立项与需求确认单》并同步至游戏中心！");
+                  }
+                })}>
+                  <CheckCircle2 size={15} aria-hidden="true" />
+                  {busy === "confirm-design" ? "确认中…" : designConfirmed ? "更新已确认规格" : "确认立项规格"}
+                </button>
+              </div>
+            </header>
+
+            <div className="studio-design-grid">
+              <label>
+                <span>1. 核心乐趣与 30 秒循环（必填）</span>
+                <textarea
+                  rows={2}
+                  aria-label="核心乐趣与30秒循环"
+                  value={designDraft.coreLoop}
+                  onChange={e => setDesignDraft(d => ({ ...d, coreLoop: e.target.value }))}
+                  placeholder="例：单指滑动搓洗满身泥巴的小猪，泡沫越搓越绵密，冲洗干净瞬间触发闪亮变身与欢呼"
+                />
+              </label>
+              <label>
+                <span>2. 操控手感与触控响应（必填 · 精简 HUD）</span>
+                <textarea
+                  rows={2}
+                  aria-label="单指直觉触控手势"
+                  value={designDraft.touchControls}
+                  onChange={e => setDesignDraft(d => ({ ...d, touchControls: e.target.value }))}
+                  placeholder="例：手指直接在小猪身体表面拖拽涂抹搓洗，拖到边缘顺滑转身，清泥达标自动进入花洒冲洗"
+                />
+              </label>
+              <label>
+                <span>3. 色彩调性与柔润材质（必填）</span>
+                <textarea
+                  rows={2}
+                  aria-label="色彩调性与柔润材质"
+                  value={designDraft.artStyle}
+                  onChange={e => setDesignDraft(d => ({ ...d, artStyle: e.target.value }))}
+                  placeholder="例：明快暖阳木桶浴场，角色采用粉润柔光卡通材质，深褐哑光泥块与洁净粉肤形成强视觉反差"
+                />
+              </label>
+              <label>
+                <span>4. 打击反馈、高光展示与声效层次</span>
+                <textarea
+                  rows={2}
+                  aria-label="三段式爽感反馈与声效"
+                  value={designDraft.juiceAndAudio}
+                  onChange={e => setDesignDraft(d => ({ ...d, juiceAndAudio: e.target.value }))}
+                  placeholder="例：触碰瞬间 Q 弹缩放回弹 + 绵密泡泡/水珠粒子 + 阶段表情变化 + WebAudio 气泡刷洗与通关和弦"
+                />
+              </label>
+              <label>
+                <span>5. 单局节奏、秒重开与微信胶囊避让</span>
+                <textarea
+                  rows={2}
+                  aria-label="单局节奏与上架规格"
+                  value={designDraft.sessionAndGoal}
+                  onChange={e => setDesignDraft(d => ({ ...d, sessionAndGoal: e.target.value }))}
+                  placeholder="例：45秒单局解压体验，结算旋转展示 1 秒后弹出清爽卡片支持一键重开，右上角严格留出微信胶囊安全区"
+                />
+              </label>
+              <label>
+                <span>6. 参考案例与竞品拆解笔记（可选）</span>
+                <textarea
+                  rows={2}
+                  aria-label="参考案例拆解笔记"
+                  value={designDraft.referenceNotes}
+                  onChange={e => setDesignDraft(d => ({ ...d, referenceNotes: e.target.value }))}
+                  placeholder="记录对标小游戏链接、截图要点、镜头距离或留存钩子…"
+                />
+              </label>
+            </div>
+          </section>
+        ) : (
+          <section className="studio-callout">
+            <div>
+              <strong>当前项目尚未创建双端 Studio 游戏工程</strong>
+              <p>你可以先在下方采集参考案例并交由主控拆解待办，或直接新建工程填写《游戏立项与需求确认单》。</p>
+            </div>
+            <div className="studio-buttons">
+              <button className="primary" onClick={() => setShowCreate(true)}><Plus size={15} aria-hidden="true" />新建工程</button>
+              <button onClick={() => void copyPrompt(buildIdeationDirective(), "已复制 AI 立项共创指令。")}>
+                <Copy size={14} aria-hidden="true" />复制 AI 立项指令
+              </button>
+            </div>
+          </section>
+        )}
+
+        {query.value && (
+          <ProjectLibrarySection
+            key={project.id}
+            id={project.id}
+            model={query.value.model}
+            onTodos={() => onNavigate("todos", project.id)}
+            onController={() => onNavigate("controller")}
+            onReloadProjects={() => void query.refresh()}
+          />
+        )}
+      </div>
+    )}
+
+    {/* ==================== STEP 2: 制作与打磨 ==================== */}
+    {!query.error && activeTab === "craft" && (
+      <div className="studio-step-pane">
+        {project && !game && !showCreate && (
+          <section className="studio-callout">
+            <div>
+              <strong>
+                {env?.isWorkbenchRepo
+                  ? "当前选中的是 dsh-work 工作台插件仓库（请勿在此目录直接创建小游戏）"
+                  : `工作区工程 · ${project.name}`}
+              </strong>
+              <p>
+                {env?.isWorkbenchRepo
+                  ? "小游戏应放在独立的游戏工作区目录（如 weixin-game）。你可以一键接入下方已发现的小游戏，或绑定新的游戏目录。"
+                  : "当前项目尚未发现双端 Studio 工程，可一键新建 2D/3D 工程，或直接接入其他已打开工作区中的小游戏。"}
+              </p>
+              {discoveredGames.length > 0 && (
+                <div className="studio-discovered-list" role="list" aria-label="已发现的工作区小游戏">
+                  {discoveredGames.map(dg => (
+                    <div key={dg.id} className="studio-discovered-item" role="listitem">
+                      <div>
+                        <b>《{dg.title}》</b>
+                        <span>{dg.projectName ? `${dg.projectName} · ` : ""}{dg.gamePath} · {dg.local.versionsCount} 版</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={!!busy}
+                        onClick={() => void adoptDiscoveredGame(dg)}
+                      >
+                        {busy === "adopt-" + dg.id ? "接入中…" : "一键接入并打磨"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="studio-buttons">
+              {env?.isWorkbenchRepo ? (
+                <button className="primary" onClick={() => setBinding(true)}>
+                  <Plus size={15} aria-hidden="true" />绑定独立游戏工作区
+                </button>
+              ) : (
+                <button className="primary" onClick={() => setShowCreate(true)}>
+                  <Plus size={15} aria-hidden="true" />新建工程
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {project && game && (
+          <>
+            {!designConfirmed && (
+              <div className="studio-gate-banner" role="status">
+                <div>
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span><strong>立项需求尚未确认：</strong>建议先与用户明确核心循环、操控手感与材质光影，再大规模改写代码。</span>
+                </div>
+                <button type="button" onClick={() => setActiveTab("design")}>前往确认立项</button>
+              </div>
+            )}
+
+            <div className="studio-craft-grid">
+              <section className="studio-sheet" aria-label="构建、试玩与实机体检">
+                <header className="studio-section-head">
+                  <div>
+                    <h2><Gamepad2 size={19} aria-hidden="true" />《{game.title}》</h2>
+                    <p>
+                      {game.relativePath} · {game.template === "voxel" ? "3D 体素" : "2D 收集"} · {game.orientation === "landscape" ? "横屏" : "竖屏"}
+                      {game.build ? ` · 构建 ${game.build.buildId} (${formatBytes(game.build.bytes)})` : " · 待构建"}
+                    </p>
+                  </div>
+                  <div className="studio-buttons">
+                    <button
+                      className="primary"
+                      disabled={!!busy}
+                      onClick={() => void runAction("build-and-check", async () => {
+                        await api("game-studio/build", {
+                          projectId: project.id, gamePath: ws.selectedPath, note: buildNote.trim() || "工作台打磨体检",
+                        });
+                        const r = await api<{
+                          passed: boolean;
+                          errors: unknown[];
+                          phases: unknown[];
+                          fps?: { avg?: number; min?: number };
+                          quality?: GameState["quality"];
+                          shotPreviews?: Record<string, string>;
+                          state?: GameState;
+                        }>("game-studio/playtest", {
+                          projectId: project.id, gamePath: ws.selectedPath, platform: "wechat", seconds: 8,
+                        });
+                        if (alive.current) {
+                          if (r.state) ws.setGameState(r.state);
+                          else await ws.refreshState(ws.selectedPath);
+                          setBuildNote("");
+                          setPlaytestShots(r.shotPreviews);
+                          const fpsInfo = r.fps?.avg ? ` · 平均 ${r.fps.avg} FPS` : "";
+                          const qInfo = r.quality ? ` · 品质 ${r.quality.grade} (${r.quality.score}分)` : "";
+                          setPlaytestSummary(`微信视口体检${r.passed ? "通过" : "发现异常"}（报错 ${r.errors.length} 条${fpsInfo}${qInfo}）`);
+                          if (playingLive) await loadLivePreview(ws.selectedPath);
+                        }
+                      })}
+                    >
+                      <Sparkles size={15} aria-hidden="true" />
+                      {busy === "build-and-check" ? "构建并体检中…" : "一键构建并体检"}
+                    </button>
+                    <button disabled={!!busy || !game.build} onClick={() => {
+                      if (playingLive) { setPlayingLive(false); return; }
+                      void runAction("live", () => loadLivePreview(ws.selectedPath));
+                    }}>
+                      {playingLive ? <><Square size={14} aria-hidden="true" />关闭试玩</> : <><Play size={14} aria-hidden="true" />{busy === "live" ? "载入中…" : "在线试玩"}</>}
+                    </button>
+                  </div>
+                </header>
+
+                <div className="studio-compact-toolbar">
+                  <input
+                    value={buildNote}
+                    onChange={e => setBuildNote(e.target.value)}
+                    placeholder="版本打磨备注（如：改为单指直觉搓洗、提亮暖光材质、避让胶囊）"
+                    aria-label="版本备注"
+                  />
+                  <button disabled={!!busy} onClick={() => void runAction("build", async () => {
+                    const r = await api<{ build: { buildId: string }; state: GameState }>("game-studio/build", {
+                      projectId: project.id, gamePath: ws.selectedPath, note: buildNote.trim() || undefined,
+                    });
+                    if (alive.current) {
+                      ws.setGameState(r.state);
+                      setBuildNote("");
+                      setStatus(`构建完成（${r.build.buildId}），已保存版本快照。`);
+                      if (playingLive) await loadLivePreview(ws.selectedPath);
+                    }
+                  })}><Hammer size={14} aria-hidden="true" />{busy === "build" ? "构建中…" : "仅构建"}</button>
+                  {game.versions.length > 1 && <>
+                    <select aria-label="历史版本" value={restoreVersion} onChange={e => setRestoreVersion(Number(e.target.value))}>
+                      {game.versions.map(v => <option key={v.number} value={v.number}>v{v.number} · {v.note || v.buildId}</option>)}
+                    </select>
+                    <button disabled={!!busy} onClick={() => void runAction("restore", async () => {
+                      const r = await api<{ restored: number; state: GameState }>("game-studio/restore", {
+                        projectId: project.id, gamePath: ws.selectedPath, version: restoreVersion,
+                      });
+                      if (alive.current) {
+                        ws.setGameState(r.state);
+                        setStatus(`已回退到版本 v${r.restored}。`);
+                        if (playingLive) await loadLivePreview(ws.selectedPath);
+                      }
+                    })}><RotateCcw size={14} aria-hidden="true" />回退</button>
+                  </>}
+                </div>
+
+                {playingLive && liveHtml && (
+                  <div className="studio-live-stage">
+                    <div className="studio-live-bar">
+                      <span>实时沙箱试玩（禁止外部联网 · 模拟触控交互）</span>
+                      <div className="studio-buttons">
+                        <button type="button" onClick={() => setLiveKey(k => k + 1)}>
+                          <RotateCcw size={13} aria-hidden="true" />重开一局
+                        </button>
+                        <button type="button" disabled={!!busy} onClick={() => void runAction("export-html", async () => {
+                          const r = await api<{ html: string }>("game-studio/export", { projectId: project.id, gamePath: ws.selectedPath });
+                          downloadBlob(new Blob([r.html], { type: "text/html;charset=utf-8" }), `${game.title}.html`);
+                        })}><Download size={13} aria-hidden="true" />下载 HTML</button>
+                      </div>
+                    </div>
+                    <div className={"studio-live-frame " + (game.orientation === "landscape" ? "landscape" : "portrait")}>
+                      <iframe
+                        key={liveKey}
+                        title={`实时试玩：${game.title}`}
+                        sandbox="allow-scripts"
+                        srcDoc={liveHtml}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {playtestSummary && (
+                  <div className="studio-report" role="status">
+                    <p><strong>{playtestSummary}</strong></p>
+                    {playtestShots && Object.keys(playtestShots).length > 0 && (
+                      <div className="studio-shots">
+                        {Object.entries(playtestShots).map(([k, src]) => (
+                          <figure key={k}>
+                            <img src={src} alt={SHOT_LABELS[k] ?? k} />
+                            <figcaption>{SHOT_LABELS[k] ?? k}</figcaption>
+                          </figure>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              <section className="studio-sheet studio-quality-card" aria-label="上架品质把控">
+                <header className="studio-quality-head">
+                  <div>
+                    <h2><ShieldCheck size={19} aria-hidden="true" />上架品质 6 维把控</h2>
+                    <p>围绕需求确认、胶囊避让、直觉触控、60FPS 流畅度与多轮打磨自动评分。</p>
+                  </div>
+                  {quality && (
+                    <div className={"studio-grade-badge grade-" + quality.grade.toLowerCase()}>
+                      <b>{quality.grade}</b>
+                      <span>{quality.score} 分</span>
+                    </div>
+                  )}
+                </header>
+
+                {quality ? (
+                  <>
+                    <div className={"studio-shelf-verdict " + (quality.readyForShelf ? "ready" : "pending")}>
+                      {quality.readyForShelf
+                        ? <><CheckCircle2 size={16} aria-hidden="true" /><span>已达可上架标准（无阻塞项，已完成多轮验证）</span></>
+                        : <><AlertTriangle size={16} aria-hidden="true" /><span>尚未达到上架标准，请结合下方诊断继续打磨</span></>}
+                    </div>
+
+                    <ul className="studio-quality-checks">
+                      {quality.checks.map(chk => (
+                        <li key={chk.id} className={"status-" + chk.status}>
+                          <span className={"studio-status " + chk.status}>
+                            {chk.status === "pass" ? "达标" : chk.status === "warn" ? "待优" : "阻塞"}
+                          </span>
+                          <div>
+                            <strong>{chk.label}</strong>
+                            <p>{chk.detail}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {quality.blockers.length > 0 && (
+                      <div className="studio-quality-notes blockers">
+                        <strong>需优先解决的阻塞项</strong>
+                        <ul>{quality.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>
+                      </div>
+                    )}
+
+                    {quality.suggestions.length > 0 && (
+                      <div className="studio-quality-notes">
+                        <strong>主动打磨建议</strong>
+                        <ul>{quality.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="studio-note">点击左侧「一键构建并体检」，即可在微信小游戏视口下自动实测帧率、胶囊安全区与 UI 重叠情况。</p>
+                )}
+
+                <div className="studio-actionbar">
+                  <button
+                    type="button"
+                    className={!quality?.readyForShelf ? "primary" : undefined}
+                    onClick={() => void copyPrompt(buildPolishDirective(), "已复制 AI 打磨指令（含体感诊断与分层重构要求），粘贴给对话中的 Agent 即可启动针对性打磨！")}
+                  >
+                    <Copy size={14} aria-hidden="true" />复制 AI 打磨指令
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => void runAction("create-todo", async () => {
+                      const todoTitle = quality?.blockers?.length
+                        ? `打磨《${game.title}》上架阻塞项（当前 ${quality.grade} · ${quality.score}分）`
+                        : `推进《${game.title}》下一轮手感与品质打磨`;
+                      const r = await api<{ todoId: string; created: boolean }>("game-studio/create-todo", {
+                        projectId: project.id,
+                        gamePath: ws.selectedPath,
+                        title: todoTitle.slice(0, 110),
+                        detail: buildPolishDirective(),
+                      });
+                      if (alive.current) {
+                        setStatus(r.created ? "已加入本项目「开发待办」，可在待办列表交办追踪。" : "「开发待办」中已存在同名待处理事项。");
+                      }
+                    })}
+                  >
+                    <ClipboardCheck size={14} aria-hidden="true" />
+                    {busy === "create-todo" ? "创建中…" : "转入开发待办"}
+                  </button>
+                  <button type="button" onClick={() => setActiveTab("publish")}>
+                    前往预览与发布<ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <section className="studio-sheet" aria-label="素材槽位与 AI 生图">
+              <header className="studio-section-head">
+                <div>
+                  <h2><ImagePlus size={18} aria-hidden="true" />素材槽位与 AI 生图</h2>
+                  <p>选择槽位生成候选图（Gemini / OpenAI / Codex），选中即应用并保留上一版回退。</p>
+                </div>
+                <div className="studio-buttons">
+                  <select aria-label="素材槽位" value={activeSlot} onChange={e => setActiveSlot(e.target.value)}>
+                    {Object.entries(game.slots).map(([k, s]) => <option key={k} value={k}>{s.label} ({k} · {s.size[0]}×{s.size[1]})</option>)}
+                  </select>
+                  <input
+                    value={assetPrompt}
+                    onChange={e => setAssetPrompt(e.target.value)}
+                    placeholder="描述画面，如：暖光圆润粉嫩小猪角色精灵，干净透明背景"
+                    aria-label="生图描述"
+                    style={{ width: 260 }}
+                  />
+                  <button
+                    className="primary"
+                    disabled={!!busy || !activeSlot || !assetPrompt.trim() || (!ws.env?.openai && !ws.env?.gemini && !ws.env?.codex)}
+                    onClick={() => void runAction("gen-asset", async () => {
+                      const r = await api<{ state: GameState; candidates: unknown[] }>("game-studio/generate-asset", {
+                        projectId: project.id, gamePath: ws.selectedPath, slot: activeSlot, prompt: assetPrompt.trim(), count: 2,
+                      });
+                      if (alive.current) { ws.setGameState(r.state); setStatus(`已为「${activeSlot}」生成 ${r.candidates.length} 张候选图。`); }
+                    })}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />{busy === "gen-asset" ? "生图中…" : "生成候选"}
+                  </button>
+                </div>
+              </header>
+
+              <div className="studio-slots-grid">
+                {Object.entries(game.slots).map(([slotKey, slot]) => <article
+                  key={slotKey}
+                  className={"studio-slot-card" + (activeSlot === slotKey ? " selected" : "")}
+                  onClick={() => setActiveSlot(slotKey)}
+                >
+                  <header>
+                    <strong>{slot.label}</strong>
+                    <span className="badge">{slot.record?.source ?? "template"}</span>
+                    {slot.history > 0 && <button type="button" disabled={!!busy} onClick={e => {
+                      e.stopPropagation();
+                      void runAction("revert-" + slotKey, async () => {
+                        const r = await api<{ state: GameState }>("game-studio/revert-asset", {
+                          projectId: project.id, gamePath: ws.selectedPath, slot: slotKey,
+                        });
+                        if (alive.current) { ws.setGameState(r.state); setStatus(`已退回「${slotKey}」上一版素材。`); }
+                      });
+                    }}>退回</button>}
+                  </header>
+                  {slot.currentPreview && <img className="studio-slot-thumb" src={slot.currentPreview} alt={slot.label} />}
+                  {slot.candidates.length > 0 && <div className="studio-candidates">
+                    {slot.candidates.slice(-4).map(c => <div key={c.id} className="studio-candidate">
+                      {c.preview && <img src={c.preview} alt={`候选 #${c.number}`} />}
+                      <button type="button" disabled={!!busy} onClick={e => {
+                        e.stopPropagation();
+                        void runAction("apply-" + c.id, async () => {
+                          const r = await api<{ state: GameState }>("game-studio/apply-asset", {
+                            projectId: project.id, gamePath: ws.selectedPath, slot: slotKey, candidate: c.id,
+                          });
+                          if (alive.current) { ws.setGameState(r.state); setStatus(`已将候选 #${c.number} 应用到「${slotKey}」。`); }
+                        });
+                      }}>应用 #{c.number}</button>
+                    </div>)}
+                  </div>}
+                </article>)}
+              </div>
+            </section>
+          </>
+        )}
+
+        <StarterTemplatesSection defaultOpen={!game} />
+      </div>
+    )}
+
+    {/* ==================== STEP 3: 预览与发布 ==================== */}
+    {!query.error && project && activeTab === "publish" && (
+      <div className="studio-tools">
+        <section className="studio-sheet studio-check" aria-label="微信小游戏交付与预检">
+          <header className="studio-section-head">
+            <div>
+              <h2><FileCheck2 size={19} aria-hidden="true" />微信小游戏一键导出与体验版上传</h2>
+              <p>
+                项目：{project.name}{ws.selectedPath ? `（${ws.selectedPath}）` : ""}
+                {env ? ` · 微信开发者工具 CLI：${env.wechatCli ? "就绪" : "未检测到"}` : ""}
+              </p>
+            </div>
+          </header>
+
+          <div className="studio-tool-row">
+            <div>
+              <h3>{game ? "导出 wx-minigame/ 并自动预检" : "微信工程本地预检"}</h3>
+              <p>
+                {game
+                  ? "一步生成微信小游戏包并核验 4 MiB 首包预算与基础配置；不代替真机验收。"
+                  : "读取本地工程的文件结构与包体预算；不上传文件，也不代替真机验收。"}
+              </p>
+            </div>
+            <div className="studio-buttons">
+              {game && (
+                <>
+                  <input value={wxAppId} onChange={e => setWxAppId(e.target.value)} placeholder="AppID（wx...，可选）" aria-label="微信 AppID" style={{ width: 165 }} />
+                  <button className="primary" disabled={!!busy} onClick={() => void runAction("export-wx", async () => {
+                    const r = await api<{ packageBytes: number; preflight?: Preflight; state: GameState }>("game-studio/export-wechat", {
+                      projectId: project.id, gamePath: ws.selectedPath, appid: wxAppId.trim() || undefined,
+                    });
+                    if (alive.current) {
+                      ws.setGameState(r.state);
+                      if (r.preflight) setReport(r.preflight);
+                      setStatus(`已导出 wx-minigame/（${formatBytes(r.packageBytes)}）并完成包体预检。`);
+                    }
+                  })}>{busy === "export-wx" ? "导出预检中…" : "一键导出并预检微信包"}</button>
+                </>
+              )}
+              <button className={!game ? "primary" : undefined} disabled={!!busy} onClick={() => void runAction("check", async () => {
+                setReport(undefined);
+                const r = await api<Preflight>("game-studio/preflight", {
+                  projectId: project.id, ...(ws.selectedPath ? { gamePath: ws.selectedPath } : {}),
+                });
+                if (alive.current) setReport(r);
+              })}>{busy === "check" ? "正在检查…" : "检查本地工程"}</button>
+            </div>
+          </div>
+
+          {report && <div className="studio-report" role="status">
+            <header><span className={"studio-status " + report.verdict}>{preflightStatusNames[report.verdict]}</span><b>{formatBytes(report.bytes)} / {formatBytes(report.budget)}</b></header>
+            <p>{report.root}</p>
+            <ul>{report.checks.map((c, i) => <li key={i}><span className={"studio-status " + c.status}>{c.status === "pass" && <Check size={12} aria-hidden="true" />}{preflightStatusNames[c.status]}</span><div><b>{c.label}</b><p>{c.detail}</p></div></li>)}</ul>
+          </div>}
+
+          {game && <div className="studio-tool-row">
+            <div>
+              <h3>微信真机扫码预览（自己秒测 · 免登后台）</h3>
+              <p>自动构建最新代码并调用本机微信开发者工具生成预览二维码，手机微信直接扫码即玩（有效期约 25 分钟；需开发者工具已登录并开启服务端口）。</p>
+            </div>
+            <div className="studio-buttons">
+              <input value={wxAppId} onChange={e => setWxAppId(e.target.value)} placeholder="正式 AppID（wx...）" aria-label="真机预览 AppID" style={{ width: 175 }} />
+              <button className="primary" disabled={!!busy || !env?.wechatCli} onClick={() => void runAction("preview-wx", async () => {
+                const r = await api<{
+                  qrDataUrl: string;
+                  appid: string;
+                  createdAt: string;
+                  expiresAt: string;
+                  packageBytes: number;
+                  preflight?: Preflight;
+                  state: GameState;
+                }>("game-studio/preview-wechat", {
+                  projectId: project.id,
+                  gamePath: ws.selectedPath,
+                  appid: wxAppId.trim() || undefined,
+                });
+                if (alive.current) {
+                  ws.setGameState(r.state);
+                  if (r.preflight) setReport(r.preflight);
+                  setWxPreview({
+                    appid: r.appid,
+                    qrFile: ".studio/preview-qr.png",
+                    qrDataUrl: r.qrDataUrl,
+                    createdAt: r.createdAt,
+                    expiresAt: r.expiresAt,
+                    packageBytes: r.packageBytes,
+                  });
+                  setStatus(`已生成《${game.title}》微信真机预览二维码（包体 ${formatBytes(r.packageBytes)}），请直接用手机微信扫码试玩。`);
+                }
+              })}>
+                {busy === "preview-wx" ? "生成预览码中…" : (wxPreview?.qrDataUrl ? "刷新真机预览码" : "生成真机预览码")}
+              </button>
+            </div>
+          </div>}
+
+          {game && wxPreview?.qrDataUrl && (
+            <div className="studio-qr-preview" role="region" aria-label="微信真机预览二维码">
+              <img src={wxPreview.qrDataUrl} alt={`《${game.title}》微信真机预览二维码`} />
+              <div>
+                <strong>手机微信扫码立即试玩《{game.title}》</strong>
+                <p>AppID：<code>{wxPreview.appid}</code> · 包体：{formatBytes(wxPreview.packageBytes)}</p>
+                <p className="studio-muted">
+                  有效至 {new Date(wxPreview.expiresAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}（过期点击上方「刷新真机预览码」即可重新生成；若需发给多位好友长期试玩，请使用下方「上传微信体验版」并在公众平台添加体验成员）。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {game && <div className="studio-tool-row">
+            <div>
+              <h3>上传微信体验版（多人分享与提审前验证）</h3>
+              <p>{game.wxExported ? "已就绪 wx-minigame/，填写正式 AppID 与版本号即可上传体验版。" : "请先点击上方「一键导出并预检微信包」生成 wx-minigame/。"}</p>
+            </div>
+            <div className="studio-buttons">
+              <input value={wxVersion} onChange={e => setWxVersion(e.target.value)} placeholder="1.0.0" aria-label="体验版版本号" style={{ width: 88 }} />
+              <input value={wxDesc} onChange={e => setWxDesc(e.target.value)} placeholder="更新说明（可选）" aria-label="体验版说明" style={{ width: 170 }} />
+              <button className="primary" disabled={!!busy || !game.wxExported || !env?.wechatCli} onClick={() => void runAction("upload-wx", async () => {
+                const r = await api<{ status: string; confirmationToken?: string; next: string }>("game-studio/upload-wechat", {
+                  projectId: project.id, gamePath: ws.selectedPath, version: wxVersion.trim(),
+                  desc: wxDesc.trim() || undefined, appid: wxAppId.trim() || undefined,
+                  confirmToken: wxConfirmToken.trim() || undefined,
+                });
+                if (alive.current) {
+                  if (r.status === "confirmation_required" && r.confirmationToken) {
+                    setWxConfirmToken(r.confirmationToken);
+                    setStatus(`请在微信开发者工具窗口确认上传，再点一次「继续核验上传」（${r.confirmationToken}）。`);
+                  } else {
+                    setWxConfirmToken("");
+                    setStatus(`微信体验版上传成功：${r.next}`);
+                  }
+                }
+              })}><Upload size={14} aria-hidden="true" />{busy === "upload-wx" ? "上传中…" : wxConfirmToken ? "继续核验上传" : "上传体验版"}</button>
+            </div>
+          </div>}
+        </section>
+
+        <section className="studio-sheet" aria-label="手机扫码试玩与公开网页发布">
+          <header className="studio-section-head">
+            <div>
+              <h2><Rocket size={19} aria-hidden="true" />手机扫码试玩与公开网页发布</h2>
+              <p>
+                {game ? `当前工程：《${game.title}》（${game.relativePath}）` : `当前项目：${project.name}`}
+                {env ? ` · gh ${env.ghLogin ? `@${env.ghLogin}` : env.gh ? "未登录" : "未安装"} · 隧道 ${env.cloudflared ? "就绪" : "未安装"}` : ""}
+              </p>
+            </div>
+          </header>
+
+          <div className="studio-tool-row">
+            <div>
+              <h3>临时手机扫码预览</h3>
+              <p>启动只读预览服务（默认 30 分钟自动关闭），支持同局域网或 cloudflared 临时公网扫码试玩。</p>
+            </div>
+            <div className="studio-buttons">
+              <button disabled={!!busy || !game?.build} onClick={() => void runAction("share-lan", async () => {
+                const r = await api<{ state: GameState }>("game-studio/share", {
+                  projectId: project.id, gamePath: ws.selectedPath, action: "start", scope: "lan", minutes: 30,
+                });
+                if (alive.current) { ws.setGameState(r.state); setStatus("已开启局域网扫码预览。"); }
+              })}>开启局域网扫码</button>
+              <button disabled={!!busy || !game?.build || !env?.cloudflared} onClick={() => void runAction("share-pub", async () => {
+                const r = await api<{ state: GameState }>("game-studio/share", {
+                  projectId: project.id, gamePath: ws.selectedPath, action: "start", scope: "public", minutes: 30,
+                });
+                if (alive.current) { ws.setGameState(r.state); setStatus("已开启公网临时扫码预览。"); }
+              })}><Globe size={14} aria-hidden="true" />开启公网扫码</button>
+              {game?.share && <button disabled={!!busy} onClick={() => void runAction("share-stop", async () => {
+                const r = await api<{ state: GameState }>("game-studio/share", {
+                  projectId: project.id, gamePath: ws.selectedPath, action: "stop",
+                });
+                if (alive.current) { ws.setGameState(r.state); setStatus("已关闭临时预览服务。"); }
+              })}>停止分享</button>}
+            </div>
+          </div>
+
+          {game?.share && <div className="studio-share-box">
+            <img alt="预览二维码" src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(game.share.qrSvg)} />
+            <div>
+              <p><a href={game.share.url} target="_blank" rel="noopener noreferrer">{game.share.url}</a></p>
+              <small>有效期至 {new Date(game.share.expiresAt).toLocaleString("zh-CN")}</small>
+            </div>
+          </div>}
+
+          <div className="studio-tool-row">
+            <div>
+              <h3>一键发布到 GitHub Pages</h3>
+              <p>
+                {game?.published ? <>
+                  已上线：<a href={game.published.url} target="_blank" rel="noopener noreferrer">{game.published.url} <ExternalLink size={12} aria-hidden="true" /></a>（{game.published.repo} · {game.published.status}）
+                </> : "通过本机已登录的 gh 发布到公开 GitHub Pages 仓库（默认 dsh-games）。"}
+              </p>
+            </div>
+            <div className="studio-buttons">
+              <input value={ghRepo} onChange={e => setGhRepo(e.target.value)} placeholder="仓库名 dsh-games" aria-label="GitHub 仓库名" style={{ width: 150 }} />
+              <button className="primary" disabled={!!busy || !game?.build || !env?.ghLogin} onClick={() => void runAction("publish-game", async () => {
+                const r = await api<{ url: string; status: string; state?: GameState }>("game-studio/publish", {
+                  projectId: project.id, gamePath: ws.selectedPath, githubRepo: ghRepo.trim() || "dsh-games",
+                });
+                if (alive.current) { if (r.state) ws.setGameState(r.state); setStatus(`发布成功（${r.status}）：${r.url}`); }
+              })}><Rocket size={15} aria-hidden="true" />{busy === "publish-game" ? "发布中…" : game?.published ? "更新线上版本" : "一键发布游戏"}</button>
+              {game?.published && <button disabled={!!busy || !env?.ghLogin} onClick={() => void runAction("unpublish-game", async () => {
+                const r = await api<{ url: string; state?: GameState }>("game-studio/publish", {
+                  projectId: project.id, gamePath: ws.selectedPath, remove: true, githubRepo: ghRepo.trim() || "dsh-games",
+                });
+                if (alive.current) { if (r.state) ws.setGameState(r.state); setStatus(`已从线上移除：${r.url}`); }
+              })}>下架</button>}
+              <button disabled={!!busy || !ws.games.some(g => g.built) || !env?.ghLogin} onClick={() => void runAction("publish-wall", async () => {
+                const r = await api<{ url: string }>("game-studio/publish", {
+                  projectId: project.id, wall: true, githubRepo: ghRepo.trim() || "dsh-games",
+                });
+                if (alive.current) setStatus(`在线游戏墙已发布：${r.url}`);
+              })}>发布游戏墙</button>
+            </div>
+          </div>
+
+          <div className="studio-tool-row">
+            <div>
+              <h3>离线网页版归档</h3>
+              <p>取回当前项目已构建的单文件 HTML，或将多款已构建游戏合并为离线游戏墙。</p>
+            </div>
+            <div className="studio-buttons">
+              <button disabled={!!busy} onClick={() => void runAction("html", async () => {
+                const r = await api<{ html: string; bytes: number }>("game-studio/playable", {
+                  projectId: project.id, ...(ws.selectedPath ? { gamePath: ws.selectedPath } : {}),
+                });
+                downloadBlob(new Blob([r.html], { type: "text/html;charset=utf-8" }), "game-preview.html");
+                if (alive.current) setStatus(`已下载网页版（${formatBytes(r.bytes)}）。`);
+              })}><Download size={15} aria-hidden="true" />{busy === "html" ? "正在打包…" : "取回已构建的网页版"}</button>
+              {ws.games.some(g => g.built) && <button disabled={!!busy} onClick={() => void runAction("wall", async () => {
+                const r = await api<{ html: string; count: number; bytes: number }>("game-studio/export-wall", { projectId: project.id });
+                downloadBlob(new Blob([r.html], { type: "text/html;charset=utf-8" }), "game-wall.html");
+                if (alive.current) setStatus(`已导出游戏墙（收录 ${r.count} 款游戏，${formatBytes(r.bytes)}）。`);
+              })}><Download size={14} aria-hidden="true" />导出离线游戏墙</button>}
+            </div>
+          </div>
+        </section>
+      </div>
+    )}
 
     {binding && <BindLocalProjectModal
       onClose={() => setBinding(false)}

@@ -16,6 +16,7 @@ import { createHandler } from "./http.js";
 import { MemoryTools } from './memory-tools.js';
 import { GameStudioTools } from './game-studio-tools.js';
 import { GameCenterTools } from './game-center-tools.js';
+import { createGameWorkbenchMcpService } from './game-workbench-mcp.js';
 import { dshCredentialEntries } from "./dsh-credential-store.js";
 import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
@@ -94,6 +95,14 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     packageRoot,
     ctx,
     isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+    allowedRoots: async () => {
+      const bound = workbench.s.projects
+        .filter(p => !p.controller && p.target.kind === "local")
+        .map(p => (p.target.kind === "local" ? p.target.path : ""))
+        .filter(Boolean);
+      const opened = (await workbench.localProjects().catch(() => [])).map(p => p.path);
+      return [...new Set([...bound, ...opened])];
+    },
     generateCodexAsset: (agent, input) => {
       const model = agent.model.current();
       return host.generateStudioAsset({ ...model, name: "Codex CLI", path: input.workDir }, input);
@@ -109,6 +118,12 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   });
   gameCenterTools.registerAll();
   ctx.effect(() => () => gameCenterTools.dispose());
+  host.gameWorkbenchMcp = async agent => createGameWorkbenchMcpService({
+    agent,
+    isAllowedAgent: id => host.isWorkspaceGameAgent(id),
+    gameStudioTools,
+    gameCenterTools,
+  });
   let disposed=false;
   ctx.effect(() => () => { disposed=true; return workbench.stop(); });
   workbench.handoff = new ControllerHandoff(workbench);

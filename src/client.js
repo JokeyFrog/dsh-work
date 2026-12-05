@@ -15,9 +15,9 @@ window.__ModuleLoader__.load({
     const menuIcons = {"game-center":GameCenterIcon, studio:StudioIcon, research:ResearchIcon, todos:IconChecklistOutlineRegular, publish:PublishIcon, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular,
       settings:IconSettingsOutlineRegular};
-    const primaryPanels = ["game-center","studio","research","todos","publish"];
+    const primaryPanels = ["studio","game-center","todos"];
     const silentViews = new Set(["game-center","studio","research","publish","messages"]);
-    const workPanels = [["game-center","游戏中心"],["studio","游戏工坊"],["research","灵感素材"],["todos","开发待办"],["publish","预览发布"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
+    const workPanels = [["studio","游戏工坊"],["game-center","游戏中心"],["todos","开发待办"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "studio", projects: [], account: undefined }, previous;
@@ -59,10 +59,12 @@ window.__ModuleLoader__.load({
         }
       };
       const openProject = () => {navigation++;publish({projectOpen:true,projectHeight:520});};
-      const showPage = (view, projectId, todoFilter) => {
-        const nextView = view === "messages" ? "research" : view === "memory" ? "studio" : view;
+      const showPage = (view, projectId, todoFilter, studioTab, studioGame) => {
+        const nextView = ["messages","research","publish","memory"].includes(view) ? "studio" : view;
+        const nextTab = studioTab ?? (view === "messages" || view === "research" ? "design" : view === "publish" ? "publish" : undefined);
+        const nextGame = typeof studioGame === "string" && studioGame ? studioGame : undefined;
         const wasSilent = silentViews.has(state.view);
-        navigation++; publish({view:nextView, projectId, todoFilter, todoOpening:nextView === "todos" ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
+        navigation++; publish({view:nextView, projectId, todoFilter, studioTab:nextTab, studioGame:nextGame, todoOpening:nextView === "todos" ? navigation : undefined}); ctx.layout.selectPanel("amr-test-work");
         if (wasSilent && !silentViews.has(nextView)) void refresh().catch(() => {});
       };
       const refresh = async () => {
@@ -116,15 +118,15 @@ window.__ModuleLoader__.load({
           ...[["dsh","DSH"],["amr","Work"]].map(([id,label]) => h("button", {key:id,role:"tab","aria-selected":mode===id,onClick:()=>switchMode(id),style:{border:".5px solid "+(mode===id?"var(--dsw-alias-border-l3,#0000001f)":"transparent"),borderRadius:"var(--dsw-radius-sm,8px)",height:28,padding:"0 12px",cursor:"pointer",font:"400 14px/20px var(--dsw-font-family, system-ui)",fontWeight:mode===id?600:400,color:mode===id?"var(--dsw-alias-label-primary, #0f1115)":"var(--dsw-alias-label-tertiary, #86909c)",background:mode===id?"var(--dsw-alias-bg-layer-3, #ffffff)":"transparent"}},label)));
       }
       function Panel() {
-        const {view,account,mode,projectId,todoFilter,todoOpening} = useMode();
+        const {view,account,mode,projectId,todoFilter,todoOpening,studioTab,studioGame} = useMode();
         const activePanel = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId);
-        const frameKey=view+":"+(account?.username??"")+":"+(projectId??"")+":"+(todoOpening??"");
+        const frameKey=view+":"+(account?.username??"")+":"+(projectId??"")+":"+(todoOpening??"")+":"+(studioTab??"")+":"+(studioGame??"");
         const [ready,setReady]=React.useState(""),[attempt,setAttempt]=React.useState(0);
         const loaded=ready===frameKey+":"+attempt;
         if (mode !== "amr" || activePanel !== "amr-test-work") return null;
         return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",minHeight:0,position:"relative"}},
           h("header",{"aria-hidden":true,style:{height:48,flexShrink:0}}),
-          h("iframe",{key:frameKey+":"+attempt,onLoad:()=>setReady(frameKey+":"+attempt),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(todoFilter ? "&todoFilter="+todoFilter : ""),title:"小游戏工作台",style:{width:"100%",flex:1,minHeight:0,visibility:loaded?"visible":"hidden",border:0}}),
+          h("iframe",{key:frameKey+":"+attempt,onLoad:()=>setReady(frameKey+":"+attempt),src:"amr-test-work/?embedded=1&view="+encodeURIComponent(view)+(projectId ? "&project="+encodeURIComponent(projectId) : "")+(todoFilter ? "&todoFilter="+todoFilter : "")+(studioTab ? "&tab="+encodeURIComponent(studioTab) : "")+(studioGame ? "&game="+encodeURIComponent(studioGame) : ""),title:"小游戏工作台",style:{width:"100%",flex:1,minHeight:0,visibility:loaded?"visible":"hidden",border:0}}),
           !loaded && h("div",{role:"status",style:{position:"absolute",inset:"48px 0 0",display:"grid",placeContent:"center",gap:12,textAlign:"center",color:"var(--dsw-alias-label-primary,#333)"}},
             h("span",null,"正在加载工作台…"),h("button",{onClick:()=>setAttempt(value=>value+1)},"重新加载")));
       }
@@ -474,7 +476,7 @@ window.__ModuleLoader__.load({
           h("button",{className:"amr-project-name","aria-expanded":expanded,"aria-current":active?"page":undefined,onClick:()=>{toggle();show();}},p.name),
           h("span",{className:"amr-project-actions", "data-open":menuOpen || undefined},
             h(Menu,{open:menuOpen,onClose:()=>setMenuOpen(false),portal:true,closeOnPointerLeave:true,
-              items:[{id:"game-center",label:"游戏中心"},{id:"studio",label:"游戏工坊"},{id:"research",label:"灵感素材"},{id:"todos",label:"开发待办"},{id:"publish",label:"预览发布"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
+              items:[{id:"studio",label:"游戏工坊"},{id:"game-center",label:"游戏中心"},{id:"todos",label:"开发待办"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
               onSelect:id=>{setMenuOpen(false);show(id);},
               anchor:h("button",{className:"amr-project-icon", "aria-label":p.name+"项目菜单",onClick:()=>setMenuOpen(v=>!v)},h(IconEllipsisOutlineRegular))}),
             start && h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
@@ -625,11 +627,13 @@ window.__ModuleLoader__.load({
           if (![...document.querySelectorAll('iframe[title="小游戏工作台"]')].some(f=>f.contentWindow===event.source)) return;
           if (event.data.type === "amr-test-work/studio-navigate") {
             if (state.mode !== "amr") return;
-            const {view,projectId}=event.data;
+            const {view,projectId,tab,gamePath}=event.data;
             const safeId = typeof projectId === "string" && /^[\w-]{1,200}$/.test(projectId) ? projectId : undefined;
+            const safeTab = ["design","craft","publish"].includes(tab) ? tab : undefined;
+            const safeGame = typeof gamePath === "string" && gamePath.length <= 200 && !gamePath.includes("..") ? gamePath : undefined;
             if (view === "controller") showPage("controller");
             else if (view === "todos") showPage("todos", safeId, safeId ? "pending" : undefined);
-            else if (["game-center","studio","research","publish","runs"].includes(view)) showPage(view, safeId);
+            else if (["game-center","studio","research","publish","runs"].includes(view)) showPage(view, safeId, undefined, safeTab, safeGame);
             return;
           }
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}

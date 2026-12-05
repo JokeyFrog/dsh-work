@@ -38,11 +38,9 @@ import { TodoRow, TodoMore } from "./todo-row.js";
 import { todoStatus } from "./todo-status.js";
 import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
-import { GameResearchPage } from "./game-research.js";
 import { GameCenterPage } from "./game-center-page.js";
 import { GameStudioPage } from "./game-studio-page.js";
-import { GamePublishPage } from "./game-publish-page.js";
-import type { StudioSection } from "./studio-shared.js";
+import type { StudioNavigateOptions, StudioSection, StudioTab } from "./studio-shared.js";
 followHostTheme();
 type View =
   | "game-center"
@@ -126,10 +124,19 @@ function App() {
   const [catalog, setCatalog] = useState<Catalog>({ projects: [], models: [] });
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(location.search).get("view");
-    if (value === "messages") return "research";
-    if (value === "memory") return "studio";
-    return ["game-center", "studio", "research", "todos", "publish", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
+    if (value === "messages" || value === "research" || value === "publish" || value === "memory") return "studio";
+    return ["game-center", "studio", "todos", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
   });
+  const [studioTab, setStudioTab] = useState<StudioTab | undefined>(() => {
+    const params = new URLSearchParams(location.search);
+    const tab = params.get("tab");
+    if (tab === "design" || tab === "craft" || tab === "publish") return tab;
+    const rawView = params.get("view");
+    if (rawView === "messages" || rawView === "research") return "design";
+    if (rawView === "publish") return "publish";
+    return undefined;
+  });
+  const [studioGame, setStudioGame] = useState<string | undefined>(() => new URLSearchParams(location.search).get("game") ?? undefined);
   const [projectId, setProjectId] = useState<string | undefined>(() => new URLSearchParams(location.search).get("project") ?? undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -221,11 +228,9 @@ function App() {
     return () => observer.disconnect();
   }, [creatingProject, !!s]);
   const primaryNav: [View, string][] = [
-    ["game-center", "游戏中心"],
     ["studio", "游戏工坊"],
-    ["research", "灵感素材"],
+    ["game-center", "游戏中心"],
     ["todos", "开发待办"],
-    ["publish", "预览发布"],
   ];
   const systemNav: [View, string][] = [
     ["controller", "主控配置"],
@@ -234,15 +239,28 @@ function App() {
   ];
   const nav: [View, string][] = [...primaryNav, ...systemNav];
   const embedded = new URLSearchParams(location.search).get("embedded") === "1";
-  const navigateStudio = (target: StudioSection, targetProject?: string) => {
+  const navigateStudio = (target: StudioSection, targetProject?: string, opts?: StudioNavigateOptions) => {
     const nextProject = targetProject ?? projectId;
+    const nextTab: StudioTab | undefined = opts?.tab ?? (target === "research" ? "design" : target === "publish" ? "publish" : undefined);
+    const nextView: View = target === "research" || target === "publish" ? "studio" : target;
     if (embedded && window.parent !== window) {
-      window.parent.postMessage({ type: "amr-test-work/studio-navigate", view: target, ...(nextProject ? { projectId: nextProject } : {}) }, location.origin);
+      window.parent.postMessage({
+        type: "amr-test-work/studio-navigate",
+        view: nextView,
+        ...(nextProject ? { projectId: nextProject } : {}),
+        ...(nextTab ? { tab: nextTab } : {}),
+        ...(opts?.gamePath ? { gamePath: opts.gamePath } : {}),
+      }, location.origin);
       return;
     }
-    if (target === "todos") openTodos(nextProject, "pending");
-    else if (target === "controller") { setProjectId(undefined); setView("controller"); }
-    else { setProjectId(nextProject); setView(target); }
+    if (nextView === "todos") openTodos(nextProject, "pending");
+    else if (nextView === "controller") { setProjectId(undefined); setView("controller"); }
+    else {
+      setProjectId(nextProject);
+      if (nextTab) setStudioTab(nextTab);
+      if (opts?.gamePath !== undefined) setStudioGame(opts.gamePath);
+      setView(nextView);
+    }
   };
   const openControllerChat = () => {
     if (embedded && window.parent !== window) window.parent.postMessage({ type: "amr-test-work/open-controller" }, location.origin);
@@ -261,9 +279,16 @@ function App() {
         </aside>}
         <div className="workspace"><main aria-label={label} className="content studio-content">
           {view === "game-center" && <GameCenterPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
-          {view === "studio" && <GameStudioPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
-          {view === "research" && <GameResearchPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
-          {view === "publish" && <GamePublishPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
+          {view === "studio" || view === "research" || view === "publish" ? (
+            <GameStudioPage
+              projectId={projectId}
+              initialTab={studioTab}
+              initialGamePath={studioGame}
+              onSelectProject={setProjectId}
+              onNavigate={navigateStudio}
+              onOpenController={openControllerChat}
+            />
+          ) : null}
         </main></div>
       </div>
     </div>;
@@ -382,7 +407,7 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="project-page-bar">
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["game-center", "游戏中心"], ["studio", "游戏工坊"], ["research", "灵感素材"], ["todos", "开发待办"], ["publish", "预览发布"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "game-center" || id === "studio" || id === "research" || id === "publish") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
+                  {([["studio", "游戏工坊"], ["game-center", "游戏中心"], ["todos", "开发待办"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "game-center" || id === "studio") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
                 </nav></div>
               </>}
                             {view === "controller" && (

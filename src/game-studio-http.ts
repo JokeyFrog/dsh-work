@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ServerResponse } from 'node:http';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import type { Workbench } from './workbench.js';
 import { builtHtml, preflightWechat } from './game-preflight.js';
 import { loadStudioEngine } from './studio-engine-loader.js';
+import { resolveStudioImageConfig, type StudioImageConfig } from './studio-image-config.js';
 
 const kits: Record<string, string> = {
   'game-studio/starter.zip': 'wechat-minigame.zip',
@@ -60,10 +62,23 @@ async function enrichStateWithThumbnails(gameDir: string, state: any, assetsMod:
     })));
     slots[slot] = { ...info, currentPreview, candidates };
   }
-  return { ...state, slots };
+  let wechatPreview = state.wechatPreview ?? null;
+  if (wechatPreview && typeof wechatPreview.expiresAt === 'string' && Date.parse(wechatPreview.expiresAt) > Date.now()) {
+    const qrDataUrl = await resolveImageDataUrl(join(gameDir, '.studio', 'preview-qr.png'));
+    wechatPreview = qrDataUrl ? { ...wechatPreview, qrDataUrl } : null;
+  } else {
+    wechatPreview = null;
+  }
+  return { ...state, slots, wechatPreview };
 }
 
-async function detectEnvironment(eng: Awaited<ReturnType<typeof loadStudioEngine>>, w: Workbench, project: import("./types.js").WorkProject) {
+async function detectEnvironment(
+  eng: Awaited<ReturnType<typeof loadStudioEngine>>,
+  w: Workbench,
+  project: import("./types.js").WorkProject,
+  packageRoot: string,
+  imageConfig?: StudioImageConfig,
+) {
   const ghBin = eng.github.findGh();
   let ghLogin: string | null = null;
   if (ghBin) {
@@ -71,9 +86,18 @@ async function detectEnvironment(eng: Awaited<ReturnType<typeof loadStudioEngine
   }
   const cloudflared = Boolean(eng.tunnel.findCloudflared());
   const wechatCli = Boolean(eng.wechat.findWechatCli());
-  const openai = Boolean(process.env.OPENAI_API_KEY?.trim());
-  const codex = await w.host.studioCodexAvailable?.(project.assistant).catch(() => false) ?? false;
-  return { gh: Boolean(ghBin), ghLogin, cloudflared, wechatCli, openai, codex };
+  const openai = Boolean(imageConfig?.openaiApiKey || process.env.OPENAI_API_KEY?.trim());
+  const gemini = Boolean(imageConfig?.geminiApiKey && imageConfig?.geminiBaseUrl);
+  const codex = project.assistant ? await w.host?.studioCodexAvailable?.(project.assistant).catch(() => false) ?? false : false;
+  let isWorkbenchRepo = false;
+  if (project.target.kind === 'local') {
+    const [realProj, realPkg] = await Promise.all([
+      realpath(project.target.path).catch(() => null),
+      realpath(packageRoot).catch(() => null),
+    ]);
+    isWorkbenchRepo = Boolean(realProj && realPkg && realProj.toLowerCase() === realPkg.toLowerCase());
+  }
+  return { gh: Boolean(ghBin), ghLogin, cloudflared, wechatCli, openai, gemini, codex, isWorkbenchRepo };
 }
 
 // Only build-owned demos can render. Downloaded project HTML never runs under the Work origin.
@@ -113,10 +137,11 @@ const baseSchema = z.object({ projectId: z.string().trim().min(1).max(200), game
 export async function studioOperation(w: Workbench, packageRoot: string, route: string, readInput: () => Promise<unknown>) {
   const known = new Set([
     'game-studio/preflight', 'game-studio/playable', 'game-studio/list', 'game-studio/state',
-    'game-studio/create', 'game-studio/build', 'game-studio/export', 'game-studio/export-wall',
-    'game-studio/restore', 'game-studio/export-wechat', 'game-studio/upload-wechat',
+    'game-studio/create', 'game-studio/save-design', 'game-studio/audit', 'game-studio/build', 'game-studio/export', 'game-studio/export-wall',
+    'game-studio/restore', 'game-studio/export-wechat', 'game-studio/preview-wechat', 'game-studio/upload-wechat',
     'game-studio/share', 'game-studio/publish', 'game-studio/generate-asset',
     'game-studio/apply-asset', 'game-studio/revert-asset', 'game-studio/playtest',
+    'game-studio/create-todo',
   ]);
   if (!known.has(route)) return undefined;
 
@@ -153,7 +178,8 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
   if (route === 'game-studio/list') {
     z.object({ projectId: z.string().trim().min(1).max(200) }).strict().parse(raw);
     const realRoot = await realpath(target.path);
-    const [scan, env] = await Promise.all([eng.operations.listGames(realRoot), detectEnvironment(eng, w, project)]);
+    const imageConfig = (await w.host?.studioImageConfig?.()) ?? await resolveStudioImageConfig();
+    const [scan, env] = await Promise.all([eng.operations.listGames(realRoot), detectEnvironment(eng, w, project, packageRoot, imageConfig)]);
     const games = await Promise.all((scan.games ?? []).map(async (g: any) => ({
       ...g,
       relativePath: relative(realRoot, g.project).replace(/\\/g, '/') || '.',
@@ -171,6 +197,13 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       template: z.enum(['collector', 'voxel']).default('collector'),
       orientation: z.enum(['portrait', 'landscape']).default('portrait'),
     }).strict().parse(raw);
+    const [realProj, realPkg] = await Promise.all([
+      realpath(target.path).catch(() => null),
+      realpath(packageRoot).catch(() => null),
+    ]);
+    if (realProj && realPkg && realProj.toLowerCase() === realPkg.toLowerCase()) {
+      throw Error('请勿把 dsh-work 工作台插件仓库本身当作小游戏工程目录；请切换到独立的游戏工作区（如 weixin-game）再新建小游戏。');
+    }
     const { gameDir, rel } = await resolveProjectGameDir(target.path, v.gamePath, false);
     const created = await eng.operations.create(gameDir, { template: v.template, title: v.title, orientation: v.orientation });
     const built = await eng.operations.buildProject(gameDir, '初始化工程');
@@ -245,6 +278,40 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     ensureSameProject();
     return { ...state, relativePath: rel };
   }
+  if (route === 'game-studio/save-design') {
+    const v = baseSchema.extend({
+      confirmed: z.boolean().optional(),
+      confirmedBy: z.string().trim().max(40).optional(),
+      coreLoop: z.string().trim().max(600).optional(),
+      touchControls: z.string().trim().max(600).optional(),
+      artStyle: z.string().trim().max(600).optional(),
+      juiceAndAudio: z.string().trim().max(600).optional(),
+      sessionAndGoal: z.string().trim().max(600).optional(),
+      referenceNotes: z.string().trim().max(1000).optional(),
+    }).strict().parse(raw);
+    const saved = await eng.operations.saveProjectDesign(gameDir, v);
+    const state = await enrichStateWithThumbnails(gameDir, saved.state, eng.assets);
+    const brief = eng.operations.formatDesignBrief(saved.design);
+    ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id,
+      projectPath: target.path,
+      gameDir,
+      kind: 'note',
+      title: saved.design.confirmed ? '确认游戏立项与需求规格' : '保存立项设计草案',
+      detail: brief ? brief.slice(0, 160) : undefined,
+      designBrief: brief || undefined,
+      source: 'studio',
+    });
+    return { design: saved.design, state, relativePath: rel };
+  }
+  if (route === 'game-studio/audit') {
+    baseSchema.strict().parse(raw);
+    const audited = await eng.operations.auditProjectQuality(gameDir);
+    const state = await enrichStateWithThumbnails(gameDir, audited.state, eng.assets);
+    ensureSameProject();
+    return { quality: audited.quality, design: audited.design, state, relativePath: rel };
+  }
   if (route === 'game-studio/build') {
     const v = baseSchema.extend({ note: z.string().trim().max(120).optional() }).strict().parse(raw);
     const build = await eng.operations.buildProject(gameDir, v.note || '工作台构建');
@@ -277,13 +344,72 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
   if (route === 'game-studio/export-wechat') {
     const v = baseSchema.extend({ appid: z.string().trim().max(32).optional() }).strict().parse(raw);
     const exported = await eng.operations.exportWechat(gameDir, { ...(v.appid ? { appid: v.appid } : {}) });
-    const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
+    const [rawState, preflight] = await Promise.all([
+      eng.operations.readState(gameDir),
+      preflightWechat(gameDir).catch(() => undefined),
+    ]);
+    const state = await enrichStateWithThumbnails(gameDir, rawState, eng.assets);
     ensureSameProject();
     await w.gameCenter?.recordStudioEvent({
       projectId: project.id, projectPath: target.path, gameDir, kind: 'wx-export',
       appid: exported.appid, detail: `包体 ${exported.packageBytes} 字节`, source: 'studio',
     });
-    return { ...exported, state };
+    return { ...exported, ...(preflight ? { preflight } : {}), state };
+  }
+  if (route === 'game-studio/preview-wechat') {
+    const v = baseSchema.extend({
+      appid: z.string().trim().max(32).optional(),
+    }).strict().parse(raw);
+    const preview = await eng.operations.previewProjectWechat(gameDir, {
+      ...(v.appid ? { appid: v.appid } : {}),
+    });
+    const [rawState, preflight] = await Promise.all([
+      eng.operations.readState(gameDir),
+      preflightWechat(gameDir).catch(() => undefined),
+    ]);
+    const state = await enrichStateWithThumbnails(gameDir, rawState, eng.assets);
+    ensureSameProject();
+    await w.gameCenter?.recordStudioEvent({
+      projectId: project.id, projectPath: target.path, gameDir, kind: 'wx-export',
+      title: '生成微信真机预览二维码',
+      appid: preview.appid,
+      detail: `包体 ${preview.packageBytes} 字节 · 二维码已就绪`,
+      source: 'wechat-cli',
+    });
+    return { ...preview, ...(preflight ? { preflight } : {}), state };
+  }
+  if (route === 'game-studio/create-todo') {
+    const v = baseSchema.extend({
+      title: z.string().trim().min(2).max(120),
+      detail: z.string().trim().min(2).max(4000),
+    }).strict().parse(raw);
+    return w.serial(async () => {
+      ensureSameProject();
+      const dup = w.s.todos.find(
+        t => t.projectId === project.id && t.title === v.title && (t.state === 'pending' || t.state === 'running'),
+      );
+      if (dup) {
+        return { todoId: dup.id, created: false, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
+      }
+      const todo: import('./types.js').Todo = {
+        id: randomUUID(),
+        title: v.title,
+        detail: v.detail,
+        action: 'investigate',
+        messageIds: [],
+        chatId: `game-studio:${project.id}`,
+        senderId: owner.username,
+        senderName: '游戏工坊',
+        state: 'pending',
+        autoAdvance: false,
+        createdAt: Date.now(),
+        projectId: project.id,
+        target: structuredClone(project.target),
+      };
+      w.s.todos.push(todo);
+      await w.store.save();
+      return { todoId: todo.id, created: true, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
+    });
   }
   if (route === 'game-studio/upload-wechat') {
     const v = baseSchema.extend({
@@ -326,9 +452,10 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       prompt: z.string().trim().min(1).max(1000),
       count: z.number().int().min(1).max(4).optional(),
       quality: z.enum(['low', 'medium', 'high']).optional(),
-      provider: z.enum(['auto', 'openai', 'codex']).optional(),
+      provider: z.enum(['auto', 'openai', 'gemini', 'codex']).optional(),
       reference: z.string().trim().max(300).optional(),
     }).strict().parse(raw);
+    const imageConfig = (await w.host?.studioImageConfig?.()) ?? await resolveStudioImageConfig();
     const generated = await eng.operations.generateSlotAsset({
       dir: gameDir,
       slot: v.slot,
@@ -337,9 +464,13 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       quality: v.quality ?? 'medium',
       provider: v.provider ?? 'auto',
       referencePath: v.reference,
-      openaiApiKey: process.env.OPENAI_API_KEY,
-      openaiBaseUrl: process.env.OPENAI_BASE_URL,
-      codexGenerate: w.host.generateStudioAsset ? (input: import("./codex-studio-generation.js").StudioCodexInput) => {
+      openaiApiKey: imageConfig.openaiApiKey,
+      openaiBaseUrl: imageConfig.openaiBaseUrl,
+      geminiApiKey: imageConfig.geminiApiKey,
+      geminiBaseUrl: imageConfig.geminiBaseUrl,
+      geminiHeaders: imageConfig.geminiHeaders,
+      geminiModel: imageConfig.geminiModel,
+      codexGenerate: w.host?.generateStudioAsset && project.assistant ? (input: import("./codex-studio-generation.js").StudioCodexInput) => {
         ensureSameProject();
         return w.host.generateStudioAsset!(project.assistant, input);
       } : undefined,
@@ -379,22 +510,34 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       platform: z.enum(['web', 'wechat']).optional(),
     }).strict().parse(raw);
     const report = await eng.operations.playtest(gameDir, { platform: v.platform ?? 'wechat', seconds: v.seconds ?? 8 });
-    const passed = !report.errors.length && !report.requests.length && report.phases.some((p: any) => p.phase === 'playing');
+    const passed = typeof report.passed === 'boolean'
+      ? report.passed
+      : (!report.errors.length && !report.requests.length && report.phases.some((p: any) => p.phase === 'playing'));
+    const resolveShotPath = (key: string): string | undefined => {
+      if (Array.isArray(report.shots)) {
+        return report.shots.find((s: any) => s?.name === key)?.file;
+      }
+      return report.shots?.[key];
+    };
     const shots: Record<string, string> = {};
     for (const key of ['title', 'mid', 'end']) {
-      if (report.shots?.[key]) {
-        const url = await resolveImageDataUrl(report.shots[key]);
+      const shotFile = resolveShotPath(key);
+      if (shotFile) {
+        const url = await resolveImageDataUrl(shotFile);
         if (url) shots[key] = url;
       }
     }
+    const state = await enrichStateWithThumbnails(gameDir, await eng.operations.readState(gameDir), eng.assets);
     ensureSameProject();
+    const q = report.quality ?? state?.quality;
+    const qualityTag = q ? ` · 品质 ${q.grade} (${q.score}分)` : '';
     await w.gameCenter?.recordStudioEvent({
       projectId: project.id, projectPath: target.path, gameDir, kind: 'playtest',
       playtestPassed: passed, playtestFpsAvg: report.fps?.avg,
-      detail: passed ? `${v.platform ?? 'wechat'} 试玩通过` : (report.errors?.[0] || '试玩发现异常'),
+      detail: passed ? `${v.platform ?? 'wechat'} 试玩通过${qualityTag}` : (report.errors?.[0] || '试玩发现异常'),
       source: 'studio',
     });
-    return { ...report, passed, shotPreviews: shots };
+    return { ...report, passed, shotPreviews: shots, state };
   }
   return undefined;
 }

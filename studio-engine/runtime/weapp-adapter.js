@@ -126,12 +126,116 @@
     safeSet(root, 'navigator', navObj);
   }
 
-  if (!win.AudioContext && !win.webkitAudioContext && typeof wx.createWebAudioContext === 'function') {
-    var WxAudioCtx = function () { return wx.createWebAudioContext(); };
+  var activeAudioContexts = [];
+  function applyWxAudioMuteBypass() {
+    try {
+      if (typeof wx.setInnerAudioOption === 'function') {
+        wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true });
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function resumeActiveAudioContexts() {
+    applyWxAudioMuteBypass();
+    for (var i = 0; i < activeAudioContexts.length; i++) {
+      var actx = activeAudioContexts[i];
+      try {
+        if (actx && typeof actx.resume === 'function' && actx.state !== 'closed') actx.resume();
+      } catch (e) { /* ignore */ }
+    }
+  }
+  applyWxAudioMuteBypass();
+
+  function makeDummyParam(defaultVal) {
+    return {
+      value: defaultVal || 0,
+      setValueAtTime: function (v) { this.value = v; return this; },
+      linearRampToValueAtTime: function (v) { this.value = v; return this; },
+      exponentialRampToValueAtTime: function (v) { this.value = v; return this; },
+      setTargetAtTime: function (v) { this.value = v; return this; },
+      cancelScheduledValues: function () { return this; }
+    };
+  }
+
+  function patchAudioNode(node) {
+    if (!node || typeof node !== 'object' || node.__dshAudioPatched) return node;
+    node.__dshAudioPatched = true;
+    if (typeof node.connect === 'function') {
+      var origConnect = node.connect.bind(node);
+      node.connect = function (dest, output, input) {
+        var ret;
+        if (arguments.length >= 3) ret = origConnect(dest, output, input);
+        else if (arguments.length === 2) ret = origConnect(dest, output);
+        else ret = origConnect(dest);
+        if (ret !== undefined) return ret;
+        var isAudioParam = dest && typeof dest === 'object' && typeof dest.setValueAtTime === 'function' && typeof dest.connect !== 'function';
+        return isAudioParam ? undefined : dest;
+      };
+    }
+    return node;
+  }
+
+  function patchWxAudioContext(ctx) {
+    if (!ctx || ctx.__dshCtxPatched) return ctx;
+    ctx.__dshCtxPatched = true;
+    var factories = [
+      'createGain', 'createOscillator', 'createBiquadFilter', 'createBufferSource',
+      'createPanner', 'createDelay', 'createConvolver', 'createWaveShaper',
+      'createAnalyser', 'createChannelSplitter', 'createChannelMerger'
+    ];
+    for (var i = 0; i < factories.length; i++) {
+      (function (fnName) {
+        if (typeof ctx[fnName] === 'function') {
+          var orig = ctx[fnName].bind(ctx);
+          ctx[fnName] = function () {
+            return patchAudioNode(orig.apply(ctx, arguments));
+          };
+        }
+      })(factories[i]);
+    }
+    var origComp = typeof ctx.createDynamicsCompressor === 'function' ? ctx.createDynamicsCompressor.bind(ctx) : null;
+    ctx.createDynamicsCompressor = function () {
+      if (origComp) {
+        try {
+          var comp = origComp.apply(ctx, arguments);
+          if (comp) return patchAudioNode(comp);
+        } catch (e) { /* fallback to gain */ }
+      }
+      var g = ctx.createGain();
+      g.threshold = makeDummyParam(-24);
+      g.knee = makeDummyParam(30);
+      g.ratio = makeDummyParam(12);
+      g.attack = makeDummyParam(0.003);
+      g.release = makeDummyParam(0.25);
+      return g;
+    };
+    var origStereo = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner.bind(ctx) : null;
+    ctx.createStereoPanner = function () {
+      if (origStereo) {
+        try {
+          var sp = origStereo.apply(ctx, arguments);
+          if (sp) return patchAudioNode(sp);
+        } catch (e) { /* fallback to gain */ }
+      }
+      var g = ctx.createGain();
+      g.pan = makeDummyParam(0);
+      return g;
+    };
+    if (activeAudioContexts.length < 8) activeAudioContexts.push(ctx);
+    return ctx;
+  }
+
+  if (typeof wx.createWebAudioContext === 'function') {
+    var WxAudioCtx = function () {
+      applyWxAudioMuteBypass();
+      return patchWxAudioContext(wx.createWebAudioContext());
+    };
     safeSet(win, 'AudioContext', WxAudioCtx);
     safeSet(win, 'webkitAudioContext', WxAudioCtx);
     safeSet(root, 'AudioContext', WxAudioCtx);
     safeSet(root, 'webkitAudioContext', WxAudioCtx);
+  }
+  if (typeof wx.onAudioInterruptionEnd === 'function') {
+    wx.onAudioInterruptionEnd(function () { resumeActiveAudioContexts(); });
   }
 
   var boundRaf = (typeof win.requestAnimationFrame === 'function')
@@ -594,7 +698,10 @@
   }
 
   if (typeof wx.onTouchStart === 'function') {
-    wx.onTouchStart(function (res) { dispatchTouchAndPointer('touchstart', 'pointerdown', res, false); });
+    wx.onTouchStart(function (res) {
+      resumeActiveAudioContexts();
+      dispatchTouchAndPointer('touchstart', 'pointerdown', res, false);
+    });
   }
   if (typeof wx.onTouchMove === 'function') {
     wx.onTouchMove(function (res) { dispatchTouchAndPointer('touchmove', 'pointermove', res, false); });
@@ -634,6 +741,7 @@
     wx.onShow(function () {
       safeSet(doc, 'hidden', false);
       safeSet(doc, 'visibilityState', 'visible');
+      resumeActiveAudioContexts();
       emitReg(docListeners, 'visibilitychange', { type: 'visibilitychange' });
     });
   }

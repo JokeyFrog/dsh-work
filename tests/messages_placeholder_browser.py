@@ -7,7 +7,7 @@ from playwright.sync_api import expect
 
 PROJECT = '11111111-1111-4111-8111-111111111111'
 PROJECTS = '/amr-test-work/api/game-library/projects'
-TITLE = '灵感素材'
+TITLE = '游戏工坊'
 
 
 def expect_game_studio(surface, heading=TITLE):
@@ -102,7 +102,7 @@ def install_studio_browser_fixture(page):
             'exists': True, 'built': True, 'buildId': 'b1024', 'buildBytes': 184320,
             'builtAt': '2026-11-24T08:00:00.000Z', 'versionsCount': 2, 'wxExported': True,
             'wxPackageBytes': 24000, 'preflightVerdict': 'pass', 'preflightSummary': '通过 (4/4)',
-            'playtestPassed': True, 'playtestFpsAvg': 60, 'slotsTotal': 4, 'slotsCustomized': 2,
+            'playtestPassed': True, 'playtestFpsAvg': 60, 'designConfirmed': True, 'qualityScore': 90, 'qualityGrade': 'A', 'qualityReady': True, 'slotsTotal': 4, 'slotsCustomized': 2,
             'todosPending': 1, 'todosRunning': 0, 'todosDone': 2, 'sourcesCount': 2,
         },
         'wechat': {
@@ -211,10 +211,14 @@ def install_studio_browser_fixture(page):
 def verify_game_studio(page, base, out, checks):
     rows, model, detail, actions = install_studio_browser_fixture(page)
 
+    def step_tab(surface, label):
+        return surface.get_by_role('navigation', name='游戏工坊流程').get_by_role('button', name=re.compile(label))
+
     def enter(view='research', query=''):
         page.goto(base + '/amr-test-work/?view=' + view + query, wait_until='networkidle')
-        expected = {'research': '灵感素材', 'messages': '灵感素材', 'studio': '游戏工坊', 'publish': '预览发布'}.get(view, '游戏工坊')
-        expect_game_studio(page, expected)
+        expect_game_studio(page, '游戏工坊')
+        expected_step = {'research': '立项与灵感', 'messages': '立项与灵感', 'studio': '制作与打磨', 'publish': '预览与发布'}.get(view, '制作与打磨')
+        expect(step_tab(page, expected_step)).to_have_attribute('aria-current', 'step')
 
     def screenshot(name):
         assert page.viewport_size == {'width': 1920, 'height': 1080}
@@ -223,13 +227,109 @@ def verify_game_studio(page, base, out, checks):
     def button(surface, label):
         return surface.get_by_role('button', name=label, exact=True)
 
+    studio_games = []
+    studio_state = {
+        'relativePath': 'pig-wash',
+        'project': PROJECT,
+        'title': '小猪洗白白焕新版',
+        'template': 'collector',
+        'orientation': 'portrait',
+        'build': {'buildId': 'b2048', 'bytes': 168000, 'builtAt': '2026-11-27T08:00:00.000Z'},
+        'wxExported': False,
+        'published': None,
+        'design': {
+            'schema': 1,
+            'confirmed': False,
+            'coreLoop': '',
+            'touchControls': '',
+            'artStyle': '',
+            'juiceAndAudio': '',
+            'sessionAndGoal': '',
+            'referenceNotes': '',
+        },
+        'quality': {
+            'score': 52,
+            'grade': 'C',
+            'readyForShelf': False,
+            'checks': [
+                {'id': 'design', 'label': '立项与需求确认', 'status': 'fail', 'detail': '未确认核心循环与触控手势'},
+                {'id': 'layout', 'label': '视口布局与胶囊安全区', 'status': 'fail', 'detail': '右上角模式按钮与微信胶囊重叠'},
+                {'id': 'fps', 'label': '60FPS 运行流畅度', 'status': 'warn', 'detail': '平均 34 FPS，建议优化粒子'},
+            ],
+            'blockers': ['缺少立项确认单：请先与用户明确核心循环与单指手势', '胶囊遮挡：右上角按钮侵入微信胶囊区'],
+            'suggestions': ['将多按钮切换改为单指直觉滑动搓洗，增加Q弹缩放回弹与气泡粒子'],
+        },
+        'slots': {
+            'hero': {'label': '主角小猪', 'file': 'assets/hero.png', 'size': [256, 256], 'transparent': True, 'record': {'source': 'template'}, 'history': 0, 'candidates': []},
+        },
+        'spend': {'openaiImages': 0, 'openaiUsd': 0, 'codexImages': 0, 'codexTokens': 0},
+        'versions': [{'number': 1, 'note': '初版原型', 'createdAt': '2026-11-27T08:00:00.000Z', 'buildId': 'b2048', 'bytes': 168000}],
+        'share': None,
+        'updatedAt': '2026-11-27T08:00:00.000Z',
+    }
+
     def tools(route):
         assert route.request.headers.get('x-hikwork-client') == '1'
         path = urlsplit(route.request.url).path
+        data = route.request.post_data_json if route.request.method == 'POST' else {}
         if path.endswith('.zip'):
             route.fulfill(content_type='application/zip', body=b'PK fixture')
         elif path.endswith('/list'):
-            route.fulfill(json={'games': [], 'env': {'gh': True, 'ghLogin': 'tester', 'cloudflared': True, 'wechatCli': True, 'openai': False, 'codex': True}})
+            route.fulfill(json={'games': studio_games, 'env': {'gh': True, 'ghLogin': 'tester', 'cloudflared': True, 'wechatCli': True, 'openai': False, 'gemini': True, 'codex': True}})
+        elif path.endswith('/create'):
+            studio_state['relativePath'] = data.get('gamePath', 'pig-wash')
+            studio_state['title'] = data.get('title', '小猪洗白白焕新版')
+            studio_games[:] = [{
+                'project': PROJECT, 'relativePath': studio_state['relativePath'], 'title': studio_state['title'],
+                'template': 'collector', 'dimension': '2d', 'orientation': 'portrait',
+                'built': True, 'wxExported': False, 'versions': 1, 'updatedAt': '2026-11-27T08:00:00.000Z',
+            }]
+            route.fulfill(json={'relativePath': studio_state['relativePath'], 'title': studio_state['title'], 'state': studio_state})
+        elif path.endswith('/state'):
+            route.fulfill(json=studio_state)
+        elif path.endswith('/save-design'):
+            studio_state['design'].update({
+                'confirmed': bool(data.get('confirmed')),
+                'confirmedBy': data.get('confirmedBy', 'user'),
+                'coreLoop': data.get('coreLoop', ''),
+                'touchControls': data.get('touchControls', ''),
+                'artStyle': data.get('artStyle', ''),
+                'juiceAndAudio': data.get('juiceAndAudio', ''),
+                'sessionAndGoal': data.get('sessionAndGoal', ''),
+                'referenceNotes': data.get('referenceNotes', ''),
+            })
+            if studio_state['design']['confirmed']:
+                studio_state['quality']['checks'][0] = {'id': 'design', 'label': '立项与需求确认', 'status': 'pass', 'detail': '已与用户确认 5 大设计支柱'}
+                studio_state['quality']['blockers'] = [b for b in studio_state['quality']['blockers'] if '立项' not in b]
+                studio_state['quality']['score'] = 67
+            route.fulfill(json={'design': studio_state['design'], 'state': studio_state})
+        elif path.endswith('/build'):
+            studio_state['versions'].insert(0, {'number': len(studio_state['versions']) + 1, 'note': data.get('note', '打磨构建'), 'createdAt': '2026-11-27T08:30:00.000Z', 'buildId': 'b2099', 'bytes': 172000})
+            studio_state['build'] = {'buildId': 'b2099', 'bytes': 172000, 'builtAt': '2026-11-27T08:30:00.000Z'}
+            route.fulfill(json={'build': studio_state['build'], 'state': studio_state})
+        elif path.endswith('/playtest'):
+            studio_state['quality'] = {
+                'score': 92,
+                'grade': 'S',
+                'readyForShelf': True,
+                'checks': [
+                    {'id': 'design', 'label': '立项与需求确认', 'status': 'pass', 'detail': '已确认核心循环、单指触控与柔润美术调性'},
+                    {'id': 'stability', 'label': '启动与运行稳定', 'status': 'pass', 'detail': '零报错进入局中，零外链请求'},
+                    {'id': 'fps', 'label': '60FPS 运行流畅度', 'status': 'pass', 'detail': '微信视口实测平均 59 FPS（最低 52 FPS）'},
+                    {'id': 'layout', 'label': '视口布局与胶囊安全区', 'status': 'pass', 'detail': '右上角胶囊零遮挡，仅 1 个悬浮控件（占比 6%）'},
+                    {'id': 'craft', 'label': '美术定制与多轮打磨', 'status': 'pass', 'detail': '已完成 2 轮快照迭代与角色精灵定制'},
+                    {'id': 'package', 'label': '微信首包体积预算', 'status': 'pass', 'detail': '构建产物 168 KiB，远低于 4 MiB 上限'},
+                ],
+                'blockers': [],
+                'suggestions': [],
+            }
+            mini_png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+            route.fulfill(json={
+                'passed': True, 'errors': [], 'phases': [{'phase': 'title'}, {'phase': 'playing'}],
+                'fps': {'avg': 59, 'min': 52}, 'quality': studio_state['quality'],
+                'shotPreviews': {'title': mini_png, 'mid': mini_png, 'end': mini_png},
+                'state': studio_state,
+            })
         elif path.endswith('/preflight'):
             route.fulfill(json={'verdict': 'warn', 'root': 'wx-minigame', 'bytes': 24000, 'budget': 4194304, 'checks': [{'label': '主包大小', 'status': 'pass', 'detail': '在预算内'}, {'label': '真机复核', 'status': 'warn', 'detail': '请在微信开发者工具中预览'}]})
         else:
@@ -238,7 +338,7 @@ def verify_game_studio(page, base, out, checks):
     page.route('**/api/game-studio/**', tools)
     page.route('**/examples/*.html', lambda r: r.fulfill(content_type='text/html; charset=utf-8', body='<!doctype html><button onclick="this.textContent=\'已开始\'">开始样例</button>'))
 
-    # Legacy ?view=messages maps cleanly to 灵感素材; invalid project prompts re-selection
+    # Legacy ?view=messages maps cleanly to 游戏工坊 (① 立项与灵感); invalid project prompts re-selection
     enter('messages', '&project=retired')
     expect(page.get_by_role('heading', name='原项目已不可用')).to_be_visible()
     page.get_by_label('工作项目').select_option(PROJECT)
@@ -274,9 +374,9 @@ def verify_game_studio(page, base, out, checks):
     assert actions[-1] == ('confirm', {'analysisId': detail['analyses'][0]['id'], 'suggestionIds': [detail['analyses'][0]['suggestions'][0]['id']], 'confirmed': True})
     checks.append('历史路由兼容、失效项目重选、手动采纳示例、类型/关键词筛选、按来源分析、仅确认选中的待办建议')
 
-    # Navigate to top-level 游戏工坊 for demos and 4 ZIP kits
-    page.locator('aside.nav').get_by_role('button', name='游戏工坊', exact=True).click()
-    expect_game_studio(page, '游戏工坊')
+    # Switch to ② 制作与打磨 in the unified 3-step studio for demos and 4 ZIP kits
+    step_tab(page, '制作与打磨').click()
+    expect(step_tab(page, '制作与打磨')).to_have_attribute('aria-current', 'step')
     expect(page.locator('iframe')).to_have_count(0)
     for game in ['collector', 'voxel']:
         page.get_by_label('选择样例').select_option(game)
@@ -296,19 +396,50 @@ def verify_game_studio(page, base, out, checks):
         assert item.value.suggested_filename == file
     screenshot('tools')
 
-    # Navigate to top-level 预览发布 for preflight & playable HTML download
-    page.locator('aside.nav').get_by_role('button', name='预览发布', exact=True).click()
-    expect_game_studio(page, '预览发布')
+    # Switch to ③ 预览与发布 for preflight & playable HTML download
+    step_tab(page, '预览与发布').click()
+    expect(step_tab(page, '预览与发布')).to_have_attribute('aria-current', 'step')
     with page.expect_download() as item:
         button(page, '取回已构建的网页版').click()
     assert item.value.suggested_filename == 'game-preview.html'
     button(page, '检查本地工程').click()
     expect(page.get_by_text('在预算内', exact=True)).to_be_visible()
     screenshot('publish')
-    checks.append('游戏工坊 2D/3D 样例沙箱与 ZIP 下载、预览发布预检与离线 HTML 取回')
 
-    # Verify memory center is absent from navigation and empty-project binding works
-    assert page.locator('aside.nav').get_by_role('button', name='记忆中心').count() == 0
+    # Verify new Game Studio workflow: create game -> confirm 5-pillar design spec -> 6-dimension quality gate & polish directive
+    page.locator('header.studio-top').get_by_role('button', name='新建工程').click()
+    create_section = page.get_by_role('region', name='新建双端游戏工程')
+    create_section.get_by_label('项目内子目录').fill('pig-wash')
+    create_section.get_by_label('游戏标题').fill('小猪洗白白焕新版')
+    create_section.get_by_role('button', name='创建并进入立项').click()
+    design_sheet = page.get_by_role('region', name='游戏立项与需求确认单')
+    expect(design_sheet).to_contain_text('待确认需求')
+    design_sheet.get_by_label('核心乐趣与30秒循环').fill('单指滑动搓洗泥巴小猪，绵密泡沫包裹后花洒冲净触发闪亮欢呼')
+    design_sheet.get_by_label('单指直觉触控手势').fill('全屏单指直接在小猪身体涂抹搓洗，无需模式切换按钮墙')
+    design_sheet.get_by_label('色彩调性与柔润材质').fill('暖阳木桶浴场配粉润柔光卡通材质，深褐泥点与洁净粉肤强对比')
+    design_sheet.get_by_role('button', name='确认立项规格').click()
+    expect(design_sheet).to_contain_text('已明确确认')
+    screenshot('design-confirmed')
+
+    step_tab(page, '制作与打磨').click()
+    quality_card = page.get_by_role('region', name='上架品质把控')
+    expect(quality_card).to_contain_text('尚未达到上架标准')
+    expect(quality_card).to_contain_text('胶囊遮挡')
+    page.get_by_role('region', name='构建、试玩与实机体检').get_by_role('button', name=re.compile('一键构建并体检')).click()
+    expect(quality_card).to_contain_text('已达可上架标准')
+    expect(quality_card).to_contain_text('92 分')
+    quality_card.get_by_role('button', name='复制 AI 打磨指令').click()
+    expect(page.get_by_text(re.compile('已复制 AI 打磨指令'))).to_be_visible()
+    screenshot('craft-quality')
+    page.emulate_media(color_scheme='dark')
+    screenshot('craft-quality-dark')
+    page.emulate_media(color_scheme='light')
+    studio_games.clear()
+    checks.append('三步一体化游戏工坊：立项确认单门禁、2D/3D样例沙箱与ZIP下载、构建实机体检与6维品质把控、预览发布预检')
+
+    # Verify redundant menus and memory center are absent from standalone navigation and empty-project binding works
+    for redundant in ['记忆中心', '灵感素材', '预览发布']:
+        assert page.locator('aside.nav').get_by_role('button', name=redundant).count() == 0
     rows.clear()
     enter('research')
     expect(page.get_by_role('heading', name='从绑定本地项目开始')).to_be_visible()
@@ -362,11 +493,13 @@ def verify_game_studio(page, base, out, checks):
     page.emulate_media(color_scheme='light')
     checks.append('游戏中心八阶段生命周期视图、真机与合规登记、留存数据同步、明暗主题')
 
-    # Verify DSH host shell exposes 游戏中心 / 游戏工坊 / 灵感素材 / 开发待办 / 预览发布 as top-level main menus without 记忆中心
+    # Verify DSH host shell deduplicates top-level main menus to 游戏工坊 / 游戏中心 / 开发待办
     page.goto(base + '/shell', wait_until='networkidle')
     nav = page.get_by_role('navigation', name='工作导航')
-    for label in ['游戏中心', '游戏工坊', '灵感素材', '开发待办', '预览发布']:
+    for label in ['游戏工坊', '游戏中心', '开发待办']:
         expect(button(nav, label)).to_be_visible()
+    for redundant in ['记忆中心', '灵感素材', '预览发布']:
+        assert nav.get_by_role('button', name=redundant).count() == 0
     button(nav, '游戏中心').click()
     host_frame = page.locator('iframe[title="小游戏工作台"]')
     expect_game_studio(host_frame.content_frame, '游戏中心')
@@ -375,12 +508,12 @@ def verify_game_studio(page, base, out, checks):
     assert host_frame.content_frame.locator('html').evaluate('e=>e.scrollWidth <= e.clientWidth')
     screenshot('game-center-narrow')
     host_frame.evaluate("e=>{e.style.width='100%'; e.style.maxWidth='none'; e.style.flex='1'}")
-    assert nav.get_by_role('button', name='记忆中心').count() == 0
-    button(nav, '灵感素材').focus()
-    button(nav, '灵感素材').press('Enter')
+    button(nav, '游戏工坊').focus()
+    button(nav, '游戏工坊').press('Enter')
     host_frame = page.locator('iframe[title="小游戏工作台"]')
     frame = host_frame.content_frame
-    expect_game_studio(frame, '灵感素材')
+    expect_game_studio(frame, '游戏工坊')
+    step_tab(frame, '立项与灵感').click()
     expect(frame.get_by_role('heading', name='案例素材库')).to_be_visible()
     screenshot('host')
     host_frame.evaluate("e=>{e.style.width='390px'; e.style.maxWidth='390px';e.style.flex='none'; e.style.height='90vh'}")
@@ -392,5 +525,5 @@ def verify_game_studio(page, base, out, checks):
     button(frame, '查看项目待办').click()
     expect(page.locator('main iframe')).to_have_attribute('src', re.compile('view=todos.+project=' + PROJECT + '.+todoFilter=pending'))
     expect(page.frame_locator('main iframe').get_by_role('main', name='开发待办')).to_be_visible()
-    checks.append('宿主主菜单平铺四阶段、无记忆中心、1920×1080 与 390px 窄栏无横向溢出、跨菜单同步跳转项目待办')
+    checks.append('宿主主菜单去冗余收敛为三项、无记忆中心/灵感素材/预览发布重复菜单、1920×1080 与 390px 窄栏无横向溢出、跨菜单同步跳转项目待办')
     (out / 'game-studio-results.json').write_text(json.dumps({'viewport': page.viewport_size, 'checks': checks, 'narrowFrameCssPixels': 390, 'services': 'isolated browser fixture'}, ensure_ascii=False, indent=2), encoding='utf-8')

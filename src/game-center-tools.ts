@@ -28,17 +28,17 @@ const complianceSchema = z.object({
 export class GameCenterTools {
   private disposers: Array<() => void> = [];
   private disposed = false;
+  private defsCache?: Array<{
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    run: (raw: unknown, exec: any) => Promise<unknown>;
+  }>;
 
   constructor(private opts: GameCenterToolsOptions) {}
 
-  registerAll(): void {
-    const tools = this.opts.ctx?.tools;
-    if (!tools || typeof tools.register !== "function") return;
-    const when = (ctx: any) => {
-      const id = ctx?.agent?.id;
-      return typeof id === "string" && this.opts.isAllowedAgent(id);
-    };
-
+  private buildDefs() {
+    if (this.defsCache) return this.defsCache;
     const defs: Array<{
       name: string;
       description: string;
@@ -197,20 +197,39 @@ export class GameCenterTools {
       },
     ];
 
-    for (const d of defs) {
+    this.defsCache = defs;
+    return defs;
+  }
+
+  toolDefinitions() {
+    return this.buildDefs().map(({ name, description, parameters }) => ({ name, description, parameters }));
+  }
+
+  async executeTool(name: string, args: unknown, exec: any): Promise<{ result: unknown; text: string }> {
+    const id = exec?.agent?.id;
+    if (typeof id !== "string" || !this.opts.isAllowedAgent(id)) {
+      throw Error("当前会话不允许调用游戏中心工具。");
+    }
+    const def = this.buildDefs().find(d => d.name === name);
+    if (!def) throw Error(`未知的游戏中心工具：${name}`);
+    const result = await def.run(args, exec);
+    return { result, text: JSON.stringify(result) };
+  }
+
+  registerAll(): void {
+    const tools = this.opts.ctx?.tools;
+    if (!tools || typeof tools.register !== "function") return;
+    const when = (ctx: any) => {
+      const id = ctx?.agent?.id;
+      return typeof id === "string" && this.opts.isAllowedAgent(id);
+    };
+    for (const d of this.buildDefs()) {
       const dispose = tools.register({
         name: d.name,
         description: d.description,
         parameters: d.parameters,
         output: { schema: { type: "string" }, render: (_: unknown, value: string) => [{ type: "text", text: value }] },
-        execute: async (args: any, exec: any) => {
-          const id = exec?.agent?.id;
-          if (typeof id !== "string" || !this.opts.isAllowedAgent(id)) {
-            throw Error("当前会话不允许调用游戏中心工具。");
-          }
-          const result = await d.run(args, exec);
-          return JSON.stringify(result);
-        },
+        execute: async (args: any, exec: any) => (await this.executeTool(d.name, args, exec)).text,
       }, { when });
       if (typeof dispose === "function") this.disposers.push(dispose);
     }

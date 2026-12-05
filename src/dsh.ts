@@ -25,6 +25,7 @@ import type { CodexRuntime } from "./codex-runtime.js";
 import { DshConversations } from "./dsh-conversations.js";
 import type { CodexInputSdk } from "./codex-input.js";
 import { codexProfile, cliModelCatalog } from "./dsh-codex-model.js";
+import { resolveStudioImageConfig } from "./studio-image-config.js";
 import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
 function controllerPromptReceipt(session: any, requestId: string): Result | undefined {
@@ -153,6 +154,10 @@ export class DshHost implements Host {
   private recordListener?: (id: string) => void;
   private transcripts = new Map<string, Promise<TranscriptEntry[]>>();
   memoryTools?: import('./memory-tools.js').MemoryTools;
+  gameWorkbenchMcp?: (agent: any, signal: AbortSignal) => Promise<import('./native-memory-mcp.js').NativeMemoryService[]>;
+  studioImageConfig() {
+    return resolveStudioImageConfig(this.ctx);
+  }
   isWorkspaceGameAgent(sessionId: string): boolean {
     return !this.owned.has(sessionId) && !this.controllerSessions.has(sessionId) && !this.contextProviders.has(sessionId);
   }
@@ -167,15 +172,26 @@ export class DshHost implements Host {
     this.studioCodex = new CodexHarness({ runtime: codexRuntime });
     this.codex = new DshCodexBridge(ctx,root,codexSdk,new CodexHarness({runtime:codexRuntime}),codexRuntime,
       async (agent, signal) => {
-        if (!this.memoryTools || this.owned.has(agent.id)) return [];
-        try {
-          if (await this.investigationContext(agent.id)) return [];
-          return await this.memoryTools.nativeServices(agent, signal);
-        } catch (error) {
-          signal.throwIfAborted();
-          this.ctx.logger?.warn?.('本轮跳过项目记忆 MCP', (error as NodeJS.ErrnoException).code);
-          return [];
+        if (this.owned.has(agent.id)) return [];
+        if (await this.investigationContext(agent.id)) return [];
+        const services: import('./native-memory-mcp.js').NativeMemoryService[] = [];
+        if (this.gameWorkbenchMcp) {
+          try {
+            services.push(...await this.gameWorkbenchMcp(agent, signal));
+          } catch (error) {
+            signal.throwIfAborted();
+            this.ctx.logger?.warn?.('本轮跳过小游戏工作台 MCP', String(error));
+          }
         }
+        if (this.memoryTools) {
+          try {
+            services.push(...await this.memoryTools.nativeServices(agent, signal));
+          } catch (error) {
+            signal.throwIfAborted();
+            this.ctx.logger?.warn?.('本轮跳过项目记忆 MCP', (error as NodeJS.ErrnoException).code);
+          }
+        }
+        return services;
       });
     this.conversations = new DshConversations(ctx, id => this.codex.uncertain(id));
     ctx.on("agent/created", async ({ agent }: any) => {
@@ -372,7 +388,7 @@ export class DshHost implements Host {
       .map((p: any) => ({ id: String(p.id), name: p.title, path: p.path }));
   }
   async studioCodexAvailable(assistant: Assistant) {
-    if (!codexProfile(this.ctx, assistant.provider)) return false;
+    if (!assistant?.provider || !codexProfile(this.ctx, assistant.provider)) return false;
     try { return Boolean(await this.studioCli()); } catch { return false; }
   }
   private async studioCli() {

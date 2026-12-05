@@ -1,10 +1,10 @@
 ---
 status: current
-updated: 2026-11-21
+updated: 2026-12-02
 ---
 # 从一条参考到手机上的第一关
 
-DSH 的 **Work** 模式本身即为**小游戏工作台**，顶层主菜单按人机协作流程直接平铺为五个入口：**游戏中心**（全生命周期与微信同步总览，见[游戏中心规范](game-center.md)）、**游戏工坊**（默认入口）、**灵感素材**（兼容旧 `?view=messages`）、**开发待办**与**预览发布**；**主控配置**、**执行记录**与**设置**收纳在次级菜单中，不再展示「记忆中心」入口。可以先试内置样例，不必开通微信账号；要留下资料、生成待办、构建、分享或发布游戏，再关联**自己的游戏目录**。不要把工作台插件仓库当作游戏项目。
+DSH 的 **Work** 模式即为**小游戏工作台**，顶层主菜单去冗余精简为三个核心入口：**游戏工坊**（默认入口，内聚「① 立项与灵感 · ② 制作与打磨 · ③ 预览与发布」三步分段，兼容旧 `?view=messages`/`?view=research`/`?view=publish` 及 `&tab=design|craft|publish&game=<path>` 直达）、**游戏中心**（全生命周期与微信同步总览，见[游戏中心规范](game-center.md)）与**开发待办**；**主控配置**、**执行记录**与**设置**收纳在次级菜单中。可以先试内置样例，不必开通微信账号；要留下资料、生成待办、构建、分享或发布游戏，再关联**自己的游戏目录**。不要把工作台插件仓库当作游戏项目。
 
 ## 1. 把参考变成可验证的工作
 
@@ -22,15 +22,19 @@ DSH 的 **Work** 模式本身即为**小游戏工作台**，顶层主菜单按�
 | --- | --- | --- |
 | 想立刻检验一个触控循环 | 原生模板《星港引航》 | 下载并解压，微信开发者工具以「小游戏」导入解压根目录。无需 npm 和外部素材。接 8 枚获胜、漏 3 枚失败，结算后可再来一局。 |
 | 想在同一份工程上做 Web 和微信版 | 《星屑收集》2D 样例或《方块旅途》3D 样例 | 可在工具页先试玩再下载双端样例。打开 `dist/index.html` 本地试玩；微信工具导入 `wx-minigame/`。根目录是可编辑的制作工程，不是微信导入目录。 |
-| 在工作台或 DSH 会话直接建游、生图、分享与发布 | 工作区双端制作与一键发布 | 在「制作工具」页扫描或新建双端工程，也可在普通 DSH 项目会话调用 15 项 `game_studio_*` 工具。本地引擎基于[引擎操作手册](../studio-engine/README.md)。 |
+| 在工作台或 DSH 会话直接建游、生图、分享与发布 | 工作区双端制作与一键发布 | 在「游戏工坊」页统一完成立项需求确认（`.studio/design.json`）、一键构建与微信视口体检、上架品质 6 维评分（`quality`）及微信包一键导出预检，在 DSH 原生会话与 Codex 会话（经内置 `amr_game_workbench` MCP 服务自动挂载）中均可直接调用全部 18 项 `game_studio_*` 工具（含 `game_studio_save_design`、`game_studio_audit` 与微信真机扫码预览 `game_studio_preview_wechat`）及 4 项 `game_center_*` 工具，并支持将品质阻塞项一键转入项目「开发待办」。Agent 游戏设计品味与多轮打磨门禁见[游戏工坊技能](../.agents/skills/game-studio/SKILL.md)。本地引擎基于[引擎操作手册](../studio-engine/README.md)。 |
 
 在 `cli.mjs` 所在目录也可脱离界面手动运行（Node 22.16+）：
 
 ```text
 node cli.mjs create ../my-game --template collector --title 我的第一关
-node cli.mjs build ../my-game
+node cli.mjs design ../my-game --confirmed --core-loop "单指滑动收集与连击" --touch-controls "直接拖拽角色" --art-style "暖色手绘柔光"
+node cli.mjs build ../my-game --note "v1 核心玩法"
+node cli.mjs playtest ../my-game --platform wechat
+node cli.mjs audit ../my-game
 node cli.mjs export ../my-game
 node cli.mjs export-wechat ../my-game
+node cli.mjs preview-wechat ../my-game --appid wx0123456789abcdef
 node cli.mjs upload-wechat ../my-game --version 1.0.0 --appid wx0123456789abcdef
 node cli.mjs share ../my-game --minutes 30 --scope lan
 node cli.mjs publish ../my-game
@@ -41,18 +45,20 @@ node cli.mjs publish-wall ..
 
 微信配置默认游客 AppID；上传体验版须在参数或工程配置中换成自己的正式小游戏 AppID。构建不等于上传，不会开广告或使用他人账号。网页试玩与 `playtest` 只用于提前发现启动、画面和输入问题，不能代替微信真机验收。
 
+> **与游戏中心的同步说明**：直接执行 `node cli.mjs` 只操作本地工程文件，不会实时推送 DSH 事件；将工程建在 DSH 已打开的本地工作区或已绑定 Work 项目中（而非 `dsh-work` 插件仓本身），并在完成构建或 `playtest` 后打开「游戏中心」或调用 `game-center/scan`、`game_center_register`，即可自动同步游戏记录与八阶段进度。
+
 ## 3. 交付、预览分享与一键发布
 
 - **目录预检**：只读检查当前关联本地项目中的 `wx-minigame/` 或工程根（启动文件、开发者工具游戏类型、配置、4 MiB 本地预警预算、SVG 等）。
 - **单页导出与游戏墙**：在「制作工具」页可将单款游戏导出为离线单页 HTML，或扫描工作区多款已构建游戏合并导出为离线 `game-wall.html`（3D 游戏共享一份 Three.js 运行时）。
-- **素材槽位与 AI 生图**：支持查看槽位缩略图、通过 `OPENAI_API_KEY`，或工作台配置的 DSH Responses 模型与 Codex CLI 为指定槽位生成候选图，选中应用后自动保留历史以便一键退回。
+- **素材槽位与 AI 生图**：支持查看槽位缩略图、通过 `OPENAI_API_KEY`、DSH 配置的 Gemini 凭据，或工作台配置的 DSH Responses 模型与 Codex CLI 为指定槽位生成候选图，选中应用后自动保留历史以便一键退回。
 - **局域网 / 公网临时预览**：启动只读临时 HTTP 服务并生成二维码（默认局域网）；配合本机 `cloudflared` 可开通临时 `trycloudflare.com` 公网试玩链接，支持随时停止。
 - **一键发布到 GitHub Pages**：使用本机已登录的 GitHub CLI（`gh`）将单款游戏或整面游戏墙一键发布到公开 GitHub Pages 仓库（默认 `dsh-games`，带 `.dsh-game-studio.json` 标记；已有非标记仓库拒绝写入），支持更新与下架。
-- **上传微信体验版**：导出 `wx-minigame/` 后可调用本机微信开发者工具 CLI（`wechatide` 或 `cli`）上传为体验版；遇到二次确认弹窗时返回确认码，点击确认后再继续完成核验。
+- **微信真机扫码预览与体验版上传**：支持一键调用本机微信开发者工具 CLI（`wechatide` 或 `cli`）生成真机预览二维码（`.studio/preview-qr.png`，约 25 分钟有效，直接在工坊页面或 Codex 对话流内展示扫码）；也可上传为长期体验版用于多人分享与提审前验证。导出包内建 `weapp-adapter.js` 自动兼容 iOS 静音键（`obeyMuteSwitch: false`）、WebAudio 链式 `.connect()` 与前后台音频恢复。
 - **微信真机验收与提交**：在开发者工具确认首屏、方向、胶囊留白、触控坐标，并在 iOS / Android 微信实机复测冷启动、重开与后台恢复；后台提审文案、素材许可与隐私说明逐条核对。详见[经验来源与首款实施计划](game-studio-sources.md)。
 
 ## 开发与安全边界
 
-- **资料与主控隔离**：本地资料 / 主控分析 / 确认待办继续使用 Work 宿主鉴权和受限工具清单；工作台主控与调查 Agent 均不会获得 `game_studio_*` 写入或外发工具，只有普通本地项目工作区会话才会注册全部 15 项 `game_studio_*` 工具。
+- **资料与主控隔离**：本地资料 / 主控分析 / 确认待办继续使用 Work 宿主鉴权和受限工具清单；工作台主控与调查 Agent 均不会获得 `game_studio_*` 写入或外发工具，只有普通本地项目工作区会话才会挂载全部 18 项 `game_studio_*` 工具（DSH 原生工具与 Codex `amr_game_workbench` MCP 同步生效），并禁止误在 `dsh-work` 插件仓库内创建小游戏。
 - **目录 containment**：所有 HTTP 与 Agent 操作均受限于当前已关联且开放的本地项目或当前工作区目录，拒绝符号链接逃逸和目录穿越。
 - **显式确认**：Agent 侧涉及调用付费生图、开启公网隧道或向 GitHub Pages 公开发布时，必须经 DSH `approval` 明确同意；未提供交互确认服务时拒绝静默外发。制作引擎核心来自[上游 `dsh-game-studio`](https://github.com/ZSeven-W/dsh-game-studio/tree/02d7f26670d89883583edbf1cdd1a4fd3e4a6187)（MIT）。

@@ -101,6 +101,29 @@ test('Work admission precedes game routes; kits, embedded demos and project file
   assert.equal(generated.length, 1);
   assert.equal((generated[0] as any).selected, assistant);
 
+  // Design spec confirmation and shelf quality audit HTTP routes
+  assert.equal((await post('save-design', { projectId: 'game', gamePath: 'lantern', confirmed: true, coreLoop: '短' })).ok, false);
+  const savedDesign = await post('save-design', {
+    projectId: 'game',
+    gamePath: 'lantern',
+    confirmed: true,
+    confirmedBy: 'user',
+    coreLoop: '单指牵引提灯收集星屑并在30秒内点亮灯塔连击',
+    touchControls: '全屏任意位置单指按住平滑跟随，无多余悬浮按钮',
+    artStyle: '夜空暖金柔光渐变与圆润角色剪影，颗粒光晕分明',
+    juiceAndAudio: '拾取回弹粒子与WebAudio清脆音阶上行反馈',
+    sessionAndGoal: '45秒单局体验，右上角预留微信胶囊安全区',
+  });
+  assert.equal(savedDesign.status, 200);
+  const savedDesignJson = await savedDesign.json();
+  assert.equal(savedDesignJson.design.confirmed, true);
+  assert.equal(savedDesignJson.state.design.confirmed, true);
+
+  const audited = await post('audit', { projectId: 'game', gamePath: 'lantern' });
+  assert.equal(audited.status, 200);
+  const auditedJson = await audited.json();
+  assert.equal(auditedJson.quality.checks.find((c: any) => c.id === 'design')?.status, 'pass');
+
   const built = await post('build', { projectId: 'game', gamePath: 'lantern', note: '第二版' });
   assert.equal(built.status, 200);
   const exported = await post('export', { projectId: 'game', gamePath: 'lantern' });
@@ -113,7 +136,10 @@ test('Work admission precedes game routes; kits, embedded demos and project file
 
   const wx = await post('export-wechat', { projectId: 'game', gamePath: 'lantern' });
   assert.equal(wx.status, 200);
-  assert.equal((await wx.json()).state.wxExported, true);
+  const wxJson = await wx.json();
+  assert.equal(wxJson.state.wxExported, true);
+  assert.ok(wxJson.preflight, 'export-wechat should auto-run and return preflight report');
+  assert.ok(Array.isArray(wxJson.preflight.checks));
 
   const shared = await post('share', { projectId: 'game', gamePath: 'lantern', action: 'start', scope: 'lan', minutes: 5 });
   assert.equal(shared.status, 200);
@@ -129,4 +155,67 @@ test('Work admission precedes game routes; kits, embedded demos and project file
   // Path escape is rejected on create, preflight, publish
   assert.equal((await post('create', { projectId: 'game', gamePath: '../escape', title: '坏路径' })).ok, false);
   assert.equal((await post('publish', { projectId: 'game', gamePath: '../escape' })).ok, false);
+});
+
+test('game-studio HTTP routes expose host Gemini image config in env and generate-asset', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'work-studio-gemini-http-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const workspace = join(base, 'workspace');
+  await mkdir(workspace);
+
+  const samplePng = await import('node:fs/promises').then(fs => fs.readFile(resolve('studio-engine/template/collector/assets/hero.png')));
+  const geminiServer = createServer(async (req, res) => {
+    for await (const _ of req) {}
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      id: 'resp_http',
+      status: 'completed',
+      output: [{
+        type: 'image_generation_call',
+        status: 'completed',
+        output_format: 'png',
+        result: samplePng.toString('base64'),
+      }],
+      usage: { input_tokens: 10, output_tokens: 50 },
+    }));
+  });
+  await new Promise<void>(done => geminiServer.listen(0, '127.0.0.1', done));
+  t.after(() => new Promise<void>(done => { geminiServer.closeAllConnections(); geminiServer.close(() => done()); }));
+  const gAddr = geminiServer.address();
+  assert.ok(gAddr && typeof gAddr !== 'string');
+
+  const target = { kind: 'local' as const, path: workspace, workspaceId: 'open' };
+  const work = {
+    s: { account: { username: 'owner' }, projects: [{ id: 'game', target }] },
+    host: {
+      studioImageConfig: async () => ({
+        geminiApiKey: 'gem-http-key',
+        geminiBaseUrl: `http://127.0.0.1:${gAddr.port}/v1`,
+        geminiModel: 'gemini-3.1-flash-image',
+      }),
+    },
+    validateTarget: async () => {},
+    requireLogin: () => {},
+  };
+  const server = createServer(createHandler(work as unknown as Workbench, base, () => undefined));
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => new Promise<void>(done => { server.closeAllConnections(); server.close(() => done()); }));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const post = (route: string, body: unknown) => fetch(`http://127.0.0.1:${addr.port}/amr-test-work/api/game-studio/${route}`, {
+    method: 'POST',
+    headers: { 'X-Hikwork-Client': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  assert.equal((await post('create', { projectId: 'game', gamePath: 'lantern', title: '星灯', template: 'collector' })).status, 200);
+  const listed = await (await post('list', { projectId: 'game' })).json();
+  assert.equal(listed.env.gemini, true);
+
+  const genRes = await post('generate-asset', { projectId: 'game', gamePath: 'lantern', slot: 'hero', prompt: 'lantern', count: 1 });
+  assert.equal(genRes.status, 200);
+  const genJson = await genRes.json();
+  assert.equal(genJson.provider, 'gemini');
+  assert.equal(genJson.candidates.length, 1);
+  assert.match(genJson.state.slots.hero.candidates[0].preview, /^data:image\/png;base64,/);
 });

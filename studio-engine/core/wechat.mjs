@@ -1,5 +1,5 @@
 // The runtime bridge/preamble are extracted from upstream src/wechat.ts (MIT).
-import { readdir, readFile, unlink } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, unlink } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { buildProject, readRuntimeScript } from './build.mjs'
 import { isObject, kitDir, licenses, loadLedger, loadManifest, paths, statOptional } from './project.mjs'
@@ -25,6 +25,12 @@ function audit(m, code) {
   if (/[A-Za-z]/u.test(m.title)) out.push('标题含英文字母，请与后台登记及实际资质核对。')
   if (/createElement\s*\(\s*['"](?:div|span|button|section|p)['"]/u.test(code)) out.push('发现 HTML 元素：微信不渲染 DOM 界面，须用 Canvas HUD。')
   if ((code.match(/new\s+THREE\.WebGLRenderer\b/gu)||[]).length > 1) out.push('发现多个 WebGLRenderer；请确保在微信上只使用一个主屏 renderer。')
+  if (/transparent\s*:\s*true/u.test(code) && /opacity\s*:\s*0\.[4-9]/u.test(code) && !/depthWrite\s*:/u.test(code)) {
+    out.push('发现半透明材质未显式声明 depthWrite：角色皮肤与肢体主体建议保持 opacity: 1，避免真机深度排序穿帮透视。')
+  }
+  if (/['"`][^'"`\n]{0,24}(?:核心循环|空间精确构字|全新的汉字|垂直切片|三段式爽感)[^'"`\n]{0,24}['"`]/u.test(code)) {
+    out.push('发现开发设计标语出现在游戏文案中，建议替换为贴合游戏题材的自然表达。')
+  }
   return out
 }
 export async function exportWechat(dir, options = {}) {
@@ -228,5 +234,100 @@ export async function uploadWechat(dir, options = {}) {
     project: dir, outDir, appid, version, desc, cli: cliInfo.bin, flavor: cliInfo.flavor,
     status: 'uploaded', packageBytes, warnings, output: combined.slice(0, 2000),
     next: '登录 https://mp.weixin.qq.com → 管理 → 版本管理，将该版本设为体验版获取二维码或提交审核。',
+  }
+}
+
+export async function previewWechat(dir, options = {}) {
+  const outDir = join(dir, 'wx-minigame')
+  const cfgPath = join(outDir, 'project.config.json')
+  let warnings = []
+  if (options.autoExport !== false || !await statOptional(join(outDir, 'game.js')) || !await statOptional(cfgPath)) {
+    await buildProject(dir, options.note || 'WeChat preview')
+    const exported = await exportWechat(dir, options.appid ? { appid: options.appid } : {})
+    warnings = exported.warnings ?? []
+  }
+  const cfg = await readJson(cfgPath)
+  if (options.appid !== undefined && String(options.appid).trim() !== '') {
+    const nextId = String(options.appid).trim()
+    if (!/^wx[0-9a-f]{16}$/iu.test(nextId)) throw new StudioError('AppID 须为 wx 加 16 位十六进制。', 'WX_BAD_APPID')
+    cfg.appid = nextId
+    await writeJson(cfgPath, cfg)
+  }
+  const appid = String(cfg.appid ?? '').trim()
+  if (!appid || appid === 'touristappid') {
+    throw new StudioError('生成真机扫码预览二维码需填写自己的正式小游戏 AppID（不能使用 touristappid）。', 'WX_BAD_APPID')
+  }
+  const { total: packageBytes } = await measureUploadablePackage(outDir)
+  if (packageBytes > LIMIT) {
+    throw new StudioError(`微信包体积 ${(packageBytes / 1048576).toFixed(2)} MB 超出 4.00 MB 上限。`, 'WX_PACKAGE_TOO_LARGE')
+  }
+  const cliInfo = findWechatCli(options.cliPath)
+  if (!cliInfo) throw new StudioError(`未找到微信开发者工具 CLI。${NO_WECHAT_CLI_HINT}`, 'NO_WECHAT_CLI')
+
+  const studioDir = join(dir, '.studio')
+  await mkdir(studioDir, { recursive: true })
+  const qrFile = join(studioDir, 'preview-qr.png')
+  await rm(qrFile, { force: true }).catch(() => undefined)
+
+  const cliArgs = cliInfo.flavor === 'wechatide'
+    ? ['-c', 'dsh-game-studio', 'preview', '--project', outDir, '--qr-format', 'image', '--qr-output', qrFile]
+    : ['preview', '--project', outDir, '--qr-format', 'image', '--qr-output', qrFile]
+
+  const runResult = await new Promise((resolveRun, rejectRun) => {
+    const isCmd = process.platform === 'win32' && /\.(?:bat|cmd)$/iu.test(cliInfo.bin)
+    const child = spawn(isCmd ? (process.env.ComSpec || 'cmd.exe') : cliInfo.bin, isCmd ? ['/d', '/c', cliInfo.bin, ...cliArgs] : cliArgs, {
+      cwd: outDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = '', stderr = ''
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      rejectRun(new StudioError('微信开发者工具生成预览码超时（90 秒）。', 'WX_PREVIEW_TIMEOUT'))
+    }, 90_000)
+    const onAbort = () => {
+      clearTimeout(timer)
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      rejectRun(new StudioError('微信真机预览已取消。', 'CANCELLED'))
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+    child.stdout.on('data', c => { stdout += String(c) })
+    child.stderr.on('data', c => { stderr += String(c) })
+    child.on('error', err => { clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort); rejectRun(err) })
+    child.on('close', code => { clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort); resolveRun({ code, stdout, stderr }) })
+  })
+
+  const combined = `${runResult.stdout}\n${runResult.stderr}`.trim()
+  if (runResult.code !== 0) {
+    throw new StudioError(`生成微信真机预览码失败（退出码 ${runResult.code}）：${combined.slice(0, 800) || '无输出'}。请确认开发者工具已登录并开启服务端口。`, 'WX_PREVIEW_FAILED')
+  }
+  const qrBytes = await readFile(qrFile).catch(() => null)
+  if (!qrBytes || qrBytes.length < 64) {
+    throw new StudioError('微信开发者工具未输出有效的预览二维码图片，请确认已登录并开启服务端口。', 'WX_PREVIEW_NO_QR')
+  }
+  const createdAt = new Date().toISOString()
+  const expiresAt = new Date(Date.now() + 25 * 60_000).toISOString()
+  const qrDataUrl = `data:image/png;base64,${qrBytes.toString('base64')}`
+  await writeJson(join(studioDir, 'wechat-preview.json'), {
+    appid,
+    qrFile: '.studio/preview-qr.png',
+    createdAt,
+    expiresAt,
+    packageBytes,
+  })
+  return {
+    project: dir,
+    outDir,
+    appid,
+    cli: cliInfo.bin,
+    flavor: cliInfo.flavor,
+    status: 'preview_ready',
+    qrFile,
+    qrDataUrl,
+    createdAt,
+    expiresAt,
+    packageBytes,
+    warnings: warnings.filter(w => !w.includes('touristappid')),
+    output: combined.slice(0, 2000),
+    next: '使用手机微信直接扫描此预览二维码即可真机试玩（有效期约 25 分钟；若需分享给多位好友长期试玩，请使用体验版上传）。',
   }
 }

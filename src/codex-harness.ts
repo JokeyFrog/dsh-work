@@ -196,7 +196,7 @@ export class CodexHarness {
       "model_providers.amr_dsh": {
         name: "DSH Responses", base_url: relay.url, wire_api: "responses",
         env_key: "AMR_CODEX_RELAY_TOKEN", requires_openai_auth: false,
-        supports_websockets: false,
+        supports_websockets: false, stream_max_retries: 2,
       },
     };
     for (const service of initial.memory ?? []) {

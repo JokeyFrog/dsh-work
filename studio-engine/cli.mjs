@@ -2,9 +2,9 @@
 import { mkdir, open, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
-  applyCandidate, buildProject, create, exportProjectHtml, exportWall, exportWechat,
-  generateSlotAsset, listGames, listVersions, playtest, publishProjectToPages,
-  restoreProjectVersion, revertSlot, shareProjectGame, stopProjectShare, uploadWechat,
+  applyCandidate, auditProjectQuality, buildProject, create, exportProjectHtml, exportWall, exportWechat,
+  generateSlotAsset, listGames, listVersions, playtest, previewProjectWechat, publishProjectToPages,
+  restoreProjectVersion, revertSlot, saveProjectDesign, shareProjectGame, stopProjectShare, uploadWechat,
 } from './core/operations.mjs'
 import { guardProject, loadManifest, parseSlots } from './core/project.mjs'
 import { StudioError, writeJson } from './core/util.mjs'
@@ -18,13 +18,16 @@ const help = `Studio Engine · 本地小游戏工具包（Node.js 20+）
   node cli.mjs versions <项目>
   node cli.mjs restore <项目> --version N
   node cli.mjs export-wechat <项目> [--appid touristappid|wx...]
+  node cli.mjs preview-wechat <项目> [--appid wx...] [--cli 路径]
   node cli.mjs upload-wechat <项目> --version 1.0.0 [--desc 说明] [--appid wx...] [--confirm-token token] [--cli 路径]
   node cli.mjs share <项目> [--minutes 30] [--scope lan|public] [--cloudflared 路径]
   node cli.mjs publish <项目> [--repo dsh-games] [--lang zh|en] [--remove] [--gh 路径]
   node cli.mjs publish-wall <工作区目录> [--projects a,b] [--repo dsh-games] [--lang zh|en] [--remove] [--gh 路径]
-  node cli.mjs generate-asset <项目> --slot hero --prompt 描述 [--count 2] [--quality medium] [--provider auto|openai] [--reference 路径]
+  node cli.mjs generate-asset <项目> --slot hero --prompt 描述 [--count 2] [--quality medium] [--provider auto|openai|gemini] [--reference 路径]
   node cli.mjs apply-asset <项目> --slot hero --candidate 1
   node cli.mjs revert-asset <项目> --slot hero
+  node cli.mjs design <项目> [--core-loop 描述] [--touch 描述] [--art 描述] [--juice 描述] [--goal 描述] [--ref 笔记] [--confirmed]
+  node cli.mjs audit <项目>
   node cli.mjs playtest <项目> [--seconds 1..60] [--platform wechat|web]`
 
 const allow = {
@@ -36,6 +39,7 @@ const allow = {
   versions: [],
   restore: ['version'],
   'export-wechat': ['appid'],
+  'preview-wechat': ['appid', 'cli'],
   'upload-wechat': ['version', 'desc', 'appid', 'confirm-token', 'cli'],
   share: ['minutes', 'scope', 'cloudflared'],
   publish: ['repo', 'lang', 'remove', 'gh'],
@@ -43,9 +47,11 @@ const allow = {
   'generate-asset': ['slot', 'prompt', 'count', 'quality', 'provider', 'reference'],
   'apply-asset': ['slot', 'candidate'],
   'revert-asset': ['slot'],
+  design: ['core-loop', 'touch', 'art', 'juice', 'goal', 'ref', 'confirmed'],
+  audit: [],
   playtest: ['seconds', 'platform'],
 }
-const boolFlags = new Set(['remove'])
+const boolFlags = new Set(['remove', 'confirmed'])
 const positive = (str, max) => /^[1-9][0-9]*$/u.test(str) && Number(str) <= max
 
 async function withLock(dir, fn) {
@@ -128,6 +134,7 @@ async function main(args) {
     if (cmd === 'build') return buildProject(dir, options.note)
     if (cmd === 'export') return exportProjectHtml(dir, options.name)
     if (cmd === 'export-wechat') return exportWechat(dir, options)
+    if (cmd === 'preview-wechat') return previewProjectWechat(dir, { appid: options.appid, cliPath: options.cli })
     if (cmd === 'upload-wechat') {
       return uploadWechat(dir, {
         version: options.version,
@@ -161,6 +168,9 @@ async function main(args) {
         referencePath: options.reference,
         openaiApiKey: process.env.OPENAI_API_KEY,
         openaiBaseUrl: process.env.OPENAI_BASE_URL,
+        geminiApiKey: process.env.GEMINI_API_KEY,
+        geminiBaseUrl: process.env.GEMINI_BASE_URL,
+        ...(process.env.STUDIO_GEMINI_IMAGE_MODEL?.trim() ? { geminiModel: process.env.STUDIO_GEMINI_IMAGE_MODEL.trim() } : {}),
       })
     }
     if (cmd === 'apply-asset') {
@@ -170,6 +180,20 @@ async function main(args) {
     if (cmd === 'revert-asset') {
       if (!options.slot) throw new StudioError('必须提供 --slot。', 'USAGE')
       return revertSlot(dir, options.slot)
+    }
+    if (cmd === 'design') {
+      return saveProjectDesign(dir, {
+        ...(options['core-loop'] !== undefined ? { coreLoop: options['core-loop'] } : {}),
+        ...(options.touch !== undefined ? { touchControls: options.touch } : {}),
+        ...(options.art !== undefined ? { artStyle: options.art } : {}),
+        ...(options.juice !== undefined ? { juiceAndAudio: options.juice } : {}),
+        ...(options.goal !== undefined ? { sessionAndGoal: options.goal } : {}),
+        ...(options.ref !== undefined ? { referenceNotes: options.ref } : {}),
+        ...(options.confirmed !== undefined ? { confirmed: Boolean(options.confirmed), confirmedBy: 'cli' } : {}),
+      })
+    }
+    if (cmd === 'audit') {
+      return auditProjectQuality(dir)
     }
     const report = await playtest(dir, { platform: options.platform ?? 'wechat', seconds: Number(options.seconds ?? 10) })
     const passed = !report.errors.length && !report.requests.length && report.phases.some(p => p.phase === 'playing')

@@ -54,6 +54,10 @@ export interface GameCenterLocalFacts {
   playtestPassed?: boolean;
   playtestAt?: string;
   playtestFpsAvg?: number;
+  designConfirmed?: boolean;
+  qualityScore?: number;
+  qualityGrade?: "S" | "A" | "B" | "C";
+  qualityReady?: boolean;
   slotsTotal: number;
   slotsCustomized: number;
   shareUrl?: string;
@@ -162,6 +166,8 @@ export interface GameCenterEntry {
   id: string;
   projectId?: string;
   projectName?: string;
+  workspaceId?: string;
+  workspacePath?: string;
   gamePath: string;
   absolutePath?: string;
   title: string;

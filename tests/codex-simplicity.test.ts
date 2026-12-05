@@ -22,6 +22,23 @@ test("Codex chat extracts a provider reason from stored, embedded and truncated 
   assert.equal(codexErrorMessage('stream disconnected: {"error":{"message":"模型连接中断"}}'), "stream disconnected · 模型连接中断");
   assert.equal(codexErrorMessage({message: "unexpected status 502 Bad Gateway: {\"error\":"}), "HTTP 502");
   assert.equal(codexErrorMessage("[Errno 2] 文件不存在"), "[Errno 2] 文件不存在");
+  assert.match(codexErrorMessage('unexpected status 413 Payload Too Large: {"error":{"message":"Request payload is too large"}}'), /\/compact/);
+  assert.match(codexErrorMessage('{"message":"stream disconnected before completion: stream closed before response.completed"}'), /小步增量写入/);
+});
+
+test("CodexMirror.end(true) is idempotent and skips already-completed items", () => {
+  const records: any[] = [];
+  const mirror = new CodexMirror({}, { turn: 1, step: 1 }, "run-idem", (_s, type, data) => records.push({ type, data }));
+  mirror.accept({ method: "item/started", params: { item: { id: "done-item", type: "commandExecution" } } });
+  mirror.accept({ method: "item/completed", params: { item: { id: "done-item", type: "commandExecution" } } });
+  mirror.accept({ method: "item/started", params: { item: { id: "running-item", type: "commandExecution" } } });
+  mirror.end(true);
+  mirror.end(true);
+  const interruptedEvents = records
+    .filter(r => r.type === "plugin:amr-codex/item")
+    .flatMap(r => r.data.events.map((ev: any) => ({ itemId: r.data.itemId, method: ev.method })))
+    .filter(x => x.method === "amr/interrupted");
+  assert.deepEqual(interruptedEvents, [{ itemId: "running-item", method: "amr/interrupted" }]);
 });
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGMIaFhAEmIY1TCqYfhqAABUDXAQ1mqW8wAAAABJRU5ErkJggg==";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { preflightWechat } from "./game-preflight.js";
 import { loadStudioEngine } from "./studio-engine-loader.js";
@@ -65,7 +65,54 @@ function isContained(root: string, target: string): boolean {
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 
-async function resolveCoverDataUrl(gameDir: string, coverPath?: string): Promise<string | undefined> {
+async function statOptional(filePath: string) {
+  try {
+    return await lstat(filePath);
+  } catch {
+    return null;
+  }
+}
+
+async function readJsonOptional(filePath: string): Promise<any | undefined> {
+  try {
+    const info = await lstat(filePath);
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) return undefined;
+    const raw = (await readFile(filePath, "utf8")).replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await fn(items[idx]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function localFactsEqual(a: GameCenterLocalFacts, b: GameCenterLocalFacts): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof GameCenterLocalFacts>;
+  for (const k of keys) {
+    if (k === "lastScannedAt") continue;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+async function resolveCoverDataUrl(
+  gameDir: string,
+  coverCache: Map<string, { filePath: string; mtimeMs: number; size: number; dataUrl?: string }>,
+  coverPath?: string,
+): Promise<string | undefined> {
   const candidates = [
     coverPath,
     join(gameDir, ".studio", "cover.jpg"),
@@ -81,13 +128,85 @@ async function resolveCoverDataUrl(gameDir: string, coverPath?: string): Promise
         : lower.endsWith(".webp") ? "image/webp"
         : undefined;
       if (!mime) continue;
+      const cached = coverCache.get(gameDir);
+      if (cached && cached.filePath === filePath && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+        return cached.dataUrl;
+      }
       const bytes = await readFile(filePath);
-      return `data:${mime};base64,${bytes.toString("base64")}`;
+      const dataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
+      coverCache.set(gameDir, { filePath, mtimeMs: info.mtimeMs, size: info.size, dataUrl });
+      return dataUrl;
     } catch {
       // Try next candidate.
     }
   }
+  coverCache.delete(gameDir);
   return undefined;
+}
+
+function mergePlaytestFacts(existing: GameCenterLocalFacts, inspected: GameCenterLocalFacts): GameCenterLocalFacts {
+  const existingAt = existing.playtestAt ? Date.parse(existing.playtestAt) : 0;
+  const inspectedAt = inspected.playtestAt ? Date.parse(inspected.playtestAt) : 0;
+  const useInspected =
+    inspected.playtestPassed !== undefined &&
+    (existing.playtestPassed === undefined || (Number.isFinite(inspectedAt) && (!Number.isFinite(existingAt) || inspectedAt >= existingAt)));
+  return {
+    ...inspected,
+    playtestPassed: useInspected ? inspected.playtestPassed : existing.playtestPassed,
+    playtestAt: useInspected ? inspected.playtestAt : existing.playtestAt,
+    playtestFpsAvg: useInspected ? (inspected.playtestFpsAvg ?? existing.playtestFpsAvg) : existing.playtestFpsAvg,
+  };
+}
+
+async function readLatestPlaytest(gameDir: string): Promise<{
+  playtestPassed?: boolean;
+  playtestAt?: string;
+  playtestFpsAvg?: number;
+  qualityScore?: number;
+  qualityGrade?: "S" | "A" | "B" | "C";
+  qualityReady?: boolean;
+}> {
+  try {
+    const root = join(gameDir, ".studio", "playtest");
+    const runs = (await readdir(root, { withFileTypes: true }))
+      .filter(e => e.isDirectory() && e.name.startsWith("run-"))
+      .map(e => e.name)
+      .sort()
+      .reverse();
+    for (const run of runs) {
+      const reportFile = join(root, run, "report.json");
+      try {
+        const info = await lstat(reportFile);
+        if (!info.isFile() || info.size > 2 * 1024 * 1024) continue;
+        const report = JSON.parse(await readFile(reportFile, "utf8"));
+        const passed = typeof report?.passed === "boolean"
+          ? report.passed
+          : (!report?.errors?.length && !report?.requests?.length && Boolean(report?.phases?.some((p: any) => p?.phase === "playing")));
+        const q = report?.quality;
+        const grade = q?.grade === "S" || q?.grade === "A" || q?.grade === "B" || q?.grade === "C" ? q.grade : undefined;
+        return {
+          playtestPassed: passed,
+          playtestAt: new Date(info.mtimeMs).toISOString(),
+          playtestFpsAvg: typeof report?.fps?.avg === "number" ? report.fps.avg : undefined,
+          qualityScore: typeof q?.score === "number" ? q.score : undefined,
+          qualityGrade: grade,
+          qualityReady: typeof q?.readyForShelf === "boolean" ? q.readyForShelf : undefined,
+        };
+      } catch { /* try older run */ }
+    }
+  } catch { /* no playtest directory */ }
+  return {};
+}
+
+function formatDesignBriefSummary(design: any): string | undefined {
+  if (!design || typeof design !== "object") return undefined;
+  const parts = [
+    typeof design.coreLoop === "string" && design.coreLoop.trim() ? `核心循环：${design.coreLoop.trim()}` : "",
+    typeof design.touchControls === "string" && design.touchControls.trim() ? `触控手势：${design.touchControls.trim()}` : "",
+    typeof design.artStyle === "string" && design.artStyle.trim() ? `美术质感：${design.artStyle.trim()}` : "",
+    typeof design.juiceAndAudio === "string" && design.juiceAndAudio.trim() ? `反馈声效：${design.juiceAndAudio.trim()}` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" ｜ ").slice(0, 1000) : undefined;
 }
 
 function emptyLocalFacts(): GameCenterLocalFacts {
@@ -189,7 +308,13 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
   ];
 
   const designChecklist = [
-    { label: "核心玩法与设计简述", done: Boolean(entry.designBrief?.trim()), detail: entry.designBrief?.trim() || "待补充核心玩法与关卡循环" },
+    {
+      label: "立项确认与核心玩法",
+      done: Boolean(entry.local.designConfirmed || entry.designBrief?.trim()),
+      detail: entry.local.designConfirmed
+        ? `已确认 · ${entry.designBrief?.trim() || "立项需求单已落盘"}`
+        : (entry.designBrief?.trim() || "待与用户确认核心循环、直觉触控与美术调性"),
+    },
     { label: "工程规格与屏幕方向", done: Boolean(entry.title), detail: `${entry.dimension.toUpperCase()} · ${entry.orientation === "landscape" ? "横屏" : "竖屏"}` },
     { label: "美术槽位规划", done: entry.local.slotsTotal > 0 || entry.template === "native", detail: entry.local.slotsTotal > 0 ? `${entry.local.slotsTotal} 个槽位` : "原生工程结构" },
   ];
@@ -200,8 +325,11 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
     { label: "微信小游戏包导出", done: entry.local.wxExported, detail: entry.local.wxExported ? "已导出 wx-minigame/" : "待导出微信包" },
   ];
 
+  const qualitySummary = entry.local.qualityGrade
+    ? ` · 品质 ${entry.local.qualityGrade}${typeof entry.local.qualityScore === "number" ? ` (${entry.local.qualityScore}分)` : ""}`
+    : "";
   const testingChecklist = [
-    { label: "自动试玩验证", done: entry.local.playtestPassed === true, detail: entry.local.playtestPassed === true ? `通过${entry.local.playtestFpsAvg ? ` (${entry.local.playtestFpsAvg} FPS)` : ""}` : entry.local.playtestPassed === false ? "存在异常" : "待试玩" },
+    { label: "自动试玩与品质评分", done: entry.local.playtestPassed === true && entry.local.qualityReady !== false, detail: entry.local.playtestPassed === true ? `通过${entry.local.playtestFpsAvg ? ` (${entry.local.playtestFpsAvg} FPS)` : ""}${qualitySummary}` : entry.local.playtestPassed === false ? "存在异常" : "待试玩" },
     { label: "微信包预检（4 MiB 预算）", done: entry.local.wxExported && entry.local.preflightVerdict !== "fail", detail: entry.local.preflightSummary || (entry.local.wxExported ? "待预检" : "未导出微信包") },
     { label: "上传微信体验版", done: entry.wechat.devUpload?.status === "uploaded" || Boolean(entry.wechat.experience?.version), detail: entry.wechat.devUpload ? `v${entry.wechat.devUpload.version}` : entry.wechat.experience?.version ? `v${entry.wechat.experience.version}` : "未上传" },
     { label: "iOS / Android 真机与胶囊留白", done: Boolean(qa.iosTested && qa.androidTested && qa.coldStartOk && qa.capsuleSafeOk), detail: [qa.iosTested ? "iOS✓" : "iOS待测", qa.androidTested ? "Android✓" : "Android待测", qa.capsuleSafeOk ? "胶囊留白✓" : "留白待核"].join(" · ") },
@@ -322,6 +450,13 @@ export class GameCenterService {
   wechatApiBase?: string;
   fetchImpl?: typeof fetch;
   private syncInFlight?: Promise<void>;
+  private scanInFlight?: Promise<GameCenterEntry[]>;
+  private lastScanAt = 0;
+  private readonly coverCache = new Map<string, { filePath: string; mtimeMs: number; size: number; dataUrl?: string }>();
+  private readonly qrCache = new Map<string, { mtimeMs: number; size: number; dataUrl?: string }>();
+  private readonly preflightCache = new Map<string, { stamp: string; bytes: number; verdict: "pass" | "warn" | "fail"; summary: string }>();
+  private readonly credFlagsCache = new Map<string, { at: number; hasSecret: boolean; hasAuthorizerToken: boolean; hasCustomToken: boolean }>();
+  private wechatCliCache?: { at: number; available: boolean };
   private readonly scheduler: PeriodicTask;
 
   constructor(private w: Workbench) {
@@ -362,10 +497,20 @@ export class GameCenterService {
 
   private async readQrDataUrl(gameId: string): Promise<string | undefined> {
     try {
-      const bytes = await readFile(this.qrFilePath(gameId));
+      const filePath = this.qrFilePath(gameId);
+      const info = await lstat(filePath);
+      if (!info.isFile() || !info.size) return undefined;
+      const cached = this.qrCache.get(gameId);
+      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+        return cached.dataUrl;
+      }
+      const bytes = await readFile(filePath);
       if (!bytes.length) return undefined;
-      return `data:image/png;base64,${bytes.toString("base64")}`;
+      const dataUrl = `data:image/png;base64,${bytes.toString("base64")}`;
+      this.qrCache.set(gameId, { mtimeMs: info.mtimeMs, size: info.size, dataUrl });
+      return dataUrl;
     } catch {
+      this.qrCache.delete(gameId);
       return undefined;
     }
   }
@@ -390,78 +535,144 @@ export class GameCenterService {
     return { todosPending, todosRunning, todosDone, sourcesCount: lib?.sources.length ?? 0 };
   }
 
-  private async inspectGameDir(gameDir: string, projectId?: string): Promise<{
+  private async inspectGameDir(
+    gameDir: string,
+    projectId?: string,
+    options: { forcePreflight?: boolean } = {},
+  ): Promise<{
     title?: string;
     template?: GameTemplateKind;
     dimension?: "2d" | "3d";
     orientation?: "portrait" | "landscape";
     appid?: string;
+    designBrief?: string;
     local: GameCenterLocalFacts;
   }> {
     const stats = this.projectStats(projectId);
-    const info = await lstat(gameDir).catch(() => null);
+    const info = await statOptional(gameDir);
     if (!info || !info.isDirectory()) {
       return { local: { ...emptyLocalFacts(), ...stats, lastScannedAt: Date.now() } };
     }
 
-    const eng = await loadStudioEngine(this.w.packageRoot);
     let title: string | undefined;
     let template: GameTemplateKind | undefined;
     let dimension: "2d" | "3d" | undefined;
     let orientation: "portrait" | "landscape" | undefined;
     let local: GameCenterLocalFacts = { ...emptyLocalFacts(), exists: true, ...stats, lastScannedAt: Date.now() };
 
-    try {
-      const studioState = await eng.operations.readState(gameDir);
-      title = studioState.title;
-      template = studioState.template === "voxel" ? "voxel" : "collector";
-      dimension = studioState.template === "voxel" ? "3d" : "2d";
-      orientation = studioState.orientation === "landscape" ? "landscape" : "portrait";
+    const [studioState, rawDesign, rawGame, published, distInfo, wxGameJsInfo, playtest, wxCfg] = await Promise.all([
+      readJsonOptional(join(gameDir, ".studio", "state.json")),
+      readJsonOptional(join(gameDir, ".studio", "design.json")),
+      readJsonOptional(join(gameDir, "game.json")),
+      readJsonOptional(join(gameDir, ".studio", "published.json")),
+      statOptional(join(gameDir, "dist", "index.html")),
+      statOptional(join(gameDir, "wx-minigame", "game.js")),
+      readLatestPlaytest(gameDir),
+      readLocalWechatProjectConfig(gameDir),
+    ]);
+
+    const isStudioManifest = Boolean(rawGame && rawGame.schema === 1 && (rawGame.template === "collector" || rawGame.template === "voxel"));
+    if (studioState && (isStudioManifest || studioState.template === "collector" || studioState.template === "voxel")) {
+      const tpl = (studioState.template ?? rawGame?.template) === "voxel" ? "voxel" : "collector";
+      title = typeof studioState.title === "string" && studioState.title.trim() ? studioState.title : (typeof rawGame?.title === "string" ? rawGame.title : undefined);
+      template = tpl;
+      dimension = tpl === "voxel" ? "3d" : "2d";
+      orientation = (studioState.orientation ?? rawGame?.orientation) === "landscape" ? "landscape" : "portrait";
       const slotEntries = Object.values<any>(studioState.slots ?? {});
       const slotsCustomized = slotEntries.filter(s => s?.record && s.record.source !== "template").length;
+      const pub = studioState.published ?? published;
       local = {
         ...local,
         exists: true,
-        built: Boolean(studioState.build),
+        built: Boolean(studioState.build || distInfo?.isFile()),
         buildId: studioState.build?.buildId,
-        buildBytes: studioState.build?.bytes,
+        buildBytes: studioState.build?.bytes ?? (distInfo?.isFile() ? distInfo.size : undefined),
         builtAt: studioState.build?.builtAt,
         versionsCount: Array.isArray(studioState.versions) ? studioState.versions.length : 0,
         latestVersionNote: studioState.versions?.[0]?.note,
-        wxExported: Boolean(studioState.wxExported),
+        wxExported: Boolean(studioState.wxExported || wxGameJsInfo?.isFile()),
         slotsTotal: slotEntries.length,
         slotsCustomized,
         shareUrl: studioState.share?.url,
         shareExpiresAt: studioState.share?.expiresAt,
-        githubPagesUrl: studioState.published?.siteUrl || studioState.published?.url,
-        githubRepo: studioState.published?.repo,
-        githubPublishedAt: studioState.published?.publishedAt,
+        githubPagesUrl: pub?.siteUrl || pub?.url,
+        githubRepo: pub?.repo,
+        githubPublishedAt: pub?.publishedAt,
       };
-    } catch {
-      try {
-        const rawGame = JSON.parse((await readFile(join(gameDir, "game.json"), "utf8")).replace(/^\uFEFF/, ""));
-        if (rawGame && typeof rawGame === "object") {
-          template = "native";
-          dimension = "2d";
-          orientation = rawGame.deviceOrientation === "landscape" ? "landscape" : "portrait";
-        }
-      } catch { /* ignore */ }
+    } else if (isStudioManifest) {
+      const tpl = rawGame.template === "voxel" ? "voxel" : "collector";
+      title = typeof rawGame.title === "string" && rawGame.title.trim() ? rawGame.title : undefined;
+      template = tpl;
+      dimension = tpl === "voxel" ? "3d" : "2d";
+      orientation = rawGame.orientation === "landscape" ? "landscape" : "portrait";
+      const slotEntries = Object.values<any>(rawGame.slots ?? {});
+      local = {
+        ...local,
+        exists: true,
+        built: Boolean(distInfo?.isFile()),
+        buildBytes: distInfo?.isFile() ? distInfo.size : undefined,
+        wxExported: Boolean(wxGameJsInfo?.isFile()),
+        slotsTotal: slotEntries.length,
+        slotsCustomized: 0,
+        githubPagesUrl: published?.siteUrl || published?.url,
+        githubRepo: published?.repo,
+        githubPublishedAt: published?.publishedAt,
+      };
+    } else if (rawGame) {
+      template = "native";
+      dimension = "2d";
+      orientation = rawGame.deviceOrientation === "landscape" ? "landscape" : "portrait";
     }
 
-    const wxCfg = await readLocalWechatProjectConfig(gameDir);
+    if (playtest.playtestPassed !== undefined) {
+      local.playtestPassed = playtest.playtestPassed;
+      local.playtestAt = playtest.playtestAt;
+      local.playtestFpsAvg = playtest.playtestFpsAvg;
+    }
+
+    const designSpec = studioState?.design ?? rawDesign;
+    const designBrief = formatDesignBriefSummary(designSpec);
+    if (typeof designSpec?.confirmed === "boolean") {
+      local.designConfirmed = designSpec.confirmed;
+    }
+    const q = studioState?.quality;
+    if (typeof q?.score === "number") local.qualityScore = q.score;
+    else if (playtest.qualityScore !== undefined) local.qualityScore = playtest.qualityScore;
+    if (q?.grade === "S" || q?.grade === "A" || q?.grade === "B" || q?.grade === "C") local.qualityGrade = q.grade;
+    else if (playtest.qualityGrade) local.qualityGrade = playtest.qualityGrade;
+    if (typeof q?.readyForShelf === "boolean") local.qualityReady = q.readyForShelf;
+    else if (playtest.qualityReady !== undefined) local.qualityReady = playtest.qualityReady;
+
     if (!title && wxCfg?.projectname) title = wxCfg.projectname;
 
     if (local.wxExported || template === "native") {
       try {
-        const preflight = await preflightWechat(gameDir);
-        local.wxPackageBytes = preflight.bytes;
-        local.preflightVerdict = preflight.verdict;
-        const passCount = preflight.checks.filter(c => c.status === "pass").length;
-        local.preflightSummary = `${preflight.verdict === "pass" ? "通过" : preflight.verdict === "warn" ? "需留意" : "未通过"} (${passCount}/${preflight.checks.length})`;
+        const pkgDir = local.wxExported ? join(gameDir, "wx-minigame") : gameDir;
+        const [pkgStat, cfgStat, gmStat, jsStat] = await Promise.all([
+          statOptional(pkgDir),
+          statOptional(join(pkgDir, "project.config.json")),
+          statOptional(join(pkgDir, "game.json")),
+          statOptional(join(pkgDir, "game.js")),
+        ]);
+        const stamp = [pkgStat?.mtimeMs, cfgStat?.mtimeMs, cfgStat?.size, gmStat?.mtimeMs, gmStat?.size, jsStat?.mtimeMs, jsStat?.size].join(":");
+        const cachedPreflight = !options.forcePreflight ? this.preflightCache.get(gameDir) : undefined;
+        if (cachedPreflight && cachedPreflight.stamp === stamp) {
+          local.wxPackageBytes = cachedPreflight.bytes;
+          local.preflightVerdict = cachedPreflight.verdict;
+          local.preflightSummary = cachedPreflight.summary;
+        } else {
+          const preflight = await preflightWechat(gameDir);
+          const passCount = preflight.checks.filter(c => c.status === "pass").length;
+          const summary = `${preflight.verdict === "pass" ? "通过" : preflight.verdict === "warn" ? "需留意" : "未通过"} (${passCount}/${preflight.checks.length})`;
+          this.preflightCache.set(gameDir, { stamp, bytes: preflight.bytes, verdict: preflight.verdict, summary });
+          local.wxPackageBytes = preflight.bytes;
+          local.preflightVerdict = preflight.verdict;
+          local.preflightSummary = summary;
+        }
       } catch { /* ignore */ }
     }
 
-    return { title, template, dimension, orientation, appid: wxCfg?.appid, local };
+    return { title, template, dimension, orientation, appid: wxCfg?.appid, designBrief, local };
   }
 
   private findEntry(games: GameCenterEntry[], opts: { id?: string; absolutePath?: string; projectId?: string; gamePath?: string }): GameCenterEntry | undefined {
@@ -479,6 +690,8 @@ export class GameCenterService {
 
   async recordStudioEvent(input: StudioLifecycleEventInput): Promise<GameCenterEntry> {
     const realDir = await realpath(input.gameDir).catch(() => resolve(input.gameDir));
+    this.preflightCache.delete(realDir);
+    this.coverCache.delete(realDir);
     const project = input.projectId
       ? this.w.s.projects.find(p => p.id === input.projectId && !p.controller)
       : this.w.s.projects.find(p => !p.controller && p.target.kind === "local" && isContained(resolve(p.target.path), realDir));
@@ -511,7 +724,7 @@ export class GameCenterService {
           orientation: input.orientation ?? inspected.orientation ?? "portrait",
           stage: "design",
           stageMode: "auto",
-          designBrief: input.designBrief?.trim() || undefined,
+          designBrief: input.designBrief?.trim() || inspected.designBrief || undefined,
           local: inspected.local,
           wechat: {
             appid: input.appid || inspected.appid,
@@ -534,12 +747,8 @@ export class GameCenterService {
         if (inspected.dimension) entry.dimension = inspected.dimension;
         if (inspected.orientation) entry.orientation = inspected.orientation;
         if (input.designBrief?.trim()) entry.designBrief = input.designBrief.trim();
-        entry.local = {
-          ...inspected.local,
-          playtestPassed: entry.local.playtestPassed,
-          playtestAt: entry.local.playtestAt,
-          playtestFpsAvg: entry.local.playtestFpsAvg,
-        };
+        else if (!entry.designBrief?.trim() && inspected.designBrief) entry.designBrief = inspected.designBrief;
+        entry.local = mergePlaytestFacts(entry.local, inspected.local);
         if (input.appid && (isOfficialWechatAppId(input.appid) || !entry.wechat.appid)) {
           entry.wechat.appid = input.appid;
         } else if (inspected.appid && (!entry.wechat.appid || (entry.wechat.appid === "touristappid" && isOfficialWechatAppId(inspected.appid)))) {
@@ -599,144 +808,287 @@ export class GameCenterService {
     });
   }
 
-  async scanWorkspaceGames(projectId?: string): Promise<GameCenterEntry[]> {
-    const eng = await loadStudioEngine(this.w.packageRoot);
-    const projects = this.w.s.projects.filter(p => !p.controller && p.target.kind === "local" && (!projectId || p.id === projectId));
-    const discovered: Array<{ project: typeof projects[number]; gameDir: string; relPath: string; inspected: Awaited<ReturnType<GameCenterService["inspectGameDir"]>> }> = [];
+  async scanWorkspaceGamesIfStale(maxAgeMs = 15_000): Promise<GameCenterEntry[]> {
+    const state = this.ensureState();
+    if (this.scanInFlight) return this.scanInFlight;
+    if (this.lastScanAt > 0 && Date.now() - this.lastScanAt < maxAgeMs) {
+      return structuredClone(state.games);
+    }
+    return this.scanWorkspaceGames(undefined, { forcePreflight: false });
+  }
 
-    for (const project of projects) {
-      if (project.target.kind !== "local") continue;
-      let realRoot: string;
-      try {
-        realRoot = await realpath(project.target.path);
-      } catch {
-        continue;
-      }
-      const seenDirs = new Set<string>();
-      try {
-        const scan = await eng.operations.listGames(realRoot);
-        for (const g of scan.games ?? []) {
-          const realGame = await realpath(g.project).catch(() => g.project);
-          seenDirs.add(realGame.toLowerCase());
-          discovered.push({
-            project,
-            gameDir: realGame,
-            relPath: normalizeRel(realRoot, realGame),
-            inspected: await this.inspectGameDir(realGame, project.id),
-          });
+  async scanWorkspaceGames(projectId?: string, options: { forcePreflight?: boolean } = { forcePreflight: true }): Promise<GameCenterEntry[]> {
+    if (this.scanInFlight && !projectId) return this.scanInFlight;
+    const forcePreflight = options.forcePreflight ?? true;
+    const run = (async () => {
+      const eng = await loadStudioEngine(this.w.packageRoot);
+      const boundProjects = this.w.s.projects.filter(p => !p.controller && p.target.kind === "local" && (!projectId || p.id === projectId));
+      const scanRoots: Array<{ projectId?: string; projectName: string; workspaceId?: string; path: string }> = boundProjects.map(p => ({
+        projectId: p.id,
+        projectName: p.name,
+        workspaceId: p.target.kind === "local" ? p.target.workspaceId : undefined,
+        path: p.target.kind === "local" ? p.target.path : "",
+      }));
+      if (!projectId) {
+        const openedWorkspaces = await this.w.localProjects().catch(() => []);
+        for (const ws of openedWorkspaces) {
+          scanRoots.push({ projectId: undefined, projectName: ws.name, workspaceId: ws.id, path: ws.path });
         }
-      } catch { /* ignore scan errors on unavailable folders */ }
+      }
 
-      if (!seenDirs.has(realRoot.toLowerCase())) {
+      const resolvedRoots = await mapLimit(scanRoots, 6, async root => {
+        if (!root.path) return null;
+        const realRoot = await realpath(root.path).catch(() => null);
+        if (!realRoot) return null;
+        return {
+          projectId: root.projectId,
+          projectName: root.projectName,
+          workspaceId: root.workspaceId,
+          realRoot,
+          rootKey: realRoot.toLowerCase(),
+        };
+      });
+      const uniqueRoots: Array<{ projectId?: string; projectName: string; workspaceId?: string; realRoot: string; rootKey: string }> = [];
+      const scannedRoots = new Set<string>();
+      for (const root of resolvedRoots) {
+        if (!root || scannedRoots.has(root.rootKey)) continue;
+        scannedRoots.add(root.rootKey);
+        uniqueRoots.push(root);
+      }
+
+      const candidatesByKey = new Map<string, {
+        projectId?: string;
+        projectName: string;
+        workspaceId?: string;
+        workspacePath: string;
+        gameDir: string;
+        relPath: string;
+      }>();
+
+      const perRootCandidates = await mapLimit(uniqueRoots, 4, async root => {
+        const found: Array<{
+          gameKey: string;
+          projectId?: string;
+          projectName: string;
+          workspaceId?: string;
+          workspacePath: string;
+          gameDir: string;
+          relPath: string;
+        }> = [];
+        const seenDirs = new Set<string>();
         try {
-          const cfg = JSON.parse((await readFile(join(realRoot, "project.config.json"), "utf8")).replace(/^\uFEFF/, ""));
-          const hasGameJs = Boolean(await lstat(join(realRoot, "game.js")).catch(() => null));
-          const hasGameJson = Boolean(await lstat(join(realRoot, "game.json")).catch(() => null));
-          if (cfg?.compileType === "game" && hasGameJs && hasGameJson) {
-            discovered.push({
-              project,
-              gameDir: realRoot,
-              relPath: ".",
-              inspected: await this.inspectGameDir(realRoot, project.id),
+          const scan = await eng.operations.listGames(root.realRoot);
+          for (const g of scan.games ?? []) {
+            const realGame = await realpath(g.project).catch(() => g.project);
+            const gameKey = realGame.toLowerCase();
+            if (seenDirs.has(gameKey)) continue;
+            seenDirs.add(gameKey);
+            found.push({
+              gameKey,
+              projectId: root.projectId,
+              projectName: root.projectName,
+              workspaceId: root.workspaceId,
+              workspacePath: root.realRoot,
+              gameDir: realGame,
+              relPath: normalizeRel(root.realRoot, realGame),
             });
           }
-        } catch { /* not a native mini-game root */ }
-      }
-    }
+        } catch { /* ignore scan errors on unavailable folders */ }
 
-    const existingSnapshot = this.ensureState().games.map(g => ({ id: g.id, absolutePath: g.absolutePath, projectId: g.projectId }));
-    const refreshedExisting = new Map<string, Awaited<ReturnType<GameCenterService["inspectGameDir"]>>>();
-    for (const item of existingSnapshot) {
-      if (item.absolutePath && !discovered.some(d => d.gameDir.toLowerCase() === item.absolutePath!.toLowerCase())) {
-        refreshedExisting.set(item.id, await this.inspectGameDir(item.absolutePath, item.projectId));
-      }
-    }
-
-    return this.w.serial(async () => {
-      const state = this.ensureState();
-      const now = Date.now();
-      for (const item of discovered) {
-        let entry = this.findEntry(state.games, {
-          absolutePath: item.gameDir,
-          projectId: item.project.id,
-          gamePath: item.relPath,
-        });
-        if (!entry) {
-          entry = {
-            id: randomUUID(),
-            projectId: item.project.id,
-            projectName: item.project.name,
-            gamePath: item.relPath,
-            absolutePath: item.gameDir,
-            title: item.inspected.title || item.project.name,
-            template: item.inspected.template ?? "collector",
-            dimension: item.inspected.dimension ?? "2d",
-            orientation: item.inspected.orientation ?? "portrait",
-            stage: "design",
-            stageMode: "auto",
-            local: item.inspected.local,
-            wechat: {
-              appid: item.inspected.appid,
-              syncEnabled: true,
-              syncIntervalMinutes: state.sync.intervalMinutes || 15,
-              lastSyncStatus: "idle",
-            },
-            timeline: [],
-            createdAt: now,
-            updatedAt: now,
-          };
-          entry.stage = inferLifecycleStage(entry);
-          this.appendTimeline(entry, {
-            at: now,
-            stage: entry.stage,
-            kind: "created",
-            title: `扫描收录游戏《${entry.title}》`,
-            detail: `${item.project.name} · ${item.relPath}`,
-            source: "studio",
-          });
-          state.games.unshift(entry);
-        } else {
-          entry.projectId = item.project.id;
-          entry.projectName = item.project.name;
-          entry.gamePath = item.relPath;
-          entry.absolutePath = item.gameDir;
-          if (item.inspected.title) entry.title = item.inspected.title;
-          if (item.inspected.template) entry.template = item.inspected.template;
-          if (item.inspected.dimension) entry.dimension = item.inspected.dimension;
-          if (item.inspected.orientation) entry.orientation = item.inspected.orientation;
-          entry.local = {
-            ...item.inspected.local,
-            playtestPassed: entry.local.playtestPassed,
-            playtestAt: entry.local.playtestAt,
-            playtestFpsAvg: entry.local.playtestFpsAvg,
-          };
-          if (item.inspected.appid && (!entry.wechat.appid || (entry.wechat.appid === "touristappid" && isOfficialWechatAppId(item.inspected.appid)))) {
-            entry.wechat.appid = item.inspected.appid;
+        if (!seenDirs.has(root.rootKey)) {
+          const [cfg, hasGameJs, hasGameJson] = await Promise.all([
+            readJsonOptional(join(root.realRoot, "project.config.json")),
+            statOptional(join(root.realRoot, "game.js")),
+            statOptional(join(root.realRoot, "game.json")),
+          ]);
+          if (cfg?.compileType === "game" && hasGameJs && hasGameJson) {
+            found.push({
+              gameKey: root.rootKey,
+              projectId: root.projectId,
+              projectName: root.projectName,
+              workspaceId: root.workspaceId,
+              workspacePath: root.realRoot,
+              gameDir: root.realRoot,
+              relPath: ".",
+            });
           }
-          entry.stage = inferLifecycleStage(entry);
-          entry.updatedAt = now;
+        }
+        return found;
+      });
+
+      for (const list of perRootCandidates) {
+        for (const item of list) {
+          if (!candidatesByKey.has(item.gameKey)) {
+            candidatesByKey.set(item.gameKey, {
+              projectId: item.projectId,
+              projectName: item.projectName,
+              workspaceId: item.workspaceId,
+              workspacePath: item.workspacePath,
+              gameDir: item.gameDir,
+              relPath: item.relPath,
+            });
+          }
         }
       }
 
-      for (const entry of state.games) {
-        const refreshed = refreshedExisting.get(entry.id);
-        if (refreshed) {
-          entry.local = {
-            ...refreshed.local,
-            playtestPassed: entry.local.playtestPassed,
-            playtestAt: entry.local.playtestAt,
-            playtestFpsAvg: entry.local.playtestFpsAvg,
-          };
-          entry.stage = inferLifecycleStage(entry);
-        } else if (!entry.absolutePath) {
-          const stats = this.projectStats(entry.projectId);
-          entry.local = { ...entry.local, ...stats };
-        }
-      }
+      const discovered = await mapLimit([...candidatesByKey.values()], 6, async item => ({
+        ...item,
+        inspected: await this.inspectGameDir(item.gameDir, item.projectId, { forcePreflight }),
+      }));
 
-      await this.w.store.save();
-      return structuredClone(state.games);
-    });
+      const existingSnapshot = this.ensureState().games.map(g => ({ id: g.id, absolutePath: g.absolutePath, projectId: g.projectId }));
+      const unvisited = existingSnapshot.filter(item => item.absolutePath && !candidatesByKey.has(item.absolutePath.toLowerCase()));
+      const refreshedEntries = await mapLimit(unvisited, 6, async item => ({
+        id: item.id,
+        inspected: await this.inspectGameDir(item.absolutePath!, item.projectId, { forcePreflight }),
+      }));
+      const refreshedExisting = new Map(refreshedEntries.map(r => [r.id, r.inspected]));
+
+      const saved = await this.w.serial(async () => {
+        const state = this.ensureState();
+        const now = Date.now();
+        let dirty = false;
+
+        for (const item of discovered) {
+          let entry = this.findEntry(state.games, {
+            absolutePath: item.gameDir,
+            projectId: item.projectId,
+            gamePath: item.relPath,
+          });
+          if (!entry) {
+            entry = {
+              id: randomUUID(),
+              projectId: item.projectId,
+              projectName: item.projectName,
+              workspaceId: item.workspaceId,
+              workspacePath: item.workspacePath,
+              gamePath: item.relPath,
+              absolutePath: item.gameDir,
+              title: item.inspected.title || item.projectName,
+              template: item.inspected.template ?? "collector",
+              dimension: item.inspected.dimension ?? "2d",
+              orientation: item.inspected.orientation ?? "portrait",
+              stage: "design",
+              stageMode: "auto",
+              designBrief: item.inspected.designBrief,
+              local: item.inspected.local,
+              wechat: {
+                appid: item.inspected.appid,
+                syncEnabled: true,
+                syncIntervalMinutes: state.sync.intervalMinutes || 15,
+                lastSyncStatus: "idle",
+              },
+              timeline: [],
+              createdAt: now,
+              updatedAt: now,
+            };
+            entry.stage = inferLifecycleStage(entry);
+            this.appendTimeline(entry, {
+              at: now,
+              stage: entry.stage,
+              kind: "created",
+              title: `扫描收录游戏《${entry.title}》`,
+              detail: `${item.projectName} · ${item.relPath}`,
+              source: "studio",
+            });
+            state.games.unshift(entry);
+            dirty = true;
+          } else {
+            const nextTitle = item.inspected.title || entry.title;
+            const nextTemplate = item.inspected.template ?? entry.template;
+            const nextDimension = item.inspected.dimension ?? entry.dimension;
+            const nextOrientation = item.inspected.orientation ?? entry.orientation;
+            const nextLocal = mergePlaytestFacts(entry.local, item.inspected.local);
+            const nextAppId = (item.inspected.appid && (!entry.wechat.appid || (entry.wechat.appid === "touristappid" && isOfficialWechatAppId(item.inspected.appid))))
+              ? item.inspected.appid
+              : entry.wechat.appid;
+
+            const entryChanged =
+              entry.projectId !== item.projectId ||
+              entry.projectName !== item.projectName ||
+              entry.workspaceId !== item.workspaceId ||
+              entry.workspacePath !== item.workspacePath ||
+              entry.gamePath !== item.relPath ||
+              entry.absolutePath !== item.gameDir ||
+              entry.title !== nextTitle ||
+              entry.template !== nextTemplate ||
+              entry.dimension !== nextDimension ||
+              entry.orientation !== nextOrientation ||
+              entry.wechat.appid !== nextAppId ||
+              !localFactsEqual(entry.local, nextLocal);
+
+            entry.projectId = item.projectId;
+            entry.projectName = item.projectName;
+            entry.workspaceId = item.workspaceId;
+            entry.workspacePath = item.workspacePath;
+            entry.gamePath = item.relPath;
+            entry.absolutePath = item.gameDir;
+            entry.title = nextTitle;
+            entry.template = nextTemplate;
+            entry.dimension = nextDimension;
+            entry.orientation = nextOrientation;
+            if (!entry.designBrief?.trim() && item.inspected.designBrief) {
+              entry.designBrief = item.inspected.designBrief;
+            }
+            entry.local = nextLocal;
+            entry.wechat.appid = nextAppId;
+            const nextStage = inferLifecycleStage(entry);
+            if (entry.stage !== nextStage || entryChanged) {
+              entry.stage = nextStage;
+              entry.updatedAt = now;
+              dirty = true;
+            }
+          }
+        }
+
+        for (const entry of state.games) {
+          const refreshed = refreshedExisting.get(entry.id);
+          if (refreshed) {
+            const nextLocal = mergePlaytestFacts(entry.local, refreshed.local);
+            const factsChanged = !localFactsEqual(entry.local, nextLocal);
+            entry.local = nextLocal;
+            const nextStage = inferLifecycleStage(entry);
+            if (entry.stage !== nextStage || factsChanged) {
+              entry.stage = nextStage;
+              dirty = true;
+            }
+          } else if (!entry.absolutePath) {
+            const stats = this.projectStats(entry.projectId);
+            const nextLocal = { ...entry.local, ...stats };
+            if (!localFactsEqual(entry.local, nextLocal)) {
+              entry.local = nextLocal;
+              dirty = true;
+            }
+          }
+        }
+
+        if (dirty) await this.w.store.save();
+        return structuredClone(state.games);
+      });
+      this.lastScanAt = Date.now();
+      return saved;
+    })();
+    if (!projectId) {
+      this.scanInFlight = run;
+      try { return await run; }
+      finally { this.scanInFlight = undefined; }
+    }
+    return run;
+  }
+
+  private async readCredentialFlags(gameId: string) {
+    const now = Date.now();
+    const cached = this.credFlagsCache.get(gameId);
+    if (cached && now - cached.at < 30_000) return cached;
+    const creds = await readWechatCredentials(this.w.credentialEntry, gameId);
+    const flags = {
+      at: now,
+      hasSecret: Boolean(creds.appSecret),
+      hasAuthorizerToken: Boolean(creds.authorizerToken),
+      hasCustomToken: Boolean(creds.customToken),
+    };
+    this.credFlagsCache.set(gameId, flags);
+    return flags;
   }
 
   async listViewEntries(): Promise<{ games: GameCenterViewEntry[]; sync: GameCenterSyncConfig }> {
@@ -745,18 +1097,18 @@ export class GameCenterService {
     const views = await Promise.all(snapshot.map(async entry => {
       const stats = this.projectStats(entry.projectId);
       entry.local = { ...entry.local, ...stats };
-      const [creds, coverPreview, qrCodePreview] = await Promise.all([
-        readWechatCredentials(this.w.credentialEntry, entry.id),
-        entry.absolutePath ? resolveCoverDataUrl(entry.absolutePath) : Promise.resolve(undefined),
+      const [credFlags, coverPreview, qrCodePreview] = await Promise.all([
+        this.readCredentialFlags(entry.id),
+        entry.absolutePath ? resolveCoverDataUrl(entry.absolutePath, this.coverCache) : Promise.resolve(undefined),
         entry.wechat.experience?.qrCodeAvailable ? this.readQrDataUrl(entry.id) : Promise.resolve(undefined),
       ]);
       return {
         ...entry,
         coverPreview,
         qrCodePreview,
-        hasSecret: Boolean(creds.appSecret),
-        hasAuthorizerToken: Boolean(creds.authorizerToken),
-        hasCustomToken: Boolean(creds.customToken),
+        hasSecret: credFlags.hasSecret,
+        hasAuthorizerToken: credFlags.hasAuthorizerToken,
+        hasCustomToken: credFlags.hasCustomToken,
         stages: buildStageSummaries(entry),
       } satisfies GameCenterViewEntry;
     }));
@@ -777,8 +1129,9 @@ export class GameCenterService {
     compliance?: GameCenterComplianceState;
     source?: GameTimelineSource;
   }): Promise<GameCenterEntry> {
-    const project = input.projectId ? this.w.s.projects.find(p => p.id === input.projectId && !p.controller) : undefined;
+    let project = input.projectId ? this.w.s.projects.find(p => p.id === input.projectId && !p.controller) : undefined;
     if (input.projectId && !project) throw new Error("所选本地项目不存在");
+    let projectName = project?.name;
     let absPath: string | undefined;
     let relPath = input.gamePath?.trim() || "";
     if (project?.target.kind === "local" && relPath) {
@@ -787,6 +1140,32 @@ export class GameCenterService {
       if (!isContained(realRoot, candidate)) throw new Error("游戏目录超出了当前已关联项目");
       absPath = await realpath(candidate).catch(() => candidate);
       relPath = normalizeRel(realRoot, absPath);
+    } else if (!project && relPath && isAbsolute(relPath)) {
+      const realCandidate = await realpath(relPath).catch(() => resolve(relPath));
+      for (const p of this.w.s.projects) {
+        if (p.controller || p.target.kind !== "local") continue;
+        const realRoot = await realpath(p.target.path).catch(() => undefined);
+        if (realRoot && isContained(realRoot, realCandidate)) {
+          project = p;
+          projectName = p.name;
+          absPath = realCandidate;
+          relPath = normalizeRel(realRoot, absPath);
+          break;
+        }
+      }
+      if (!absPath) {
+        const opened = await this.w.localProjects().catch(() => []);
+        for (const ws of opened) {
+          const wsRoot = await realpath(ws.path).catch(() => undefined);
+          if (wsRoot && isContained(wsRoot, realCandidate)) {
+            projectName = ws.name;
+            absPath = realCandidate;
+            relPath = normalizeRel(wsRoot, absPath);
+            break;
+          }
+        }
+      }
+      if (!absPath) throw new Error("游戏目录不在当前 DSH 已打开的工作区或已关联项目中，请先在 DSH 打开对应目录");
     }
     const inspected = absPath ? await this.inspectGameDir(absPath, project?.id) : undefined;
 
@@ -800,6 +1179,10 @@ export class GameCenterService {
         if (input.appid !== undefined) existing.wechat.appid = input.appid.trim() || undefined;
         if (input.currentVersion !== undefined) existing.currentVersion = input.currentVersion.trim() || undefined;
         if (input.compliance) existing.compliance = { ...(existing.compliance ?? {}), ...input.compliance };
+        if (inspected) {
+          existing.local = mergePlaytestFacts(existing.local, inspected.local);
+          if (!input.stage) existing.stage = inferLifecycleStage(existing);
+        }
         if (input.stage) {
           existing.stage = input.stage;
           existing.stageMode = "manual";
@@ -812,7 +1195,7 @@ export class GameCenterService {
       const entry: GameCenterEntry = {
         id: randomUUID(),
         projectId: project?.id,
-        projectName: project?.name,
+        projectName,
         gamePath: relPath || `ideation/${input.title.trim()}`,
         absolutePath: absPath,
         title: input.title.trim(),
@@ -976,6 +1359,7 @@ export class GameCenterService {
       input.clearAuthorizerToken ||
       input.clearCustomToken
     ) {
+      this.credFlagsCache.delete(entry.id);
       await writeWechatCredentials(this.w.credentialEntry, entry.id, {
         appid: nextAppId,
         appSecret: input.appSecret,
@@ -1011,6 +1395,8 @@ export class GameCenterService {
   }
 
   async removeGame(gameId: string): Promise<void> {
+    this.credFlagsCache.delete(gameId);
+    this.qrCache.delete(gameId);
     await deleteWechatCredentials(this.w.credentialEntry, gameId);
     await rm(this.qrFilePath(gameId), { force: true }).catch(() => undefined);
     await this.w.serial(async () => {
@@ -1028,9 +1414,16 @@ export class GameCenterService {
     if (!snapshot) throw new Error("找不到指定的游戏记录");
 
     const creds = await readWechatCredentials(this.w.credentialEntry, gameId);
-    const eng = await loadStudioEngine(this.w.packageRoot);
-    const wechatCliAvailable = Boolean(eng.wechat.findWechatCli());
-    const inspected = snapshot.absolutePath ? await this.inspectGameDir(snapshot.absolutePath, snapshot.projectId) : undefined;
+    const nowCli = Date.now();
+    let wechatCliAvailable: boolean;
+    if (this.wechatCliCache && nowCli - this.wechatCliCache.at < 60_000) {
+      wechatCliAvailable = this.wechatCliCache.available;
+    } else {
+      const eng = await loadStudioEngine(this.w.packageRoot);
+      wechatCliAvailable = Boolean(eng.wechat.findWechatCli());
+      this.wechatCliCache = { at: nowCli, available: wechatCliAvailable };
+    }
+    const inspected = snapshot.absolutePath ? await this.inspectGameDir(snapshot.absolutePath, snapshot.projectId, { forcePreflight: true }) : undefined;
 
     const result = await syncWechatGameStatus({
       gameId,
@@ -1045,6 +1438,7 @@ export class GameCenterService {
 
     if (result.qrCodePng?.length) {
       await mkdir(join(this.w.store.root, "game-center"), { recursive: true, mode: 0o700 });
+      this.qrCache.delete(gameId);
       await writeFile(this.qrFilePath(gameId), result.qrCodePng, { mode: 0o600 });
     }
 
@@ -1052,12 +1446,7 @@ export class GameCenterService {
       const target = this.ensureState().games.find(g => g.id === gameId);
       if (!target) throw new Error("找不到指定的游戏记录");
       if (inspected) {
-        target.local = {
-          ...inspected.local,
-          playtestPassed: target.local.playtestPassed,
-          playtestAt: target.local.playtestAt,
-          playtestFpsAvg: target.local.playtestFpsAvg,
-        };
+        target.local = mergePlaytestFacts(target.local, inspected.local);
       }
       target.wechat = result.wechat;
       target.stage = inferLifecycleStage(target);

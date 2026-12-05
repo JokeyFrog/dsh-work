@@ -4,7 +4,8 @@ import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { renderHtml } from "./build.mjs";
 import { loadLedger, loadManifest, paths, templateDir } from "./project.mjs";
-import { StudioError } from "./util.mjs";
+import { evaluateGameQuality, inspectViewportUiInPage } from "./quality.mjs";
+import { StudioError, writeJson } from "./util.mjs";
 const RENDERS_CONTRACT = 'Sidebar thumbnails and playtest close-ups of characters drawn in code come from game.js: window.__renderSlots(size) returns { <slot>: "data:image/png;base64,…" } for slots that still hold template art (transparent PNG, size×size, one character centred), and once after load the game posts { source: "dsh-game-studio", type: "renders", renders: __renderSlots(256) } to window.parent. The voxel template builds both from MODELS; the collector template from drawCharacter(g, slot, size), the one function that draws each character for both the game and the close-ups, so a character drawn in code belongs there. A game without them shows the slot files (assets/…) in the sidebar, which is right when you drew the characters into those files.';
 const GAME_STATE_CONTRACT = `The playtest autopilot reads window.__gameState(), which must return { phase: "title" | "playing" | "won" | "lost", score, hearts, fps, hero: { x, y }, pickups: [{ x, y }], enemies: [{ x, y }], world: { w, h } } (positions in one world space; add heroOnScreen: false while the hero is out of view). It starts the round with a tap (phone) or Enter (desktop) and steers with the arrow keys. Keep this function when you rewrite game.js. A game not played by steering one hero with the arrow keys (grid, cards, aiming, rhythm, building, management) should also define window.__autoplay(state): during a playtest it is called about 10 times a second with the current __gameState() and makes one sensible move through the game's own functions (a valid swap, the first playable card, a shot at the hoop), so the playtest can play the real loop; players never trigger it, so it needs no rule or menu switch. Without it the autopilot only holds arrow keys toward the nearest pickup. Every keyboard action (steering, jump, dash, skills, cards) must also work by touch on phones: give active skills or jump/dash on-screen touch buttons bound to pointerdown (with stopPropagation), and track virtual joystick / button pointers by pointerId so one thumb can steer while the other taps a skill.`;
 const PLAYTEST_PLATFORMS = ["web", "wechat"];
@@ -131,7 +132,7 @@ async function playtest(dir, options = {}) {
       isMobile: viewport.touch,
       // Phone screenshots at 2× pixels so small UI text (cards, scores, menus) can be read without cropping;
       // real phones render at 2-3× anyway. The 960-wide landscape view is readable at 1×.
-      deviceScaleFactor: options.scale ?? (viewport.touch ? 2 : 1)
+      deviceScaleFactor: options.scale ?? (viewport.touch ? 1.25 : 1)
     });
     if (platform === "wechat" && capsuleRect) {
       await context.addInitScript(({ vw, vh, cap }) => {
@@ -192,6 +193,10 @@ async function playtest(dir, options = {}) {
           showToast: () => {
           },
           showModal: () => {
+          },
+          setInnerAudioOption: () => {
+          },
+          onAudioInterruptionEnd: () => {
           },
           showShareMenu: () => {
           },
@@ -291,7 +296,7 @@ async function playtest(dir, options = {}) {
     const started = Date.now();
     const shot = async (shotName) => {
       const file = join(runDir, `${shotName}.jpg`);
-      await page.screenshot({ path: file, type: "jpeg", quality: 75 });
+      await page.screenshot({ path: file, type: "jpeg", quality: 68 });
       report.shots.push({ name: shotName, file, mediaType: "image/jpeg" });
     };
     const read = async () => {
@@ -313,7 +318,13 @@ async function playtest(dir, options = {}) {
     }
     await page.waitForTimeout(report.charactersOnly ? 300 : 800);
     await read();
-    if (!report.charactersOnly) await shot("title");
+    if (!report.charactersOnly) {
+      report.uiAudit = {
+        title: await page.evaluate(inspectViewportUiInPage, { vw: viewport.width, vh: viewport.height, cap: capsuleRect }).catch(() => null),
+        playing: null,
+      };
+      await shot("title");
+    }
     const size = report.charactersOnly ? 384 : 256;
     const renders = await page.evaluate(`(() => {
       window.__inRenderSlots = true
@@ -433,6 +444,9 @@ async function playtest(dir, options = {}) {
       }
       const elapsedMs = typeof state.time === "number" && Number.isFinite(roundDuration) && roundDuration > 0 ? (roundDuration - state.time) * 1e3 : Date.now() - playStarted;
       if (!midTaken && elapsedMs > seconds * 500) {
+        if (report.uiAudit) {
+          report.uiAudit.playing = await page.evaluate(inspectViewportUiInPage, { vw: viewport.width, vh: viewport.height, cap: capsuleRect }).catch(() => null);
+        }
         await shot("mid");
         midTaken = true;
       }
@@ -455,9 +469,16 @@ async function playtest(dir, options = {}) {
     if (typeof state.hearts === "number") report.hearts = state.hearts;
     if (fps.length > 0) report.fps = { min: Math.min(...fps), avg: Math.round(fps.reduce((a, b) => a + b, 0) / fps.length) };
     if (state.phase === "playing") report.notes.push(`Still playing after ${seconds}s; pass rules such as {"duration": 3} to reach the end screen quickly.`);
+    if (report.uiAudit && !report.uiAudit.playing && report.phases.some((p) => p.phase === "playing")) {
+      report.uiAudit.playing = await page.evaluate(inspectViewportUiInPage, { vw: viewport.width, vh: viewport.height, cap: capsuleRect }).catch(() => null);
+    }
     const cover = report.shots.find((item) => item.name === "mid") ?? report.shots.find((item) => item.name === "title");
     if (cover) await copyFile(cover.file, paths.cover(dir)).catch(() => {
     });
+    report.passed = !report.errors.length && !report.requests.length && report.phases.some((p) => p.phase === "playing");
+    report.quality = await evaluateGameQuality({ dir, manifest, playtestReport: report });
+    report.reportPath = join(runDir, "report.json");
+    await writeJson(report.reportPath, report);
     return report;
   } catch (error) {
     if (options.signal?.aborted) throw new StudioError("Playtest was cancelled", "CANCELLED");

@@ -374,3 +374,124 @@ export function shrinkToWidth(raster, maxWidth) {
     data: resample(raster, { x: 0, y: 0, w: raster.width, h: raster.height }, maxWidth, height),
   }
 }
+
+export function isPng(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer)
+  return buf.length >= 8 && buf.subarray(0, 8).equals(PNG_SIG)
+}
+
+export function removeSolidBackdrop(raster) {
+  const { width, height, data } = raster
+  if (!width || !height) return raster
+  let borderCount = 0, borderTransparent = 0
+  const borderSamples = []
+  const sampleBorder = (x, y) => {
+    const i = (y * width + x) * 4
+    borderCount++
+    if (data[i + 3] < 240) borderTransparent++
+    else borderSamples.push([data[i], data[i + 1], data[i + 2]])
+  }
+  for (let x = 0; x < width; x++) {
+    sampleBorder(x, 0)
+    if (height > 1) sampleBorder(x, height - 1)
+  }
+  for (let y = 1; y < height - 1; y++) {
+    sampleBorder(0, y)
+    if (width > 1) sampleBorder(width - 1, y)
+  }
+  if (borderCount === 0 || borderTransparent / borderCount > 0.1 || borderSamples.length < 4) return raster
+
+  const cornerCoords = [
+    [0, 0],
+    [width - 1, 0],
+    [0, height - 1],
+    [width - 1, height - 1],
+  ]
+  const corners = cornerCoords.map(([x, y]) => {
+    const i = (y * width + x) * 4
+    return [data[i], data[i + 1], data[i + 2], data[i + 3]]
+  }).filter(c => c[3] >= 240)
+  if (corners.length < 3) return raster
+
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  let bg = null
+  for (const candidate of corners) {
+    const close = corners.filter(c => dist(c, candidate) <= 42)
+    if (close.length >= 3) {
+      bg = [
+        Math.round(close.reduce((s, c) => s + c[0], 0) / close.length),
+        Math.round(close.reduce((s, c) => s + c[1], 0) / close.length),
+        Math.round(close.reduce((s, c) => s + c[2], 0) / close.length),
+      ]
+      break
+    }
+  }
+  if (!bg) return raster
+
+  const out = new Uint8Array(data)
+  const total = width * height
+  const visited = new Uint8Array(total)
+  const queue = new Int32Array(total)
+  let head = 0, tail = 0
+  const hardThreshold = 38
+  const softThreshold = 68
+
+  const tryPush = (x, y) => {
+    const idx = y * width + x
+    if (visited[idx]) return
+    const p = idx * 4
+    if (out[p + 3] < ALPHA_SOLID) {
+      visited[idx] = 1
+      queue[tail++] = idx
+      return
+    }
+    const d = Math.hypot(out[p] - bg[0], out[p + 1] - bg[1], out[p + 2] - bg[2])
+    if (d <= hardThreshold) {
+      visited[idx] = 1
+      out[p + 3] = 0
+      queue[tail++] = idx
+    }
+  }
+
+  for (let x = 0; x < width; x++) {
+    tryPush(x, 0)
+    if (height > 1) tryPush(x, height - 1)
+  }
+  for (let y = 1; y < height - 1; y++) {
+    tryPush(0, y)
+    if (width > 1) tryPush(width - 1, y)
+  }
+
+  while (head < tail) {
+    const idx = queue[head++]
+    const x = idx % width
+    const y = (idx - x) / width
+    if (x > 0) tryPush(x - 1, y)
+    if (x + 1 < width) tryPush(x + 1, y)
+    if (y > 0) tryPush(x, y - 1)
+    if (y + 1 < height) tryPush(x, y + 1)
+  }
+
+  // Soften 1px fringe adjacent to cleared background pixels.
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x
+      if (visited[idx]) continue
+      const p = idx * 4
+      if (out[p + 3] === 0) continue
+      const touchesBg =
+        (x > 0 && visited[idx - 1]) ||
+        (x + 1 < width && visited[idx + 1]) ||
+        (y > 0 && visited[idx - width]) ||
+        (y + 1 < height && visited[idx + width])
+      if (!touchesBg) continue
+      const d = Math.hypot(out[p] - bg[0], out[p + 1] - bg[1], out[p + 2] - bg[2])
+      if (d < softThreshold) {
+        const ratio = Math.max(0, Math.min(1, (d - hardThreshold) / (softThreshold - hardThreshold)))
+        out[p + 3] = Math.min(out[p + 3], Math.round(ratio * 255))
+      }
+    }
+  }
+
+  return { width, height, data: out }
+}
