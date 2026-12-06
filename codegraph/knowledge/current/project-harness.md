@@ -72,3 +72,5 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 2026-11-19，含模型等待恢复的工作台 0.3.11 已在本机加载；真实第三方故障场景沿用[合成 CLI 回归](../history/20261119-model-wait-recovery.md)，本机部署范围见[发布验收](../../../docs/verification/2026-11-19-workbench-0311-release.md)。
 
 2026-12-06，回环代理升级为 IPv4 优先错峰解析与可配连接超时连接池，消除 `sslip.io` 双栈 `AAAA` 超时引发的周期性 HTTP 502 重试；内置 CLI 安装源与前端投影对齐 Codex **0.171.0**（新增 `sleep`、`dynamicToolCall`、`subAgentActivity`、`hookPrompt`、`mcpAppUi` 投影及 `/mcp`、`/skills`、`/diff-remote` 斜杠命令）。详见[执行契约](../../../docs/project-harness.md)与[开发记录](../history/20261206-codex-relay-dns-and-0171-alignment.md)。
+
+2026-12-06，项目 `codegraph` MCP 改为经 `scripts/codegraph/start-codegraph.mjs` 本地直启并补充 `required = true`，消除 `npx` 每次启动向镜像源发起包元数据校验超时引发的 120 秒启动失败与首步工具漏挂问题。详见[执行契约](../../../docs/project-harness.md)、[CodeGraph 说明](../../../codegraph/README.md)与[开发记录](../history/20261206-codegraph-mcp-local-launcher.md)。

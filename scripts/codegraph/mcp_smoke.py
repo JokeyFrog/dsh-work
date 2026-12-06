@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +36,7 @@ async def check(command: list[str], tool: str, arguments: dict, expected: str) -
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         await process.stdin.drain()
         listing = await exchange({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert tool in {t["name"] for t in listing["tools"]}, tool
+        assert tool in {entry["name"] for entry in listing["tools"]}, tool
         result = await exchange({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
         assert not result.get("isError"), result
         assert expected in json.dumps(result, ensure_ascii=False), "Expected source/citation absent"
@@ -51,10 +52,10 @@ async def check(command: list[str], tool: str, arguments: dict, expected: str) -
 
 
 async def main() -> None:
-    executable = ["npx", "--yes", "@colbymchenry/codegraph@1.6.0"]
+    node_bin = shutil.which("node") or "node"
     result = [
-        await check([*executable, "serve", "--mcp", "--path", str(ROOT), "--no-watch"], "codegraph_explore", {"query": "matchingPolicy", "maxFiles": 2}, "matchingPolicy"),
-        await check(["node", "scripts/codegraph/knowledge.mjs", "serve"], "codegraph_knowledge_search", {"query": "GitLab", "limit": 2}, "citation"),
+        await check([node_bin, "scripts/codegraph/start-codegraph.mjs", "serve", "--mcp", "--path", str(ROOT), "--no-watch"], "codegraph_explore", {"query": "matchingPolicy", "maxFiles": 2}, "matchingPolicy"),
+        await check([node_bin, "scripts/codegraph/knowledge.mjs", "serve"], "codegraph_knowledge_search", {"query": "GitLab", "limit": 2}, "citation"),
     ]
     output = ROOT / ".runtime/codegraph/mcp-smoke.json"
     output.parent.mkdir(parents=True, exist_ok=True)

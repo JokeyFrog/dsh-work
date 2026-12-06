@@ -169,6 +169,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
   function WarningRow({ item }: { item: { label: string; text: string; count: number } }) {
     const [open, setOpen] = React.useState(false);
     const title = item.label === "MCP 服务" ? "MCP 启动失败" : item.label;
+    const detailText = item.label === "MCP 服务" ? item.text + "\n提示：可在输入框发送 /mcp reload 重新加载并连接 MCP 服务。" : item.text;
     return React.createElement("div", { role: "status" },
       React.createElement(primitives.DisclosureRow, {
         icon: React.createElement(primitives.IconWarningOutlineRegular, { size: 14, "aria-hidden": true }),
@@ -177,7 +178,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
         collapsedContent: React.createElement("span", { style: { ...cliStatusStyle, marginInlineStart: 8,
           minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } }, item.text),
       }, React.createElement("div", { style: { ...cliStatusStyle, color: "var(--dsw-alias-label-secondary)",
-        paddingInlineStart: "calc(22px + var(--dsh-content-font-delta, 0px))", whiteSpace: "pre-wrap" } }, item.text)));
+        paddingInlineStart: "calc(22px + var(--dsh-content-font-delta, 0px))", whiteSpace: "pre-wrap" } }, detailText)));
   }
   function ConversationAdvisory({ item, kind, seq, useProjection }: any) {
     const first = useProjection("amrCodexAdvisories")?.[kind];

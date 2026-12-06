@@ -7,14 +7,14 @@
 
 ```sh
 node scripts/codegraph/bootstrap.mjs
-npx --yes @colbymchenry/codegraph@1.6.0 explore matchingPolicy
+node scripts/codegraph/start-codegraph.mjs explore matchingPolicy
 node scripts/codegraph/knowledge.mjs search GitLab
 node scripts/codegraph/knowledge.mjs read codegraph/knowledge/sources/project-source-map.md 1
 node scripts/codegraph/knowledge.mjs related codegraph/knowledge/sources/project-source-map.md
 node scripts/codegraph/knowledge.mjs audit --strict-all
 node scripts/codegraph/knowledge.mjs export
 node --test scripts/codegraph/test_*.mjs
-python3 scripts/codegraph/mcp_smoke.py
+python scripts/codegraph/mcp_smoke.py
 ```
 
 文档检索返回路径、行号、SHA-256、适用状态和引用健康；历史与提案仅在显式启用 --history 时参加检索。

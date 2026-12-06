@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "codegraph": {
-      "command": "npx",
-      "args": ["--yes", "@colbymchenry/codegraph@1.6.0", "serve", "--mcp", "--path", "."],
+      "command": "node",
+      "args": ["scripts/codegraph/start-codegraph.mjs", "serve", "--mcp", "--path", "."],
       "env": {"CODEGRAPH_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
     },
     "codegraph-knowledge": {

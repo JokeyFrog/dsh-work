@@ -274,3 +274,5 @@ HikLink 引用消息以[上下文契约](../../../docs/controller-context.md)、
 跨终端仓库匹配、旧快照迁移与人工关联依据[交接契约](../../../docs/controller-handoff.md#本地项目如何跨终端匹配)和[双终端验收](../history/20261120-controller-repo-identity.md)。
 
 2026-12-06，Codex 回环传输层双栈 DNS 超时修复及 Codex CLI 0.171.0 前后端对齐以[执行契约](../../../docs/project-harness.md)、[上游连接池](../../../src/codex-upstream-fetch.ts)、[RPC 报告命令](../../../src/codex-rpc-reports.ts)与[开发记录](../history/20261206-codex-relay-dns-and-0171-alignment.md)为准。
+
+2026-12-06，项目 `codegraph` MCP 免联网本地启动器、首轮 `required = true` 等待与活动守护进程锁兼容以[启动脚本](../../../scripts/codegraph/start-codegraph.mjs)、[初始化脚本](../../../scripts/codegraph/bootstrap.mjs)、[CodeGraph 说明](../../../codegraph/README.md)和[开发记录](../history/20261206-codegraph-mcp-local-launcher.md)为准。
