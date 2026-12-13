@@ -477,3 +477,28 @@ test('weapp-adapter patches WeChat WebAudio chaining, mute-switch bypass, compre
   const savedState = await eng.operations.readState(gameDir);
   assert.equal(savedState.wechatPreview?.appid, 'wx0123456789abcdef');
 });
+
+test('exportWechat exports openDataContext and custom projectName cleanly', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'studio-wx-odc-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const eng = await loadStudioEngine(resolve('.'));
+
+  const gameDir = join(base, 'odc-game');
+  await eng.operations.create(gameDir, { template: 'collector', title: '青池测试' });
+  const manifestPath = join(gameDir, 'game.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.projectName = 'qingchi-test-pkg';
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  await mkdir(join(gameDir, 'openDataContext'), { recursive: true });
+  await writeFile(join(gameDir, 'openDataContext', 'index.js'), 'wx.onMessage(() => {});\n');
+
+  const first = await eng.operations.exportWechat(gameDir);
+  const wxGameJson = JSON.parse(await readFile(join(first.outDir, 'game.json'), 'utf8'));
+  const wxCfg = JSON.parse(await readFile(join(first.outDir, 'project.config.json'), 'utf8'));
+  assert.equal(wxGameJson.openDataContext, 'openDataContext');
+  assert.equal(wxCfg.projectname, 'qingchi-test-pkg');
+  assert.ok((await readFile(join(first.outDir, 'openDataContext', 'index.js'), 'utf8')).includes('onMessage'));
+
+  const second = await eng.operations.exportWechat(gameDir);
+  assert.equal(second.outDir, first.outDir);
+});

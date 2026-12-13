@@ -9,7 +9,7 @@ import { readJson, sha256, StudioError, writeFileAtomic, writeJson } from './uti
 const LIMIT = 4 * 1024 * 1024
 const INDEX = '.studio-engine-export.json'
 const json = x => JSON.stringify(x,null,2)+'\n'
-const validOutput = f => ['game.js','game.json','project.config.json','weapp-adapter.js','js/core-game.js','js/game-assets.js','js/three.js'].includes(f) || /^images\/[A-Za-z][A-Za-z0-9_]{0,31}\.(?:png|jpe?g|webp)$/u.test(f)
+const validOutput = f => ['game.js','game.json','project.config.json','weapp-adapter.js','js/core-game.js','js/game-assets.js','js/three.js'].includes(f) || /^images\/[A-Za-z][A-Za-z0-9_]{0,31}\.(?:png|jpe?g|webp)$/u.test(f) || /^openDataContext\/[A-Za-z0-9_/-]+\.(?:js|json|png|jpe?g|webp)$/u.test(f)
 async function existingFiles(root, prefix='') {
   const result = new Map()
   if (!await statOptional(root)) return result
@@ -70,8 +70,21 @@ export async function exportWechat(dir, options = {}) {
   files.set('js/game-assets.js',pre+'window.GAME = '+json({title:m.title,rules:m.rules,slots,assets,isWeChatMiniGame:true}).trim()+';\nwindow.GAME.safeArea = window.__wxSafeArea;\n__wxRoot.GAME = window.GAME;\n')
   files.set('js/core-game.js',pre+(usesThree?'var THREE = __wxRoot.THREE || window.THREE;\n':'')+core+'\n')
   files.set('game.js',notice+"try {\n  require('./weapp-adapter.js');\n"+(usesThree ? "  require('./js/three.js');\n" : '')+"  require('./js/game-assets.js');\n  require('./js/core-game.js');\n} catch (err) {\n  console.error('[启动失败]', err);\n  if (typeof wx !== 'undefined' && wx.showModal) wx.showModal({ title: '启动失败', content: String(err.message || err).slice(0, 250), showCancel: false });\n  throw err;\n}\n")
-  files.set('game.json',json({deviceOrientation:orientation,showStatusBar:false}))
-  files.set('project.config.json',json({...existingCfg,description:m.title,compileType:'game',projectname:existingCfg.projectname ?? basename(dir),libVersion:existingCfg.libVersion ?? '3.5.8',setting:{urlCheck:true,es6:false,minified:true,...existingCfg.setting},appid,packOptions:{...existingCfg.packOptions,ignore:[...(Array.isArray(existingCfg.packOptions?.ignore)?existingCfg.packOptions.ignore.filter(i=>i?.value!==INDEX):[]),{type:'file',value:INDEX}]}}))
+  const openDataRoot = join(dir, 'openDataContext')
+  let hasOpenDataContext = false
+  if (await statOptional(join(openDataRoot, 'index.js'))) {
+    const odcFiles = await existingFiles(openDataRoot, 'openDataContext/')
+    for (const [rel, absPath] of odcFiles) {
+      if (!validOutput(rel)) continue
+      files.set(rel, await readFile(absPath))
+      hasOpenDataContext = true
+    }
+  }
+  const wxGameJson = { deviceOrientation: orientation, showStatusBar: false }
+  if (hasOpenDataContext) wxGameJson.openDataContext = 'openDataContext'
+  files.set('game.json', json(wxGameJson))
+  const resolvedProjectName = (typeof m.projectName === 'string' && m.projectName.trim()) ? m.projectName.trim() : (existingCfg.projectname ?? basename(dir))
+  files.set('project.config.json',json({...existingCfg,description:m.title,compileType:'game',projectname:resolvedProjectName,libVersion:existingCfg.libVersion ?? '3.5.8',setting:{urlCheck:true,es6:false,minified:true,...existingCfg.setting},appid,packOptions:{...existingCfg.packOptions,ignore:[...(Array.isArray(existingCfg.packOptions?.ignore)?existingCfg.packOptions.ignore.filter(i=>i?.value!==INDEX):[]),{type:'file',value:INDEX}]}}))
   // Detect collisions / user edits before writing anything. Leave DevTools private files alone.
   const breakdown = {codeBytes:0,imageBytes:0,otherBytes:0}
   for (const [rel,path] of oldFiles) {

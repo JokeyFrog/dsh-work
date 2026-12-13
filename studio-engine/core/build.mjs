@@ -17,7 +17,7 @@ const CSP = [
   "connect-src 'none'",
   "form-action 'none'"
 ].join("; ");
-const STYLE = "html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;background:#000;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}";
+const STYLE = "html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;background:#000;color:#eef1f6;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}";
 const RUNTIME_FILES = {
   // Built by scripts/build.mjs; resolves from src/, lib/, and plugins/game-studio/scripts/.
   three: [

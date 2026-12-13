@@ -3,6 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 // Local screening of an exported/native directory; never execute the game on the DSH host.
 export const packageBudget = 4 * 1024 * 1024;
+export const PLAYABLE_FRAME_CSP =
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 type Status = 'pass' | 'warn' | 'fail';
 export type Check = { label: string; status: Status; detail: string };
 const ignored = new Set(['.git', 'node_modules', '.DS_Store', 'project.private.config.json']);

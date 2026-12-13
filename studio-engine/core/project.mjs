@@ -46,7 +46,7 @@ async function inspect(path, recursive) {
 export async function guardProject(dir) {
   if (resolve(dir) === parse(resolve(dir)).root) throw new StudioError('请选择项目目录而非磁盘根目录。', 'UNSAFE_PATH')
   await inspect(dir, false)
-  for (const name of ['game.js', 'game.json', 'assets', '.studio', 'wx-minigame', 'dist', 'exports']) await inspect(join(dir, name), true)
+  for (const name of ['game.js', 'game.json', 'assets', 'openDataContext', '.studio', 'wx-minigame', 'dist', 'exports']) await inspect(join(dir, name), true)
 }
 export function validateManifest(m) {
   if (!isObject(m) || m.schema !== 1 || !templates.includes(m.template) || typeof m.title !== 'string' || !m.title.trim() || m.title.length > 160 || !isObject(m.rules) || !isObject(m.slots)) throw new StudioError('不是有效的 Studio schema:1 game.json（检查 template、title、slots 与 rules）。', 'BAD_MANIFEST')

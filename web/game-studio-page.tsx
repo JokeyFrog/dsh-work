@@ -114,9 +114,11 @@ export function GameStudioPage({
   // Step 2: Craft, live preview, playtest, assets
   const [buildNote, setBuildNote] = useState("");
   const [restoreVersion, setRestoreVersion] = useState<number>(1);
-  const [liveHtml, setLiveHtml] = useState("");
+  const [liveUrl, setLiveUrl] = useState("");
   const [liveKey, setLiveKey] = useState(0);
+  const [liveError, setLiveError] = useState("");
   const [playingLive, setPlayingLive] = useState(false);
+  const liveFrameRef = useRef<HTMLIFrameElement>(null);
   const [activeSlot, setActiveSlot] = useState("");
   const [assetPrompt, setAssetPrompt] = useState("");
   const [playtestShots, setPlaytestShots] = useState<Record<string, string>>();
@@ -145,7 +147,8 @@ export function GameStudioPage({
 
   useEffect(() => {
     setPlayingLive(false);
-    setLiveHtml("");
+    setLiveUrl("");
+    setLiveError("");
     setPlaytestShots(undefined);
     setPlaytestSummary("");
     setReport(undefined);
@@ -191,10 +194,27 @@ export function GameStudioPage({
     finally { if (alive.current) setBusy(""); }
   };
 
+  useEffect(() => {
+    if (!playingLive) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== liveFrameRef.current?.contentWindow) return;
+      if (event.data?.source === "dsh-game-studio" && event.data?.type === "error" && typeof event.data?.message === "string") {
+        setLiveError(event.data.message);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [playingLive]);
+
   const loadLivePreview = async (gamePath: string) => {
-    const res = await api<{ html: string; bytes: number }>("game-studio/playable", { projectId: project!.id, gamePath });
+    const res = await api<{ url: string; bytes: number }>("game-studio/playable", {
+      projectId: project!.id,
+      gamePath,
+      metaOnly: true,
+    });
     if (alive.current) {
-      setLiveHtml(res.html);
+      setLiveUrl(res.url);
+      setLiveError("");
       setLiveKey(k => k + 1);
       setPlayingLive(true);
     }
@@ -693,12 +713,12 @@ export function GameStudioPage({
                   </>}
                 </div>
 
-                {playingLive && liveHtml && (
+                {playingLive && liveUrl && (
                   <div className="studio-live-stage">
                     <div className="studio-live-bar">
                       <span>实时沙箱试玩（禁止外部联网 · 模拟触控交互）</span>
                       <div className="studio-buttons">
-                        <button type="button" onClick={() => setLiveKey(k => k + 1)}>
+                        <button type="button" onClick={() => { setLiveError(""); setLiveKey(k => k + 1); }}>
                           <RotateCcw size={13} aria-hidden="true" />重开一局
                         </button>
                         <button type="button" disabled={!!busy} onClick={() => void runAction("export-html", async () => {
@@ -707,12 +727,19 @@ export function GameStudioPage({
                         })}><Download size={13} aria-hidden="true" />下载 HTML</button>
                       </div>
                     </div>
+                    {liveError && (
+                      <div className="studio-banner error" role="alert">
+                        <AlertTriangle size={15} aria-hidden="true" />
+                        <span>试玩运行异常：{liveError}</span>
+                      </div>
+                    )}
                     <div className={"studio-live-frame " + (game.orientation === "landscape" ? "landscape" : "portrait")}>
                       <iframe
+                        ref={liveFrameRef}
                         key={liveKey}
                         title={`实时试玩：${game.title}`}
                         sandbox="allow-scripts"
-                        srcDoc={liveHtml}
+                        src={`${liveUrl}&v=${liveKey}`}
                       />
                     </div>
                   </div>

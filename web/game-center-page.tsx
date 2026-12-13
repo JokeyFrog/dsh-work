@@ -167,6 +167,8 @@ export function GameCenterPage({
   const [liveUrl, setLiveUrl] = useState("");
   const [liveMeta, setLiveMeta] = useState<{ bytes?: number; buildId?: string; orientation?: "portrait" | "landscape" }>({});
   const [liveKey, setLiveKey] = useState(0);
+  const [liveError, setLiveError] = useState("");
+  const liveFrameRef = useRef<HTMLIFrameElement>(null);
 
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -238,7 +240,20 @@ export function GameCenterPage({
   useEffect(() => {
     setPlayingLive(false);
     setLiveUrl("");
+    setLiveError("");
   }, [selected?.id]);
+
+  useEffect(() => {
+    if (!playingLive) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== liveFrameRef.current?.contentWindow) return;
+      if (event.data?.source === "dsh-game-studio" && event.data?.type === "error" && typeof event.data?.message === "string") {
+        setLiveError(event.data.message);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [playingLive]);
 
   useEffect(() => {
     if (!selected) return;
@@ -268,6 +283,7 @@ export function GameCenterPage({
     if (!alive.current) return;
     setLiveUrl(res.url);
     setLiveMeta({ bytes: res.bytes, buildId: res.buildId, orientation: res.orientation });
+    setLiveError("");
     setLiveKey(k => k + 1);
     setPlayingLive(true);
   };
@@ -651,16 +667,22 @@ export function GameCenterPage({
                     </span>
                   </div>
                   <div className="studio-buttons">
-                    <button onClick={() => setLiveKey(k => k + 1)}>
+                    <button onClick={() => { setLiveError(""); setLiveKey(k => k + 1); }}>
                       <RotateCcw size={13} aria-hidden="true" />重开一局
                     </button>
-                    <button onClick={() => setPlayingLive(false)}>
+                    <button onClick={() => { setLiveError(""); setPlayingLive(false); }}>
                       <Square size={13} aria-hidden="true" />收起
                     </button>
                   </div>
                 </div>
+                {liveError && (
+                  <div className="studio-banner error" role="alert">
+                    <AlertCircle size={15} aria-hidden="true" />
+                    <span>试玩运行异常：{liveError}</span>
+                  </div>
+                )}
                 <div className={"gc-player-frame " + ((liveMeta.orientation ?? selected.orientation) === "landscape" ? "landscape" : "portrait")}>
-                  <iframe key={liveKey} sandbox="allow-scripts" src={`${liveUrl}?v=${liveKey}`} title={`试玩：${selected.title}`} />
+                  <iframe ref={liveFrameRef} key={liveKey} sandbox="allow-scripts" src={`${liveUrl}?v=${liveKey}`} title={`试玩：${selected.title}`} />
                 </div>
               </section>
             )}

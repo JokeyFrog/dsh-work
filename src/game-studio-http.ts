@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 import type { Workbench } from './workbench.js';
-import { builtHtml, preflightWechat } from './game-preflight.js';
+import { builtHtml, PLAYABLE_FRAME_CSP, preflightWechat } from './game-preflight.js';
 import { loadStudioEngine } from './studio-engine-loader.js';
 import { resolveStudioImageConfig, type StudioImageConfig } from './studio-image-config.js';
 
@@ -107,11 +107,39 @@ export async function studioExample(path: string, root: string, res: ServerRespo
   try {
     const content = await readFile(join(root, 'dist', `${demo}.html`));
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader(
-      'Content-Security-Policy',
-      "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
-    );
+    res.setHeader('Content-Security-Policy', PLAYABLE_FRAME_CSP);
     res.end(content);
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
+  return true;
+}
+
+export async function studioPlayableFrame(w: Workbench, reqUrl: string, res: ServerResponse) {
+  const url = new URL(reqUrl, 'http://localhost');
+  const path = url.pathname.replace(/^\/amr-test-work(?=\/|$)/, '/hikwork');
+  if (path !== '/hikwork/studio-playable') return false;
+  try {
+    w.requireLogin();
+    const projectId = url.searchParams.get('projectId')?.trim() ?? '';
+    const gamePath = url.searchParams.get('gamePath')?.trim() || undefined;
+    if (!projectId || projectId.length > 200 || (gamePath && gamePath.length > 300)) {
+      throw Error('试玩参数无效。');
+    }
+    const owner = w.s.account;
+    const project = w.s.projects.find(p => p.id === projectId && !p.controller);
+    if (!owner || project?.target.kind !== 'local') throw Error('请选择当前工作台已关联的本地小游戏项目。');
+    const target = project.target;
+    await w.validateTarget(target);
+    const { gameDir } = await resolveProjectGameDir(target.path, gamePath);
+    const result = await builtHtml(gameDir);
+    if (owner !== w.s.account || !w.s.projects.includes(project) || target !== project.target) {
+      throw Error('项目已变更，请刷新后重试。');
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Security-Policy', PLAYABLE_FRAME_CSP);
+    res.end(result.html);
   } catch {
     res.writeHead(404);
     res.end();
@@ -166,11 +194,14 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     return result;
   }
   if (route === 'game-studio/playable') {
-    const v = baseSchema.strict().parse(raw);
+    const v = baseSchema.extend({ metaOnly: z.boolean().optional() }).strict().parse(raw);
     const { gameDir } = await resolveProjectGameDir(target.path, v.gamePath);
     const result = await builtHtml(gameDir);
     ensureSameProject();
-    return result;
+    const qs = new URLSearchParams({ projectId: v.projectId });
+    if (v.gamePath) qs.set('gamePath', v.gamePath);
+    const url = `./studio-playable?${qs.toString()}`;
+    return v.metaOnly ? { bytes: result.bytes, url } : { ...result, url };
   }
 
   const eng = await loadStudioEngine(packageRoot);

@@ -126,6 +126,28 @@ test('Work admission precedes game routes; kits, embedded demos and project file
 
   const built = await post('build', { projectId: 'game', gamePath: 'lantern', note: '第二版' });
   assert.equal(built.status, 200);
+
+  // Studio playable API and sandboxed frame route (avoids parent CSP blocking srcDoc inline scripts)
+  const playableMeta = await post('playable', { projectId: 'game', gamePath: 'lantern', metaOnly: true });
+  assert.equal(playableMeta.status, 200);
+  const playableMetaJson = await playableMeta.json();
+  assert.equal(playableMetaJson.html, undefined);
+  assert.ok(playableMetaJson.bytes > 0);
+  assert.equal(playableMetaJson.url, './studio-playable?projectId=game&gamePath=lantern');
+  const playableFull = await post('playable', { projectId: 'game', gamePath: 'lantern' });
+  assert.equal(playableFull.status, 200);
+  const playableFullJson = await playableFull.json();
+  assert.equal(playableFullJson.url, playableMetaJson.url);
+  assert.match(playableFullJson.html, /提灯测试/);
+  assert.equal((await fetch(url + 'studio-playable?projectId=game&gamePath=lantern')).status, 403);
+  const studioFrame = await fetch(url + 'studio-playable?projectId=game&gamePath=lantern&v=1', { headers: { Authorization: 'owner' } });
+  assert.equal(studioFrame.status, 200);
+  assert.match(studioFrame.headers.get('Content-Security-Policy')!, /sandbox allow-scripts;.*script-src 'unsafe-inline'.*font-src data:/);
+  assert.match(await studioFrame.text(), /提灯测试/);
+  assert.equal((await fetch(url + 'studio-playable?projectId=game&gamePath=..%2Foutside', { headers: { Authorization: 'owner' } })).status, 404);
+  opened = false;
+  assert.equal((await fetch(url + 'studio-playable?projectId=game&gamePath=lantern', { headers: { Authorization: 'owner' } })).status, 404);
+  opened = true;
   const exported = await post('export', { projectId: 'game', gamePath: 'lantern' });
   assert.equal(exported.status, 200);
   assert.match((await exported.json()).html, /提灯测试/);

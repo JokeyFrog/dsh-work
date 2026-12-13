@@ -3,7 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
-import { builtHtml } from "./game-preflight.js";
+import { builtHtml, PLAYABLE_FRAME_CSP } from "./game-preflight.js";
 import { loadStudioEngine } from "./studio-engine-loader.js";
 import type { Workbench } from "./workbench.js";
 
@@ -70,10 +70,7 @@ export async function gameCenterPlayableFrame(w: Workbench, path: string, res: S
     w.requireLogin();
     const { result } = await loadPlayableForGame(w, id);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader(
-      "Content-Security-Policy",
-      "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
-    );
+    res.setHeader("Content-Security-Policy", PLAYABLE_FRAME_CSP);
     res.end(result.html);
   } catch {
     res.writeHead(404);

@@ -2,7 +2,7 @@ import { hostPlatform } from "./host-platform.js";
 import { memoryRoute } from "./memory-http.js";
 import { gameLibraryRoute } from "./game-library.js";
 import { gameCenterPlayableFrame, gameCenterRoute } from "./game-center-http.js";
-import { studioDownload, studioExample, studioOperation } from "./game-studio-http.js";
+import { studioDownload, studioExample, studioOperation, studioPlayableFrame } from "./game-studio-http.js";
 import { unseenTodoCount } from "./work-progress.js";
 import { navigationProjects } from "./navigation.js";
 import { workSnapshot, createSnapshotResponder } from "./work-snapshot.js";
@@ -81,6 +81,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
     }
     if (req.method === 'GET' && path.startsWith('/hikwork/examples/') && await studioExample(path, packageRoot, res)) return;
     if (req.method === 'GET' && path.startsWith('/hikwork/playable/') && await gameCenterPlayableFrame(workbench, path, res)) return;
+    if (req.method === 'GET' && path === '/hikwork/studio-playable' && await studioPlayableFrame(workbench, req.url ?? '/', res)) return;
     if (!path.startsWith("/hikwork/api/")) {
       const asset =
         path === "/hikwork/" || path === "/hikwork"

@@ -204,6 +204,11 @@ async function playtest(dir, options = {}) {
           },
           onShareTimeline: () => {
           },
+          shareAppMessage: () => {
+          },
+          setUserCloudStorage: (opts) => {
+            try { opts?.success?.({}); } catch {}
+          },
           createInnerAudioContext: () => ({
             src: "",
             loop: false,
