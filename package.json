@@ -14,8 +14,6 @@
     "lib",
     "dist",
     "studio-engine",
-    "vendor/codex/LICENSE",
-    "vendor/codex/NOTICE",
     "templates/wechat-minigame",
     "agent",
     "docs",

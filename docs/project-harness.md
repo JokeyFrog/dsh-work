@@ -1,10 +1,18 @@
 ---
 status: current
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 # 项目执行底座
 
 2026-11-28：本仓 Codex 接入以当前源码和本文为准。DSH 保留原生执行；外部 CLI 仅接入 Codex，使用同一 app-server 驱动处理对话、任务和工作台素材生成。旧版本记录仅用于追溯。
+
+## 零模板提示词隔离与 0.171.0 缺口补齐（2026-12-12）
+
+移除插件旧内置静态模型提示词模板，改为由 `src/codex-model-catalog.ts` 在隔离空 `CODEX_HOME` 与空工作目录中对本机实际安装的 Codex CLI 一次性提取并按二进制指纹（路径、大小、修改时间）缓存原生 `base_instructions` 与并行工具能力，使发送给上游 Responses API 的系统指令与裸 CLI 启动逐字节一致，同时支持 `none` 至 `ultra` 全量思考等级与 DSH 上下文窗口映射。
+
+`src/codex-harness.ts` 在启动参数层显式传入 `developer_instructions=""`、`project_doc_fallback_filenames=[]` 及上述原生模型目录，并在线程创建、恢复与分叉时固定原生 `baseInstructions`，拦截本机或外部工具写入 `config.toml` 的 `model_catalog_json`、`model_instructions_file`、`instructions`、`developer_instructions` 与非 `AGENTS.md` 回退规则文件；`src/codex-input.ts` 与 `src/dsh.ts` 进一步拦截无标记 `<system-reminder>` 块、模型切换通知、空继续脉冲、非用户 `source.form` 及 Codex 附图上的 DSH 缩略图 UI 提示语。
+
+补齐四项协议与前端对接缺口：DSH 输入框 `/` 技能菜单插入的 `/skill-name` 在 `turn/start` 与 `turn/steer` 前按 `skills/list` 自动解析为原生 `{ type: "skill", name, path }` 输入项；未收到 `collaborationMode` 事件时通过 `thread/settings/update` 的顶层 `effort` 直接恢复默认思考等级；`src/codex-projection-key.ts` 与 `src/codex-mirror.ts` 将 `configWarning`（如未信任工作区导致项目 MCP 跳过）、`windows/worldWritableWarning` 与 `guardianWarning` 投影为可见告警；`src/codex-chat-state.ts` 与 `src/codex-header.ts` 实时同步 `item/commandExecution/terminalInteraction`（PTY 输入）与 `item/reasoning/summaryPartAdded`。
 
 ## 上游连接韧性与 0.171.0 协议对齐（2026-12-06）
 

@@ -445,7 +445,7 @@ export class DshHost implements Host {
     this.results.set(sessionId, { state: "queued" });
     return sessionId;
   }
-  private async prompt(sessionId: string, text: string, requestId: string, images: WorkerImage[] = []) {
+  private async prompt(sessionId: string, text: string, requestId: string, images: WorkerImage[] = [], rawImages = false) {
     text = this.loginRedactions.mask(text);
     const watcher = this.watchers.get(sessionId);
     if (this.controllerSessions.has(sessionId)) this.internalPrompts.add(requestId);
@@ -457,7 +457,7 @@ export class DshHost implements Host {
           mode: "followup",
           clientTimeZone: "Asia/Shanghai",
           content: [{ type: "text", text }, ...images.flatMap((image, index) => [
-            { type: "text", text: `本条消息上方的第 ${index + 1} 张图片对应来源消息 ${image.sourceId}。点击缩略图可查看原图。` },
+            ...(rawImages ? [] : [{ type: "text", text: `本条消息上方的第 ${index + 1} 张图片对应来源消息 ${image.sourceId}。点击缩略图可查看原图。` }]),
             { type: "image", data: Buffer.from(image.bytes).toString("base64"), mediaType: image.mime, name: image.name },
           ])],
         },
@@ -527,7 +527,7 @@ export class DshHost implements Host {
         }
         else if (harness !== "codex") this.ctx.agents.get(id).ctx.tools.restrict({ allow: ["read", "glob", "grep"] });
       }
-      await this.prompt(id, prompt, requestId, images);
+      await this.prompt(id, prompt, requestId, images, harness === "codex");
       return id;
     } catch (error) {
       if (this.owned.has(id)) await this.rejectStart(id, error);

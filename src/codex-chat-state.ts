@@ -68,6 +68,12 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item.progress = p.message;
   } else if (event.method === "amr/plan-completed") {
     status = "settled";
+  } else if (event.method === "item/reasoning/summaryPartAdded") {
+    item.type = "reasoning";
+    const parts = [...(item.summary ?? [])];
+    const index = p.summaryIndex ?? 0;
+    parts[index] ??= "";
+    item.summary = parts;
   } else if (event.method === "item/reasoning/summaryTextDelta" || event.method === "item/reasoning/textDelta") {
     item.type = "reasoning";
     const key = event.method.includes("summary") ? "summary" : "content";
@@ -78,6 +84,9 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
   } else if (event.method === "item/commandExecution/outputDelta") {
     item.type = "commandExecution";
     item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta;
+  } else if (event.method === "item/commandExecution/terminalInteraction") {
+    item.type = "commandExecution";
+    if (typeof p.stdin === "string" && p.stdin) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.stdin;
   } else if (event.method === "amr/media") {
     item.preview = p.image;
   } else if (event.method === "amr/settled") {

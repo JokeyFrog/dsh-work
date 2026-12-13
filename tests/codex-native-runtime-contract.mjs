@@ -2,7 +2,6 @@ import { stockCodexTurn } from "./stock-codex-turn.mjs";
 // Real CLI harness preservation: native tools, skills/MCP, live terminal and persistent thread.
 // Synthetic model and local fixtures only; no user Codex home, live account or business tool.
 import assert from "node:assert/strict";
-import template from "../vendor/codex/model-template.json" with { type: "json" };
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -171,7 +170,7 @@ try{
  assert.equal((await current.list()).rows[0]?.status, "killed");
  baseline=true;await directBaseline();
  assert.ok(stockInstructions);
- assert.equal(pluginInstructions.trim(),template.base_instructions.trim(),"DSH models use the bundled CLI instructions");
+ assert.equal(pluginInstructions.trim(),stockInstructions.trim(),"DSH models use the installed Codex CLI exact native instructions without any DSH template override");
  // The CLI describes picker-visible models inside its native spawn_agent tool.
  for(const group of baselineCatalog) {
    for(const tool of group.tools ?? [group]) {

@@ -48,11 +48,32 @@ export class CodexMirror {
       const params = event.params ?? {};
       const startup = event.method === "mcpServer/startupStatus/updated";
       if (startup && params.status !== "failed") return;
-      const text = startup ? [params.name, params.error ?? "MCP 服务启动失败"].filter(Boolean).join(" · ")
-        : event.method === "autoApprovalReview/strictReviewRequired" ? "此操作需要严格权限审查。" : params.message;
+      const worldWritableText = Array.isArray(params.samplePaths) && params.samplePaths.length
+        ? "检测到全局可写目录：" + params.samplePaths.slice(0, 3).join("、") + (Number(params.extraCount) > 0 ? ` 等（另 ${params.extraCount} 项）` : "")
+        : params.failedScan ? "Windows 目录权限扫描未完成" : "";
+      const text = startup
+        ? [params.name, params.error ?? "MCP 服务启动失败"].filter(Boolean).join(" · ")
+        : event.method === "configWarning"
+          ? [params.path, params.summary, params.details].filter(Boolean).join(" · ")
+          : event.method === "windows/worldWritableWarning"
+            ? worldWritableText
+            : event.method === "autoApprovalReview/strictReviewRequired"
+              ? "此操作需要严格权限审查。"
+              : params.message;
       if (typeof text !== "string" || !text.trim()) return;
+      const label = startup
+        ? "MCP 服务"
+        : event.method === "configWarning"
+          ? "配置告警"
+          : event.method === "windows/worldWritableWarning"
+            ? "沙箱权限告警"
+            : event.method === "guardianWarning"
+              ? "安全审查告警"
+              : event.method === "warning"
+                ? "Codex 提醒"
+                : "权限提醒";
       event = { method: "amr/warning", params: { warningId: randomUUID(), threadId: params.threadId ?? null,
-        text: codexDiagnostic(text, this.secrets, 4096), label: startup ? "MCP 服务" : event.method === "warning" ? "Codex 提醒" : "权限提醒" } };
+        text: codexDiagnostic(text, this.secrets, 4096), label } };
     }
     const p = event.params ?? {};
     const metrics = this.metrics.accept(event);

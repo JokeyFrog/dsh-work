@@ -5,7 +5,8 @@ import { createInterface } from "node:readline";
 export async function stockCodexTurn({ executable, cwd, home, baseURL, key, model, prompt, effort, sandbox = "workspace-write" }) {
   const provider = '{ name = "fixture", base_url = ' + JSON.stringify(baseURL) +
     ', wire_api = "responses", env_key = "FIXTURE_BASELINE_KEY", requires_openai_auth = false, supports_websockets = false }';
-  const child = spawn(executable, ["app-server", "--listen", "stdio://", "-c", 'model_provider="amr_dsh"',
+  const script = /\.(?:m?js|cjs)$/i.test(executable);
+  const child = spawn(script ? process.execPath : executable, [...(script ? [executable] : []), "app-server", "--listen", "stdio://", "-c", 'model_provider="amr_dsh"',
     "-c", "model=" + JSON.stringify(model), "-c", "model_context_window=131072", "-c", "model_providers.amr_dsh=" + provider],
     { cwd, env: { ...process.env, CODEX_HOME: home, FIXTURE_BASELINE_KEY: key }, stdio: "pipe" });
   const pending = new Map();

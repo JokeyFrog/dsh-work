@@ -12,7 +12,10 @@ const tail = (text: string) => text.length > 4096 ? "…" + text.slice(-4095) : 
 
 function fold(state: Header, event: any, childId: string | undefined, time: number): Header {
   const p = event.params ?? {}, item = p.item;
-  if (["item/started", "item/completed"].includes(event.method) && item?.source === "unifiedExecStartup" && item.processId) {
+  if (
+    (["item/started", "item/completed"].includes(event.method) && item?.source === "unifiedExecStartup" && item.processId) ||
+    (event.method === "item/commandExecution/terminalInteraction" && p.processId)
+  ) {
     state = { ...state, terminalRevision: state.terminalRevision + 1 };
   }
   const update = (id: string, patch: Partial<HeaderChild>) => {

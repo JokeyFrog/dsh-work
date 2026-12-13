@@ -24,6 +24,24 @@ export type CodexRun = (() => void) & {
   threadId: string;
   settled: Promise<void>;
 };
+const builtinSlashCommands = new Set(["review", "compact", "mcp", "skills", "diff-remote"]);
+function extractDshSlashSkillNames(items: Record<string, unknown>[]): string[] {
+  const combined = items
+    .filter(item => item.type === "text" && typeof item.text === "string")
+    .map(item => item.text as string)
+    .join("\n");
+  if (!combined.includes("/")) return [];
+  const names = new Set<string>();
+  const pattern = /(?:^|\s)\/([a-zA-Z0-9][a-zA-Z0-9._:-]{0,63})(?=\s|$|[，。！？、；：,.!?;:])/g;
+  for (const match of combined.matchAll(pattern)) {
+    const name = match[1]!;
+    if (builtinSlashCommands.has(name)) continue;
+    // Skip if already invoked via Codex native $skill syntax in the same turn.
+    if (combined.includes("$" + name)) continue;
+    names.add(name);
+  }
+  return [...names];
+}
 function textAndImages(prompt: string, images: WorkerImage[]) {
   return [
     {type: "text", text: prompt, text_elements: []},
@@ -194,6 +212,8 @@ export class CodexHarness {
     }, initial.memory);
     const config: Record<string, unknown> = {
       model_provider: "amr_dsh", model: initial.model.model, model_context_window: contextWindow,
+      developer_instructions: "",
+      project_doc_fallback_filenames: [],
       "model_providers.amr_dsh": {
         name: "DSH Responses", base_url: relay.url, wire_api: "responses",
         env_key: "AMR_CODEX_RELAY_TOKEN", requires_openai_auth: false,
@@ -216,7 +236,7 @@ export class CodexHarness {
     let child: ChildProcessWithoutNullStreams;
     let catalog: Awaited<ReturnType<typeof writeCodexModelCatalog>> | undefined;
     try {
-      catalog = await writeCodexModelCatalog(initial.model);
+      catalog = await writeCodexModelCatalog(initial.model, { launch, cacheRoot: initial.root });
       initial.signal?.throwIfAborted();
       config.model_catalog_json = catalog.path;
       const args = Object.entries(config).flatMap(([k, v]) => ["-c", k + "=" + toml(v)]);
@@ -251,6 +271,40 @@ export class CodexHarness {
     const pending = new Map<number, Pending>();
     const interactions = new Map<string | number, AbortController>();
     const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
+    const skillCache = new Map<string, Map<string, string>>();
+    const resolveSlashSkills = async (cwd: string, items: Record<string, unknown>[]) => {
+      const candidates = extractDshSlashSkillNames(items);
+      if (!candidates.length) return items;
+      let known = skillCache.get(cwd);
+      if (!known) {
+        known = new Map<string, string>();
+        try {
+          const response = await request("skills/list", { cwds: [cwd] }, 5000);
+          for (const entry of response?.data ?? []) {
+            for (const skill of entry?.skills ?? []) {
+              if (skill?.enabled !== false && typeof skill?.name === "string" && typeof skill?.path === "string") {
+                known.set(skill.name, skill.path);
+              }
+            }
+          }
+          skillCache.set(cwd, known);
+        } catch {
+          return items;
+        }
+      }
+      const existing = new Set(
+        items.filter(item => item.type === "skill" && typeof item.name === "string").map(item => item.name as string),
+      );
+      const additions: Record<string, unknown>[] = [];
+      for (const name of candidates) {
+        const path = known.get(name);
+        if (path && !existing.has(name)) {
+          existing.add(name);
+          additions.push({ type: "skill", name, path });
+        }
+      }
+      return additions.length ? [...items, ...additions] : items;
+    };
     const send = (value: unknown) => { if (!closed) child.stdin.write(JSON.stringify(value) + "\n"); };
     const request = (method: string, params: unknown, timeoutMs = 30_000) => new Promise<any>((resolve, reject) => {
       if (closed) { reject(Error("Codex CLI 已退出")); return; }
@@ -362,6 +416,7 @@ export class CodexHarness {
         } else send({id:message.id,error:{code:-32601,message:"Unsupported client interaction"}});
         return;
       }
+      if (message.method === "skills/changed") skillCache.clear();
       if(message.method === "thread/settings/updated" && (!threadId || message.params?.threadId === threadId)) {
         threadSettings=message.params.threadSettings;
         currentEffort=threadSettings?.effort ?? threadSettings?.collaborationMode?.settings?.reasoning_effort ?? null;
@@ -463,10 +518,13 @@ export class CodexHarness {
         abort.signal.throwIfAborted();
         input.signal?.throwIfAborted();
         if(input.model.effort === undefined && currentEffort !== defaultEffort) {
-          if(!threadSettings?.collaborationMode) throw Error("当前 Codex CLI 未提供默认思考等级恢复接口，请新建对话");
-          const mode=structuredClone(threadSettings.collaborationMode);
-          mode.settings.reasoning_effort=defaultEffort;
-          await request("thread/settings/update",{threadId,collaborationMode:mode});
+          const mode = threadSettings?.collaborationMode ? structuredClone(threadSettings.collaborationMode) : undefined;
+          if (mode?.settings) mode.settings.reasoning_effort = defaultEffort;
+          await request("thread/settings/update", {
+            threadId,
+            effort: defaultEffort ?? null,
+            ...(mode ? { collaborationMode: mode } : {}),
+          });
         }
         abort.signal.throwIfAborted();
         input.signal?.throwIfAborted();
@@ -488,6 +546,7 @@ export class CodexHarness {
         abort.signal.throwIfAborted();
         submitted = true;
         if (input.command && (input.command.name === "mcp" || input.command.name === "skills" || input.command.name === "diff-remote")) {
+          if (input.command.name === "skills" && input.command.reload) skillCache.clear();
           const directTurnId = "direct-" + randomUUID();
           const messageId = "msg-" + directTurnId;
           try { input.notification?.({ method: "turn/started", params: { threadId, turn: { id: directTurnId, status: "inProgress", items: [] } } }); } catch {}
@@ -510,7 +569,8 @@ export class CodexHarness {
           reviewStart = request("review/start", { threadId, target: input.command.target, delivery: "inline" } satisfies ReviewStartParams);
           turnId = (await reviewStart).turn.id;
         } else {
-          const items = [...(input.orderedInputs ?? textAndImages(input.prompt, input.images)), ...(input.nativeInputs ?? [])];
+          const rawItems = [...(input.orderedInputs ?? textAndImages(input.prompt, input.images)), ...(input.nativeInputs ?? [])];
+          const items = await resolveSlashSkills(input.cwd, rawItems);
           const started = await request("turn/start", { ...settings, input: items });
           turnId = started.turn?.id ?? turnId;
         }
@@ -520,7 +580,8 @@ export class CodexHarness {
         const owner=input;
         return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[],nativeInputs?:Record<string, unknown>[])=>{
           if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
-          await request("turn/steer",{threadId,expectedTurnId:turnId,input: nativeInputs ?? textAndImages(prompt, images)});
+          const steerItems = await resolveSlashSkills(input.cwd, nativeInputs ?? textAndImages(prompt, images));
+          await request("turn/steer",{threadId,expectedTurnId:turnId,input: steerItems});
         }});
       } catch(error) {
         await finish({state:submitted?"unknown":"failed",error:submitted?"Codex CLI 请求已发出，执行结果待核对":cancelling?"Codex CLI 任务已在提交前停止":"Codex CLI 启动请求未完成，请检查 CLI 版本与 DSH 模型配置"});
@@ -540,6 +601,7 @@ export class CodexHarness {
         model:initial.model.model,cwd:initial.cwd,
         ...codexThreadPolicy(initial.policy),
         modelProvider:"amr_dsh",
+        ...(catalog.baseInstructions ? { baseInstructions: catalog.baseInstructions } : {}),
         ...(initial.thread?{threadId:initial.thread.id,excludeTurns:true,...(initial.thread.fork && initial.thread.lastTurnId ? {lastTurnId:initial.thread.lastTurnId} : {})}:{}),
       }, 150_000);
       initial.signal?.removeEventListener("abort", stop);

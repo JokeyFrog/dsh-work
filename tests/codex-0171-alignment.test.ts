@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { installCodexChat } from "../src/codex-chat-client.js";
-import { codexImages } from "../src/codex-chat-state.js";
+import { codexImages, reduceCodexItem } from "../src/codex-chat-state.js";
+import { DshHost } from "../src/dsh.js";
 import { CodexHarness } from "../src/codex-harness.js";
 import { codexHeaderProjection } from "../src/codex-header.js";
 import { codexInstallVersion } from "../src/codex-install.js";
@@ -360,4 +361,151 @@ test("Codex direct slash commands (/mcp, /skills, /diff-remote) execute on live 
   for (const ev of diffRes.notifications) mirror.accept(ev);
   mirror.end(false);
   assert.ok(records.some(rec => rec.type === "plugin:amr-codex/item" && String(rec.data.itemId).startsWith("turn-diff:")));
+});
+test("CodexHarness bridges DSH /skill mentions via skills/list, blocks external developer_instructions, and resets effort without collaborationMode", async t => {
+  const root = await mkdtemp(join(tmpdir(), "codex-gap-fixes-"));
+  const executable = join(root, "fake-codex-gaps.mjs");
+  const fakeScript = [
+    "import { createInterface } from 'node:readline';",
+    "const argv = process.argv.slice(2);",
+    "const send = value => process.stdout.write(JSON.stringify(value) + '\\n');",
+    "let skillsCalls = 0;",
+    "createInterface({ input: process.stdin }).on('line', line => {",
+    "  const msg = JSON.parse(line);",
+    "  if (msg.id === undefined || !msg.method) return;",
+    "  if (msg.method === 'initialize') { send({ id: msg.id, result: { userAgent: 'codex/0.171.0', argv } }); return; }",
+    "  if (msg.method === 'thread/start') { send({ id: msg.id, result: { thread: { id: 't-gap', argv }, reasoningEffort: 'medium' } }); return; }",
+    "  if (msg.method === 'skills/list') {",
+    "    skillsCalls++;",
+    "    send({ id: msg.id, result: { data: [{ cwd: msg.params.cwds[0], skills: [{ name: 'game-studio', path: '/repo/.agents/skills/game-studio/SKILL.md', enabled: true }] }] } });",
+    "    return;",
+    "  }",
+    "  if (msg.method === 'thread/settings/update') {",
+    "    send({ id: msg.id, result: { updated: msg.params } });",
+    "    return;",
+    "  }",
+    "  if (msg.method === 'turn/start') {",
+    "    const tid = 'turn-' + msg.id;",
+    "    send({ id: msg.id, result: { turn: { id: tid } } });",
+    "    send({ method: 'turn/started', params: { threadId: 't-gap', turn: { id: tid, status: 'inProgress', items: [] } } });",
+    "    send({ method: 'item/completed', params: { threadId: 't-gap', turnId: tid, item: { id: 'm-' + tid, type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({ input: msg.params.input, effort: msg.params.effort ?? null, skillsCalls, argv }) } } });",
+    "    send({ method: 'turn/completed', params: { threadId: 't-gap', turn: { id: tid, status: 'completed', items: [] } } });",
+    "    return;",
+    "  }",
+    "  send({ id: msg.id, result: {} });",
+    "});",
+  ].join("\n");
+  await writeFile(executable, fakeScript, { mode: 0o700 });
+
+  const priorBin = process.env.AMR_CODEX_BIN;
+  process.env.AMR_CODEX_BIN = executable;
+  const harness = new CodexHarness();
+  t.after(async () => {
+    harness.dispose();
+    if (priorBin === undefined) delete process.env.AMR_CODEX_BIN;
+    else process.env.AMR_CODEX_BIN = priorBin;
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
+  });
+
+  const runTurn = async (prompt: string, effort?: string) => {
+    let outcome: any;
+    const run = await harness.start({
+      id: "gap-" + Math.random().toString(36).slice(2, 8),
+      sessionId: "gap-sess",
+      root,
+      cwd: root,
+      prompt,
+      images: [],
+      model: { model: "fixture", baseURL: "https://unused.invalid/v1", headers: {}, ...(effort ? { effort } : {}) },
+      message() {},
+      finished: async value => { outcome = value; },
+    });
+    await run.settled;
+    assert.equal(outcome.state, "done");
+    return JSON.parse(outcome.result);
+  };
+
+  const plainTurn = await runTurn("请检查 /src/codex-harness.ts", "high");
+  assert.equal(plainTurn.skillsCalls, 0);
+  assert.equal(plainTurn.effort, "high");
+  assert.ok(plainTurn.argv.includes('developer_instructions=""'));
+  assert.ok(plainTurn.argv.includes("project_doc_fallback_filenames=[]"));
+
+  const skillTurn = await runTurn("/game-studio 设计一个小游戏");
+  assert.equal(skillTurn.skillsCalls, 1);
+  assert.deepEqual(skillTurn.input, [
+    { type: "text", text: "/game-studio 设计一个小游戏", text_elements: [] },
+    { type: "skill", name: "game-studio", path: "/repo/.agents/skills/game-studio/SKILL.md" },
+  ]);
+});
+
+test("CodexMirror, reduceCodexItem, codexHeaderProjection and DshHost handle 0.171.0 warnings, PTY interactions and raw Codex images", async t => {
+  const records: any[] = [];
+  const mirror = new CodexMirror({}, { turn: 1, step: 1 }, "run-warn", (_s, type, data) => records.push({ type, data }));
+  mirror.accept({ method: "configWarning", params: { path: ".codex/config.toml", summary: "项目尚未标记 trusted", details: "MCP 已跳过" } });
+  mirror.accept({ method: "windows/worldWritableWarning", params: { samplePaths: ["C:\\Temp\\shared"], extraCount: 2, failedScan: false } });
+  mirror.accept({ method: "guardianWarning", params: { threadId: "t1", message: "高风险命令提示" } });
+  mirror.flush();
+
+  const warnings = records
+    .filter(r => r.type === "plugin:amr-codex/item")
+    .map(r => r.data.events[0]?.params);
+  assert.equal(warnings.length, 3);
+  assert.equal(warnings[0].label, "配置告警");
+  assert.match(warnings[0].text, /trusted/);
+  assert.equal(warnings[1].label, "沙箱权限告警");
+  assert.match(warnings[1].text, /另 2 项/);
+  assert.equal(warnings[2].label, "安全审查告警");
+
+  let reasoning = reduceCodexItem(undefined, { method: "item/reasoning/summaryPartAdded", params: { itemId: "r1", summaryIndex: 0 } });
+  reasoning = reduceCodexItem(reasoning, { method: "item/reasoning/summaryTextDelta", params: { itemId: "r1", summaryIndex: 0, delta: "思考摘要" } });
+  assert.deepEqual(reasoning.item.summary, ["思考摘要"]);
+
+  let cmd = reduceCodexItem(undefined, { method: "item/started", params: { item: { id: "c1", type: "commandExecution", command: "repl", processId: "pty-1", source: "unifiedExecStartup" } } });
+  cmd = reduceCodexItem(cmd, { method: "item/commandExecution/terminalInteraction", params: { itemId: "c1", processId: "pty-1", stdin: "status\n" } });
+  assert.equal(cmd.item.aggregatedOutput, "status\n");
+
+  let headerState = codexHeaderProjection.init();
+  headerState = codexHeaderProjection.apply(headerState, {
+    type: "plugin:amr-codex/item",
+    time: 1,
+    data: { itemId: "item:c1", events: [{ method: "item/commandExecution/terminalInteraction", params: { itemId: "c1", processId: "pty-1", stdin: "status\n" } }] },
+  });
+  assert.equal(headerState.terminalRevision, 1);
+
+  const root = await mkdtemp(join(tmpdir(), "codex-raw-img-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const submitted: any[] = [];
+  const agent = { model: { select() {} }, ctx: { tools: { restrict() {}, guard() {} } } };
+  const ctx: any = {
+    on() {},
+    agents: { get: () => agent },
+    attachments: { saveImages: async () => [{}] },
+    llm: {
+      resolveCallConfig: async (v: any) => v,
+      resolveModelInfo: async () => ({ inputModalities: ["text", "image"] }),
+      listConfigurableProviders: () => [{ provider: "fixture", settingsNs: "models", settingsPath: ["fixture"] }],
+    },
+    settings: { describe: () => [{ ns: "models", value: { fixture: { api: "openai-responses", baseURL: "https://fixture.invalid/v1" } } }] },
+    sessionController: { create: async ({ sessionId }: any) => ({ sessionId }), prompt: async (input: any) => { submitted.push(input); } },
+  };
+  const host = new DshHost(ctx, root, root, { appendRecord() {}, emitAgentEvent() {} });
+  t.after(() => host.dispose());
+  await host.start(
+    { kind: "local", workspaceId: "fixture", path: root, name: "fixture" },
+    { provider: "fixture", model: "fixture", name: "fixture", path: root },
+    "检查截图",
+    "req-img",
+    async () => {},
+    false,
+    true,
+    "standard",
+    [{ bytes: Buffer.from(pngBase64, "base64"), mime: "image/png", name: "shot.png", sourceId: "src-1" }],
+    undefined,
+    undefined,
+    "codex",
+  );
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].content.some((part: any) => part.type === "text" && String(part.text).includes("点击缩略图可查看原图")), false);
+  assert.equal(submitted[0].content.filter((part: any) => part.type === "image").length, 1);
 });

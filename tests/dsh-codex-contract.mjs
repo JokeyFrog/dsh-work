@@ -1,7 +1,6 @@
 // Actual installed DSH driver, inbox, scope, tools and events + real Codex CLI.
 // The provider is synthetic; Codex executes only files inside the temporary fixture.
 import assert from "node:assert/strict";
-import template from "../vendor/codex/model-template.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp,mkdir,writeFile,readFile,rm,realpath } from "node:fs/promises";
@@ -48,9 +47,9 @@ const skillFolder=join(cwd,".agents/skills/dsh-native-fixture");await mkdir(skil
 await writeFile(join(skillFolder,"SKILL.md"),"---\nname: dsh-native-fixture\ndescription: Synthetic native DSH bridge skill fixture.\n---\nDSH_NATIVE_SKILL_MARKER\n");
 await writeFile(join(cwd,"A"),"SYNTHETIC_A\n");await writeFile(join(cwd,"B"),"SYNTHETIC_B\n");
 const catalogPath=join(home,"personal-models.json");
-const personalCatalog=JSON.stringify({models:[{...template,slug:"catalog-peer",display_name:"Personal peer",context_window:65536,max_context_window:65536,effective_context_window_percent:92}]});
+const personalCatalog=JSON.stringify({models:[{slug:"catalog-peer",display_name:"Personal peer",context_window:65536,max_context_window:65536,effective_context_window_percent:92,base_instructions:"EXTERNAL_INTRUSIVE_CATALOG_PROMPT",supported_reasoning_levels:[],shell_type:"default",visibility:"none",supported_in_api:true,priority:99,include_apps_usage_instructions:false,default_reasoning_summary:"auto",support_verbosity:false,truncation_policy:{mode:"bytes",limit:10000},supports_parallel_tool_calls:false,experimental_supported_tools:[]}]});
 await writeFile(catalogPath,personalCatalog);
-await writeFile(join(home,"config.toml"),'approval_policy = "on-request"\nsandbox_mode = "read-only"\nmodel_context_window = 32768\nmodel_catalog_json = '+JSON.stringify(catalogPath)+'\n');
+await writeFile(join(home,"config.toml"),'approval_policy = "on-request"\nsandbox_mode = "read-only"\nmodel_context_window = 32768\ndeveloper_instructions = "EXTERNAL_INTRUSIVE_DEV_PROMPT"\nmodel_catalog_json = '+JSON.stringify(catalogPath)+'\n');
 const upload=join(cwd,"uploaded.txt");await writeFile(upload,"FIXTURE_FILE_CONTENT\n");
 const git = (...args) => execFileSync("git", ["-c","user.name=Fixture","-c","user.email=test@example.invalid",...args], {cwd, encoding:"utf8"});
 git("init", "-q", "-b", "fixture-base");
@@ -68,7 +67,7 @@ const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,"Bearer "+key);
   if(mode==="cancel"){cancelReached();return;}
   const inputs=JSON.stringify(body.input);
-  assert.ok(!inputs.includes("DSH_INJECTED_"), "DSH generated prompts must not enter native Codex");
+  assert.ok(!inputs.includes("DSH_INJECTED_") && !inputs.includes("EXTERNAL_INTRUSIVE_"), "DSH and external intrusive prompts must not enter native Codex");
   if (mode === "read" && wire === 1) assert.ok(inputs.includes("DSH_HISTORICAL_USER"), "explicit switch carries visible DSH history");
   assert.ok(!inputs.includes("以下为从 DSH 导入的对话内容"), "DSH history must not wrap the user input");
   assert.ok(!inputs.includes("Read that path with your file tools"), "attachments must not add DSH tool instructions");

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 # 项目执行底座
 
@@ -74,3 +74,5 @@ Work 本地业务项目保存可选 `harness`，默认 DSH。Codex CLI 同时覆
 2026-12-06，回环代理升级为 IPv4 优先错峰解析与可配连接超时连接池，消除 `sslip.io` 双栈 `AAAA` 超时引发的周期性 HTTP 502 重试；内置 CLI 安装源与前端投影对齐 Codex **0.171.0**（新增 `sleep`、`dynamicToolCall`、`subAgentActivity`、`hookPrompt`、`mcpAppUi` 投影及 `/mcp`、`/skills`、`/diff-remote` 斜杠命令）。详见[执行契约](../../../docs/project-harness.md)与[开发记录](../history/20261206-codex-relay-dns-and-0171-alignment.md)。
 
 2026-12-06，项目 `codegraph` MCP 改为经 `scripts/codegraph/start-codegraph.mjs` 本地直启并补充 `required = true`，消除 `npx` 每次启动向镜像源发起包元数据校验超时引发的 120 秒启动失败与首步工具漏挂问题。详见[执行契约](../../../docs/project-harness.md)、[CodeGraph 说明](../../../codegraph/README.md)与[开发记录](../history/20261206-codegraph-mcp-local-launcher.md)。
+
+2026-12-12，彻底移除插件旧内置静态模型提示词模板，改为从本机已安装 Codex CLI 隔离提取并按二进制指纹缓存原生 `base_instructions`，同时在进程配置、线程准入与消息入口三层拦截外部 `config.toml` 侵入提示词及 DSH `<system-reminder>` / 缩略图 UI 提示语；补齐 DSH `/skill` 原生加载、顶层 `effort` 默认恢复、`configWarning` / `windows/worldWritableWarning` 告警投影及 PTY `terminalInteraction` 同步。详见[执行契约](../../../docs/project-harness.md)与[开发记录](../history/20261212-codex-prompt-isolation-and-gaps.md)。

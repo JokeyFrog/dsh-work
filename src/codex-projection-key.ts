@@ -10,7 +10,7 @@ const route = {
   "app/list/updated": "service",
   "autoApprovalReview/strictReviewRequired": "warning",
   "command/exec/outputDelta": "service",
-  "configWarning": "service",
+  "configWarning": "warning",
   "deprecationNotice": "service",
   "error": "lifecycle",
   "externalAgentConfig/import/completed": "service",
@@ -90,7 +90,7 @@ const route = {
   "turn/plan/updated": "plan",
   "turn/started": "lifecycle",
   "warning": "warning",
-  "windows/worldWritableWarning": "service",
+  "windows/worldWritableWarning": "warning",
   "windowsSandbox/setupCompleted": "service",
 } as const satisfies Record<ServerNotificationMethod, string>;
 
