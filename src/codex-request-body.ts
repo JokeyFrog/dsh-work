@@ -33,10 +33,10 @@ export async function captureRequestBody(req: Readable, root: string, signal: Ab
       }
       await file.writeFile(cipher.update(bytes));
     }
-    if (!file) return { bytes: new Uint8Array(Buffer.concat(chunks)), dispose };
+    if (!file) return { size, bytes: new Uint8Array(Buffer.concat(chunks)), dispose };
     await file.writeFile(cipher.final());
     const tag = cipher.getAuthTag(), path = join(dir!, "body");
-    return { stream: () => createReadStream(path).compose(createDecipheriv("aes-256-gcm", key, nonce).setAuthTag(tag)), dispose };
+    return { size, stream: () => createReadStream(path).compose(createDecipheriv("aes-256-gcm", key, nonce).setAuthTag(tag)), dispose };
   } catch (error) {
     await file?.close(); file = undefined;
     await dispose();

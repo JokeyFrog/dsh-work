@@ -160,6 +160,7 @@ export function createHandler(workbench: Workbench, packageRoot: string, access?
       } else if (read && route === "state") {
         result = {
           ...workSnapshot(workbench.s.account ? workbench.s : emptyState(), String(req.headers["x-hikwork-view"] ?? "todos"), run => workbench.workerWaits.isWaiting(run)),
+          workerModelIssues: workbench.s.account ? workbench.workerModels.issues(workbench.s) : [],
           controllerWorkerCount: workbench.s.account && workbench.controller.project ? workbench.workerWaits.occupied(workbench.controller.project.id) : 0,
           handoff: workbench.s.account ? workbench.platformHandoff?.status : undefined,
           hostAvailable: workbench.host.available,

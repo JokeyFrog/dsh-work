@@ -42,6 +42,7 @@ async function fixture(t: TestContext, access?: RequestAccess) {
       initialize: async () => {},
     },
     workerWaits: { isWaiting: () => false },
+    workerModels: { issues: () => [] },
   };
   const server = createServer(createHandler(w as unknown as Workbench, resolve("."), access));
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));

@@ -12,12 +12,12 @@ window.__ModuleLoader__.load({
     const ResearchIcon = props => navigationGlyph(props,[h("path",{key:"spine",d:"M12 7v14"}),h("path",{key:"pages",d:"M3 18h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5V3h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z"})]);
     const PublishIcon = props => navigationGlyph(props,[h("path",{key:"ship",d:"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"}),h("path",{key:"body",d:"M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"}),h("path",{key:"fin1",d:"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"}),h("path",{key:"fin2",d:"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"})]);
     const UpdateIcon = props => navigationGlyph(props,[h("path",{key:"download",d:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"})]);
-    const menuIcons = {"game-center":GameCenterIcon, studio:StudioIcon, research:ResearchIcon, todos:IconChecklistOutlineRegular, publish:PublishIcon, controller:IconAgentPresetOutlineRegular,
+    const menuIcons = {"game-center":GameCenterIcon, studio:StudioIcon, research:ResearchIcon, todos:IconChecklistOutlineRegular, publish:PublishIcon, operations:PublishIcon, controller:IconAgentPresetOutlineRegular,
       runs:IconClockOutlineRegular,
       settings:IconSettingsOutlineRegular};
-    const primaryPanels = ["studio","game-center","todos"];
-    const silentViews = new Set(["game-center","studio","research","publish","messages"]);
-    const workPanels = [["studio","游戏工坊"],["game-center","游戏中心"],["todos","开发待办"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
+    const primaryPanels = ["studio","game-center","todos","operations"];
+    const silentViews = new Set(["game-center","operations","studio","research","publish","messages"]);
+    const workPanels = [["studio","游戏工坊"],["game-center","游戏中心"],["todos","开发待办"],["operations","发行与运营"],["controller","主控配置"],["runs","执行记录"],["settings","设置"]];
     function install(ctx) {
       const listeners = new Set();
       let state = { mode: "dsh", view: "studio", projects: [], account: undefined }, previous;
@@ -476,7 +476,7 @@ window.__ModuleLoader__.load({
           h("button",{className:"amr-project-name","aria-expanded":expanded,"aria-current":active?"page":undefined,onClick:()=>{toggle();show();}},p.name),
           h("span",{className:"amr-project-actions", "data-open":menuOpen || undefined},
             h(Menu,{open:menuOpen,onClose:()=>setMenuOpen(false),portal:true,closeOnPointerLeave:true,
-              items:[{id:"studio",label:"游戏工坊"},{id:"game-center",label:"游戏中心"},{id:"todos",label:"开发待办"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
+              items:[{id:"studio",label:"游戏工坊"},{id:"game-center",label:"游戏中心"},{id:"todos",label:"开发待办"},{id:"operations",label:"发行与运营"},{id:"runs",label:"执行记录"},{id:"project-settings",label:"项目设置"}],
               onSelect:id=>{setMenuOpen(false);show(id);},
               anchor:h("button",{className:"amr-project-icon", "aria-label":p.name+"项目菜单",onClick:()=>setMenuOpen(v=>!v)},h(IconEllipsisOutlineRegular))}),
             start && h(Tooltip,{label:"新建工作对话",side:"bottom",align:"end",delayMs:500,portal:true},
@@ -623,17 +623,44 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => {
         const open = event => {
-          if (event.origin !== location.origin || !["amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/studio-navigate"].includes(event.data?.type)) return;
+          if (event.origin !== location.origin || !["amr-test-work/game-draft", "amr-test-work/open-controller", "amr-test-work/open-session", "amr-test-work/todos-seen", "amr-test-work/studio-navigate"].includes(event.data?.type)) return;
           if (![...document.querySelectorAll('iframe[title="小游戏工作台"]')].some(f=>f.contentWindow===event.source)) return;
+          if (event.data.type === "amr-test-work/game-draft") {
+            const port = event.ports?.[0];
+            if (!port || state.mode !== "amr" || !["studio","game-center","operations"].includes(state.view)) return;
+            const {projectId,gamePath,prompt} = event.data;
+            const revision = navigation;
+            const expires = Date.now() + 30000;
+            const current = () => Date.now() < expires && state.mode === "amr" && revision === navigation &&
+              [...document.querySelectorAll('iframe[title="小游戏工作台"]')].some(f=>f.contentWindow===event.source);
+            void (async () => {
+              const sessions = ctx.get?.("sessions");
+              const input = ctx.get?.("conversation")?.input;
+              if (!sessions?.create || !sessions.using || !input?.requestDraftInitialization || !ctx.uiWorkspace?.openSession) throw Error("当前 DSH 版本不支持对话草稿，请复制任务。");
+              if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 12000 || !gamePath || !projectId) throw Error("请检查草稿和游戏工程。");
+              const { workspaceId, model } = await api("game-studio/draft-target", { projectId, gamePath });
+              if (!current()) return;
+              const id = await sessions.create({ workspaceId });
+              if (!current()) return;
+              await sessions.using(id, { source:"amrGameDraft" }, async reference => {
+                await api("sessions/harness/select", {sessionId:id,harness:"codex",model});
+                if (!current()) return;
+                if (input.requestDraftInitialization(reference.binding, {prompt,whenDraftExists:"keep"}) !== "applied") throw Error("请检查新会话草稿，已保留原有输入。");
+                ctx.uiWorkspace.openSession(id);
+                port.postMessage({ok:true});
+              });
+            })().catch(error=>port.postMessage({error:error.message || "请检查项目模型或复制任务。"})).finally(()=>port.close());
+            return;
+          }
           if (event.data.type === "amr-test-work/studio-navigate") {
             if (state.mode !== "amr") return;
             const {view,projectId,tab,gamePath}=event.data;
             const safeId = typeof projectId === "string" && /^[\w-]{1,200}$/.test(projectId) ? projectId : undefined;
             const safeTab = ["design","craft","publish"].includes(tab) ? tab : undefined;
-            const safeGame = typeof gamePath === "string" && gamePath.length <= 200 && !gamePath.includes("..") ? gamePath : undefined;
+            const safeGame = typeof gamePath === "string" && gamePath.length <= 300 && !gamePath.split(/[\\/]/).includes("..") ? gamePath : undefined;
             if (view === "controller") showPage("controller");
-            else if (view === "todos") showPage("todos", safeId, safeId ? "pending" : undefined);
-            else if (["game-center","studio","research","publish","runs"].includes(view)) showPage(view, safeId, undefined, safeTab, safeGame);
+            else if (view === "todos") showPage("todos", safeId, safeId ? "pending" : undefined, undefined, safeGame);
+            else if (["game-center","operations","studio","research","publish","runs","project-settings"].includes(view)) showPage(view, safeId, undefined, safeTab, safeGame);
             return;
           }
           if (event.data.type === "amr-test-work/todos-seen") {void refresh().catch(()=>{});return;}

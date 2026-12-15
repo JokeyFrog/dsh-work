@@ -1,3 +1,4 @@
+import { playtestCurrent, qaCurrent, releaseLabels, uploadLabels } from "./game-release.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -329,10 +330,10 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
     ? ` · 品质 ${entry.local.qualityGrade}${typeof entry.local.qualityScore === "number" ? ` (${entry.local.qualityScore}分)` : ""}`
     : "";
   const testingChecklist = [
-    { label: "自动试玩与品质评分", done: entry.local.playtestPassed === true && entry.local.qualityReady !== false, detail: entry.local.playtestPassed === true ? `通过${entry.local.playtestFpsAvg ? ` (${entry.local.playtestFpsAvg} FPS)` : ""}${qualitySummary}` : entry.local.playtestPassed === false ? "存在异常" : "待试玩" },
-    { label: "微信包预检（4 MiB 预算）", done: entry.local.wxExported && entry.local.preflightVerdict !== "fail", detail: entry.local.preflightSummary || (entry.local.wxExported ? "待预检" : "未导出微信包") },
-    { label: "上传微信体验版", done: entry.wechat.devUpload?.status === "uploaded" || Boolean(entry.wechat.experience?.version), detail: entry.wechat.devUpload ? `v${entry.wechat.devUpload.version}` : entry.wechat.experience?.version ? `v${entry.wechat.experience.version}` : "未上传" },
-    { label: "iOS / Android 真机与胶囊留白", done: Boolean(qa.iosTested && qa.androidTested && qa.coldStartOk && qa.capsuleSafeOk), detail: [qa.iosTested ? "iOS✓" : "iOS待测", qa.androidTested ? "Android✓" : "Android待测", qa.capsuleSafeOk ? "胶囊留白✓" : "留白待核"].join(" · ") },
+    { label: "自动试玩与品质评分", done: playtestCurrent(entry) && entry.local.qualityReady === true, detail: playtestCurrent(entry) ? `通过${entry.local.playtestFpsAvg ? ` (${entry.local.playtestFpsAvg} FPS)` : ""}${qualitySummary}` : entry.local.playtestPassed === false ? "存在异常" : "待试玩" },
+    { label: "微信包预检（4 MiB 预算）", done: (entry.local.wxExported || entry.template === "native") && entry.local.preflightVerdict === "pass", detail: entry.local.preflightSummary || (entry.local.wxExported ? "待预检" : "未导出微信包") },
+    { label: "上传微信开发版", done: entry.wechat.devUpload?.status === "uploaded", detail: entry.wechat.devUpload ? `v${entry.wechat.devUpload.version} · ${uploadLabels[entry.wechat.devUpload.status]}` : "暂无记录" },
+    { label: "iOS / Android 真机与胶囊留白", done: qaCurrent(entry), detail: [qa.iosTested ? "iOS✓" : "iOS待测", qa.androidTested ? "Android✓" : "Android待测", qa.capsuleSafeOk ? "胶囊留白✓" : "留白待核", qaCurrent(entry) ? "已验收" : "当前构建待验收"].join(" · ") },
   ];
 
   const auditLabels: Record<WechatAuditStatus, string> = {
@@ -351,13 +352,13 @@ export function buildStageSummaries(entry: GameCenterEntry): GameStageSummary[] 
   ];
 
   const releaseChecklist = [
-    { label: "微信线上发布", done: releaseStatus === "live" || releaseStatus === "gray", detail: entry.wechat.release?.version ? `v${entry.wechat.release.version} (${releaseStatus === "gray" ? "灰度中" : "已上线"})` : "尚未发布微信线上版" },
+    { label: "微信线上发布", done: releaseStatus === "live" || releaseStatus === "gray", detail: entry.wechat.release?.version ? `v${entry.wechat.release.version} (${releaseLabels[releaseStatus]})` : "尚未发布微信线上版" },
     { label: "GitHub Pages 公开试玩", done: Boolean(entry.local.githubPagesUrl), detail: entry.local.githubPagesUrl || "未发布网页试玩" },
   ];
 
   const analytics = entry.wechat.analytics;
   const iterChecklist = [
-    { label: "微信日趋势与留存同步", done: Boolean(analytics?.fetchedAt), detail: analytics?.refDate ? `${analytics.refDate} · UV ${analytics.visitUv ?? 0}${analytics.retainD1 !== undefined ? ` · 次留 ${analytics.retainD1}%` : ""}` : "待同步微信运营数据" },
+    { label: "微信日趋势与留存同步", done: Boolean(analytics?.fetchedAt), detail: analytics?.refDate ? `${analytics.refDate} · UV ${analytics.visitUv ?? "—"}${analytics.retainD1 !== undefined ? ` · 次留 ${analytics.retainD1}%` : ""}` : "待同步微信运营数据" },
     { label: "新版本迭代开发", done: entry.stage === "iterating" || Boolean(entry.currentVersion && entry.wechat.release?.version && entry.currentVersion !== entry.wechat.release.version), detail: entry.currentVersion ? `当前开发 v${entry.currentVersion}` : "暂无新迭代版本" },
   ];
 
@@ -522,11 +523,11 @@ export class GameCenterService {
     }
   }
 
-  private projectStats(projectId?: string) {
+  private projectStats(projectId?: string, gamePath?: string) {
     if (!projectId) return { todosPending: 0, todosRunning: 0, todosDone: 0, sourcesCount: 0 };
     let todosPending = 0, todosRunning = 0, todosDone = 0;
     for (const t of this.w.s.todos) {
-      if (t.projectId !== projectId) continue;
+      if (t.projectId !== projectId || (t.gamePath && t.gamePath !== gamePath) || t.consolidatedInto) continue;
       if (t.state === "pending" || t.state === "tracking") todosPending++;
       else if (t.state === "running") todosRunning++;
       else if (t.state === "done") todosDone++;
@@ -538,7 +539,7 @@ export class GameCenterService {
   private async inspectGameDir(
     gameDir: string,
     projectId?: string,
-    options: { forcePreflight?: boolean } = {},
+    options: { forcePreflight?: boolean; gamePath?: string } = {},
   ): Promise<{
     title?: string;
     template?: GameTemplateKind;
@@ -548,7 +549,7 @@ export class GameCenterService {
     designBrief?: string;
     local: GameCenterLocalFacts;
   }> {
-    const stats = this.projectStats(projectId);
+    const stats = this.projectStats(projectId, options.gamePath);
     const info = await statOptional(gameDir);
     if (!info || !info.isDirectory()) {
       return { local: { ...emptyLocalFacts(), ...stats, lastScannedAt: Date.now() } };
@@ -700,7 +701,7 @@ export class GameCenterService {
       ? await realpath(localTargetPath).catch(() => resolve(localTargetPath))
       : undefined;
     const relPath = projectRoot && isContained(projectRoot, realDir) ? normalizeRel(projectRoot, realDir) : realDir;
-    const inspected = await this.inspectGameDir(realDir, project?.id);
+    const inspected = await this.inspectGameDir(realDir, project?.id, {gamePath:relPath});
 
     return this.w.serial(async () => {
       const state = this.ensureState();
@@ -788,7 +789,7 @@ export class GameCenterService {
               : input.kind === "wx-export"
                 ? "导出微信小游戏包"
                 : input.kind === "wx-upload"
-                  ? `上传微信体验版 v${input.version ?? ""}`
+                  ? `上传微信开发版 v${input.version ?? ""}`
                   : input.kind === "release"
                     ? "发布公开试玩版本"
                     : "更新游戏状态";
@@ -933,14 +934,14 @@ export class GameCenterService {
 
       const discovered = await mapLimit([...candidatesByKey.values()], 6, async item => ({
         ...item,
-        inspected: await this.inspectGameDir(item.gameDir, item.projectId, { forcePreflight }),
+        inspected: await this.inspectGameDir(item.gameDir, item.projectId, { forcePreflight, gamePath:item.relPath }),
       }));
 
-      const existingSnapshot = this.ensureState().games.map(g => ({ id: g.id, absolutePath: g.absolutePath, projectId: g.projectId }));
+      const existingSnapshot = this.ensureState().games.map(g => ({ id: g.id, absolutePath: g.absolutePath, projectId: g.projectId, gamePath:g.gamePath }));
       const unvisited = existingSnapshot.filter(item => item.absolutePath && !candidatesByKey.has(item.absolutePath.toLowerCase()));
       const refreshedEntries = await mapLimit(unvisited, 6, async item => ({
         id: item.id,
-        inspected: await this.inspectGameDir(item.absolutePath!, item.projectId, { forcePreflight }),
+        inspected: await this.inspectGameDir(item.absolutePath!, item.projectId, { forcePreflight, gamePath:item.gamePath }),
       }));
       const refreshedExisting = new Map(refreshedEntries.map(r => [r.id, r.inspected]));
 
@@ -1053,7 +1054,7 @@ export class GameCenterService {
               dirty = true;
             }
           } else if (!entry.absolutePath) {
-            const stats = this.projectStats(entry.projectId);
+            const stats = this.projectStats(entry.projectId, entry.gamePath);
             const nextLocal = { ...entry.local, ...stats };
             if (!localFactsEqual(entry.local, nextLocal)) {
               entry.local = nextLocal;
@@ -1095,7 +1096,7 @@ export class GameCenterService {
     const state = this.ensureState();
     const snapshot = structuredClone(state.games);
     const views = await Promise.all(snapshot.map(async entry => {
-      const stats = this.projectStats(entry.projectId);
+      const stats = this.projectStats(entry.projectId, entry.gamePath);
       entry.local = { ...entry.local, ...stats };
       const [credFlags, coverPreview, qrCodePreview] = await Promise.all([
         this.readCredentialFlags(entry.id),
@@ -1167,7 +1168,7 @@ export class GameCenterService {
       }
       if (!absPath) throw new Error("游戏目录不在当前 DSH 已打开的工作区或已关联项目中，请先在 DSH 打开对应目录");
     }
-    const inspected = absPath ? await this.inspectGameDir(absPath, project?.id) : undefined;
+    const inspected = absPath ? await this.inspectGameDir(absPath, project?.id, {gamePath:relPath}) : undefined;
 
     return this.w.serial(async () => {
       const state = this.ensureState();
@@ -1206,7 +1207,7 @@ export class GameCenterService {
         stageMode: input.stage ? "manual" : "auto",
         designBrief: input.designBrief?.trim() || undefined,
         currentVersion: input.currentVersion?.trim() || undefined,
-        local: inspected?.local ?? { ...emptyLocalFacts(), ...this.projectStats(project?.id) },
+        local: inspected?.local ?? { ...emptyLocalFacts(), ...this.projectStats(project?.id, relPath) },
         compliance: input.compliance,
         wechat: {
           appid: input.appid?.trim() || inspected?.appid,
@@ -1276,7 +1277,7 @@ export class GameCenterService {
       if (input.audit) {
         entry.wechat.audit = {
           auditId: input.audit.auditId ?? entry.wechat.audit?.auditId,
-          version: input.audit.version ?? entry.wechat.audit?.version ?? entry.currentVersion,
+          version: input.audit.version ?? entry.wechat.audit?.version,
           status: input.audit.status,
           reason: input.audit.reason,
           submittedAt: entry.wechat.audit?.submittedAt ?? now,
@@ -1286,7 +1287,7 @@ export class GameCenterService {
       }
       if (input.release) {
         entry.wechat.release = {
-          version: input.release.version ?? entry.wechat.release?.version ?? entry.currentVersion,
+          version: input.release.version ?? entry.wechat.release?.version,
           desc: input.release.desc,
           releasedAt: input.release.status === "unreleased" ? undefined : (entry.wechat.release?.releasedAt ?? now),
           status: input.release.status,
@@ -1351,6 +1352,17 @@ export class GameCenterService {
     }
     const nextCustomUrl = input.customStatusUrl !== undefined ? validateCustomStatusUrl(input.customStatusUrl) : entry.wechat.customStatusUrl;
 
+    const appChanged = (nextAppId || "") !== (entry.wechat.appid || "");
+    const gatewayChanged = (nextCustomUrl || "") !== (entry.wechat.customStatusUrl || "");
+    if (appChanged || gatewayChanged) {
+      const saved = await readWechatCredentials(this.w.credentialEntry, entry.id);
+      if (appChanged && ((saved.appSecret && !input.clearSecret && !input.appSecret?.trim()) ||
+          (saved.authorizerToken && !input.clearAuthorizerToken && !input.authorizerToken?.trim())))
+        throw Error("更换 AppID 时请重新填写或勾选清除原有微信凭据。");
+      if (gatewayChanged && saved.customToken && !input.clearCustomToken && !input.customToken?.trim())
+        throw Error("更换网关地址时请重新填写或勾选清除原网关令牌。");
+    }
+
     if (
       input.appSecret !== undefined ||
       input.authorizerToken !== undefined ||
@@ -1374,6 +1386,12 @@ export class GameCenterService {
     return this.w.serial(async () => {
       const target = this.ensureState().games.find(g => g.id === input.gameId);
       if (!target) throw new Error("找不到指定的游戏记录");
+      if (target !== entry) throw Error("游戏记录已变更，请刷新后重试。");
+      if (appChanged && entry.wechat.appid) {
+        const {syncEnabled, syncIntervalMinutes, customStatusUrl} = target.wechat;
+        target.wechat = {syncEnabled, syncIntervalMinutes, customStatusUrl, lastSyncStatus:"idle"};
+        this.qrCache.delete(entry.id);
+      }
       if (input.appid !== undefined) target.wechat.appid = nextAppId || undefined;
       if (input.customStatusUrl !== undefined) target.wechat.customStatusUrl = nextCustomUrl || undefined;
       if (input.syncEnabled !== undefined) target.wechat.syncEnabled = input.syncEnabled;
@@ -1413,6 +1431,9 @@ export class GameCenterService {
     const snapshot = state.games.find(g => g.id === gameId);
     if (!snapshot) throw new Error("找不到指定的游戏记录");
 
+    // A background refresh may overlap manual QA, configuration or another sync.
+    const inputKey = JSON.stringify([snapshot.wechat, snapshot.absolutePath, snapshot.updatedAt]);
+    const owner = this.w.s.account;
     const creds = await readWechatCredentials(this.w.credentialEntry, gameId);
     const nowCli = Date.now();
     let wechatCliAvailable: boolean;
@@ -1423,7 +1444,7 @@ export class GameCenterService {
       wechatCliAvailable = Boolean(eng.wechat.findWechatCli());
       this.wechatCliCache = { at: nowCli, available: wechatCliAvailable };
     }
-    const inspected = snapshot.absolutePath ? await this.inspectGameDir(snapshot.absolutePath, snapshot.projectId, { forcePreflight: true }) : undefined;
+    const inspected = snapshot.absolutePath ? await this.inspectGameDir(snapshot.absolutePath, snapshot.projectId, { forcePreflight: true, gamePath:snapshot.gamePath }) : undefined;
 
     const result = await syncWechatGameStatus({
       gameId,
@@ -1436,15 +1457,16 @@ export class GameCenterService {
       signal,
     });
 
-    if (result.qrCodePng?.length) {
-      await mkdir(join(this.w.store.root, "game-center"), { recursive: true, mode: 0o700 });
-      this.qrCache.delete(gameId);
-      await writeFile(this.qrFilePath(gameId), result.qrCodePng, { mode: 0o600 });
-    }
-
     return this.w.serial(async () => {
       const target = this.ensureState().games.find(g => g.id === gameId);
-      if (!target) throw new Error("找不到指定的游戏记录");
+      if (!target || owner !== this.w.s.account || target !== snapshot ||
+          JSON.stringify([target.wechat, target.absolutePath, target.updatedAt]) !== inputKey)
+        throw new Error("游戏记录已变更，旧的同步结果已丢弃，请重新同步。");
+      if (result.qrCodePng?.length) {
+        await mkdir(join(this.w.store.root, "game-center"), { recursive: true, mode: 0o700 });
+        this.qrCache.delete(gameId);
+        await writeFile(this.qrFilePath(gameId), result.qrCodePng, { mode: 0o600 });
+      }
       if (inspected) {
         target.local = mergePlaytestFacts(target.local, inspected.local);
       }

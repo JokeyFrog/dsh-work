@@ -27,9 +27,8 @@ const storedCredSchema = z.object({
   customToken: z.string().optional(),
 });
 
-export function isOfficialWechatAppId(value?: string): value is string {
-  return typeof value === "string" && /^wx[0-9a-f]{16}$/i.test(value.trim());
-}
+import { isOfficialWechatAppId } from "./game-release.js";
+export { isOfficialWechatAppId };
 
 export function validateCustomStatusUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -341,8 +340,9 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
   }
 
   const appid = next.appid?.trim() || opts.credentials.appid?.trim();
-  const secret = opts.credentials.appSecret?.trim();
-  const authorizerToken = opts.credentials.authorizerToken?.trim();
+  const credentialsMatch = !opts.credentials.appid || opts.credentials.appid === appid;
+  const secret = credentialsMatch ? opts.credentials.appSecret?.trim() : undefined;
+  const authorizerToken = credentialsMatch ? opts.credentials.authorizerToken?.trim() : undefined;
   const customUrl = next.customStatusUrl?.trim();
 
   const capabilities: NonNullable<GameCenterWechatState["apiCapabilities"]> = {
@@ -395,7 +395,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
             version: String(exp.exp_version),
             desc: typeof exp.exp_desc === "string" ? exp.exp_desc : undefined,
             updatedAt: toEpochMs(exp.exp_time) ?? now,
-            qrCodeAvailable: next.experience?.qrCodeAvailable,
+            qrCodeAvailable: prevVer === String(exp.exp_version) && next.experience?.qrCodeAvailable,
             source: "wechat-api",
           };
           if (prevVer !== next.experience.version) {
@@ -454,10 +454,10 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
         const auditId = auditRes.data?.auditid !== undefined ? String(auditRes.data.auditid) : next.audit?.auditId;
         next.audit = {
           auditId,
-          version: next.audit?.version ?? next.experience?.version ?? next.devUpload?.version,
+          version: auditId && auditId === prevAuditId ? next.audit?.version : undefined,
           status: mapped,
           reason: typeof auditRes.data?.reason === "string" ? auditRes.data.reason : undefined,
-          submittedAt: next.audit?.submittedAt ?? now,
+          submittedAt: auditId && auditId === prevAuditId ? next.audit?.submittedAt : undefined,
           checkedAt: now,
           source: "wechat-api",
         };
@@ -515,7 +515,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
       // 4. Analytics: daily summary + daily visit trend + daily retention (D1 / D7)
       let analyticsStatus: WechatCapabilityStatus = "error";
       const mergedAnalytics: NonNullable<GameCenterWechatState["analytics"]> = {
-        ...(next.analytics ?? {}),
+        // Partial responses never inherit another day’s counters.
         fetchedAt: now,
         source: "wechat-api",
       };
@@ -623,10 +623,10 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
       if (!hasOfficialAuth) primarySource = "custom-endpoint";
       if (parsed.experience) {
         next.experience = {
-          version: parsed.experience.version ?? next.experience?.version,
-          desc: parsed.experience.desc ?? next.experience?.desc,
+          version: parsed.experience.version,
+          desc: parsed.experience.desc,
           updatedAt: toEpochMs(parsed.experience.updatedAt) ?? now,
-          qrCodeAvailable: next.experience?.qrCodeAvailable,
+          qrCodeAvailable: !!parsed.experience.version && parsed.experience.version === next.experience?.version && next.experience?.qrCodeAvailable,
           source: "custom-endpoint",
         };
       }
@@ -634,7 +634,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
         const prevStatus = next.audit?.status;
         next.audit = {
           auditId: parsed.audit.auditId !== undefined ? String(parsed.audit.auditId) : next.audit?.auditId,
-          version: parsed.audit.version ?? next.audit?.version,
+          version: parsed.audit.version,
           status: parsed.audit.status,
           reason: parsed.audit.reason,
           submittedAt: toEpochMs(parsed.audit.submittedAt) ?? next.audit?.submittedAt ?? now,
@@ -655,7 +655,7 @@ export async function syncWechatGameStatus(opts: SyncWechatOptions): Promise<Syn
       if (parsed.release) {
         const prevRel = next.release?.version;
         next.release = {
-          version: parsed.release.version ?? next.release?.version,
+          version: parsed.release.version,
           desc: parsed.release.desc ?? next.release?.desc,
           releasedAt: toEpochMs(parsed.release.releasedAt) ?? now,
           status: parsed.release.status,

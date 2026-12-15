@@ -1,4 +1,5 @@
 import json
+import re
 from playwright.sync_api import expect
 
 def verify_native_chat(page, base, out):
@@ -38,6 +39,57 @@ def audit_native_chat(page, base, out):
         stopped.append(route.request.post_data_json['id'])
         route.fulfill(json={'stopped': True})
     page.route('**/api/codex-runtime/stop-wait', stop_wait)
+    for kind,stage in [('recovery-request','请求模型'),('recovery-compact','压缩上下文')]:
+        page.goto(base + '/native-codex?audit=' + kind)
+        page.wait_for_load_state('networkidle')
+        if kind == 'recovery-compact':
+            page.evaluate('document.body.setAttribute("data-ds-dark-theme", "")')
+        section = page.locator('[data-native-case="replay"]')
+        failure_rows = section.locator('[data-chat-flow-kind="turn-error"]')
+        expect(failure_rows.last).to_contain_text(stage + ' · HTTP 413')
+        if kind == 'recovery-compact':
+            expect(failure_rows.first).to_contain_text('请求模型 · HTTP 413')
+        expect(section.get_by_text(re.compile(r'\d+ 字节|最后成功步骤|模型重试：'))).to_have_count(0)
+        expect(section.get_by_role('textbox', name='续聊摘要')).to_have_count(0)
+        trigger = section.locator('[data-turn-tail]').get_by_role('button', name='预览续聊摘要')
+        expect(trigger).to_have_count(1)
+        assert trigger.evaluate('(node) => node.getBoundingClientRect().width < node.closest("[data-turn-tail]").clientWidth')
+        trigger.press('Enter')
+        dialog = page.get_by_role('dialog', name='续聊摘要')
+        draft = dialog.get_by_role('textbox', name='续聊摘要')
+        expect(draft).to_be_focused()
+        text = draft.input_value()
+        assert all(value in text for value in ['读取 README','继续核对未完成的项目','已有结果','（回执 '])
+        assert not any(value in text for value in ['dsh-session:', '暂无', '未完成事项'])
+        page.evaluate('document.body.style.setProperty("--dsh-font-family-text", "Georgia")')
+        assert 'Georgia' in draft.evaluate('(node) => getComputedStyle(node).fontFamily')
+        page.evaluate('document.body.style.removeProperty("--dsh-font-family-text")')
+        assert draft.evaluate("""(node) => {
+          const field = node.getBoundingClientRect(), dialog = node.closest('[role=dialog]').getBoundingClientRect();
+          return field.left >= dialog.left && field.right <= dialog.right && field.bottom <= dialog.bottom;
+        }""")
+        page.screenshot(path=str(out / ('native-audit-' + kind + '-summary.png')), animations='disabled')
+        assert page.evaluate('window.__recoveryCreated') == 0
+        draft.press('Escape')
+        expect(dialog).to_have_count(0)
+        expect(trigger).to_be_focused()
+        trigger.click()
+        draft.fill(' ')
+        expect(dialog.get_by_role('button',name='用摘要新建对话')).to_be_disabled()
+        draft.fill(text + '\n仅核对剩余验收项')
+        page.route('**/api/sessions/harness/select',lambda route: route.fulfill(json={'selection':{'harness':'codex'}}))
+        dialog.get_by_role('button',name='用摘要新建对话').click()
+        page.wait_for_function('window.__recoveryOpened === "new-recovery"')
+        assert page.evaluate('window.__recoveryCreated') == 1
+        assert page.evaluate('window.__recoveryCreateOptions') == (
+            {'workspaceId':'fixture-workspace'} if kind == 'recovery-request' else {'cwd':'/fixture'})
+        prompt = text + '\n仅核对剩余验收项\n原对话（仅定位） @[原对话](dsh-session:Im5hdGl2ZS11aSI)'
+        assert page.evaluate('window.__recoveryDraft()') == prompt
+        assert page.evaluate('window.__recoverySent') == []
+        expect(dialog).to_have_count(0)
+        page.evaluate('window.__recoverySubmit()')
+        assert page.evaluate('window.__recoverySent') == [prompt]
+        page.unroute('**/api/sessions/harness/select')
     cases = ['child-wait','plan-stream','plan-complete','plan-progress','mcp-image','mcp-progress','collaboration','image-view','image-generation','native-error','native-retry','native-recovered','relay-wait','relay-continues']
     for name in cases:
         page.goto(base + '/native-codex?mode=verbose&audit=' + name)
@@ -45,8 +97,12 @@ def audit_native_chat(page, base, out):
         section = page.locator('[data-native-case="replay"]')
         expect(section).to_be_visible()
         if name == 'collaboration':
-            while section.locator('details:not([open]) > summary').count():
-                section.locator('details:not([open]) > summary').first.click()
+            expect(section.get_by_text('AUDIT_CHILD_RESULT', exact=True)).to_have_count(0)
+            expect(section.get_by_text('AUDIT_COLLAB_TASK', exact=True)).to_have_count(0)
+            section.get_by_text('协作 · 启动子代理 · 已完成', exact=True).click()
+            expect(section.get_by_text('AUDIT_COLLAB_TASK', exact=True)).to_be_visible()
+            section.get_by_text('子代理 · 分析员 · 已完成', exact=True).click()
+            expect(section.get_by_text('AUDIT_CHILD_RESULT', exact=True)).to_be_visible()
         observations[name] = {
             'text': section.inner_text(),
             'imageCount': section.locator('img').count(),

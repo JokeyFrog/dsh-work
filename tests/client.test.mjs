@@ -139,7 +139,7 @@ test('native sidebar switches navigation and filters workspaces, then restores D
   assert.equal(f.panel,'amr-test-work');
   const sidebar=f.entries.sidebar[0].component(props);
   assert.equal(sidebar.type,f.native);
-  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['studio','game-center','todos','controller','runs','settings']);
+  assert.deepEqual(Array.from(sidebar.props.usePanels(x=>x),x=>x.id),['studio','game-center','todos','operations','controller','runs','settings']);
   assert.deepEqual(Array.from(sidebar.props.useEntryPins(x=>x)),['controller','runs','settings']);
   assert.equal(sidebar.props.useEntryActions(x=>x),true);
   let dismissed = false, opened;
@@ -369,10 +369,34 @@ test('DSH 0.2.2 icon factories find registered Work glyphs and omit memory',asyn
   assert.equal(f.panelIcons.get('memory'),undefined);
   assert.equal(f.panelIcons.get('research'),undefined);
   assert.equal(f.panelIcons.get('publish'),undefined);
-  for(const id of ['studio','game-center','todos']){
+  for(const id of ['studio','game-center','todos','operations']){
     const Icon=f.panelIcons.get(id);assert.equal(typeof Icon,'function');
     for(const size of [16,18]){const glyph=Icon({size,active:true});assert.equal(glyph.props['data-amr-navigation-icon'],id);assert.equal(glyph.props.size,size);}
   }
   f.tabs()[0].props.onClick();
   assert.equal(f.panelIcons.get('studio')({size:16}),null);
+});
+
+test('only a mounted workbench can open a game draft, and creating a draft never sends it', async()=>{
+  const f=fixture(async()=>({...snapshot, workspaceId:'project',model:{provider:'test',model:'example'}}));
+  f.queue[0](); await tick();
+  const calls=[], replies=[], frame={};
+  const services={
+    sessions:{create:async opts=>{calls.push(opts.workspaceId);return 'new-game';},
+      using:async(id,opts,callback)=>callback({binding:id})},
+    conversation:{input:{requestDraftInitialization:(binding,opts)=>{calls.push(binding,opts.prompt,opts.whenDraftExists);return 'applied';}}}
+  };
+  f.ctx.get=name=>services[name];
+  const event={origin:'dsh-app://app',source:frame,ports:[{postMessage:value=>replies.push(value.ok),close:()=>{}}],
+    data:{type:'amr-test-work/game-draft',projectId:'project',gamePath:'games/one',prompt:'测试游戏触控'}};
+  await f.messages.message(event);
+  f.frames.push({contentWindow:frame});
+  await f.messages.message({...event,origin:'https://example.invalid'});
+  await tick();
+  assert.deepEqual(calls,[]);
+  await f.messages.message(event);
+  await tick();
+  assert.deepEqual(calls,['project','new-game','测试游戏触控','keep']);
+  assert.deepEqual(replies,[true]);
+  assert.equal(f.selection.sessionId,'new-game');
 });

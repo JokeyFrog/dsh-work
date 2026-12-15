@@ -8,7 +8,7 @@ import { Modal } from "./modal.js";
 import { ProjectBinding } from "./projects.js";
 import { api, loadSnapshot, type Catalog, type Snapshot } from "./ui.js";
 
-export type StudioSection = "game-center" | "studio" | "research" | "todos" | "publish" | "controller";
+export type StudioSection = "operations" | "project-settings" | "runs" | "game-center" | "studio" | "research" | "todos" | "publish" | "controller";
 export type StudioTab = "design" | "craft" | "publish";
 export type StudioNavigateOptions = { tab?: StudioTab; gamePath?: string };
 export type PreflightStatus = "pass" | "warn" | "fail";
@@ -178,56 +178,70 @@ export function useWorkspaceGames(projectId: string | undefined, preferredGamePa
   const [gameState, setGameState] = useState<GameState>();
   const [loadingList, setLoadingList] = useState(false);
   const [loadingState, setLoadingState] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const [error, setError] = useState("");
+  const listRequest = useRef(0);
+  const stateRequest = useRef(0);
 
   const refreshList = useCallback(async (keepPath?: string) => {
-    if (!projectId) { setGames([]); setEnv(undefined); setSelectedPath(""); setGameState(undefined); return; }
+    if (!projectId) return;
+    const id = ++listRequest.current;
     setLoadingList(true);
+    setError("");
     try {
-      const res = await api<{ games?: ListedGame[]; env?: StudioEnv }>("game-studio/list", { projectId });
-      if (!alive.current) return;
-      const list = Array.isArray(res?.games) ? res.games : [];
-      setGames(list);
-      setEnv(res?.env);
-      setSelectedPath(prev => {
-        const target = keepPath ?? preferredGamePath ?? prev;
-        if (target && list.some(g => g.relativePath === target)) return target;
-        return list[0]?.relativePath ?? "";
-      });
-    } catch {
-      if (alive.current) { setGames([]); }
+      const res = await api<{ games: ListedGame[]; env?: StudioEnv }>("game-studio/list", { projectId });
+      if (id !== listRequest.current) return;
+      if (!Array.isArray(res?.games)) throw Error("未能读取游戏工程列表。");
+      setGames(res.games);
+      setEnv(res.env);
+      const target = keepPath || preferredGamePath || res.games[0]?.relativePath;
+      const found = res.games.find(g => g.relativePath === target);
+      setSelectedPath(found?.relativePath ?? "");
+      if (target && !found) setError("未找到工坊工程 " + target + "。原生工程可在游戏中心查看。");
+    } catch (e) {
+      if (id !== listRequest.current) return;
+      setGames([]); setEnv(undefined); setSelectedPath(""); setGameState(undefined);
+      setError(e instanceof Error ? e.message : "读取工程列表失败。");
     } finally {
-      if (alive.current) setLoadingList(false);
+      if (id === listRequest.current) setLoadingList(false);
     }
   }, [projectId, preferredGamePath]);
 
   const refreshState = useCallback(async (gamePath: string) => {
-    if (!projectId || !gamePath) { setGameState(undefined); return; }
+    if (!projectId || !gamePath) return;
+    const id = ++stateRequest.current;
     setLoadingState(true);
+    setError("");
     try {
-      const s = await api<GameState>("game-studio/state", { projectId, gamePath });
-      if (alive.current && s && typeof s.title === "string") setGameState(s);
-    } catch {
-      if (alive.current) setGameState(undefined);
+      const result = await api<GameState>("game-studio/state", { projectId, gamePath });
+      if (id !== stateRequest.current) return;
+      if (typeof result?.title !== "string" || result.relativePath !== gamePath) throw Error("游戏工程已变更，请刷新。");
+      setGameState(result);
+    } catch (e) {
+      if (id !== stateRequest.current) return;
+      setGameState(undefined);
+      setError(e instanceof Error ? e.message : "读取工程状态失败。");
     } finally {
-      if (alive.current) setLoadingState(false);
+      if (id === stateRequest.current) setLoadingState(false);
     }
   }, [projectId]);
 
   useEffect(() => {
-    setGames([]); setSelectedPath(""); setGameState(undefined);
-    if (projectId) void refreshList();
-  }, [projectId, refreshList]);
+    setGames([]); setSelectedPath(""); setGameState(undefined); setEnv(undefined); setError("");
+    setLoadingList(false);
+    void refreshList();
+    return () => { listRequest.current++; stateRequest.current++; };
+  }, [refreshList]);
 
   useEffect(() => {
-    if (projectId && selectedPath) void refreshState(selectedPath);
-    else setGameState(undefined);
-  }, [projectId, selectedPath, refreshState]);
+    setGameState(undefined); setLoadingState(false);
+    if (selectedPath) void refreshState(selectedPath);
+    return () => { stateRequest.current++; };
+  }, [selectedPath, refreshState]);
 
   return {
-    games, env, selectedPath, setSelectedPath, gameState, setGameState,
-    loadingList, loadingState, refreshList, refreshState,
+    games, env, selectedPath, setSelectedPath, gameState: gameState?.relativePath === selectedPath ? gameState : undefined,
+    setGameState: (state: GameState) => { stateRequest.current++; setLoadingState(false); setGameState({...state, relativePath: selectedPath}); },
+    error, loadingList, loadingState, refreshList, refreshState,
   };
 }
 
@@ -246,6 +260,7 @@ export function StudioHeader({
   onBindProject,
   onCreateGame,
   creatingGame,
+  busy,
 }: {
   section: "game-center" | "studio" | "research" | "publish";
   title: string;
@@ -261,6 +276,7 @@ export function StudioHeader({
   onBindProject: () => void;
   onCreateGame?: () => void;
   creatingGame?: boolean;
+  busy?: boolean;
   onNavigate?: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   onOpenController?: () => void;
 }) {
@@ -277,7 +293,7 @@ export function StudioHeader({
       <label className="studio-project">
         <FolderOpen size={16} aria-hidden="true" />
         <span className="studio-sr">工作项目</span>
-        <select aria-label="工作项目" value={project?.id ?? ""} onChange={e => onSelectProject(e.target.value)} disabled={loading || !rows.length}>
+        <select aria-label="工作项目" value={project?.id ?? ""} onChange={e => onSelectProject(e.target.value)} disabled={busy || loading || !rows.length}>
           <option value="">{loading ? "正在读取项目…" : rows.length ? "选择本地项目" : "暂无本地项目"}</option>
           {rows.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
         </select>
@@ -286,17 +302,18 @@ export function StudioHeader({
         <label className="studio-project">
           <Gamepad2 size={16} aria-hidden="true" />
           <span className="studio-sr">游戏工程</span>
-          <select aria-label="游戏工程" value={selectedGamePath ?? ""} onChange={e => onSelectGamePath(e.target.value)}>
+          <select disabled={busy} aria-label="游戏工程" value={selectedGamePath ?? ""} onChange={e => onSelectGamePath(e.target.value)}>
+            {!selectedGamePath && <option value="">选择游戏工程</option>}
             {games.map(g => <option key={g.relativePath} value={g.relativePath}>{g.title}（{g.relativePath}）</option>)}
           </select>
         </label>
       )}
       {project && onCreateGame && (
-        <button onClick={onCreateGame}>
+        <button disabled={busy} onClick={onCreateGame}>
           <Plus size={15} aria-hidden="true" />{creatingGame ? "收起新建" : "新建工程"}
         </button>
       )}
-      <button disabled={loading} className="icon" onClick={onRefreshProjects} aria-label="刷新项目列表" title="刷新项目列表">
+      <button disabled={loading || busy} className="icon" onClick={onRefreshProjects} aria-label="刷新项目列表" title="刷新项目列表">
         <RefreshCw size={16} aria-hidden="true" />
       </button>
       <button onClick={onBindProject}><FolderPlus size={15} aria-hidden="true" />绑定本地项目</button>

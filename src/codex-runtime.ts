@@ -2,11 +2,10 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, readdir, readlink, lstat, access, rename, writeFile, rm } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
 import type { WorkerWait } from "./codex-503.js";
 import { cleanDeadRequestBodies } from "./codex-request-body.js";
 import { z } from "zod";
-import { codexLaunch } from "./host-platform.js";
+import { codexLaunch, probeCodexVersion } from "./host-platform.js";
 import { installCodex, supportsCodexInstall } from "./codex-install.js";
 
 const retrySchema = z.object({
@@ -181,13 +180,8 @@ export class CodexRuntime {
       return { health: "missing", installable, ...(this.env.AMR_CODEX_BIN ? { path: this.env.AMR_CODEX_BIN, origin: "configured", error: "指定的 CLI 路径不可用。" } : {}) };
     }
     const entry = { path: launch.executable, origin: launch.origin };
-    try {
-      const { stdout } = await promisify(execFile)(launch.command, [...launch.args, "--version"], {
-        env: launch.env, timeout: 5000, windowsHide: true, maxBuffer: 8192,
-      });
-      const match = /^codex-cli (\d+\.\d+\.\d+[\w.+-]*)$/.exec(stdout.trim());
-      if (match) return { ...entry, health: "ready", version: match[1], installable: false };
-    } catch { /* Expose a repair action for an existing but unusable executable. */ }
+    const version = launch.version ?? await probeCodexVersion(launch.command, launch.env, launch.args);
+    if (version) return { ...entry, health: "ready", version, installable: false };
     return { ...entry, health: "broken", installable, error: "Codex CLI 版本检测失败，可安装插件专用副本进行修复。" };
   }
   async install() {

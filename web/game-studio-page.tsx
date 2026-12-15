@@ -5,6 +5,7 @@ import {
   ImagePlus, Lightbulb, Play, Plus, Rocket, RotateCcw, ShieldCheck,
   Sparkles, Square, Upload,
 } from "lucide-react";
+import { GameBriefModal, type GameBrief } from "./game-brief.js";
 import { GameLibrary } from "./game-library.js";
 import { useStudioRead, type GameProjectData, type StudioModel } from "./game-studio-data.js";
 import {
@@ -90,12 +91,7 @@ export function GameStudioPage({
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
-  useEffect(() => {
-    if (initialGamePath && ws.games.some(g => g.relativePath === initialGamePath)) {
-      ws.setSelectedPath(initialGamePath);
-    }
-  }, [initialGamePath, ws.games, ws.setSelectedPath]);
-
+  const [brief, setBrief] = useState<GameBrief>();
   const [binding, setBinding] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -131,6 +127,7 @@ export function GameStudioPage({
   const [wxVersion, setWxVersion] = useState("1.0.0");
   const [wxDesc, setWxDesc] = useState("");
   const [wxConfirmToken, setWxConfirmToken] = useState("");
+  const [wxExpired, setWxExpired] = useState(false);
   const [wxPreview, setWxPreview] = useState<WechatPreviewState | null>(null);
   const [discoveredGames, setDiscoveredGames] = useState<GameCenterViewEntry[]>([]);
   const [pendingAdoptPath, setPendingAdoptPath] = useState("");
@@ -152,6 +149,9 @@ export function GameStudioPage({
     setPlaytestShots(undefined);
     setPlaytestSummary("");
     setReport(undefined);
+    setBrief(undefined);
+    setWxAppId(""); setWxVersion("1.0.0"); setWxDesc("");
+    setBuildNote(""); setAssetPrompt(""); setGhRepo("dsh-games");
     setWxConfirmToken("");
     setWxPreview(null);
     setError("");
@@ -186,8 +186,29 @@ export function GameStudioPage({
     return () => { active = false; };
   }, [ws.loadingList, ws.games.length, project?.id]);
 
+  useEffect(() => { setWxConfirmToken(""); }, [wxVersion, wxDesc, wxAppId, ws.gameState?.build?.buildId]);
+
+  useEffect(() => {
+    const ms = wxPreview ? Date.parse(wxPreview.expiresAt) - Date.now() : 0;
+    setWxExpired(!(ms > 0));
+    if (ms > 0) {
+      const timeout = window.setTimeout(()=>setWxExpired(true), ms);
+      return () => window.clearTimeout(timeout);
+    }
+  }, [wxPreview]);
   const runAction = async (tag: string, fn: () => Promise<void>) => {
     if (!project || busy) return;
+    const scope = ws.gameState?.title || ws.selectedPath;
+    const confirmations: Record<string, string> = {
+      "upload-wx": wxConfirmToken ? "" : `确认上传《${scope}》开发版 v${wxVersion} 到微信？目标为 ${wxAppId || "微信包内的 AppID"}。`,
+      "gen-asset": `为《${scope}》的「${activeSlot}」生成候选图？将使用已配置的图像服务，可能产生费用。`,
+      restore: `将《${scope}》恢复到版本 ${restoreVersion}？当前工程文件将被替换。`,
+      "share-pub": `开启《${scope}》的公网试玩链接？获得链接的人均可访问游戏。`,
+      "publish-game": `将《${scope}》发布到 GitHub Pages 公开网站 ${ghRepo}？`,
+      "unpublish-game": `从 GitHub Pages 移除《${scope}》？`,
+      "publish-wall": `将本项目所有已构建游戏公开发布到 GitHub Pages 合集 ${ghRepo}？`,
+    };
+    if (confirmations[tag] && !window.confirm(confirmations[tag])) return;
     setBusy(tag); setError(""); setStatus("");
     try { await fn(); }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "操作失败，请重试。"); }
@@ -243,7 +264,7 @@ export function GameStudioPage({
       ? `v${game.versions[0]?.number ?? 1}`
       : "构建与体检";
   const publishBadge = game?.published
-    ? "已上线"
+    ? "网页已发布"
     : game?.wxExported
       ? "已导微信包"
       : "扫码与交付";
@@ -269,49 +290,47 @@ export function GameStudioPage({
     }
   };
 
-  const buildPolishDirective = () => {
-    const targetPath = game?.relativePath ?? ws.selectedPath ?? ".";
-    const title = game?.title ?? project?.name ?? "当前小游戏";
-    const blockerLines = quality?.blockers?.length
-      ? "当前上架阻塞项：\n" + quality.blockers.map(b => "- " + b).join("\n")
-      : "当前无硬性阻塞项，请重点诊断交互手感、可玩性深度与视听精致度。";
-    const suggestionLines = quality?.suggestions?.length
-      ? "\n改进建议：\n" + quality.suggestions.map(s => "- " + s).join("\n")
-      : "";
-    return [
-      `请遵循 .agents/skills/game-studio/SKILL.md，按工程题材读取 CRAFT-RUBRIC.md（全题材通用稳帧与模拟/3D/解谜准则）及 GAME-FEEL.md（动作/肉鸽/平台/街机手感与留存准则），诊断并打磨《${title}》（路径：${targetPath}）：`,
-      !designConfirmed
-        ? "1. 先与我核对《游戏立项设计确认单》5要素及 2–4 个垂直切片路线，确认后调用 game_studio_save_design(confirmed=true)。"
-        : "1. 对照已确认的 .studio/design.json 先量化定位玩法、手感或掉帧根因，映射到对应准则条目后制定最小重构方案。",
-      "2. 逐项落实当前体检反馈与对应题材手感/稳帧标准（不抢操控流转、分级顿帧与多层声效或 360° 成果展示、标题页分帧预热与对象池稳帧）：",
-      blockerLines + suggestionLines,
-      "3. 按模块分步增量修改，执行 game_studio_build + game_studio_playtest（wechat 视口），单轮 view_image 控制在关键帧（<=12 张），达标后如需真机验收直接调用 game_studio_preview_wechat 在对话内展示预览二维码。",
-    ].join("\n");
-  };
+  const buildPolishDirective = () => [
+    `复核《${game?.title ?? project?.name}》的手感和性能，先查看项目约定及可用的游戏工坊技能。`,
+    designConfirmed ? "对照已确认的设计，选择一个可复现的问题，定位原因后小步修改。" : "先与我核对玩法、操控、视觉、反馈和单局目标，等待立项确认后再改代码。",
+    quality ? `最近一次品质检查 ${quality.grade} · ${quality.score} 分。` : "暂无品质检查，请先构建并记录基线。",
+    ...(quality?.blockers ?? []).map(b => "阻塞项 " + b),
+    ...(quality?.suggestions ?? []).map(b => "建议 " + b),
+    "用微信视口复测并保留关键帧，分别说明自动化结果和仍需真机验证的项目。",
+  ].join("\n");
 
-  const buildIdeationDirective = () => {
-    const targetPath = game?.relativePath ?? (ws.selectedPath || "my-game");
-    const title = game?.title ?? newTitle ?? "新小游戏";
-    return [
-      `我们要立项共创小游戏《${title}》（目录：${targetPath}）。请遵循 .agents/skills/game-studio/SKILL.md，先读取 CRAFT-RUBRIC.md（涉及动作/肉鸽/平台/街机时一并读取 GAME-FEEL.md）：`,
-      "1. 结合我的想法或参考案例输出精炼的 5 项《游戏立项设计确认单》与 2–4 个垂直切片路线：",
-      "   - 核心循环与节奏 (coreLoop)：30秒核心钩子与推进节拍（波浪节奏+三选一构筑 / 多工序手作 / <3% 防乱点解谜规则）",
-      "   - 操控手感 (touchControls)：土狼时间+输入预存+松键变速跳+转向牵引，或双指并发+下握持直觉触控",
-      "   - 轮廓光影与材质 (artStyle)：清晰剪影、暖光反差、不透明有机材质与来袭边缘渐亮等场景化提示",
-      "   - 打击反馈与声效层次 (juiceAndAudio)：分级顿帧+击退微震+双频打击音/拾取上行音阶，或松手 360° 展示+舒适混音",
-      "   - 流转体验、暗箱平衡与切片路线 (sessionAndGoal)：不抢操控原则、偏向玩家判定/残血保护/DDA、稳帧预算、胶囊避让与切片顺序",
-      "2. 等我确认后调用 game_studio_save_design(confirmed=true) 落盘，随后每次交付 1 个垂直切片（初稿骨架 <=250 行）并出图验收。",
-    ].join("\n");
+  const buildIdeationDirective = () => [
+    `为《${game?.title ?? newTitle}》设计首个可玩版本。只分析已选定的参考资料。`,
+    ...[designDraft.coreLoop, designDraft.touchControls, designDraft.artStyle, designDraft.juiceAndAudio, designDraft.sessionAndGoal].filter(Boolean),
+    "整理核心循环、触控、视觉、操作反馈和单局目标。提供 2 至 4 条可试玩的实现路线，列出取舍与待确认问题，先等我确认。",
+  ].join("\n");
+
+  const draftTask = () => {
+    if (!game || !project) return;
+    const design = activeTab === "design";
+    const publish = activeTab === "publish";
+    setBrief({
+      projectId: project.id, gamePath: ws.selectedPath,
+      action: !design && !publish && designConfirmed ? "change" : "investigate",
+      title: `《${game.title}》${design ? "立项与玩法验证" : publish ? "微信开发版交付核对" : "手感与品质打磨"}`,
+      detail: design ? buildIdeationDirective() : publish
+        ? [`核对构建 ${game.build?.buildId ?? "尚未生成"} 和微信包，排查真机预览风险。`,
+           ...(report?.checks ?? []).filter(c => c.status !== "pass").map(c => c.label + " " + c.detail),
+           "只进行本地核查，列出待人工操作。"].join("\n") : buildPolishDirective(),
+      acceptance: design ? ["列出核心循环与关键交互", "给出首个可玩版本范围与验收方式"] :
+        publish ? ["列出预检结果与包体占用", "给出双端真机验收步骤和未验证项"] :
+        ["给出复现步骤、修改范围与前后表现", "记录构建、微信视口试玩和帧率结果，标明未测项"],
+    });
   };
 
   return <div className="game-studio">
     <StudioHeader
       section="studio"
       title="游戏工坊"
-      subtitle="立项确认、多轮品质打磨与微信扫码交付工作台"
+      subtitle="确认玩法、构建试玩，准备微信开发版"
       rows={rows}
       project={project}
-      loading={query.loading}
+      loading={query.loading} busy={!!busy || ws.loadingList}
       games={ws.games}
       selectedGamePath={ws.selectedPath}
       onSelectGamePath={ws.setSelectedPath}
@@ -361,6 +380,17 @@ export function GameStudioPage({
     </nav>
 
     {query.loading && <p role="status" className="studio-note">正在读取本地项目…</p>}
+    {brief && <GameBriefModal brief={brief} onClose={()=>setBrief(undefined)} onTodos={()=>onNavigate("todos", brief.projectId, {gamePath:brief.gamePath})} />}
+    {ws.error && <div className="studio-warning" role="alert"><p>{ws.error}</p>
+      <button onClick={()=>void (ws.selectedPath ? ws.refreshState(ws.selectedPath) : ws.refreshList())}>重新读取工程</button></div>}
+    {game && project && <aside className="workflow-context" aria-label="当前工程">
+      <div><strong>{game.title}</strong><small>{ws.selectedPath} · {game.build ? "构建 " + game.build.buildId : "尚未构建"}</small></div>
+      <div className="studio-buttons">
+        <button disabled={!!busy} onClick={()=>onNavigate("todos",project.id,{gamePath:ws.selectedPath})}><ClipboardCheck size={15}/>工程待办</button>
+        <button disabled={!!busy} onClick={draftTask}><Sparkles size={15}/>拟定开发任务</button>
+        <button disabled={!!busy} onClick={()=>onNavigate("operations",project.id,{gamePath:ws.selectedPath})}>发行与运营<ArrowRight size={15}/></button>
+      </div>
+    </aside>}
     {query.error && <div className="studio-warning" role="alert">
       <strong>无法读取本地项目列表</strong>
       <p>{query.error}</p>
@@ -820,30 +850,15 @@ export function GameStudioPage({
                   <button
                     type="button"
                     className={!quality?.readyForShelf ? "primary" : undefined}
-                    onClick={() => void copyPrompt(buildPolishDirective(), "已复制 AI 打磨指令（含体感诊断与分层重构要求），粘贴给对话中的 Agent 即可启动针对性打磨！")}
+                    onClick={() => void copyPrompt("游戏工程 " + ws.selectedPath + "\n" + buildPolishDirective(), "已复制 AI 打磨指令。")}
                   >
                     <Copy size={14} aria-hidden="true" />复制 AI 打磨指令
                   </button>
                   <button
                     type="button"
                     disabled={!!busy}
-                    onClick={() => void runAction("create-todo", async () => {
-                      const todoTitle = quality?.blockers?.length
-                        ? `打磨《${game.title}》上架阻塞项（当前 ${quality.grade} · ${quality.score}分）`
-                        : `推进《${game.title}》下一轮手感与品质打磨`;
-                      const r = await api<{ todoId: string; created: boolean }>("game-studio/create-todo", {
-                        projectId: project.id,
-                        gamePath: ws.selectedPath,
-                        title: todoTitle.slice(0, 110),
-                        detail: buildPolishDirective(),
-                      });
-                      if (alive.current) {
-                        setStatus(r.created ? "已加入本项目「开发待办」，可在待办列表交办追踪。" : "「开发待办」中已存在同名待处理事项。");
-                      }
-                    })}
-                  >
-                    <ClipboardCheck size={14} aria-hidden="true" />
-                    {busy === "create-todo" ? "创建中…" : "转入开发待办"}
+                    onClick={draftTask}>
+                    <ClipboardCheck size={14} aria-hidden="true" />转入开发待办
                   </button>
                   <button type="button" onClick={() => setActiveTab("publish")}>
                     前往预览与发布<ArrowRight size={14} aria-hidden="true" />
@@ -934,7 +949,7 @@ export function GameStudioPage({
         <section className="studio-sheet studio-check" aria-label="微信小游戏交付与预检">
           <header className="studio-section-head">
             <div>
-              <h2><FileCheck2 size={19} aria-hidden="true" />微信小游戏一键导出与体验版上传</h2>
+              <h2><FileCheck2 size={19} aria-hidden="true" />微信包导出与开发版上传</h2>
               <p>
                 项目：{project.name}{ws.selectedPath ? `（${ws.selectedPath}）` : ""}
                 {env ? ` · 微信开发者工具 CLI：${env.wechatCli ? "就绪" : "未检测到"}` : ""}
@@ -1007,6 +1022,7 @@ export function GameStudioPage({
                 if (alive.current) {
                   ws.setGameState(r.state);
                   if (r.preflight) setReport(r.preflight);
+                  setWxAppId(r.appid);
                   setWxPreview({
                     appid: r.appid,
                     qrFile: ".studio/preview-qr.png",
@@ -1025,9 +1041,9 @@ export function GameStudioPage({
 
           {game && wxPreview?.qrDataUrl && (
             <div className="studio-qr-preview" role="region" aria-label="微信真机预览二维码">
-              <img src={wxPreview.qrDataUrl} alt={`《${game.title}》微信真机预览二维码`} />
+              {!wxExpired && wxPreview.appid === wxAppId && <img src={wxPreview.qrDataUrl} alt={`《${game.title}》微信真机预览二维码`} />}
               <div>
-                <strong>手机微信扫码立即试玩《{game.title}》</strong>
+                <strong>{wxExpired || wxPreview.appid !== wxAppId ? "预览码已过期或 AppID 已变更，请刷新。" : `微信扫码试玩《${game.title}》`}</strong>
                 <p>AppID：<code>{wxPreview.appid}</code> · 包体：{formatBytes(wxPreview.packageBytes)}</p>
                 <p className="studio-muted">
                   有效至 {new Date(wxPreview.expiresAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}（过期点击上方「刷新真机预览码」即可重新生成；若需发给多位好友长期试玩，请使用下方「上传微信体验版」并在公众平台添加体验成员）。
@@ -1038,12 +1054,12 @@ export function GameStudioPage({
 
           {game && <div className="studio-tool-row">
             <div>
-              <h3>上传微信体验版（多人分享与提审前验证）</h3>
-              <p>{game.wxExported ? "已就绪 wx-minigame/，填写正式 AppID 与版本号即可上传体验版。" : "请先点击上方「一键导出并预检微信包」生成 wx-minigame/。"}</p>
+              <h3>上传微信开发版</h3>
+              <p>{game.wxExported ? "填写正式 AppID 和版本号。上传后需在微信公众平台另行设置体验版。" : "请先点击上方「一键导出并预检微信包」生成 wx-minigame/。"}</p>
             </div>
             <div className="studio-buttons">
-              <input value={wxVersion} onChange={e => setWxVersion(e.target.value)} placeholder="1.0.0" aria-label="体验版版本号" style={{ width: 88 }} />
-              <input value={wxDesc} onChange={e => setWxDesc(e.target.value)} placeholder="更新说明（可选）" aria-label="体验版说明" style={{ width: 170 }} />
+              <input value={wxVersion} onChange={e => setWxVersion(e.target.value)} placeholder="1.0.0" aria-label="开发版版本号" style={{ width: 88 }} />
+              <input value={wxDesc} onChange={e => setWxDesc(e.target.value)} placeholder="更新说明（可选）" aria-label="开发版说明" style={{ width: 170 }} />
               <button className="primary" disabled={!!busy || !game.wxExported || !env?.wechatCli} onClick={() => void runAction("upload-wx", async () => {
                 const r = await api<{ status: string; confirmationToken?: string; next: string }>("game-studio/upload-wechat", {
                   projectId: project.id, gamePath: ws.selectedPath, version: wxVersion.trim(),
@@ -1053,13 +1069,13 @@ export function GameStudioPage({
                 if (alive.current) {
                   if (r.status === "confirmation_required" && r.confirmationToken) {
                     setWxConfirmToken(r.confirmationToken);
-                    setStatus(`请在微信开发者工具窗口确认上传，再点一次「继续核验上传」（${r.confirmationToken}）。`);
+                    setStatus("请在微信开发者工具窗口确认，再点「继续核验上传」。");
                   } else {
                     setWxConfirmToken("");
-                    setStatus(`微信体验版上传成功：${r.next}`);
+                    setStatus(`微信开发版 v${wxVersion} 已上传。${r.next}`);
                   }
                 }
-              })}><Upload size={14} aria-hidden="true" />{busy === "upload-wx" ? "上传中…" : wxConfirmToken ? "继续核验上传" : "上传体验版"}</button>
+              })}><Upload size={14} aria-hidden="true" />{busy === "upload-wx" ? "上传中…" : wxConfirmToken ? "继续核验上传" : "上传开发版"}</button>
             </div>
           </div>}
         </section>

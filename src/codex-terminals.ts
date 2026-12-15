@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CodexNotification } from "./codex-harness.js";
+import { codexTerminalInput } from "./codex-terminal-input.js";
 
 type Rpc = (method: string, params: object) => Promise<any>;
 type CommandRow = {
@@ -18,7 +19,12 @@ export class CodexTerminals {
   private unsupported = false;
   private stops = new Map<string, Promise<boolean>>();
   private reading?: Promise<void>;
-  constructor(private rpc: Rpc) {}
+  constructor(private rpc: Rpc, private secrets: string[] = []) {}
+  private append(row: CommandRow, text: string) {
+    const next = row.text + text;
+    row.gap ||= next.length > tailLimit;
+    row.text = next.slice(-tailLimit);
+  }
   accept({ method, params: p }: CodexNotification) {
     if (this.unsupported || !p?.threadId) return;
     const item = p.item, key = p.threadId + "/" + (item?.id ?? p.itemId);
@@ -31,17 +37,15 @@ export class CodexTerminals {
     const command = this.commands.get(key);
     if (!command) return;
     const row = command.row;
-    if (method === "item/commandExecution/outputDelta" && typeof p.delta === "string") {
-      const text = row.text + p.delta;
-      row.gap ||= text.length > tailLimit;
-      row.text = text.slice(-tailLimit);
-    }
+    if (method === "item/commandExecution/outputDelta" && typeof p.delta === "string") this.append(row, p.delta);
+    if (method === "item/commandExecution/terminalInteraction" && typeof p.stdin === "string" && p.stdin)
+      this.append(row, "\n[Codex 输入] " + codexTerminalInput(p.stdin, this.secrets));
     if (method !== "item/completed" || item?.type !== "commandExecution") return;
     if (!command.visible) { this.commands.delete(key); return; }
     row.finishedAt = Date.now();
     row.exitCode = item.exitCode ?? undefined;
     row.status = row.status === "stopping" ? "killed" : item.status === "completed" && !item.exitCode ? "completed" : "failed";
-    if (item.aggregatedOutput) {
+    if (item.aggregatedOutput && !row.text) {
       row.gap = item.aggregatedOutput.length > tailLimit;
       row.text = item.aggregatedOutput.slice(-tailLimit);
     }

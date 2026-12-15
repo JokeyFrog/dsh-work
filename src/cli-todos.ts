@@ -9,6 +9,10 @@ function todo(id: unknown, content: unknown, status: unknown): CliTodo | undefin
   return { id, content: content.slice(0, 4096), status: status as CliTodo["status"] };
 }
 
+export function codexPlanRows(plan: readonly {step?: unknown; status?: unknown}[]): CliTodo[] {
+  return plan.flatMap((row, i) => todo(String(i), row?.step, row?.status === "inProgress" ? "in_progress" : row?.status) ?? []);
+}
+
 const goal = z.object({
   objective: z.string(), status: z.enum(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]),
   tokenBudget: z.number().nullable(), tokensUsed: z.number(), timeUsedSeconds: z.number(),
@@ -58,8 +62,7 @@ export const cliTodosProjection = {
           }
           if (e.method === "thread/goal/cleared") state = { ...state, goal: null };
         }
-        if (e.method === "turn/plan/updated" && (!state.turns.codex || state.turns.codex.number === event.data.turn) && Array.isArray(e.params?.plan)) state = { ...state, codex: e.params.plan.flatMap((p: any, i: number) =>
-          todo(String(i), p.step, p.status === "inProgress" ? "in_progress" : p.status) ?? []) };
+        if (e.method === "turn/plan/updated" && (!state.turns.codex || state.turns.codex.number === event.data.turn) && Array.isArray(e.params?.plan)) state = { ...state, codex: codexPlanRows(e.params.plan) };
       }
     }
     return state;

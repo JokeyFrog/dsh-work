@@ -1,5 +1,9 @@
 // @ts-nocheck -- imports refer to the externally installed SDK, resolved by native-chat-fixture.mjs.
 import React,{useRef,useState} from "react";
+import {SessionInputShell} from "@native/conversation/input/facade.ts";
+import {TurnTailNodeView} from "@native/chat/chat/TurnTailNodeView.tsx";
+import {codexRecoveryProjection} from "../src/codex-recovery";
+import {codexAdvisoriesProjection} from "../src/codex-advisories.js";
 import {headerFixture} from "./codex-header-fixture";
 const SessionReferenceCase = React.lazy(() => import("./session-reference-fixture").then(module => ({ default: module.SessionReferenceCase })));
 import {createRoot} from "react-dom/client";
@@ -50,10 +54,37 @@ const ctx=new Context();
 installIconSprite(ctx,undefined);
 const events=new ConversationEventRegistry(ctx),views=new ConversationViewRegistry(ctx),groups=new ConversationGroupRegistry(ctx,views);
 ctx.provide("uiConversation",{events,views,groups,inspectSystemPrompt,inspectRequestPrompt});registerConversationNodes(ctx);installControllerRecordChat(events);
-let Header, todoWrap;
+let Header, RecoveryTail;
+ctx.provide("slots", {
+ inject: (_slot, install) => install(),
+ register: (options, component) => { if (options.name === "conversation.chat.turnTail") RecoveryTail = component; },
+});
+let todoWrap;
 let Flow=ChatFlow,Questions=QuestionComposer,Activity=ActivityPill,Usage=UsagePill,Meter=ContextMeter;
 installCodexChat(ctx,React,primitives,(name,wrap)=>{if(name==="conversation.input.dock")todoWrap=wrap;if(name==="conversation.session.header.actions")Header=headerFixture(wrap,todoWrap);if(name==="conversation.chat.flow")Flow=wrap(Flow);if(name==="conversation.composer"){Questions=wrap(Questions);Meter=wrap(Meter);}if(name==="conversation.composer.dock"){Activity=wrap(Activity);Usage=wrap(Usage);}}, async (route, data) => { const response = await fetch("/amr-test-work/api/"+route, {method:"POST", headers:{"Content-Type":"application/json","x-hikwork-client":"1"},body:JSON.stringify(data)}); return response.json(); });
 const audit=new URLSearchParams(location.search).get("audit");
+const auditThread = {thread:{id:"audit-thread",sessionId:"native-ui",manual:true}};
+if (audit?.startsWith("recovery-") || audit === "native-stopped") {
+ const binding = {ctx,session:{getSnapshot:()=>({openState:"open",removed:false,subagent:null})}};
+ const shell = new SessionInputShell({actx:ctx,defaultSink:async(text)=>{globalThis.__recoverySent.push(text);return {kind:"success"};}});
+ globalThis.__recoverySent=[];globalThis.__recoveryCreated=0;
+ ctx.provide("sessions", {
+   list: { getSnapshot: () => ({ byId: { "native-ui": { cwd: "/fixture" } } }) },
+   create: async options => {
+     globalThis.__recoveryCreated++;
+     globalThis.__recoveryCreateOptions = options;
+     return "new-recovery";
+   },
+   using: async (_id, _opts, operation) => operation({ binding }),
+ });
+ if (audit === "recovery-request") ctx.provide("workspaces", {
+   list: { getSnapshot: () => ({ items: [{ workspaceId: "fixture-workspace", sessionIds: ["native-ui"] }] }) },
+ });
+ ctx.provide("conversation",{input:{requestDraftInitialization:(b,opts)=>b===binding?shell.requestDraftInitialization(opts):"blocked"}});
+ ctx.provide("uiWorkspace",{openSession:id=>{globalThis.__recoveryOpened=id;}});
+ globalThis.__recoveryDraft=()=>shell.state.getSnapshot().draft;
+ globalThis.__recoverySubmit=()=>shell.submit("queue","click",true);
+}
 const dataset=["session-reference","header"].includes(audit)?{}:await(await fetch("/native-codex-evidence.json")).json();
 const data=audit&&!["questions","form","cli","metrics","session-reference","header"].includes(audit)?dataset.auditCases[audit]:dataset;
 const policy=presentationPolicyFor(new URLSearchParams(location.search).get("mode")??"verbose");
@@ -127,8 +158,10 @@ function buildCase(name){
   const event={type:controllerRecordType,ignorable:true,seq:0,time:1,data:{id:rpcId,role:"user",source:{kind:"user",rpcId},content:[{type:"text",text:"主控进展已保存"}]}};
   a.replaceWindow([{type:"event",event}],false);a.activateTarget("chat");return a;
  }
- a.replaceWindow(name==="replay"?data.history.map(event=>({type:"event",event})):[],false);a.activateTarget("chat");
- if(name==="replay")return a;
+ const replay = name==="replay" && !new URLSearchParams(location.search).has("incremental");
+ const pageStart = new URLSearchParams(location.search).has("last-turn") ? data.history.findLastIndex(e=>e.type==="turn/start") : 0;
+ a.replaceWindow(replay?data.history.slice(pageStart).map(event=>({type:"event",event})):[],pageStart>0);a.activateTarget("chat");
+ if(replay)return a;
  const stream=new ClientAssistantStream();stream.replace([]);
  let codexStarted=false;
  for(const row of data.trace){
@@ -144,13 +177,19 @@ function buildCase(name){
  }
  return a;
 }
-function Case({name}){
- const [assembler]=useState(()=>buildCase(name));const snapshot=assembler.snapshot("chat"),grouped=assembler.grouped("chat");
+function Case({name, history}){
+ const [assembler]=useState(()=>history ?? buildCase(name));const snapshot=assembler.snapshot("chat"),grouped=assembler.grouped("chat");
+ const [advisories]=useState(()=>(data.history ?? []).reduce(codexAdvisoriesProjection.apply,codexAdvisoriesProjection.init()));
+ const [recovery]=useState(()=>codexRecoveryProjection.wire.view((data.history??[]).reduce(codexRecoveryProjection.apply,codexRecoveryProjection.init())));
+ const useProjection = key => key === "amrCliTodos" ? auditThread : key === "amrCodexAdvisories" ? advisories : key === "amrCodexRecovery" ? recovery : null;
+ const useAccess = () => !new URLSearchParams(location.search).has("readonly");
+ const useChat = select => select(snapshot);
  const node=(key,select=v=>v)=>select(snapshot.nodes.get(key));
  const renderFactorySlot=(slot,props)=>slot==="conversation.chat.user.content"
   ? <UserContent {...props} t={t} renderSlot={()=>null} renderFactorySlot={(_slot,input)=><span>{input.text}</span>}/> : null;
  const renderSlot=(slot,props,options)=>{
   if(slot==="tool.call.toolview")return options.fallback;
+  if(slot==="conversation.chat.turnTail")return <RecoveryTail {...props} sessionId="native-ui" useProjection={useProjection} useAccess={useAccess}/>;
   if(slot!=="conversation.chat.node")return null;
   const current=props.node;
   const common={...props,sessionId:"native-ui",t,useDisclosure,useGroupAction,usePresentation:select=>select(policy),
@@ -161,12 +200,17 @@ function Case({name}){
   if(current.kind==="user")return <UserMessageNodeView {...common}/>;
   if(current.kind==="turn-error")return <TurnErrorNodeView {...common}/>;
   if(current.kind==="turn-process" && props.turnProcess)return <TurnProcessNodeView {...common}/>;
+  if(current.kind==="turn-tail")return <TurnTailNodeView {...common} useAccess={useAccess} useChat={useChat} usePerformanceUsage={select=>select("compact")}/>;
   return null;
  };
  globalThis.__nativeProjections??={};
  globalThis.__nativeProjections[name]=snapshot.order.map(key=>snapshot.nodes.get(key)).map(n=>({kind:n.kind,key:n.key,anchorSeq:n.anchorSeq,codex:n.data.codex,blocks:n.data.blocks,toolContent:n.data.root?.content}));
- return <section data-native-case={name}><h2>{name}</h2><Flow sessionId="native-ui" useAccess={()=>true} useProjection={()=>null} entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
-  useSession={select=>select({running:name==="live"})} useChat={select=>select(snapshot)} useChatNode={node} useChatNodeBottom={()=>true} useChatNodeProcess={key=>{ const row=snapshot.nodes.get(key); if(row?.kind==="turn-process")return {spec:row.data,turn:row.data.turn,turnClosed:row.location.turn?.status==="closed"}; }}
+ return <section data-native-case={name}><h2>{name}</h2><Flow sessionId="native-ui" useAccess={useAccess} useProjection={useProjection} entries={grouped?.entries??snapshot.order.map(key=>({kind:"node",key}))} pendingInputs={[]} lastInputTurn={1} deferCollapse={false}
+  useSession={select=>select({running:name==="live"})} useChat={useChat} useChatNode={node} useChatNodeBottom={()=>true}
+  useChatNodeProcess={key=>{
+    const row=snapshot.nodes.get(key);
+    if(row?.kind==="turn-process")return {spec:row.data,turn:row.data.turn,turnClosed:row.location.turn?.status==="closed"};
+  }}
   useChatGroup={(key,select=v=>v)=>select(grouped?.groupSource(key).getSnapshot())} usePresentation={select=>select(policy)} useConnectionState={select=>select("connected")}
   useStore={select=>select({turnProcesses:[]})} actions={{setTurnProcessOpen:noop}} renderSlot={renderSlot} renderFactorySlot={()=>null}
   t={t} useGroupAction={useGroupAction} useGroupHeaderAction={useGroupAction} cwd="/fixture" openFile={noop} inspectCall={noop} forkAt={noop} loadImage={async()=>undefined}/></section>;

@@ -51,6 +51,8 @@
     "start": "node --import tsx src/standalone.ts",
     "install:dsh": "node scripts/install.mjs",
     "test:browser": "node --import tsx tests/browser-fixture.ts",
+    "test:codex": "node --import tsx tests/dsh-codex-contract.mjs && node --import tsx tests/codex-native-runtime-contract.mjs && node --import tsx tests/codex-chat-audit-fixture.ts",
+    "test:codex-protocol": "node scripts/check-codex-protocol.mjs",
     "test:copy": "python3 tests/portal_copy.py",
     "uninstall:dsh": "node scripts/uninstall.mjs",
     "test:ui": "python3 tests/work_surface_browser.py",

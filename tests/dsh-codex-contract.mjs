@@ -21,7 +21,7 @@ import { codexHeaderProjection } from "../src/codex-header.ts";
 import { codexMetricsProjection } from "../src/codex-metrics.ts";
 import { nativeLoop } from "./dsh-native-loop.mjs";
 
-const sdk=resolve(process.argv[2]??".runtime/dsh-sdk/dsh/node_modules");
+const sdk=resolve(process.argv[2]??process.env.DSH_SDK??".runtime/dsh-sdk/dsh/node_modules");
 const load=name=>import(pathToFileURL(join(sdk,"@deepseek-ai",name,"lib/index.js")));
 const {Context}=await load("cordis");
 const {Session,SessionStore,appendPluginRecord,KNOWN_SESSION_EVENT_TYPES}=await load("dsh-session");
@@ -57,6 +57,7 @@ git("add", "README.md");
 git("-c", "commit.gpgsign=false", "commit", "-qm", "fixture baseline");
 const reviewSha = git("rev-parse", "HEAD").trim();
 const key="synthetic-dsh-key",requests=[];
+let failedRequestBytes = 0;
 let mode="read",wire=0,nativeCalls=0,projectHarness="codex",imageReads=0,cancelReached,steered=false,loseSteerAck=false,uncertainSends=0;
 let agent,trace=[], progressTool, sampleUsage, peerWindow=1_000_000;
 const finalText="## 核对结果\n\n已完成当前核对。`README.md` 已读取。";
@@ -68,7 +69,7 @@ const server=createServer(async(req,res)=>{
   if(mode==="cancel"){cancelReached();return;}
   const inputs=JSON.stringify(body.input);
   assert.ok(!inputs.includes("DSH_INJECTED_") && !inputs.includes("EXTERNAL_INTRUSIVE_"), "DSH and external intrusive prompts must not enter native Codex");
-  if (mode === "read" && wire === 1) assert.ok(inputs.includes("DSH_HISTORICAL_USER"), "explicit switch carries visible DSH history");
+  assert.doesNotMatch(inputs, /DSH_HISTORICAL_USER|Native DSH call|切换 CLI 前的历史摘录/, "switching into Codex cannot import DSH history");
   assert.ok(!inputs.includes("以下为从 DSH 导入的对话内容"), "DSH history must not wrap the user input");
   assert.ok(!inputs.includes("Read that path with your file tools"), "attachments must not add DSH tool instructions");
   const call=(path)=>({type:"function_call",id:"fc-"+requests.length,call_id:"call-"+requests.length,name:"exec_command",arguments:JSON.stringify({cmd:"cat "+JSON.stringify(path)+(mode==="steer"&&path==="A"?"; sleep 0.3":""),max_output_tokens:100}),status:"completed"});
@@ -110,6 +111,11 @@ const server=createServer(async(req,res)=>{
   }else if(mode==="nine"&&wire===1){
    const current=JSON.stringify(body.input.findLast(m=>m.role==="user"&&JSON.stringify(m).includes("九张图片")));
    const count=(current.match(/data:image\/png;base64,/g)??[]).length;assert.equal(count,9);output=[message(finalText)];
+  }else if(mode==="recovery-prelude" && wire===1){
+   output=[call("README.md")];
+  }else if(mode==="recovery-request" || mode==="recovery-compact"){
+   failedRequestBytes=Buffer.concat(chunks).length;
+   res.writeHead(413,{"Content-Type":"application/json"}).end(JSON.stringify({error:{message:"Payload Too Large",type:"request_too_large"}}));return;
   }else if(mode==="work-report"){
    if(wire===1){res.writeHead(503).end("busy");return;}
    assert.ok(!inputs.includes("AMR_RESULT"),"Work acceptance instructions must stay outside native Codex");
@@ -207,7 +213,7 @@ const checkHostLifecycle = () => {
 };
 const checkNative = () => assert.deepEqual([agent.send, agent.cancel, agent.whenIdle, agent.runMaintenance], nativeMethods);
 const detach=agents.enter(agent);await agents.announce(agent,"startup");
-ctx.provide("workspaceRegistry",{list:()=>[{id:"project",sessionIds:[session.id,"native-dsh-preserved"]}]});
+ctx.provide("workspaceRegistry",{get:id=>id==="project"?{id,path:cwd}:undefined,list:()=>[{id:"project",path:cwd,sessionIds:[session.id,"native-dsh-preserved"]}]});
 const runtime=new CodexRuntime(root);
 const harness=new CodexHarness({home,runtime});
 const nativeStart=harness.start.bind(harness);let steerBeforeAck=false;
@@ -348,7 +354,9 @@ try{
  assert.equal(agent.model.current().model,"fixture-alternate");assert.equal(agent.model.current().reasoningEffort,"low");
  const routed = requests.at(-1);
  assert.equal(routed.model, "fixture-alternate");
- await stockCodexTurn({executable:await codexExecutable(),cwd,home,baseURL:`http://127.0.0.1:${server.address().port}/v1`,key,
+ // Baseline must not read the intentionally hostile config installed in the bridge fixture.
+ const stockHome = join(root, "stock-home"); await mkdir(stockHome);
+ await stockCodexTurn({executable:await codexExecutable(),cwd,home:stockHome,baseURL:`http://127.0.0.1:${server.address().port}/v1`,key,
    model:"fixture-alternate",effort:"low",sandbox:"read-only",prompt:"同一模型的原生思考等级基线"});
  assert.equal(routed.reasoning.effort, "low");
  assert.deepEqual(routed.reasoning, requests.at(-1).reasoning, "DSH must preserve stock Codex reasoning for the selected model");
@@ -412,6 +420,27 @@ try{
    results[action+"Command"]=true;
    if (action === "review") (results.reviewTargets ??= []).push(line.split(" ")[1] ?? "uncommittedChanges");
  }
+ const recoveryStart=session.seq;
+ mode="recovery-prelude";
+ assert.equal(await chat("读取 README 后核对剩余验收项"),finalText);
+ for (const [name,stage] of [["recovery-request","responses"],["recovery-compact","compact"]]) {
+   mode=name;wire=0;failedRequestBytes=0;
+   const start=session.seq;
+   if(stage==="compact"){
+     const submitted=await commands.execute(agent,"/compact",[],new AbortController().signal);
+     assert.equal(submitted?.result.kind,"success");
+   } else agent.followup(createUserMessage({source:{kind:"user"},content:[{type:"text",text:"继续核对未完成的项目"}]}));
+   await agent.whenIdle();
+   const events=session.snapshotEvents().filter(e=>e.seq>start);
+   assert.equal(events.findLast(e=>e.type==="turn/end")?.data.reason.kind,"error");
+   const error=events.findLast(e=>e.type==="plugin:amr-codex/request-error");
+   assert.deepEqual(error?.data.request,{stage,status:413,bytes:failedRequestBytes});
+   assert.ok(failedRequestBytes>0);
+   const history=session.snapshotEvents().filter(e=>e.seq>recoveryStart);
+   evidence.auditCases[name]={history,trace:history.map(event=>({kind:"durable",event}))};
+   results[name]={stage,bytes:failedRequestBytes};
+ }
+ await writeFile(".runtime/native-chat-compat/native-evidence.json",JSON.stringify(evidence));
  mode = "plan";
  assert.equal(await chat("记录验证步骤。如使用线程目标，创建验证目标并在核对完成后标记完成。"), finalText);
  if(progressTool==="update_plan") {
@@ -485,8 +514,14 @@ try{
  await runtime.configureRetry({enabled:true,intervalSeconds:1,idempotentProviders:["fixture"]});
  const workerSessions=[];
  runtime.workerWait=id=>{workerSessions.push(id);};
+ const selection={provider:"fixture",model:"fixture-coder",name:"fixture",path:cwd};
+ assert.equal(await host.checkWorkerModel(selection,"codex",AbortSignal.timeout(3000)),undefined);
+ await assert.rejects(host.start({kind:"local",workspaceId:"project",name:"fixture",path:join(cwd,"stale")},
+  selection,"do not submit","stale",async()=>assert.fail("unexpected session"),false,true,"standard",[],undefined,"amr-result","codex"),/目录发生变化/);
+ assert.equal(wire,0);
+ results.workerAdmission=true;
  const workId=await host.start({kind:"local",workspaceId:"project",name:"fixture",path:cwd},
-  {provider:"fixture",model:"fixture-coder",name:"fixture",path:cwd},"核对 README.md 后交回调查结果","work-report",async()=>{},false,true,"standard",[],undefined,"amr-result","codex");
+  selection,"核对 README.md 后交回调查结果","work-report",async()=>{},false,true,"standard",[],undefined,"amr-result","codex");
  await agents.get(workId).whenIdle();
  const receipt=await host.observe(workId);assert.equal(receipt.state,"done");assert.equal(receipt.result,"调查已完成，依据 README.md。");results.workPromptPreserved=true;
  assert.deepEqual(workerSessions,[workId]);assert.equal(wire,2);

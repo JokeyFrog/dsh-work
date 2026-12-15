@@ -189,6 +189,7 @@ def install_studio_browser_fixture(page):
             gc_sync.update(data)
             route.fulfill(json={'sync': gc_sync})
         elif path.endswith('/update'):
+            actions.append(('game-update',data))
             g = next(x for x in gc_games if x['id'] == data['gameId'])
             if data.get('stage'):
                 g['stage'] = data['stage']
@@ -274,6 +275,9 @@ def verify_game_studio(page, base, out, checks):
         data = route.request.post_data_json if route.request.method == 'POST' else {}
         if path.endswith('.zip'):
             route.fulfill(content_type='application/zip', body=b'PK fixture')
+        elif path.endswith('/create-todo'):
+            actions.append(('studio-todo',data))
+            route.fulfill(json={'created':True,'todoId':'draft-task'})
         elif path.endswith('/list'):
             route.fulfill(json={'games': studio_games, 'env': {'gh': True, 'ghLogin': 'tester', 'cloudflared': True, 'wechatCli': True, 'openai': False, 'gemini': True, 'codex': True}})
         elif path.endswith('/create'):
@@ -431,6 +435,11 @@ def verify_game_studio(page, base, out, checks):
     quality_card.get_by_role('button', name='复制 AI 打磨指令').click()
     expect(page.get_by_text(re.compile('已复制 AI 打磨指令'))).to_be_visible()
     screenshot('craft-quality')
+    button(page, '拟定开发任务').click()
+    brief = page.get_by_role('dialog', name='拟定开发任务')
+    expect(brief.get_by_label('任务标题')).to_have_value(re.compile('小猪洗白白'))
+    button(brief,'关闭').click()
+    assert not any(action[0]=='studio-todo' for action in actions)
     page.emulate_media(color_scheme='dark')
     screenshot('craft-quality-dark')
     page.emulate_media(color_scheme='light')
@@ -487,16 +496,46 @@ def verify_game_studio(page, base, out, checks):
     qa_dlg.get_by_label('小游戏 ICP 备案号').fill('浙ICP备20260001号')
     button(qa_dlg, '保存状态').click()
     expect(qa_dlg).to_have_count(0)
+    update = next(v for k,v in reversed(actions) if k=='game-update')
+    assert update['qa']['iosTested'] and not {'release','audit','archived','stageMode'} & update.keys()
     screenshot('game-center')
     page.emulate_media(color_scheme='dark')
     screenshot('game-center-dark')
     page.emulate_media(color_scheme='light')
     checks.append('游戏中心八阶段生命周期视图、真机与合规登记、留存数据同步、明暗主题')
 
-    # Verify DSH host shell deduplicates top-level main menus to 游戏工坊 / 游戏中心 / 开发待办
+    page.get_by_label('搜索游戏').fill('未收录的标题')
+    expect(page.get_by_text('没有匹配的游戏')).to_be_visible()
+    expect(page.locator('.gc-detail-header')).to_have_count(0)
+    button(page,'清除筛选').click()
+    page.locator('.gc-detail-header').get_by_role('button',name='发行与运营').click()
+    expect_game_studio(page,'发行与运营')
+    expect(page.get_by_role('region',name='微信版本进度')).to_contain_text('星灯奇旅')
+    expect(page.get_by_role('region',name='运营数据')).to_contain_text('42.5%')
+    screenshot('operations')
+    page.emulate_media(color_scheme='dark')
+    screenshot('operations-dark')
+    page.emulate_media(color_scheme='light')
+    button(page,'拟定迭代实验').click()
+    brief = page.get_by_role('dialog',name='拟定开发任务')
+    expect(brief.get_by_label('目标与依据')).to_have_value(re.compile('访问人数 420'))
+    assert 'fixture-secret' not in brief.get_by_label('目标与依据').input_value()
+    brief.get_by_label('验收条件').fill('核对指标口径\n记录复测结果')
+    screenshot('operations-brief')
+    button(brief,'确认加入开发待办').click()
+    expect(page.get_by_role('main',name='开发待办')).to_be_visible()
+    payload = next(v for k,v in actions if k=='studio-todo')
+    assert payload['projectId']==PROJECT and payload['gamePath']=='star-lantern'
+    assert payload['action']=='investigate'
+    assert payload['acceptance']==['核对指标口径','记录复测结果']
+    page.goto(base + '/amr-test-work/?view=operations&project=' + PROJECT + '&game=retired-game',wait_until='networkidle')
+    expect(page.get_by_text('未找到对应的游戏')).to_be_visible()
+    expect(button(page,'登记真机与审核')).to_have_count(0)
+    checks.append('发行与运营按工程定位、空筛选、版本与真实来源、指标草稿需确认、人工登记不覆盖微信同步')
+    # Verify the host shell and compact layout.
     page.goto(base + '/shell', wait_until='networkidle')
     nav = page.get_by_role('navigation', name='工作导航')
-    for label in ['游戏工坊', '游戏中心', '开发待办']:
+    for label in ['游戏工坊', '游戏中心', '开发待办', '发行与运营']:
         expect(button(nav, label)).to_be_visible()
     for redundant in ['记忆中心', '灵感素材', '预览发布']:
         assert nav.get_by_role('button', name=redundant).count() == 0
@@ -508,6 +547,14 @@ def verify_game_studio(page, base, out, checks):
     assert host_frame.content_frame.locator('html').evaluate('e=>e.scrollWidth <= e.clientWidth')
     screenshot('game-center-narrow')
     host_frame.evaluate("e=>{e.style.width='100%'; e.style.maxWidth='none'; e.style.flex='1'}")
+    button(nav,'发行与运营').click()
+    expect_game_studio(host_frame.content_frame,'发行与运营')
+    button(host_frame.content_frame,'拟定复测任务').click()
+    expect(button(host_frame.content_frame,'打开 Codex 草稿')).to_be_visible()
+    button(host_frame.content_frame,'关闭').click()
+    host_frame.evaluate("e=>{e.style.width='390px'; e.style.maxWidth='390px';e.style.flex='none'; e.style.height='90vh'}")
+    assert host_frame.content_frame.locator('html').evaluate('e=>e.scrollWidth <= e.clientWidth')
+    host_frame.screenshot(path=str(out / 'studio-operations-narrow.png'))
     button(nav, '游戏工坊').focus()
     button(nav, '游戏工坊').press('Enter')
     host_frame = page.locator('iframe[title="小游戏工作台"]')
@@ -525,5 +572,5 @@ def verify_game_studio(page, base, out, checks):
     button(frame, '查看项目待办').click()
     expect(page.locator('main iframe')).to_have_attribute('src', re.compile('view=todos.+project=' + PROJECT + '.+todoFilter=pending'))
     expect(page.frame_locator('main iframe').get_by_role('main', name='开发待办')).to_be_visible()
-    checks.append('宿主主菜单去冗余收敛为三项、无记忆中心/灵感素材/预览发布重复菜单、1920×1080 与 390px 窄栏无横向溢出、跨菜单同步跳转项目待办')
+    checks.append('宿主主菜单四个入口、无记忆中心/灵感素材/预览发布重复菜单、1920×1080 与 390px 窄栏无横向溢出、跨菜单同步跳转项目待办')
     (out / 'game-studio-results.json').write_text(json.dumps({'viewport': page.viewport_size, 'checks': checks, 'narrowFrameCssPixels': 390, 'services': 'isolated browser fixture'}, ensure_ascii=False, indent=2), encoding='utf-8')

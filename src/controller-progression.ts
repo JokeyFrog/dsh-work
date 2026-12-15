@@ -17,7 +17,7 @@ import { workerHandoff } from "./worker-handoff.js";
 export const MATCH_THRESHOLD = .9;
 export const MATCH_MARGIN = .15;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.messageIds, t.acceptance, ...(t.answers?.length ? [t.answers] : []), ...(t.questionResolutions?.length ? [t.questionResolutions] : [])]);
+export const todoInputKey = (t: Todo) => hash([t.title, t.detail, t.action, t.messageIds, t.acceptance, ...(t.gamePath ? [t.gamePath] : []), ...(t.answers?.length ? [t.answers] : []), ...(t.questionResolutions?.length ? [t.questionResolutions] : [])]);
 
 const describing = new WeakSet<NonNullable<import("./types.js").WorkProject["profile"]>>();
 
@@ -119,7 +119,7 @@ export const reportSchema = z.object({
   checks: z.array(z.object({ criterion: z.string().min(1), passed: z.boolean(), evidence: z.string().min(1) }).strict()).max(12),
 }).strict();
 
-export function readProgressionReport(raw: string) {
+export function readProgressionReport(raw: string, investigationCriteria?: readonly string[]) {
   const marker=raw.lastIndexOf("AMR_RESULT\n");
   if(marker<0)throw Error("执行结束但没有结构化验收结果，请查看执行对话");
   const value=JSON.parse(raw.slice(marker+11).trim());
@@ -132,7 +132,14 @@ export function readProgressionReport(raw: string) {
   if(report.sourceQuestions)report.sourceQuestions=report.sourceQuestions.map(q=>
     report.questions.includes(q) ? q : report.questionItems?.find(item=>item.sourceText===q && report.questions.includes(item.text))?.text ?? q);
   if(report.status==="ready" && report.questions.length)report.status="needs_info";
-  if(report.status==="needs_info" && !report.questions.length)throw Error("缺少具体澄清问题");
+  if (report.status === "needs_info" && !report.questions.length) {
+    // An explicit empty list is a read-only investigation before criteria were
+    // agreed. Undefined is an execution or an unscoped report, never a waiver.
+    const pendingEvidence = report.evidence.length && investigationCriteria &&
+      (investigationCriteria.length === 0 ? report.checks.length === 0 :
+        report.checks.some(check => !check.passed) && report.checks.every(check => investigationCriteria.includes(check.criterion)));
+    if (!pendingEvidence) throw Error("缺少具体澄清问题");
+  }
   if(report.status!=="needs_info" && report.questions.length)throw Error("仍有未解决的问题");
   if(report.sourceQuestions?.some(q=>!report.questions.includes(q)) || report.sourceQuestions?.length && report.status!=="needs_info")
     throw Error("来源澄清必须是未解决问题的子集");
@@ -197,11 +204,14 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   const active = w.s.runs.filter(r => ["queued", "running", "unknown"].includes(r.state));
   if (active.some(r => r.projectId === target.id) || w.workerWaits.occupied(p.id) >= c.maxWorkers) return true;
   await w.validateTarget(target.target);
+  const executionKey = JSON.stringify([target.assistant, target.harness, target.target]);
+  if (!await w.workerModels.ready(w.host,state,target,target.harness ?? "dsh",[t.id],signal)) return true;
   // Reserve capacity atomically; preparation and host I/O never hold this queue.
   const run = await w.serial(async () => {
     if (signal.aborted || w.s !== state || state.account !== account || w.controller.project !== p || w.s.paused || !c.enabled || c.autoProgress === "off" ||
       t.feedbackOnly || t.pullRequest || t.autoAdvance === false || (previous ? !canResume() : t.state !== "pending") || w.isTodoBlocked(t) || todoInputKey(t) !== contentKey ||
       !w.s.projects.includes(target) || (t.projectId !== p!.id && t.projectId !== target.id && t.projectId !== t.progression?.autoProjectId)) return;
+    if (executionKey !== JSON.stringify([target.assistant, target.harness, target.target])) return;
     if (w.workerWaits.occupied(p!.id) >= c.maxWorkers) return;
     if (w.s.runs.some(r => ["queued", "running", "unknown"].includes(r.state) && r.projectId === target.id)) return;
     if (phase === "execute" && t.autoAdvance === true && t.followupAction !== t.action && !(rule && c.rules.includes(rule) && matchesRule(rule, t, w.s.messages))) return;
@@ -227,7 +237,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
   };
     try {
       current();
-      const handoff = await workerHandoff(w, t, target,phase);
+      const handoff = await workerHandoff(w, t, target, phase, run.harness);
 
       if(phase==="execute" && ["change","test"].includes(t.action)) {
         run.delivery = previous?.delivery
@@ -238,7 +248,7 @@ export async function advanceTodo(w: Workbench, t: Todo): Promise<boolean> {
       if (todoInputKey(t) !== contentKey || w.controller.project !== p || !c.enabled || ["off"].includes(c.autoProgress ?? "") ||
         !w.s.projects.includes(target)) throw new Error("事项或项目状态已变化，调查输入准备已取消");
       const prompt = handoff.prompt + (previous ? "\n\n接续同一任务分支。请核对已有改动、补齐实现与测试，并依据本次实测交回验收结果。" : "") + `\n\n## 交付要求\n事项类型：${t.action}。给出结论、对应证据和下一步；只列出最新回答后仍存在的具体缺口。` +
-        "\n事实答复与上线通知交回主控，无需向用户再索取代发授权。";
+        "\n结果交回主控。未经确认不得上传体验版、提审或对外发布。";
       current();
       t.progression!.evidencePending=false;
       run.sessionId = await w.host.start(run.target, target.assistant, prompt + (run.delivery ? "\n\n## 代码交付\n当前目录是独立任务工作副本，任务分支："+run.delivery.branch+"。在此完成需求和本地验证。依赖缺失时准备本地依赖。禁止修改其他目录、切换分支、Git 提交/推送/合并或使用 gh/glab；提交、验证复核及合并请求创建由工作台执行。绝不直接修改或合入 develop/main/master。完成报告逐项列出实现与测试证据。" : ""), run.requestId, async id => {
@@ -275,7 +285,8 @@ export function finishProgression(w: Workbench, run: Run) {
       t.state="pending";t.progression.phase="review";t.progression.nextStep="调查期间收到补充，复核新证据后继续";return;
     }
     if (run.reportRepair?.state === "failed" && run.harness === "codex") throw Error(run.reportRepair.error ?? "验收提取失败");
-    const report = readProgressionReport(run.reportRepair?.result ?? run.result ?? "");
+    const report = readProgressionReport(run.reportRepair?.result ?? run.result ?? "",
+      run.progression.phase === "investigate" && !run.delivery ? t.acceptance ?? [] : undefined);
     if (report.status === "completed" && (!t.acceptance?.length || !report.evidence.length ||
       !t.acceptance.every(a => report.checks.some(c => c.criterion === a && c.passed && c.evidence.trim())) ||
       report.checks.some(c => !c.passed) || (run.progression.phase === "investigate" && ["change", "test"].includes(t.action))))
@@ -285,7 +296,7 @@ export function finishProgression(w: Workbench, run: Run) {
     t.questionItems=questions;
     t.sourceQuestions = questions.filter(q=>q.sourceText).map(q=>q.text);
     t.sourceClarification = report.sourceClarification;
-    t.questions = report.questions; t.needsClarification = report.status === "needs_info";
+    t.questions = report.questions; t.needsClarification = report.status === "needs_info" && report.questions.length > 0;
     t.progression = { ...t.progression, phase: report.status === "completed" ? "verified" : report.status === "ready" ? "ready" : "waiting",
       summary: report.summary, evidence: report.evidence, nextStep: report.nextStep };
     t.progression.errorKind=undefined;t.progression.evidencePending=false;

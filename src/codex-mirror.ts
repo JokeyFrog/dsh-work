@@ -1,7 +1,8 @@
+import { codexTerminalInput } from "./codex-terminal-input.js";
 import { gzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { codexDiagnostic } from "./codex-diagnostics.js";
-import { childTranscriptEvent, codexProjectionKey, isCodexWarning } from "./codex-projection-key.js";
+import { childTranscriptEvent, codexUserConfigNotice, codexProjectionKey, isCodexWarning } from "./codex-projection-key.js";
 import { codexMedia } from "./codex-media.js";
 import type { CodexNotification } from "./codex-harness.js";
 import { CodexRunMetrics } from "./codex-metrics.js";
@@ -20,15 +21,51 @@ function compactDiff(event: CodexNotification): CodexNotification {
   return event;
 }
 
+function mergeable(event: CodexNotification) {
+  return typeof event.params?.delta === "string" && event.params.itemId && [
+    "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta",
+    "item/fileChange/outputDelta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta",
+  ].includes(event.method);
+}
+function combine(previous: CodexNotification | undefined, event: CodexNotification) {
+  const a = previous?.params, b = event.params;
+  if (!a || !b || previous?.method !== event.method || typeof a.delta !== "string" ||
+      a.delta.length + b.delta.length > 65536 ||
+      !["threadId", "turnId", "itemId", "summaryIndex", "contentIndex"].every(key => a[key] === b[key])) return false;
+  a.delta += b.delta;
+  return true;
+}
+
 /** Persist presentation events without steering or executing any Codex work. */
 export class CodexMirror {
   private pending = new Map<string, CodexNotification[]>();
   private timer?: ReturnType<typeof setTimeout>;
+  private childDelta?: CodexNotification;
+  private parentDelta?: CodexNotification;
+  private flushChild() {
+    if (!this.childDelta) return;
+    this.publish("plugin:amr-codex/subagent", { ...this.position, runId: this.runId, event: this.childDelta });
+    this.childDelta = undefined;
+  }
+  private acceptChild(event: CodexNotification) {
+    const p = event.params ?? {};
+    if (mergeable(event)) {
+      if (!combine(this.childDelta, event)) {
+        this.flushChild();
+        this.childDelta = { ...event, params: { ...p } };
+      }
+      this.timer ??= setTimeout(() => this.flush(), 40);
+      return;
+    }
+    this.flushChild();
+    this.publish("plugin:amr-codex/subagent", { ...this.position, runId: this.runId, event: compactDiff(event) });
+  }
   private ids = new Set<string>();
   private completedIds = new Set<string>();
   private ended = false;
   private lastAnswer?: { id: string; text: string };
   private failed = false;
+  private lastRequestError?: string;
   private hasDiagnostic = false;
   private media = new Set<Promise<void>>();
   async whenIdle() { await Promise.allSettled([...this.media]); this.flush(); }
@@ -44,6 +81,11 @@ export class CodexMirror {
     catch { this.failed = true; } // Presentation cannot terminate native Codex work.
   }
   accept(event: CodexNotification) {
+    // Sanitize before either the parent log or the child transcript can persist stdin.
+    if (event.method === "item/commandExecution/terminalInteraction" && typeof event.params?.stdin === "string")
+      event = { ...event, params: { ...event.params, stdin: codexTerminalInput(event.params.stdin, this.secrets) } };
+    const previous = this.parentDelta;
+    this.parentDelta = undefined;
     if (isCodexWarning(event.method)) {
       const params = event.params ?? {};
       const startup = event.method === "mcpServer/startupStatus/updated";
@@ -72,6 +114,7 @@ export class CodexMirror {
               : event.method === "warning"
                 ? "Codex 提醒"
                 : "权限提醒";
+      if (event.method === "warning" && codexUserConfigNotice(text)) return;
       event = { method: "amr/warning", params: { warningId: randomUUID(), threadId: params.threadId ?? null,
         text: codexDiagnostic(text, this.secrets, 4096), label } };
     }
@@ -97,8 +140,15 @@ export class CodexMirror {
     }
     if (this.threadId && eventThread && eventThread !== this.threadId) {
       if (childTranscriptEvent(event.method)) {
-        this.publish("plugin:amr-codex/subagent",{...this.position,runId:this.runId,event:compactDiff(event)});
+        this.acceptChild(event);
       }
+      return metrics;
+    }
+    if (event.method === "amr/requestError") {
+      const key=JSON.stringify(p.request);
+      if (key===this.lastRequestError) return metrics;
+      this.lastRequestError=key;
+      this.publish("plugin:amr-codex/request-error",{...this.position,runId:this.runId,request:p.request});
       return metrics;
     }
     const turnId = p.turnId ?? p.turn?.id ?? "current";
@@ -116,7 +166,14 @@ export class CodexMirror {
     const list = this.pending.get(id) ?? [];
     const last = list.at(-1);
     if (event.method === "turn/diff/updated" && last?.method === event.method && last.params?.threadId === p.threadId) list.pop();
-    list.push(event);
+    if (mergeable(event)) {
+      if (previous && last === previous && combine(previous, event)) {
+        this.parentDelta = previous;
+        return metrics;
+      }
+      this.parentDelta = { ...event, params: { ...p } };
+      list.push(this.parentDelta);
+    } else list.push(event);
     this.pending.set(id, list);
     if (event.method === "item/started" || event.method === "item/completed") this.flush();
     else if (event.method === "amr/warning") this.flush();
@@ -124,6 +181,8 @@ export class CodexMirror {
     return metrics;
   }
   flush() {
+    this.parentDelta = undefined;
+    this.flushChild();
     clearTimeout(this.timer);
     this.timer = undefined;
     for (const [itemId, events] of this.pending) {

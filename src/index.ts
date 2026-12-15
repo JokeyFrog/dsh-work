@@ -1,3 +1,4 @@
+import { codexRecoveryProjection } from "./codex-recovery.js";
 import { cliTodosProjection } from "./cli-todos.js";
 import { codexAdvisoriesProjection } from "./codex-advisories.js";
 import { codexHeaderProjection } from "./codex-header.js";
@@ -71,6 +72,7 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
     codexSdk.parseSessionReferenceText = references.parseSessionReferenceText;
   } catch { /* Older SDKs can still run Codex conversations without references. */ }
   await ctx.sessionProjections.register(codexHeaderProjection);
+  await ctx.sessionProjections.register(codexRecoveryProjection);
   await ctx.sessionProjections.register(cliTodosProjection);
   await ctx.sessionProjections.register(codexAdvisoriesProjection);
   await ctx.sessionProjections.register(codexMetricsProjection);

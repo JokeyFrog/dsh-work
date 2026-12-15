@@ -93,3 +93,19 @@ test("metric observers leave request and response bytes intact, including when t
   const response = await fetch(relay.url + "/responses", { method: "POST", headers: {Authorization:"Bearer " + relay.token}, body: payload });
   assert.equal(await response.text(), stream); assert.equal(response.headers.get("x-request-id"), "native-request"); assert.equal(count, 1);
 });
+
+test("visible text timing excludes reasoning and children, and distinguishes the final answer", () => {
+  let now = 100;
+  const run = new CodexRunMetrics(() => "parent", () => now);
+  const event = (method:string, params = {}) => run.accept({method,params:{threadId:"parent",...params}});
+  event("turn/started");
+  now += 10;
+  event("item/reasoning/textDelta",{delta:"private"});
+  event("item/agentMessage/delta",{threadId:"child",delta:"child"});
+  event("item/started",{item:{id:"c",type:"commandExecution"}});
+  now += 40;
+  event("item/agentMessage/delta",{delta:"hi"});
+  now += 55;
+  assert.deepEqual(event("item/completed",{item:{type:"agentMessage",text:"ok",phase:"final_answer"}})?.timing,
+    {firstToolMs:10, firstTextMs:50, finalAnswerMs:105});
+});

@@ -276,6 +276,7 @@ export interface Todo {
   requestAction?: Action;
   projectMatches?: import("zod").infer<typeof import("./controller-schema.js").projectMatchSchema>[];
   questions?: string[];
+  gamePath?: string;
   acceptance?: string[];
   routingCheckedAt?: number;
   catalogReview?: { key: string; at: number; matches: NonNullable<Todo["projectMatches"]> };
@@ -457,6 +458,7 @@ export interface WorkerImage {
   sourceId: string;
 }
 export interface Host {
+  checkWorkerModel?(assistant: Assistant, harness: Harness, signal: AbortSignal): Promise<string | undefined>;
   analyzeGameSources?(assistant: Assistant, input: string, signal: AbortSignal): Promise<unknown>;
   studioImageConfig?(): Promise<import("./studio-image-config.js").StudioImageConfig>;
   stopControllerTurns?(): Promise<void>;
@@ -542,7 +544,7 @@ export interface Host {
   reviewClosure?(assistant: Assistant, input: string, signal: AbortSignal, onOutput?: (text: string) => void): Promise<import("zod").infer<typeof import("./controller-schema.js").closureReviewSchema>>;
   replyImageSupport?(assistant: Assistant, signal: AbortSignal): Promise<boolean>;
   verifyReply?(assistant: Assistant, prompt:string, images:WorkerImage[], signal:AbortSignal): Promise<import("zod").infer<typeof import("./controller-schema.js").replyVerificationSchema>>;
-  extractReport?(assistant: Assistant, report: string, acceptance: string[], signal: AbortSignal): Promise<string>;
+  extractReport?(assistant: Assistant, report: string, acceptance: string[], signal: AbortSignal, previousError?: string, phase?: "investigate" | "execute"): Promise<string>;
   repairReport?(assistant:Assistant, report:string, error:string, signal:AbortSignal):Promise<string>;
   readImage?(
     assistant: Assistant,

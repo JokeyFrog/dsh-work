@@ -193,6 +193,7 @@ async function runIsolatedStockProbe(launch: CodexLaunchSpec): Promise<StockCode
   child.once("error", () => failPending("probe spawn error"));
   child.once("exit", () => failPending("probe exited"));
   child.stderr.resume();
+  child.stdin.on("error", () => failPending("probe input closed"));
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     buffer += chunk;
@@ -243,7 +244,7 @@ async function runIsolatedStockProbe(launch: CodexLaunchSpec): Promise<StockCode
     const initialized = await rpc(
       "initialize",
       { clientInfo: { name: "amr_stock_probe", title: "AMR Stock Probe", version: "1.0.0" }, capabilities: { experimentalApi: true } },
-      5000,
+      10_000,
     ).catch(() => undefined);
     if (typeof initialized?.userAgent !== "string" || !initialized.userAgent.trim()) {
       return { baseInstructions: "", supportsParallelToolCalls: true, isStub: true };
@@ -268,13 +269,13 @@ async function runIsolatedStockProbe(launch: CodexLaunchSpec): Promise<StockCode
         sandboxPolicy: { type: "readOnly", networkAccess: false },
         input: [{ type: "text", text: "ping", text_elements: [] }],
       },
-      5000,
+      10_000,
     ).catch(() => undefined);
     if (typeof started?.turn?.id !== "string" || !started.turn.id) {
       return { baseInstructions: "", supportsParallelToolCalls: true, isStub: true };
     }
     const timeout = new Promise<StockCodexBaseline>(resolve => {
-      const timer = setTimeout(() => resolve({ baseInstructions: "", supportsParallelToolCalls: true, isStub: true }), 2500);
+      const timer = setTimeout(() => resolve({ baseInstructions: "", supportsParallelToolCalls: true, isStub: true }), 12_000);
       timer.unref();
     });
     return await Promise.race([captured, timeout]);
@@ -351,9 +352,15 @@ export async function probeStockCodexBaseline(options: { launch?: CodexLaunchSpe
   })();
 
   baselineMemoryCache.set(identity, task);
-  const result = await task;
-  if (!result.baseInstructions && !result.isStub) baselineMemoryCache.delete(identity);
-  return result;
+  try {
+    const result = await task;
+    // A slow cold start must not poison every later session in the host.
+    if (!result.baseInstructions) baselineMemoryCache.delete(identity);
+    return result;
+  } catch (error) {
+    baselineMemoryCache.delete(identity);
+    throw error;
+  }
 }
 
 export async function writeCodexModelCatalog(
@@ -372,7 +379,7 @@ export async function writeCodexModelCatalog(
     context_window: fields.context_window,
     max_context_window: fields.max_context_window,
     ...(fields.input_modalities !== undefined ? { input_modalities: fields.input_modalities } : {}),
-    base_instructions: baseline.baseInstructions || " ",
+    base_instructions: baseline.baseInstructions,
     supported_reasoning_levels: standardReasoningLevels,
     shell_type: "default",
     visibility: "none",
@@ -390,7 +397,9 @@ export async function writeCodexModelCatalog(
   const path = join(dir, "models.json");
   const remove = () => rm(dir, { recursive: true, force: true });
   try {
-    await writeFile(path, JSON.stringify({ models }), { mode: 0o600 });
+    // Do not override native instructions with whitespace on a cold probe timeout.
+    // Keep personal catalogs isolated even when Codex must use its stock fallback.
+    await writeFile(path, JSON.stringify({ models: baseline.baseInstructions || !options.launch ? models : [] }), { mode: 0o600 });
     return {
       path,
       baseInstructions: baseline.baseInstructions,

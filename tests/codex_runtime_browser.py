@@ -5,6 +5,10 @@ from playwright.sync_api import expect
 
 
 def verify_codex_runtime(page, base, out):
+    # The fixture keeps settings on disk between browser launches.
+    reset = page.request.post(base + '/amr-test-work/api/codex-runtime/retry',
+        data={'enabled':False, 'intervalSeconds':15}, headers={'x-hikwork-client':'1'})
+    assert reset.ok
     page.goto(base + '/native-codex?audit=metrics')
     page.wait_for_load_state('networkidle')
     activity = page.locator('[data-composer-stat="activity"]')

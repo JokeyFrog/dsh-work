@@ -1,0 +1,114 @@
+@layer pages {
+  .content.studio-content { padding:clamp(16px,2vw,32px); max-width:1440px }
+  .game-studio, .runs-page, .todo-page { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:var(--card-gap) }
+  .workflow-heading, .workflow-context, .ops-head, .workflow-filter {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;
+  }
+  .studio-identity .studio-mark { flex:none; width:44px; height:44px; color:var(--link); border:0; background:color-mix(in srgb,var(--link) 9%,var(--surface-card)) }
+  .workflow-heading h2, .studio-identity h2 { font-size:var(--work-font-heading) }
+  .workflow-context { padding:4px 0; min-width:0; overflow-wrap:anywhere }
+  .workflow-context > div:first-child { display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; min-width:0 }
+  .workflow-context small, .ops-panel small, .ops-panel p, .ops-flow span, .ops-metrics span, .brief-editor p {
+    color:var(--text-secondary); font-size:var(--work-font-label); line-height:1.55;
+  }
+  .workflow-filter { justify-content:flex-start; gap:8px }
+  .workflow-filter input { flex:1 1 260px; min-width:0; max-width:480px }
+  .workflow-filter select, .gc-page .studio-top select { min-width:0; max-width:min(100%,320px) }
+  .game-criteria { margin-block:12px }
+  .game-criteria ol { margin:6px 0; padding-inline-start:22px }
+  .run-list .run-card { min-width:0; overflow-wrap:anywhere }
+  .run-card .session-link { flex-wrap:wrap }
+  .game-studio .studio-step-bar { padding:4px; border-radius:var(--card-radius); gap:4px; background:var(--surface-muted); border:1px solid var(--line) }
+  .game-studio .studio-step-tab { background:transparent; border:1px solid transparent; border-radius:var(--work-control-radius); justify-content:flex-start }
+  .game-studio .studio-step-tab.active { color:var(--ink); background:var(--surface-card); border-color:var(--line); box-shadow:0 1px 3px var(--line) }
+  .game-studio .studio-step-tab.active .studio-step-num { background:var(--link); border-color:var(--link); color:var(--surface-card) }
+  .game-studio .studio-step-pill, .game-studio .studio-step-num { font-size:var(--work-font-caption) }
+  .game-studio .studio-step-pill:not(.pass,.warn) { background:transparent; border-color:transparent }
+  .game-studio .studio-design-grid label { font-size:var(--work-font-label); gap:7px }
+  .game-studio .studio-design-grid textarea { background:var(--surface-card); line-height:1.65; min-height:88px; padding:10px 12px }
+  .game-studio .studio-quality-checks { gap:0 }
+  .game-studio .studio-quality-checks li { border:0; border-radius:0; padding:8px 0; background:transparent; gap:14px }
+  .game-studio .studio-quality-checks li + li { border-top:1px solid var(--line) }
+  .game-studio .studio-quality-checks li p { margin:0 }
+  .game-studio .studio-grade-badge { border-radius:var(--work-control-radius); padding:8px 12px }
+  .game-studio .studio-feedback { color:var(--success); font-size:var(--work-font-label); margin:0; overflow-wrap:anywhere }
+  .gc-page .gc-kpis { gap:0; background:var(--surface-card); border:1px solid var(--line); border-radius:var(--card-radius); padding-block:16px }
+  .gc-page .gc-kpi { padding:0 clamp(12px,1.6vw,26px); gap:5px; border:0; border-radius:0 }
+  .gc-page .gc-kpi + .gc-kpi { border-left:1px solid var(--line) }
+  .gc-page .gc-kpi > span { color:var(--ink); font-size:var(--work-font-label) }
+  .gc-page .gc-kpi > small { white-space:normal; color:var(--text-secondary) }
+  .gc-page .gc-card-trigger, .gc-page .gc-matrix-cell { grid-template-columns:minmax(0,1fr); justify-content:stretch }
+  .gc-page .gc-card.selected, .gc-page .gc-matrix-cell.focused { border-color:var(--link); box-shadow:inset 3px 0 var(--link) }
+  .gc-page .gc-card.selected { background:color-mix(in srgb,var(--link) 4%,var(--surface-card)) }
+  .gc-page .gc-card-head, .gc-page .gc-title-row { width:100% }
+  .gc-page .gc-matrix-head { flex-wrap:wrap }
+  .gc-page .gc-matrix-cell { gap:8px }
+  .gc-page .gc-matrix-cell.status-active { border-style:dashed }
+  .gc-page .gc-matrix-cell.focused { border-style:solid }
+  .gc-page .gc-thumb { background:color-mix(in srgb,var(--link) 7%,var(--surface-card)); color:var(--link); border:0 }
+  .ops-panel {
+    display:flex; flex-direction:column; gap:16px; padding:clamp(16px,1.6vw,24px);
+    background:var(--surface-card); border:1px solid var(--line); border-radius:var(--card-radius);
+    min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+  }
+  .ops-panel .ops-head h3 { display:flex; align-items:center; gap:8px; font-size:var(--work-font-section); margin:0 }
+  .ops-panel .ops-head h3 svg { color:var(--link); flex:none }
+  .ops-panel p, .ops-panel small, .brief-editor p { margin:0 }
+  .ops-panel > .studio-buttons { margin-top:auto; justify-content:space-between }
+  .ops-columns, .ops-flow, .ops-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--card-gap) }
+  .ops-flow, .ops-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px }
+  .ops-flow article { padding:14px 16px; display:grid; gap:8px; background:var(--surface-muted); border-radius:var(--work-control-radius) }
+  .ops-flow article > div { display:flex; align-items:baseline; gap:4px 10px; flex-wrap:wrap }
+  .ops-flow article > div > span { color:var(--ink) }
+  .ops-flow b, .ops-metrics b { font-size:var(--work-font-heading); font-weight:600; line-height:1.35 }
+  .ops-flow article:first-child { background:color-mix(in srgb,var(--link) 6%,var(--surface-card)) }
+  .ops-panel .ops-good, .ops-flow article > div > .ops-good { color:var(--success) }
+  .ops-panel .ops-bad, .ops-flow article > div > .ops-bad, .brief-editor [role=alert] { color:var(--danger) }
+  .ops-progress { display:flex; gap:4px }
+  .ops-progress i { height:4px; flex:1; border-radius:2px; background:var(--line) }
+  .ops-progress .done { background:var(--success) }
+  .ops-check { display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; gap:10px; width:100%; color:var(--ink); border:0; padding:12px 2px; white-space:normal; text-align:left; border-radius:0 }
+  .ops-check + .ops-check { border-top:1px solid var(--line) }
+  .ops-check > svg { color:var(--muted) }
+  .ops-check > small { text-align:right }
+  .ops-metrics { row-gap:24px; padding:12px 0 }
+  .ops-metrics > div { display:grid; align-content:start; gap:7px }
+  .ops-metrics meter { width:100%; height:10px; border:0; background:transparent }
+  .ops-metrics meter::-webkit-meter-bar { border:0; background:var(--line) }
+  .ops-metrics meter::-webkit-meter-optimum-value { background:var(--link); border-radius:4px }
+  .ops-empty { display:grid; justify-items:center; gap:8px; align-content:center; flex:1; padding:24px 8px; background:var(--surface-muted); border-radius:var(--work-control-radius) }
+  .ops-empty > svg { color:var(--text-secondary) }
+  .brief-editor, .brief-editor label { display:grid; gap:14px; min-width:0 }
+  .brief-editor label { gap:6px; color:var(--ink) }
+  .brief-editor :is(input,textarea) { min-width:0; width:100% }
+  .brief-editor textarea { resize:vertical; line-height:1.6 }
+  .brief-editor code { overflow-wrap:anywhere }
+  .brief-editor .studio-buttons { justify-content:flex-end }
+  @media (min-width:1121px) {
+    .gc-page .gc-layout:not(.single) { grid-template-columns:minmax(270px, .72fr) minmax(0,2fr) }
+  }
+  @media (max-width:1050px) {
+    .ops-columns { grid-template-columns:minmax(0,1fr) }
+  }
+  @media (max-width:940px) {
+    .ops-flow { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .gc-page .gc-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:16px }
+    .gc-page .gc-kpi:nth-child(odd) { border:0 }
+    .gc-page .gc-toolbar-right .studio-search { max-width:none }
+  }
+  @media (max-width:620px) {
+    .content.studio-content { padding:12px }
+    .studio-project-tools, .studio-project, .studio-top .studio-buttons { width:100% }
+    .studio-project select { max-width:none; flex:1; min-width:0 }
+    .ops-flow article { padding:10px; gap:4px }
+    .ops-check { gap:6px }
+    .ops-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:14px }
+    .gc-page .studio-top select { max-width:100%; width:100% }
+    .workflow-filter input { max-width:none }
+    .game-studio .studio-step-tab { padding:5px 9px; min-height:38px }
+    .game-studio .studio-buttons { gap:6px; min-width:0 }
+    .game-studio .studio-buttons > button { max-width:100%; white-space:normal }
+    .game-studio .studio-create-form { grid-template-columns:minmax(0,1fr) }
+    .game-studio .studio-qr-preview div { min-width:0; flex-basis:180px }
+  }
+}

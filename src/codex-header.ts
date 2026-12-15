@@ -58,7 +58,7 @@ function fold(state: Header, event: any, childId: string | undefined, time: numb
     ...(p.thread?.agentNickname ? { name: p.thread.agentNickname } : {}),
     ...(p.thread?.preview && !state.children.find(c => c.id === childId)?.task ? { task: tail(p.thread.preview) } : {}),
   });
-  if (event.method === "amr/child-name" && p.name) update(childId, { name: p.name });
+  if (["amr/child-name", "thread/name/updated"].includes(event.method) && (p.name || p.threadName)) update(childId, { name: p.name ?? p.threadName });
   if (event.method === "turn/started") update(childId, { result: "", activity: "" });
   if (event.method === "turn/completed" && p.turn?.error?.message) update(childId, { result: tail(p.turn.error.message) });
   if (event.method === "error" && !p.willRetry && p.error?.message) update(childId, { result: tail(p.error.message) });

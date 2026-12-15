@@ -463,7 +463,8 @@ test("CodexMirror, reduceCodexItem, codexHeaderProjection and DshHost handle 0.1
 
   let cmd = reduceCodexItem(undefined, { method: "item/started", params: { item: { id: "c1", type: "commandExecution", command: "repl", processId: "pty-1", source: "unifiedExecStartup" } } });
   cmd = reduceCodexItem(cmd, { method: "item/commandExecution/terminalInteraction", params: { itemId: "c1", processId: "pty-1", stdin: "status\n" } });
-  assert.equal(cmd.item.aggregatedOutput, "status\n");
+  assert.deepEqual(cmd.item.stdin, ["status\n"]);
+  assert.equal(cmd.item.aggregatedOutput, undefined);
 
   let headerState = codexHeaderProjection.init();
   headerState = codexHeaderProjection.apply(headerState, {

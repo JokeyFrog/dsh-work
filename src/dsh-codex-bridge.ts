@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Host, Harness, ConversationHarness, ConversationModelMenu } from "./types.js";
 import { CodexHarness, codexExecutable, type CodexRun } from "./codex-harness.js";
 import { cliModelCatalog, cliProfiles, modelMenuProviders, resolveCodexModel } from "./dsh-codex-model.js";
-import { codexInput, codexUserMessage, switchHistory, type CodexInputSdk } from "./codex-input.js";
+import { codexInput, codexUserMessage, type CodexInputSdk } from "./codex-input.js";
 import { codexDiagnostic } from "./codex-diagnostics.js";
 import { codexInteraction } from "./codex-interactions.js";
 import { dshSessionBusy } from "./dsh-session-driver.js";
@@ -176,7 +176,7 @@ export class DshCodexBridge {
     if (externalHarness(harness) && (!this.sdk?.appendRecord || !this.sdk?.emitAgentEvent)) throw Error("当前 DSH SDK 不支持 " + harnessNames[harness] + "，请更新 DSH");
     await this.saveSelection(id, { harness, ...(policy ? { policy } : {}) });
   }
-  private async saveSelection(id: string, selection: Selection, inheritHistory = false) {
+  private async saveSelection(id: string, selection: Selection) {
     if (!/^[\w-]+$/.test(id)) throw Error("执行对话标识无效");
     const folder = join(this.root, "harness-sessions");
     await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -189,7 +189,7 @@ export class DshCodexBridge {
     await persist(selection);
     try {
       if (agent?.session && selection.source === "conversation")
-        this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness, ...(inheritHistory ? { inheritHistory } : {}) });
+        this.sdk?.appendRecord(agent.session, "plugin:amr-codex/selection", { harness: selection.harness });
     } catch (error) {
       const previous = this.hints.get(id);
       if (previous) await persist(previous);
@@ -296,8 +296,7 @@ export class DshCodexBridge {
       throw Error("此命令用于手动 Codex 项目对话");
     if (this.selections.has(agent.id) || dshSessionBusy(agent) || agent.inbox.hasPending)
       throw Error("请在当前回合与队列完成后使用此命令");
-    if (codexCommandRequiresHistory(command) && (!agent.session.snapshotEvents().some((e: any) => e.type === "plugin:amr-codex/checkpoint") ||
-        switchHistory(agent.session, "codex", true)))
+    if (codexCommandRequiresHistory(command) && !agent.session.snapshotEvents().some((e: any) => e.type === "plugin:amr-codex/checkpoint"))
       throw Error("请先在当前 Codex 线程完成一轮对话");
     agent.followup(commandMessage(command, commandId));
   }
@@ -337,7 +336,7 @@ export class DshCodexBridge {
       if (temporaryPort) this.installPort(agent);
       try {
         if (model) agent.model.select(model);
-        await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: agent?.session?.header.createdAt }, selection.harness !== harness);
+        await this.saveSelection(id, { harness, source: "conversation", sessionCreatedAt: agent?.session?.header.createdAt });
       } catch (error) {
         if (model) agent.model.select(previousModel);
         if (temporaryPort && !externalHarness(this.hints.get(id)?.harness)) await this.removePort(agent);
@@ -451,17 +450,9 @@ export class DshCodexBridge {
   private sessionKey(agent: any) { return `${agent.id}:${agent.session.header.createdAt}`; }
   private input(agent: any, route: any, messages: any[], signal: AbortSignal) {
     if (!this.sdk && messages.some(m => m.content?.some((b: any) => b.type === "file" || b.type === "image"))) throw Error("当前 DSH SDK 缺少 Codex 附件投影接口");
-    return codexInput(this.ctx, messages, route, signal, { agent, parse: this.sdk?.parseSessionReferenceText });
-  }
-  private async turnInput(agent: any, harness: "codex", resume: boolean, route: any, messages: any[], signal: AbortSignal) {
-    const input = await this.input(agent, route, messages, signal);
-    const history = this.hints.get(agent.id)?.source === "conversation" ? switchHistory(agent.session, harness, resume) : undefined;
-    if (history) {
-      input.prompt = history + "\n\n" + input.prompt;
-      input.orderedInputs.unshift({ type: "text", text: history, text_elements: [] });
-      for (const file of input.attachments) file.index++;
-    }
-    return { ...input, resumeAfterSwitch: history !== undefined };
+    const reference = this.hints.get(agent.id)?.source === "conversation"
+      ? { agent, parse: this.sdk?.parseSessionReferenceText } : undefined;
+    return codexInput(this.ctx, messages, route, signal, reference);
   }
   private heldMessages(session: any) {
     let held = this.heldSteers.get(session);
@@ -579,7 +570,7 @@ export class DshCodexBridge {
     const cursor = log.findLast((e: any) => e.type === "turn/start")?.seq ?? -1;
     const messages = request.messages ?? log.filter((e: any) => e.type === "user/message" && e.seq > cursor).map((e: any) => e.data);
     const route={provider:request.provider,model:request.model};
-    const input = await this.turnInput(agent, "codex", !!thread, route, messages, signal);
+    const input = await this.input(agent, route, messages, signal);
     if (input.images.length && !model.inputModalities?.includes("image")) throw Error("DSH 项目模型未声明读图能力");
     const events: any[] = [];
     let wake: (() => void) | undefined, finished = false;
@@ -595,7 +586,7 @@ export class DshCodexBridge {
       const selection = await this.selection(agent.id);
       const memory = !selection.policy && this.project(agent.id) ? await this.memoryServices?.(agent, signal) : undefined;
       const started = this.runner.start({
-        memory, command: request.command,
+        memory, command: request.command, resolveSkills: selection.source === "conversation",
         id: agent.id + "-" + randomUUID(), sessionId: this.sessionKey(agent), dshSessionId: agent.id, root: this.root,
         cwd: await this.ctx.workingDirectory.ensure(agent, signal), model, ...input, signal,
         policy: selection.policy ?? codexSessionPolicy(agent),

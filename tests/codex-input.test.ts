@@ -48,3 +48,19 @@ test("untagged <system-reminder>, model notices, UI thumbnail notices and empty 
   assert.equal(result.prompt, "真实用户需求：排查 <system-reminder> 注入原因");
   assert.equal(stripDshInjectedText("保留带有 <system-reminder> 字样的普通用户文本"), "保留带有 <system-reminder> 字样的普通用户文本");
 });
+
+test("recovery navigation references send only the original ID without expanding its history",async()=>{
+  const chip="@[原对话](dsh-session:Im9sZCI)";
+  const parse=(text:string)=>({text,references:text.includes(chip)?[{sessionId:"old"}]:[]});
+  const input=await codexInput({},[message("user","待确认步骤\n原对话（仅定位） "+chip)],route,new AbortController().signal,{agent:{},parse});
+  assert.equal(input.prompt,"待确认步骤\n原对话 ID old");
+});
+
+test("unrecognized reference envelopes cannot leak SDK instructions into Codex", async () => {
+  const ctx = { get: () => ({ prepare: async () => ({
+    additionalContext: { source: { kind: "session-reference" }, content: [{ type: "text", text: "UNEXPECTED_HOST_PROMPT" }] },
+  }) }) };
+  const parse = () => ({ text: "@example", references: [{ sessionId: "example" }] });
+  await assert.rejects(codexInput(ctx, [message("user", "dsh-session:example")], route, new AbortController().signal,
+    { agent: {}, parse }), /无法解析 DSH 对话引用数据/);
+});

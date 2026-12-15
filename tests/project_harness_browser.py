@@ -3,6 +3,7 @@ from playwright.sync_api import expect
 
 
 def verify_project_harness(page, goto, shot, checks, base):
+    page.request.post(base + '/amr-test-work/api/fixture/reset', headers={'x-hikwork-client':'1'},data={})
     pid = '11111111-1111-4111-8111-111111111111'
     goto('project-settings&project=' + pid)
     harness = page.get_by_role('combobox', name='执行底座', exact=True)

@@ -77,6 +77,8 @@ const route = {
   "thread/realtime/transcript/delta": "service",
   "thread/realtime/transcript/done": "service",
   "thread/reverted": "service",
+  // Provisional RPC results belong to search/sample callers, never to a live reply.
+  "thread/sample/textDelta": "service",
   "thread/search/partial": "service",
   "thread/section/changed": "service",
   "thread/settings/updated": "service",
@@ -137,4 +139,11 @@ export function codexProjectionKey({ method, params = {} }: CodexNotification): 
   const id = scope === "goal" ? params.threadId : scope === "hook" ? params.run?.id
     : scope === "approval" ? params.reviewId : params.turnId;
   return typeof id === "string" ? "turn-" + scope + ":" + id : undefined;
+}
+
+// User-level configuration notices repeat on every native thread and cannot be resolved inside a DSH conversation.
+const ignoredUserSettings = /^Codex is ignoring \d+ unrecognized configuration settings\. Check for typos or deprecated settings\.(?:\r?\n  user \([^)]*\): `[^`]+` is ignored\.)+$/;
+const unsupportedTier = /^Configured service tier `[^`]*` is not advertised as supported for model `[^`]*` and will be omitted from requests\.$/;
+export function codexUserConfigNotice(text: string) {
+  return ignoredUserSettings.test(text) || unsupportedTier.test(text);
 }
