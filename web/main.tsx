@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Gamepad2, Layers3, ListChecks, Rocket, Bot, History, Settings2,
   CheckSquare,
   Workflow,
   Search,
@@ -40,9 +41,11 @@ import { Modal } from "./modal.js";
 import { todoAge, todoAgeOptions, todoSourceTime, type TodoAge } from "./todo-time.js";
 import { GameCenterPage } from "./game-center-page.js";
 import { GameStudioPage } from "./game-studio-page.js";
+import "./workflow.css";
 import type { StudioNavigateOptions, StudioSection, StudioTab } from "./studio-shared.js";
 followHostTheme();
 type View =
+  | "operations"
   | "game-center"
   | "studio"
   | "research"
@@ -125,7 +128,7 @@ function App() {
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(location.search).get("view");
     if (value === "messages" || value === "research" || value === "publish" || value === "memory") return "studio";
-    return ["game-center", "studio", "todos", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
+    return ["operations", "game-center", "studio", "todos", "controller", "runs", "project-settings", "settings"].includes(value ?? "") ? value as View : "studio";
   });
   const [studioTab, setStudioTab] = useState<StudioTab | undefined>(() => {
     const params = new URLSearchParams(location.search);
@@ -145,7 +148,8 @@ function App() {
   const [stateError, setStateError] = useState("");
   const [todoOpening, setTodoOpening] = useState(0);
   const [todoFilter, setTodoFilter] = useState<"pending" | "owner" | undefined>(() => { const filter = new URLSearchParams(location.search).get("todoFilter"); return filter === "pending" || filter === "owner" ? filter : undefined; });
-  const openTodos = (id?: string, filter?: "pending" | "owner") => {
+  const openTodos = (id?: string, filter?: "pending" | "owner", gamePath?: string) => {
+    setStudioGame(gamePath);
     setProjectId(id); setTodoFilter(filter); setTodoOpening(value => value + 1); setView("todos");
   };
   const [catalogError, setCatalogError] = useState("");
@@ -163,7 +167,7 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if ((view === "game-center" || view === "studio" || view === "research" || view === "publish") && !creatingProject) return;
+    if ((view === "operations" || view === "game-center" || view === "studio" || view === "research" || view === "publish") && !creatingProject) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -173,7 +177,7 @@ function App() {
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [refresh, view, creatingProject]);
-  const studioView = view === "game-center" || view === "studio" || view === "research" || view === "publish";
+  const studioView = view === "operations" || view === "game-center" || view === "studio" || view === "research" || view === "publish";
   const needsModelCatalog = creatingProject || !studioView && (binding || view === "controller" || view === "project-settings");
   useEffect(() => {
     if (!needsModelCatalog) return;
@@ -231,6 +235,7 @@ function App() {
     ["studio", "游戏工坊"],
     ["game-center", "游戏中心"],
     ["todos", "开发待办"],
+    ["operations", "发行与运营"],
   ];
   const systemNav: [View, string][] = [
     ["controller", "主控配置"],
@@ -253,18 +258,26 @@ function App() {
       }, location.origin);
       return;
     }
-    if (nextView === "todos") openTodos(nextProject, "pending");
+    if (nextView === "todos") openTodos(nextProject, "pending", opts?.gamePath);
     else if (nextView === "controller") { setProjectId(undefined); setView("controller"); }
     else {
       setProjectId(nextProject);
-      if (nextTab) setStudioTab(nextTab);
-      if (opts?.gamePath !== undefined) setStudioGame(opts.gamePath);
+      setStudioTab(nextTab);
+      setStudioGame(opts?.gamePath);
       setView(nextView);
     }
   };
   const openControllerChat = () => {
     if (embedded && window.parent !== window) window.parent.postMessage({ type: "amr-test-work/open-controller" }, location.origin);
     else { setProjectId(undefined); setView("controller"); }
+  };
+  const selectStudioProject = (id?: string) => {
+    setStudioGame(undefined);
+    setProjectId(id);
+  };
+  const navTitle = (id: View, title: string) => {
+    const Icon = ({studio:Gamepad2, "game-center":Layers3, todos:ListChecks, operations:Rocket, controller:Bot, runs:History, settings:Settings2} as Partial<Record<View, typeof Gamepad2>>)[id] || FolderOpen;
+    return <><Icon aria-hidden="true" size={17} />{title}</>;
   };
   if (studioView && !creatingProject) {
     const label = primaryNav.find(([id]) => id === view)?.[1] ?? "小游戏工作台";
@@ -273,18 +286,18 @@ function App() {
         {!embedded && <aside className="nav">
           <div className="brand"><Mark small /><div><b>小游戏工作台</b><span>amr-test-work</span></div></div>
           <div className="nav-label">小游戏主流程</div>
-          <nav>{primaryNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { if (id === "todos") openTodos(projectId); else setView(id); }}>{title}</button>)}</nav>
+          <nav>{primaryNav.map(([id, title]) => <button key={id} aria-current={id === view ? "page" : undefined} className={id === view ? "selected" : ""} onClick={() => { if (id === "todos") openTodos(projectId); else if (id !== view) { setStudioGame(undefined); setStudioTab(undefined); setView(id); } }}>{navTitle(id,title)}</button>)}</nav>
           <div className="nav-label">系统</div>
-          <nav>{systemNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { setProjectId(undefined); setView(id); }}>{title}</button>)}</nav>
+          <nav>{systemNav.map(([id, title]) => <button key={id} className={id === view ? "selected" : ""} onClick={() => { setProjectId(undefined); setView(id); }}>{navTitle(id,title)}</button>)}</nav>
         </aside>}
         <div className="workspace"><main aria-label={label} className="content studio-content">
-          {view === "game-center" && <GameCenterPage projectId={projectId} onSelectProject={setProjectId} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
+          {(view === "game-center" || view === "operations") && <GameCenterPage key={view} operations={view === "operations"} initialGamePath={studioGame} projectId={projectId} onSelectProject={selectStudioProject} onNavigate={navigateStudio} onOpenController={openControllerChat} />}
           {view === "studio" || view === "research" || view === "publish" ? (
             <GameStudioPage
               projectId={projectId}
               initialTab={studioTab}
               initialGamePath={studioGame}
-              onSelectProject={setProjectId}
+              onSelectProject={selectStudioProject}
               onNavigate={navigateStudio}
               onOpenController={openControllerChat}
             />
@@ -358,7 +371,7 @@ function App() {
                     else setView(id);
                   }}
                 >
-                  {title}
+                  {navTitle(id,title)}
                   {id === "todos" && newTodos.length > 0 && (
                     <em aria-label={`${newTodos.length} 项新增待办`}>{newTodos.length}</em>
                   )}
@@ -378,7 +391,7 @@ function App() {
                   }
                   onClick={() => { setProjectId(undefined); setView(id); }}
                 >
-                  {title}
+                  {navTitle(id,title)}
                 </button>
               ))}
             </nav>
@@ -407,7 +420,7 @@ function App() {
               {project && ["project-settings", "todos", "runs"].includes(view) && <>
                 <div className="project-page-bar">
                 <nav className="project-tabs" aria-label="项目页面">
-                  {([["studio", "游戏工坊"], ["game-center", "游戏中心"], ["todos", "开发待办"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "game-center" || id === "studio") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
+                  {([["studio", "游戏工坊"], ["game-center", "游戏中心"], ["todos", "开发待办"], ["operations", "发行与运营"], ["runs", "执行记录"], ["project-settings", "项目设置"]] as [View, string][]).map(([id,label]) => <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { if (id === "game-center" || id === "studio" || id === "operations") navigateStudio(id, project?.id); else if (id === "todos") openTodos(project?.id); else setView(id); }}>{label}</button>)}
                 </nav></div>
               </>}
                             {view === "controller" && (
@@ -418,11 +431,13 @@ function App() {
                   run={run}
                 />
               )}
-              {view === "todos" && projectId && !project && <div className="studio-welcome" role="status"><h2>原项目已不可用</h2><p>没有显示其他项目的待办。请从工作台重新选择项目。</p><button onClick={()=>{setProjectId(undefined);setView("studio");}}>返回游戏工坊</button></div>}
+              {["todos","runs","project-settings"].includes(view) && projectId && !project && <div className="studio-welcome" role="status"><h2>原项目已不可用</h2><p>请从工作台重新选择项目。</p><button onClick={()=>{setProjectId(undefined);setView("studio");}}>返回游戏工坊</button></div>}
               {view === "todos" && (!projectId || project) && (
                 <Todos
                   key={(project?.id ?? "all") + ":" + todoOpening}
+                  gamePath={studioGame}
                   initialFilter={todoFilter}
+                  onNavigate={navigateStudio}
                   s={s}
                   projectId={project?.id}
                   busy={busy}
@@ -430,8 +445,8 @@ function App() {
                   run={(fn) => void run(fn)}
                 />
               )}
-              {view === "runs" && (
-                <Runs s={scoped} />
+              {view === "runs" && (!projectId || project) && (
+                <Runs key={projectId ?? "all"} s={scoped} gamePath={studioGame} onTodos={path=>openTodos(projectId,undefined,path)} />
               )}
               {view === "project-settings" && project && <ProjectSettings key={project.id} p={project} catalog={catalog} run={run} />}
               {view === "settings" && <Preferences s={s} run={fn => void run(fn)} />}
@@ -535,14 +550,16 @@ function BatchExecution({ ids, initialMode, s, busy, error, onClose, onConfirm }
   </div>;
 }
 function Todos({
-  initialFilter,
+  initialFilter, onNavigate, gamePath,
   s,
   projectId,
   busy,
   onExecute,
   run,
 }: {
+  gamePath?: string;
   initialFilter?: "pending" | "owner";
+  onNavigate: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   s: Snapshot;
   projectId?: string;
   busy: boolean;
@@ -552,10 +569,21 @@ function Todos({
   const [selection, setSelected] = useState<string[]>([]);
   const [chosenFilter, setFilter] = useState(initialFilter ?? "auto");
   const [ageFilter, setAgeFilter] = useState<TodoAge>("all");
+  const [query, setQuery] = useState("");
+  const [path, setPath] = useState(gamePath);
+  const [source, setSource] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const keywords = query.trim().toLowerCase();
+  const names = new Map(s.projects.map(p=>[p.id, p.name]));
   const allFilterButton = useRef<HTMLButtonElement>(null);
   const now = Date.now();
   const times = new Map(s.todos.map(t => [t.id, todoSourceTime(t, s.messages)]));
-  const scoped = projectId ? s.todos.filter(t => t.projectId === projectId) : s.todos;
+  const current = projectId || projectFilter;
+  const scoped = s.todos.filter(t => (!current || t.projectId === current)
+    && (!path || t.gamePath === path)
+    && (!source || (source === "studio" ? t.gamePath || t.chatId?.startsWith("game-studio:") : t.gameLibraryOrigin))
+    && (!keywords || [t.title,t.detail,t.gamePath,t.senderName,names.get(t.projectId ?? ""),...(t.acceptance ?? [])]
+      .some(field=>field?.toLowerCase().includes(keywords))));
   const needsOwner = new Set(scoped.filter(t => isPendingTodo(t) && todoStatus(t, s).needsOwnerAction).map(t => t.id));
   const pendingCount = scoped.filter(t => !t.consolidatedInto && isPendingTodo(t)).length;
   const runningCount = scoped.filter(t => !t.consolidatedInto && isRunningTodo(t)).length;
@@ -569,6 +597,32 @@ function Todos({
   const selected = selection.filter(id => selectable.some(t => t.id === id));
   return (
     <div className="todo-page">
+      <div className="workflow-heading">
+        <div className="studio-identity"><span className="studio-mark"><ListChecks size={22}/></span>
+          <div><h2>开发待办</h2><p>{current ? names.get(current) : "全部项目"} · 确认任务范围和验收条件后交办</p></div>
+        </div>
+        <div className="studio-buttons">
+          <button onClick={()=>onNavigate("runs",current,{gamePath:path})}>执行记录<ChevronRight size={15}/></button>
+          <button onClick={()=>onNavigate("studio",current,{tab:"design",gamePath:path})}><Gamepad2 size={15}/>立项与灵感</button>
+        </div>
+      </div>
+      {s.workerModelIssues?.filter(issue=>!current || current === issue.projectId).map(issue=>
+        <div className="studio-warning" role="alert" key={issue.projectId}>
+          {names.get(issue.projectId)} · {issue.count} 项待办未启动 · {issue.provider} / {issue.model} · {issue.reason}
+          <button onClick={()=>onNavigate("project-settings", issue.projectId)}>检查项目模型</button>
+        </div>)}
+      <div className="workflow-filter" role="search" aria-label="查找开发待办">
+        <input type="search" value={query} aria-label="搜索开发待办" placeholder="搜索任务、游戏路径或验收条件" onChange={e=>{setQuery(e.target.value); setSelected([]);}}/>
+        {!projectId && <select value={projectFilter} aria-label="待办项目" onChange={e=>{setProjectFilter(e.target.value); setSelected([]);}}>
+          <option value="">全部项目</option>
+          {s.projects.filter(p=>!p.controller).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>}
+        <select value={source} aria-label="待办来源" onChange={e=>{setSource(e.target.value);setSelected([]);}}>
+          <option value="">全部来源</option><option value="studio">游戏工程</option><option value="library">案例素材库</option>
+        </select>
+      </div>
+      {path && <div className="studio-buttons"><button onClick={()=>{setPath(undefined);setSelected([]);}} title="清除游戏筛选">工程 {path}<X size={14}/></button>
+        <button onClick={()=>onNavigate("operations",current,{gamePath:path})}>发行与运营</button></div>}
       <div className="todo-filters">
         <div className="segmented" role="group" aria-label="事项状态">
           {[
@@ -620,8 +674,9 @@ function Todos({
       </div>}
       <div className="todo-list">
         {!items.length ? (
-          <Empty title={scoped.length ? "暂无符合条件的待办事项" : "暂无待办事项"}>
-            {scoped.length > 0 && <button className="text-button" onClick={() => {
+          <Empty title={s.todos.length ? "暂无符合条件的待办事项" : "暂无待办事项"}>
+            {s.todos.length > 0 && <button className="text-button" onClick={() => {
+              setQuery(""); setSource(""); setProjectFilter(""); setPath(undefined);
               setFilter("all");
               setAgeFilter("all");
               setSelected([]);
@@ -638,14 +693,40 @@ function Todos({
     </div>
   );
 }
-function Runs({ s }: { s: Snapshot }) {
+function Runs({ s, onTodos, gamePath }: { s: Snapshot; gamePath?:string; onTodos: (path?:string) => void }) {
+  const [path, setPath] = useState(gamePath);
+  const [query, setQuery] = useState("");
+  const [state, setState] = useState("");
+  const [harness, setHarness] = useState("");
+  const todos = new Map(s.todos.map(t=>[t.id,t]));
+  const keyword = query.trim().toLowerCase();
+  const runs = s.runs.filter(r => (!path || r.todoIds.some(id=>todos.get(id)?.gamePath===path)) && (!state || state === r.state) && (!harness || (r.harness ?? "dsh") === harness)
+    && (!keyword || [r.target.name, r.id, r.sessionId, ...r.todoIds.flatMap(id=>[todos.get(id)?.title, todos.get(id)?.gamePath])]
+      .some(value=>value?.toLowerCase().includes(keyword)))).sort((a,b)=>b.createdAt-a.createdAt);
   return (
-    <>
+    <div className="runs-page">
+      <div className="workflow-heading">
+        <div className="studio-identity"><span className="studio-mark"><History size={22}/></span>
+          <div><h2>执行记录</h2><p>共 {runs.length} 次 · 按开始时间倒序</p></div>
+        </div>
+        <button onClick={()=>onTodos(path)}>开发待办<ChevronRight size={15}/></button>
+      </div>
+      <div className="workflow-filter" role="search" aria-label="查找执行记录">
+        <input type="search" value={query} aria-label="搜索执行记录" placeholder="搜索项目、游戏路径、任务或会话 ID" onChange={e=>setQuery(e.target.value)}/>
+        <select aria-label="按执行底座筛选" value={harness} onChange={e=>setHarness(e.target.value)}>
+          <option value="">全部底座</option><option value="codex">Codex CLI</option><option value="dsh">DSH</option>
+        </select>
+        <select aria-label="按执行状态筛选" value={state} onChange={e=>setState(e.target.value)}>
+          <option value="">全部状态</option>
+          {["queued","running","failed","done","unknown"].map(key=><option value={key} key={key}>{statusLabels[key] ?? "状态未知"}</option>)}
+        </select>
+      </div>
+      {path && <div className="studio-buttons"><button onClick={()=>setPath(undefined)} title="清除游戏筛选">工程 {path}<X size={14}/></button></div>}
       <div className="run-list">
         {!s.runs.length ? (
-          <Empty title="暂无执行记录">在待办事项中选择任务并确认执行。</Empty>
-        ) : (
-          s.runs.map((r) => (
+          <Empty title="暂无执行记录">在开发待办中选择任务并确认执行。</Empty>
+        ) : !runs.length ? <Empty title="没有匹配的执行记录"><button onClick={()=>{ setQuery(""); setHarness(""); setState(""); setPath(undefined); }}>清除筛选</button></Empty> : (
+          runs.map((r) => (
             <article className="run-card" key={r.id}>
               <div className="run-title">
                 <span className="run-icon">
@@ -654,7 +735,7 @@ function Runs({ s }: { s: Snapshot }) {
                 <div>
                   <h3>{r.target.name}</h3>
                   <p>
-                    {r.todoIds.length} 项待办 · {date(r.createdAt)}{r.harness === "codex" ? " · Codex CLI" : ""}
+                    {r.todoIds.length} 项待办 · {date(r.createdAt)}{r.harness === "codex" ? " · Codex CLI" : " · DSH"}{r.progression ? r.progression.phase === "investigate" ? " · 调查" : " · 执行" : ""}
                   </p>
                 </div>
                 <Badge
@@ -670,12 +751,11 @@ function Runs({ s }: { s: Snapshot }) {
                 </Badge>
               </div>
               <div className="run-tasks">
-                {s.todos
-                  .filter((t) => t.runId === r.id)
+                {r.todoIds.map(id=>todos.get(id)).filter((t): t is Todo=>!!t)
                   .map((t) => (
                     <span key={t.id}>
-                      <Check size={14} />
-                      {t.title}
+                      {r.state === "done" && <Check size={14} />}
+                      {t.title}{t.gamePath && <code>{t.gamePath}</code>}
                     </span>
                   ))}
               </div>
@@ -718,17 +798,20 @@ function Runs({ s }: { s: Snapshot }) {
           ))
         )}
       </div>
-    </>
+    </div>
   );
 }
 function Preferences({ s, run }: { s: Snapshot; run: (fn: () => Promise<void>) => void }) {
-  const [base, setBase] = useState(s.cloudUrl || "http://10.43.104.178:32083");
+  const [base, setBase] = useState(s.cloudUrl || "");
   const [token, setToken] = useState("");
   return <div className="preferences-page">
+    <div className="studio-identity"><span className="studio-mark"><Settings2 size={22}/></span>
+      <div><h2>工作台设置</h2><p>检查本机 CLI 与可选的云端连接。项目模型和执行底座在项目设置中选择。</p></div>
+    </div>
     <CodexRuntimeSettings />
     <section className="panel-card">
       <h3>云端执行平台（可选）</h3>
-      <p className="muted">{s.cloudUrl ? "已连接云端平台：" + s.cloudUrl : "尚未连接外部云端执行平台；本地小游戏制作、预览与发布无需配置。"}</p>
+      <p className="muted">{s.cloudUrl ? "已配置云端地址 " + s.cloudUrl : "尚未连接外部云端执行平台。本地制作和预览无需配置。"}</p>
       <details className="platform-connection-editor">
         <summary>管理连接</summary>
         <form onSubmit={e => {

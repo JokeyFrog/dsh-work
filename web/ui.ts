@@ -4,6 +4,7 @@ export type Snapshot = Pick<State, "version" | "projects" | "todos" | "seenTodoI
   chats: Pick<Chat, "id" | "name">[];
   messages: Pick<Message, "id" | "chatId" | "seq" | "senderName" | "time" | "text">[];
   handoff?: import("../src/controller-handoff.js").ControllerHandoff["status"];
+  workerModelIssues?: import("../src/worker-models.js").ModelIssue[];
   controllerWorkerCount?: number;
   controllerHistoryCount?: number;
   hostAvailable: boolean;

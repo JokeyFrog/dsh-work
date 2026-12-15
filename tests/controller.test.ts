@@ -4479,7 +4479,7 @@ test("intake discovers a component's differently named repository and hands plat
   await w.controller.run();await w.controller.advance();
   assert.equal(w.s.todos.length,1);assert.equal(starts.length,1);
   assert.match(starts[0]!.prompt,/平台授权.*controller-authority:v1/);
-  assert.match(starts[0]!.prompt,/无需向用户再索取代发授权/);
+  assert.match(starts[0]!.prompt,/未经确认不得上传体验版、提审或对外发布/);
   assert.equal(w.s.todos[0]!.autoAdvance,undefined);
 });
 

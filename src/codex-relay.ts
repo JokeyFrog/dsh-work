@@ -12,14 +12,35 @@ import { responseMeter, type ResponseMetric } from "./codex-metrics.js";
 
 /** Authentication/transport boundary. Codex owns the complete Responses payload. */
 export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?: (threadId: string | undefined, turnId: string | undefined, receipt: ResponseMetric) => void,
-  retryContext?: (thread: string | undefined, turn: string | undefined, model: CodexModel) => Retry503Context | undefined, memory?: NativeMemoryService[]) {
-  const snapshot = (value: CodexModel) => ({ ...value, headers: { ...value.headers } });
+  retryContext?: (thread: string | undefined, turn: string | undefined, model: CodexModel) => Retry503Context | undefined, memory?: NativeMemoryService[],
+  onRequestStatus?: (thread:string|undefined,turn:string|undefined,request:{stage:"responses"|"compact";status:number;bytes?:number;retryAfterSeconds?:number})=>void) {
+  const parseRetryAfterSeconds = (header: string | null): number | undefined => {
+    if (!header) return undefined;
+    const trimmed = header.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const value = Math.ceil(Number(trimmed));
+      return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    }
+    const parsed = Date.parse(trimmed);
+    if (!Number.isFinite(parsed)) return undefined;
+    const delta = Math.ceil((parsed - Date.now()) / 1000);
+    return Number.isSafeInteger(delta) && delta > 0 ? delta : undefined;
+  };
+  // Requests only need the routing fields. Do not retain catalog, credentials loaders or controller closures.
+  const snapshot = (value: CodexModel): CodexModel => ({
+    baseURL:value.baseURL, timeoutMs:value.timeoutMs, provider:value.provider, model:value.model, headers:{...value.headers},
+  });
+  const sameRoute = (a: CodexModel, b: CodexModel) => a.baseURL === b.baseURL &&
+    a.timeoutMs === b.timeoutMs && a.provider === b.provider && a.model === b.model &&
+    Object.keys(a.headers).length === Object.keys(b.headers).length &&
+    Object.entries(a.headers).every(([key,value]) => b.headers[key] === value);
   let route = snapshot(model);
   const threads = new Map<string, CodexModel>();
   const turns = new Map<string, CodexModel>();
   const turnKey = (thread: string, turn: string) => JSON.stringify([thread, turn]);
   const token = randomBytes(32).toString("hex");
   const memoryToken = memory?.length ? randomBytes(32).toString("hex") : undefined;
+  const failedRequests = new Set<string>();
   const controllers = new Set<AbortController>();
   const upstreamPool = createCodexUpstreamPool();
   const server = createServer(async (req, res) => {
@@ -43,6 +64,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
     const abort = new AbortController();
     controllers.add(abort);
     res.on("close", () => abort.abort());
+    let reportFailure: ((status:number, retryAfterSeconds?: number)=>void) | undefined;
     try {
       const headers = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
@@ -75,16 +97,43 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       };
       const retry = req.method === "POST" ? retryContext?.(thread, turn, selected) : undefined;
       if (retry?.idempotent) headers.set("Idempotency-Key", typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : randomUUID());
+      const declared = req.headers["content-length"];
+      let size = declared === undefined ? undefined : Number(declared);
       if (req.method === "POST") {
-        if (!retry) options.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+        if (!retry) {
+          let body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+          if (size === undefined && onRequestStatus) {
+            let count = 0;
+            body=body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+              transform(chunk,controller){count+=chunk.byteLength;controller.enqueue(chunk);},flush(){size=count;},
+            }));
+          }
+          options.body=body;
+        }
         options.duplex = "half";
+      }
+      if (req.method === "POST" && onRequestStatus) {
+        reportFailure = (status: number, retryAfterSeconds?: number) => {
+          const identity=JSON.stringify([thread,turn]);
+          if (status<400 && !failedRequests.delete(identity)) return;
+          if (status>=400) {
+            failedRequests.add(identity);
+            if (failedRequests.size>32) failedRequests.delete(failedRequests.values().next().value!);
+          }
+          const bytes = size;
+          try { onRequestStatus(thread,turn,{stage:url.pathname.endsWith("/compact")?"compact":"responses",status,
+            ...(Number.isSafeInteger(bytes) && bytes! >= 0 ? {bytes} : {}),
+            ...(retryAfterSeconds !== undefined ? {retryAfterSeconds} : {})}); } catch {}
+        };
       }
       const meter = metric && url.pathname === "/v1/responses" ? responseMeter(receipt => metric(thread, turn, receipt)) : undefined;
       const target = selected.baseURL + url.pathname.slice(3) + url.search;
       const connectTimeoutMs = Math.max(30_000, Math.min(selected.timeoutMs ?? 30_000, 300_000));
       const sendUpstream = (requestUrl: string, requestInit: RequestInit & { duplex?: "half" }) => upstreamPool.fetch(requestUrl, requestInit, connectTimeoutMs);
-      const upstream = retry ? await fetchWith503Wait(target, options, req, { ...retry, send: retry.send ?? sendUpstream }) : await sendUpstream(target, options);
+      const upstream = retry ? await fetchWith503Wait(target, options, req, { ...retry, send: retry.send ?? sendUpstream }, bytes => { size = bytes; }) : await sendUpstream(target, options);
       if (!upstream.ok || !upstream.body) {
+        const retryAfterSeconds = upstream.status === 429 ? parseRetryAfterSeconds(upstream.headers.get("retry-after")) : undefined;
+        reportFailure?.(upstream.status >= 400 ? upstream.status : 502, retryAfterSeconds);
         // Preserve native error codes/types and backoff/request identities. Bound an untrusted body.
         const chunks: Uint8Array[] = []; let length = 0;
         if (upstream.body) for await (const chunk of upstream.body) {
@@ -101,6 +150,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
         res.end(JSON.stringify(body));
         return;
       }
+      reportFailure?.(upstream.status);
       // fetch decodes bodies; preserve protocol/rate headers, not the old wire framing.
       upstream.headers.forEach((value, key) => {
         if (!/^(?:content-length|content-encoding|transfer-encoding|connection|set-cookie|authorization)$/i.test(key)) res.setHeader(key, value);
@@ -114,6 +164,7 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
       res.end();
     } catch (error) {
       if (res.headersSent) { res.destroy(); return; }
+      if (!signal.aborted && !abort.signal.aborted) reportFailure?.(502);
       const errCode = String((error as NodeJS.ErrnoException)?.code ?? (error as { cause?: NodeJS.ErrnoException })?.cause?.code ?? "");
       const detail = errCode === "UND_ERR_CONNECT_TIMEOUT" || errCode === "ETIMEDOUT"
         ? "DSH Responses API 连接超时，请检查模型服务地址或网络"
@@ -139,12 +190,18 @@ export async function codexRelay(model: CodexModel, signal: AbortSignal, metric?
     token, memoryToken,
     updateModel(model: CodexModel, threadId?: string, services?: NativeMemoryService[]) {
       memory = services;
-      route = snapshot(model);
+      if (!sameRoute(route, model)) route = snapshot(model);
       if (threadId) threads.set(threadId, route);
     },
+    // Retire the whole idle process instead of evicting a single turn and accidentally
+    // selecting a newer model for its late child. In-flight requests must drain first.
+    get busy() { return controllers.size > 0; },
+    get retireWhenIdle() { return turns.size >= 128 || threads.size >= 64; },
     close() {
       if (closed) return;
       closed = true;
+      turns.clear();
+      threads.clear();
       for (const controller of controllers) controller.abort();
       upstreamPool.close();
       server.closeAllConnections();

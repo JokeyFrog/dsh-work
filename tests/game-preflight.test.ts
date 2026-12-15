@@ -1,6 +1,6 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, realpath, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { preflightWechat, builtHtml, packageBudget } from '../src/game-preflight.js';
@@ -22,7 +22,7 @@ test('native directory works and tourist AppID is only a warning',async t=>{
 test('export takes precedence; oversize and subpackages have different conclusions',async t=>{
   const base = await fixture(t), root=join(base,'wx-minigame'); await game(base); await game(root);
   await writeFile(join(root,'large.bin'),Buffer.alloc(packageBudget));
-  let r=await preflightWechat(base); assert.equal(r.verdict,'fail'); assert.equal(r.root,root);
+  let r=await preflightWechat(base); assert.equal(r.verdict,'fail'); assert.equal(r.root,await realpath(root));
   await writeFile(join(root,'game.json'),JSON.stringify({subpackages:[{root:'chapter2'}]})); r=await preflightWechat(base); assert.equal(r.verdict,'warn'); assert.ok(r.bytes>r.budget);
 });
 test('missing or unbuilt games fail clearly, without recursively scanning unrelated workspace',async t=>{

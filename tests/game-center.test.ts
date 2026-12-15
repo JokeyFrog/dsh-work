@@ -285,6 +285,7 @@ test("Game Center scans native WeChat mini-games and syncs version, audit, visit
   assert.equal(synced.wechat.experience.version, "1.2.0");
   assert.equal(synced.wechat.release.version, "1.1.0");
   assert.equal(synced.wechat.audit.status, "pending");
+  assert.equal(synced.wechat.audit.version, undefined, "an experience version is not proof of an audit version");
   assert.equal(synced.wechat.analytics.visitUv, 420);
   assert.equal(synced.wechat.analytics.sessionCnt, 610);
   assert.equal(synced.wechat.analytics.retainD1, 42);
@@ -306,6 +307,13 @@ test("Game Center scans native WeChat mini-games and syncs version, audit, visit
   assert.equal(afterPartial.wechat.apiCapabilities.versionInfoStatus, "unauthorized");
   assert.equal(afterPartial.wechat.apiCapabilities.auditStatus, "unauthorized");
   assert.equal(afterPartial.wechat.apiCapabilities.analyticsStatus, "ok");
+  await assert.rejects(wb.gameCenter!.configureWechat({gameId:game.id, appid:"wxfeed000000000000"}), /更换 AppID/);
+  await wb.gameCenter!.configureWechat({gameId:game.id, customStatusUrl:"https://example.invalid/status", customToken:"fixture-gateway-key"});
+  await assert.rejects(wb.gameCenter!.configureWechat({gameId:game.id, customStatusUrl:"https://different.invalid/"}), /网关令牌/);
+  const switched = await wb.gameCenter!.configureWechat({gameId:game.id, appid:"wxfeed000000000000", clearSecret:true, clearAuthorizerToken:true, clearCustomToken:true});
+  assert.equal(switched.wechat.analytics, undefined);
+  assert.equal(switched.wechat.release, undefined);
+  assert.equal(switched.wechat.lastSyncStatus, "idle");
 });
 
 test("GameCenterTools and GameStudioTools enforce workspace scope and auto-register games", async t => {
@@ -587,11 +595,18 @@ test("game-center/ensure-project auto-binds an opened DSH game workspace and lin
   assert.equal(ensured.gamePath, "hanzi-craft");
   assert.equal(ensured.game.projectId, ensured.projectId);
 
+  wb.host.studioCodexAvailable = async () => true;
+  const draft = await post("game-studio/draft-target", {projectId:ensured.projectId,gamePath:"hanzi-craft"});
+  assert.equal(draft.status, 200);
+  assert.deepEqual(await draft.json(), {workspaceId:"ws-weixin-game",model:{provider:"p1",model:"m1"}});
+  assert.equal((await post("game-studio/draft-target", {projectId:ensured.projectId,gamePath:"../escape"})).ok,false);
+
   // Also verify game-studio/create-todo creates and deduplicates native todos on the newly bound project
   const todoRes1 = await (await post("game-studio/create-todo", {
     projectId: ensured.projectId,
     gamePath: "hanzi-craft",
     title: "打磨《墨韵拆字》上架品质",
+    acceptance: ["核对两个触控区域"],
     detail: "修复跨字空间方位校验与真机音频",
   })).json() as any;
   assert.equal(todoRes1.created, true);
@@ -599,8 +614,26 @@ test("game-center/ensure-project auto-binds an opened DSH game workspace and lin
     projectId: ensured.projectId,
     gamePath: "hanzi-craft",
     title: "打磨《墨韵拆字》上架品质",
+    acceptance: ["核对两个触控区域"],
     detail: "修复跨字空间方位校验与真机音频",
   })).json() as any;
   assert.equal(todoRes2.created, false);
   assert.equal(todoRes2.todoId, todoRes1.todoId);
+  const task = wb.s.todos.find(t=>t.id===todoRes1.todoId)!;
+  assert.deepEqual(task.acceptance,["核对两个触控区域"]);
+  assert.equal(task.gamePath,"hanzi-craft");
+  assert.equal(task.autoAdvance,false);
+  const game2 = join(unboundGameWs, "hanzi-craft-next");
+  await eng.operations.create(game2, { template:"collector", title:"墨韵续篇" });
+  const sameTitle = await (await post("game-studio/create-todo", {
+    projectId:ensured.projectId, gamePath:"hanzi-craft-next", title:task.title, detail:task.detail,
+  })).json() as any;
+  assert.equal(sameTitle.created,true);
+  const stats = (await wb.gameCenter!.listViewEntries()).games.find(g=>g.id===ensured.game.id);
+  assert.equal(stats?.local.todosPending,1);
+  wb.host.checkWorkerModel = async () => "模型不可用";
+  await assert.rejects(wb.execute([task.id]),/执行模型/);
+  assert.equal(task.state, "pending");
+  assert.equal(wb.s.runs.length,0);
+  assert.equal(wb.workerModels.issues(wb.s)[0]?.count,1);
 });

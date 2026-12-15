@@ -1,3 +1,4 @@
+import { appendCodexTerminalInput } from "./codex-terminal-input.js";
 import type { TurnPlanStep } from "./codex-protocol.generated.js";
 import { codexProjectionKey } from "./codex-projection-key.js";
 /** UI-only projection of native app-server items. Original items remain in the session log. */
@@ -20,6 +21,7 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
   if (event.method === "item/started" || event.method === "item/completed") {
     item = { ...item, ...p.item };
     status = event.method === "item/completed" ? "settled" : "running";
+    if (status === "settled") delete item.progress;
     if (p.item?.type === "enteredReviewMode") item = { id: item.id, type: "activity", label: "开始代码审查", text: p.item.review };
     if (p.item?.type === "exitedReviewMode") item = { id: item.id, type: "activity", label: "代码审查完成" };
     if (p.item?.type === "contextCompaction") item = { id: item.id, type: "activity", label: status === "settled" ? "上下文压缩完成" : "正在压缩上下文" };
@@ -40,7 +42,10 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item.text = (item.text ?? "") + p.delta;
   } else if (event.method === "turn/plan/updated") {
     item.type = "plan";
-    item.text = [p.explanation, ...(p.plan ?? []).map((step: TurnPlanStep) => `${step.status === "completed" ? "✓" : step.status === "inProgress" ? "→" : "○"} ${step.step}`)].filter(Boolean).join("\n\n");
+    const steps: TurnPlanStep[] = Array.isArray(p.plan) ? p.plan.filter((step: TurnPlanStep) => typeof step?.step === "string") : [];
+    const explanation = typeof p.explanation === "string" ? p.explanation.trim() : "";
+    const headings = explanation && !steps.some(step => step.step.trim() === explanation) ? [explanation] : [];
+    item.text = [...headings, ...steps.map(step => `${step.status === "completed" ? "✓" : step.status === "inProgress" ? "→" : "○"} ${step.step}`)].join("\n\n");
   } else if (event.method === "amr/warning") {
     item = { id: item.id, type: "warning", label: p.label, text: p.text, count: (item.count ?? 0) + 1 };
     status = "settled";
@@ -51,6 +56,7 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item = { id: item.id, type: "turnDiff", text: p.diff };
     status = "settled";
   } else if (event.method === "thread/goal/updated" || event.method === "thread/goal/cleared") {
+    if (event.method === "thread/goal/cleared" && !previous?.item.type) return { item: { id: item.id }, status: "settled" };
     item = { id: item.id, type: "activity", label: "线程目标", text: p.goal?.objective ?? "目标已清除", detail: p.goal?.status };
   } else if (event.method === "hook/started" || event.method === "hook/completed") {
     item = { id: item.id, type: "activity", label: p.run?.eventName ?? "Codex Hook", text: p.run?.statusMessage, detail: p.run?.status };
@@ -65,7 +71,7 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item.type = "fileChange";
     item.output = (item.output ?? "") + p.delta;
   } else if (event.method === "item/mcpToolCall/progress") {
-    item.progress = p.message;
+    if (status === "running") item.progress = p.message;
   } else if (event.method === "amr/plan-completed") {
     status = "settled";
   } else if (event.method === "item/reasoning/summaryPartAdded") {
@@ -86,7 +92,7 @@ export function reduceCodexItem(previous: CodexItemState | undefined, event: { m
     item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta;
   } else if (event.method === "item/commandExecution/terminalInteraction") {
     item.type = "commandExecution";
-    if (typeof p.stdin === "string" && p.stdin) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.stdin;
+    item.stdin = appendCodexTerminalInput(item.stdin, p.stdin);
   } else if (event.method === "amr/media") {
     item.preview = p.image;
   } else if (event.method === "amr/settled") {

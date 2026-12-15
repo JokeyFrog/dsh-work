@@ -15,7 +15,7 @@ export function todoSourceTime(todo: Todo, messages: Pick<Message, "id" | "chatI
       time = Math.min(time ?? message.time, message.time);
     }
   }
-  return time;
+  return time ?? ((todo.gamePath || todo.gameLibraryOrigin) ? todo.createdAt : undefined);
 }
 
 export function todoAge(time: number | undefined, now: number): Exclude<TodoAge, "all"> {

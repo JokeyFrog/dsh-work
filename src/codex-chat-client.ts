@@ -1,4 +1,6 @@
+import { codexToolOutcome, resultLabel } from "./codex-tool-result.js";
 import { gunzipSync } from "fflate";
+import { installCodexRecovery } from "./codex-recovery-client.js";
 import { codexAsyncQuestions } from "./codex-async-questions.js";
 import { childIsActive, childStatusNames, childEventStatus } from "./codex-child-status.js";
 import { codexAdvisory, codexProjectionKey } from "./codex-projection-key.js";
@@ -6,8 +8,9 @@ import { CodexToolArgs, codexImages, reduceCodexItem, type CodexItemState } from
 import { codexHeaderAction, cliTodoDock } from "./codex-header-client.js";
 import { codexQuestionComposer } from "./codex-question.js";
 import { codexMetricsComponent } from "./codex-metrics-client.js";
-import { codexErrorMessage, codexRetryCount } from "./codex-error-message.js";
+import { codexErrorMessage, codexRetryCount, formatCodexWaitSeconds } from "./codex-error-message.js";
 import { cliStatusStyle } from "./cli-chat-style.js";
+import { codexTerminalInputText } from "./codex-terminal-input.js";
 
 // The parent run and each child transcript already own separate groups of display keys.
 function mcpFailureKey(event: { method: string; params?: any } | undefined) {
@@ -22,6 +25,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
   decorate("conversation.session.header.actions", (Native: any, id: string) => codexHeaderAction(React, Native, id, api), true);
   decorate("conversation.composer", (Native: any) => codexQuestionComposer(React, primitives, Native), true);
   for (const slot of ["conversation.composer", "conversation.composer.dock"]) decorate(slot, (Native: any) => codexMetricsComponent(React, Native), true);
+  if (api && ctx.slots?.inject && primitives?.InlineEditor && primitives?.Modal) installCodexRecovery(ctx, React, primitives, api);
   const AsyncQuestions = codexAsyncQuestions(React, ctx, primitives);
   const registry = ctx.uiConversation.events;
   registry.register({
@@ -37,6 +41,16 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     kind: "amr-codex-metadata", target: "chat",
     match: Object.fromEntries(["plugin:amr-codex/selection", "plugin:amr-codex/thread", "plugin:amr-codex/checkpoint", "plugin:amr-codex/metrics", "plugin:amr-codex/runtime", "plugin:amr-codex/goal-snapshot", "plugin:amr-codex/disconnected"].map(type => [type, (e: any) => ({ id: String(e.seq), role: "start", exclusive: true })])),
     start: () => ({}), update: () => ({}),
+    buildViewNode: () => null,
+  });
+  registry.register({
+    kind: "amr-codex-request-error", target: "chat",
+    match: { "plugin:amr-codex/request-error": (event: any) => ({ id: String(event.data.turn), role: "start", exclusive: true }) },
+    start: (_c: any, match: any) => match.event.data,
+    update: (_c: any, match: any) => match.event.data,
+    buildLocationData: ({ state }: any, scope: string) => scope === "turn" ? {
+      kind: "turn", turn: state.turn, key: "amr-codex-request-error", value: state.request,
+    } : null,
     buildViewNode: () => null,
   });
   registry.register({
@@ -121,11 +135,12 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       if (!tool) return { ...base, kind: "amr-codex-unknown", groupTree: "process", data: item };
       const callId = "codex:" + item.id, argsRaw = JSON.stringify(tool.args), args = new CodexToolArgs(tool.args);
       const call = { callId, name: tool.name, argsRaw, args, turn, step, time, subCalls: [] };
+      const outcome = codexToolOutcome(item);
       const root = state.status === "running" ? { ...call, phase: "start" } : {
         kind: "tool-result", callId, seq: first.event.seq, time, name: tool.name, args,
         call: { name: tool.name, argsRaw }, callTime: first.event.time,
-        content: [{ type: "text", text: tool.output }], isError: item.status === "failed" || item.status === "declined" || item.success === false,
-        subCalls: [], ...(state.status === "interrupted" ? { interrupted: true } : {}),
+        content: [{ type: "text", text: (outcome === "validation" || outcome === "unknown" ? resultLabel[outcome] + "\n" : "") + tool.output }], isError: outcome === "failure" || outcome === "validation",
+        subCalls: [], ...(state.status === "interrupted" || outcome === "unknown" ? { interrupted: true } : {}),
       };
       return { ...base, kind: "tool-call", data: { root, codexImages: codexImages(item), codexProgress: state.status === "running" ? item.progress : undefined } };
     },
@@ -194,6 +209,52 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
       React.createElement("div", { style: { ...cliStatusStyle, maxHeight: "50vh", overflow: "auto",
         whiteSpace: "pre-wrap", margin: "6px 0" } }, item.text));
   }
+  // Keep closed history cheap: even building the body formats tools, diffs and image data.
+  function ProcessDetails({ active = false, title, body }: {
+    active?: boolean; title: string; body: () => unknown;
+  }) {
+    const [expanded, setExpanded] = React.useState(active);
+    return React.createElement("details", {
+      open: active,
+      onToggle: (e: any) => {
+        if (e.currentTarget === e.target) setExpanded(e.currentTarget.open);
+      },
+    },
+      React.createElement("summary", { style: { ...cliStatusStyle, color: "var(--dsw-alias-label-secondary)",
+        cursor: "pointer", paddingBlock: 4, width: "fit-content", maxWidth: "100%" } }, title),
+      expanded && React.createElement("div", { style: { ...cliStatusStyle, color: "var(--dsw-alias-label-secondary)",
+        borderInlineStart: "1px solid var(--dsw-alias-border-l2)", marginInlineStart: 5, paddingInlineStart: 14 } }, body()));
+  }
+  function childItems(child: any) {
+    return React.createElement(React.Fragment, null,
+      child.wait && React.createElement(ModelWait, { key: child.wait.waitId, params: child.wait }),
+      child.error && React.createElement("div", { style: cliStatusStyle }, codexErrorMessage(child.error)),
+      ...Object.entries(child.items).flatMap(([key, state]: any) => {
+        const item = state.item;
+        if (!item.type || item.type === "userMessage" || item.type === "functionCallOutput" ||
+            (item.type === "activity" && item.label === "Hook 提示" && !item.text)) return [];
+        if (["warning", "turnDiff", "activity"].includes(item.type)) return item.type === "turnDiff" && !item.text && !item.gzip ? [] : [activity(item, key)];
+        if (item.type === "commandExecution") {
+          const title = ["命令", item.command, statusLabel(item.status), item.exitCode == null ? "" : "退出码 " + item.exitCode].filter(Boolean).join(" · ");
+          return [React.createElement(ProcessDetails, { key, title, body: () => React.createElement("div", {
+            tabIndex: 0, role: "region", "aria-label": "命令输出",
+            style: { ...cliStatusStyle, color: "var(--dsw-alias-label-secondary)", maxHeight: "50vh", overflow: "auto",
+              boxSizing: "border-box", fontFamily: "var(--dsw-font-family-mono, monospace)", whiteSpace: "pre-wrap", padding: "8px 12px",
+              borderRadius: "var(--dsw-radius-md, 8px)", background: "var(--dsw-alias-interactive-bg-hover)" },
+          }, [item.aggregatedOutput, codexTerminalInputText(item.stdin)].filter(Boolean).join("\n")) })];
+        }
+        const tool = codexTool(item);
+        const output = state.status === "running" ? item.progress ?? tool?.output : tool?.output;
+        const outcome = codexToolOutcome(item);
+        const label = tool && state.status === "settled" && outcome !== "success" ? tool.name + " · " + resultLabel[outcome] + "\n"
+          : item.type === "mcpToolCall" && tool ? tool.name + "\n" : "";
+        const text = item.text ?? (item.type === "reasoning" ? (item.summary ?? []).join("\n") : label + (output ?? ""));
+        return [React.createElement("div", { key, style: { whiteSpace: "pre-wrap", marginBlock: 6 } }, text),
+          ...(item.questions?.length ? [React.createElement(AsyncQuestions, { key: key + ":questions", questions: item.questions, child: true })] : []),
+          ...codexImages(item).map((image, i) => React.createElement("img", { key: item.id + ":" + i, src: image.src, alt: image.alt,
+            loading: "lazy", width: 640, height: 480, style: { display: "block", maxWidth: "100%", maxHeight: 480, objectFit: "contain" } }))];
+      }));
+  }
   function ModelWait({ params }: any) {
     const [now, setNow] = React.useState(Date.now);
     const [active, setActive] = React.useState(true), [busy, setBusy] = React.useState(false), [error, setError] = React.useState("");
@@ -221,7 +282,7 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     return React.createElement("div", { style: cliStatusStyle },
       React.createElement("div", { role: "status" }, "模型服务暂时不可用（503），正在等待自动重试。"),
       timing && React.createElement("span", null, timing + " "),
-      params.waitId && api && React.createElement("button", { type: "button", disabled: busy, onClick: stop }, "停止本次任务"),
+      params.waitId && api && React.createElement(primitives.Button, { type: "button", size: "sm", variant: "outline", disabled: busy, onClick: stop }, "停止本次任务"),
       error && React.createElement("span", { role: "alert" }, error));
   }
   function NativeFinalFallback({ props, owner, selection }: any) {
@@ -239,8 +300,16 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
     return React.createElement(NativeFlow, { ...props, renderSlot: (name: string, owner: any, selection: any) => {
       const node = owner?.node;
       if (name === "conversation.chat.node") {
+        if (node?.kind === "turn-process" && owner.turnProcess?.hasContent === false) {
+          const reason = node.location.turn?.end?.data.reason;
+          if (reason?.kind === "error" && reason.error?.code === "CODEX") return null;
+        }
         if (node?.kind === "turn-error" && node.data.code === "CODEX") {
-          const data = { ...node.data, message: codexErrorMessage(node.data.message) };
+          const message = codexErrorMessage(node.data.message);
+          const request = node.location.turn?.data.get("amr-codex-request-error");
+          const stage = request?.status === 413 && message.includes("HTTP 413")
+            ? (request.stage === "compact" ? "压缩上下文" : "请求模型") : "";
+          const data = { ...node.data, message: stage ? stage + " · " + message : message };
           return props.renderSlot(name, { ...owner, node: { ...node, data } }, selection);
         }
         if (node?.kind === "assistant-step" && !node.data.codex && node.location?.kind === "step" && node.location.step.data.get("amr-codex-step")) return React.createElement(NativeFinalFallback,{props,owner,selection});
@@ -261,34 +330,35 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
           if (params.turn?.status) return React.createElement("div", { role: "status", style: cliStatusStyle },
             params.turn.status === "interrupted" ? "Codex 已停止" : "Codex 已恢复");
           const count = codexRetryCount(params.error);
+          const detail = codexErrorMessage(params.error);
+          const request = node.location?.turn?.data?.get?.("amr-codex-request-error");
+          const rateLimitHint = request?.status === 429 || detail.includes("HTTP 429")
+            ? " · HTTP 429 限流" + (typeof request?.retryAfterSeconds === "number" && request.retryAfterSeconds > 0
+              ? "（等待 " + formatCodexWaitSeconds(request.retryAfterSeconds) + "）" : "")
+            : "";
           return React.createElement("details", { style: cliStatusStyle },
             React.createElement("summary", { style: { width: "fit-content", cursor: "pointer", padding: "2px 0" } },
-              React.createElement("span", { role: "status" }, "Codex 正在重试" + (count ? "（" + count + "）" : ""))),
+              React.createElement("span", { role: "status" }, "Codex 正在重试" + (count ? "（" + count + "）" : "")),
+              rateLimitHint && React.createElement("span", null, rateLimitHint)),
             React.createElement("div", { style: { paddingInlineStart: 14, marginTop: 3,
-              lineHeight: "calc(18px + var(--dsh-content-font-delta-secondary, 0px))" } }, codexErrorMessage(params.error)));
+              lineHeight: "calc(18px + var(--dsh-content-font-delta-secondary, 0px))" } }, detail));
         }
         if (node?.kind === "amr-codex-collaboration") {
           const item = node.data;
-          return React.createElement("details", { open: item.status === "inProgress" },
-            React.createElement("summary", { style: { ...cliStatusStyle, cursor: "pointer" } }, "协作 · " + (collabLabels[item.tool] ?? item.tool ?? "子代理") + " · " + statusLabel(item.status)),
-            item.prompt && paragraph(item.prompt),
-            ...Object.entries(item.agentsStates ?? {}).map(([id, value]: any) => paragraph(id + " · " + statusLabel(value.status) + (value.message ? "\n" + value.message : ""), id)));
+          return React.createElement(ProcessDetails, {
+            active: item.status === "inProgress",
+            title: "协作 · " + (collabLabels[item.tool] ?? item.tool ?? "子代理") + " · " + statusLabel(item.status),
+            body: () => React.createElement(React.Fragment, null, item.prompt && paragraph(item.prompt),
+              ...Object.entries(item.agentsStates ?? {}).map(([id, value]: any) => paragraph(id + " · " + statusLabel(value.status) + (value.message ? "\n" + value.message : ""), id))),
+          });
         }
         if (node?.kind === "amr-codex-subagent") {
           const child = node.data;
-          return React.createElement("details", { open: childIsActive(child.status) },
-            React.createElement("summary", { style: { ...cliStatusStyle, cursor: "pointer" } }, "子代理 · " + child.name + " · " + statusLabel(child.status)),
-            React.createElement("div", { style: { paddingInlineStart: 18 } },
-              child.wait && React.createElement(ModelWait, { key: child.wait.waitId, params: child.wait }),
-              child.error && React.createElement("div", { style: cliStatusStyle }, codexErrorMessage(child.error)),
-              ...Object.entries(child.items).flatMap(([key, state]: any) => {
-                const item = state.item;
-                if (item.type === "userMessage" || item.type === "functionCallOutput") return [];
-                if (["warning", "turnDiff", "activity"].includes(item.type)) return (item.type === "turnDiff" && !item.text && !item.gzip) || (item.type === "activity" && item.label === "Hook 提示" && !item.text) ? [] : [activity(item, key)];
-                return [paragraph(item.text ?? item.aggregatedOutput ?? item.command ?? item.progress ?? (item.type === "reasoning" ? (item.summary ?? []).join("\n") : codexTool(item)?.output ?? ""), key),
-                  ...(item.questions?.length ? [React.createElement(AsyncQuestions, { key: key + ":questions", questions: item.questions, child: true })] : []),
-                  ...codexImages(item).map((image, i) => React.createElement("img", { key: item.id + ":" + i, src: image.src, alt: image.alt, loading: "lazy", style: { maxWidth: "100%", maxHeight: 480 } }))];
-              })));
+          return React.createElement(ProcessDetails, {
+            active: childIsActive(child.status),
+            title: "子代理 · " + child.name + " · " + statusLabel(child.status),
+            body: () => childItems(child),
+          });
         }
         if (node?.kind === "amr-codex-unknown") return React.createElement(primitives.JsonBlock, { label: "Codex · " + node.data.type, payload: node.data });
         if (node?.kind === "tool-call" && (node.data.codexProgress || node.data.codexImages?.length)) return React.createElement(React.Fragment, null,
@@ -302,12 +372,12 @@ export function installCodexChat(ctx: any, React: any, primitives: any, decorate
 }
 
 function codexTool(item: any): { name: string; args: Record<string, any>; output: string } | undefined {
-  if (item.type === "commandExecution") return { name: "bash", args: { command: item.command ?? "", workdir: item.cwd }, output: [item.aggregatedOutput, item.exitCode === undefined || item.exitCode === null ? "" : "Exit code: " + item.exitCode].filter(Boolean).join("\n") };
+  if (item.type === "commandExecution") return { name: "bash", args: { command: item.command ?? "", workdir: item.cwd }, output: [item.aggregatedOutput, item.exitCode === undefined || item.exitCode === null ? "" : "Exit code: " + item.exitCode, codexTerminalInputText(item.stdin)].filter(Boolean).join("\n") };
   if (item.type === "fileChange") return { name: "apply_patch", args: { input: item.changes?.map((c: any) => c.diff ?? "").join("\n") ?? "" }, output: item.output || JSON.stringify(item.changes ?? [], null, 2) };
   if (item.type === "mcpToolCall") {
     const result = item.result?.content ? { ...item.result, content: item.result.content.map((block: any) => block.type === "image" ? { ...block, data: "[图片]" } : block) } : item.result;
     const uiResource = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri;
-    const serialized = JSON.stringify(result ?? item.error ?? {}, null, 2);
+    const serialized = JSON.stringify(item.error ?? result ?? {}, null, 2);
     return { name: `${item.server}/${item.tool}`, args: item.arguments ?? {}, output: uiResource ? `${serialized}\nUI 资源: ${uiResource}` : serialized };
   }
   if (item.type === "dynamicToolCall") {

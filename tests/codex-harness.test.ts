@@ -370,3 +370,83 @@ test("a recreated DSH session cannot inherit a cached native thread or old sessi
   handlers.get("session/event")(oldAgent.session,{type:"assistant/message",seq:10,time:1,data:{message:{id:"old",content:[{type:"text",text:"OLD"}]}}});
   await Promise.resolve();assert.equal(records.length,before,"old generation cannot write to the new session mirror");
 });
+
+test("a 429 rate limit with a long Retry-After interrupts the sleeping native turn and fails with the wait window", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "codex-429-long-"));
+  let sawRetryAfter = "";
+  const upstream = createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "17151" });
+    res.end(JSON.stringify({ error: { message: "quota exhausted", type: "rate_limit_error" } }));
+  });
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  const port = (upstream.address() as { port: number }).port;
+  const executable = join(dir, "fake-429-codex.mjs");
+  await writeFile(executable, `#!/usr/bin/env node
+import {createInterface} from 'node:readline';
+if (!process.argv.includes('app-server')) { console.log('codex-cli 0.169.0'); process.exit(0); }
+const baseArg = process.argv.find(arg => arg.startsWith('model_providers.amr_dsh='));
+const baseUrl = baseArg.split('"base_url"="')[1].split('"')[0];
+const send = msg => process.stdout.write(JSON.stringify(msg) + '\\n');
+let sleepTimer;
+createInterface({input: process.stdin}).on('line', async line => {
+  const m = JSON.parse(line);
+  if (m.id !== undefined && m.method === 'initialize') { send({id: m.id, result: {userAgent: 'codex/0.169.0'}}); return; }
+  if (m.id !== undefined && m.method === 'thread/start') { send({id: m.id, result: {thread: {id: 't-429'}}}); return; }
+  if (m.id !== undefined && m.method === 'turn/start') {
+    send({id: m.id, result: {turn: {id: 'turn-429'}}});
+    send({method: 'turn/started', params: {threadId: 't-429', turn: {id: 'turn-429', status: 'inProgress'}}});
+    const r = await fetch(baseUrl + '/responses', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + process.env.AMR_CODEX_RELAY_TOKEN,
+        'Content-Type': 'application/json',
+        'thread-id': 't-429',
+        'x-codex-turn-metadata': JSON.stringify({thread_id: 't-429', turn_id: 'turn-429'}),
+      },
+      body: '{"input":"hi"}',
+    });
+    await r.text();
+    send({method: 'amr/test-header', params: {retryAfter: r.headers.get('retry-after'), status: r.status}});
+    send({method: 'error', params: {
+      threadId: 't-429', turnId: 'turn-429', willRetry: true,
+      error: {message: 'Reconnecting... 1/5', codexErrorInfo: {responseStreamDisconnected: {httpStatusCode: 429}}, additionalDetails: 'exceeded retry limit, last status: 429 Too Many Requests'},
+    }});
+    sleepTimer = setTimeout(() => process.exit(0), 60000);
+    return;
+  }
+  if (m.id !== undefined && m.method === 'turn/interrupt') {
+    clearTimeout(sleepTimer);
+    send({id: m.id, result: {}});
+    send({method: 'turn/completed', params: {threadId: 't-429', turn: {id: 'turn-429', status: 'interrupted', error: null}}});
+    setTimeout(() => process.exit(0), 30);
+  }
+});
+`, { mode: 0o700 });
+  const previous = process.env.AMR_CODEX_BIN;
+  process.env.AMR_CODEX_BIN = executable;
+  const runner = new CodexHarness();
+  t.after(async () => {
+    runner.dispose();
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+    if (previous === undefined) delete process.env.AMR_CODEX_BIN; else process.env.AMR_CODEX_BIN = previous;
+    await rm(dir, { recursive: true, force: true, maxRetries: 20 });
+  });
+  let outcome: any, finalTurn: any;
+  const run = await runner.start({
+    id: "429-long", root: dir, cwd: dir,
+    model: { model: "fixture", baseURL: `http://127.0.0.1:${port}`, headers: {} },
+    prompt: "fixture", images: [], message: () => {},
+    notification: event => { if (event.method === "amr/test-header") sawRetryAfter = String(event.params?.retryAfter ?? ""); },
+    finished: async (res, turn) => { outcome = res; finalTurn = turn; },
+  });
+  await Promise.race([
+    run.settled,
+    new Promise((_, reject) => setTimeout(() => reject(Error("429 turn hung instead of interrupting")), 3000)),
+  ]);
+  assert.equal(sawRetryAfter, "17151");
+  assert.equal(outcome?.state, "failed");
+  assert.match(outcome?.error ?? "", /HTTP 429.*4 小时 46 分钟/);
+  assert.equal(finalTurn?.status, "failed");
+});

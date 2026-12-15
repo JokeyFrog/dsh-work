@@ -169,7 +169,7 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     'game-studio/restore', 'game-studio/export-wechat', 'game-studio/preview-wechat', 'game-studio/upload-wechat',
     'game-studio/share', 'game-studio/publish', 'game-studio/generate-asset',
     'game-studio/apply-asset', 'game-studio/revert-asset', 'game-studio/playtest',
-    'game-studio/create-todo',
+    'game-studio/create-todo', 'game-studio/draft-target',
   ]);
   if (!known.has(route)) return undefined;
 
@@ -202,6 +202,64 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
     if (v.gamePath) qs.set('gamePath', v.gamePath);
     const url = `./studio-playable?${qs.toString()}`;
     return v.metaOnly ? { bytes: result.bytes, url } : { ...result, url };
+  }
+
+  if (route === 'game-studio/create-todo' || route === 'game-studio/draft-target') {
+    const { gamePath } = baseSchema.parse(raw);
+    const { gameDir, rel } = await resolveProjectGameDir(target.path, gamePath);
+    const registered = w.s.gameCenter?.games.some(g => g.projectId === project.id && g.gamePath === rel &&
+      (!g.workspaceId || g.workspaceId === target.workspaceId) && (!g.absolutePath || g.absolutePath === gameDir));
+    if (!registered) {
+      const engine = await loadStudioEngine(packageRoot);
+      await engine.project.guardProject(gameDir);
+      await engine.project.loadManifest(gameDir);
+    }
+    ensureSameProject();
+    if (route === 'game-studio/draft-target') {
+      baseSchema.strict().parse(raw);
+      const assistant = project.assistant;
+      const issue = await w.host.checkWorkerModel?.(assistant, 'codex', AbortSignal.timeout(10_000));
+      if (issue) throw Error(issue);
+      if (!await w.host.studioCodexAvailable?.(assistant)) throw Error('请检查 Codex CLI 和项目模型的 Responses 接入，或先复制任务。');
+      ensureSameProject();
+      if (project.assistant !== assistant) throw Error('项目模型已变更，请重新打开草稿。');
+      return { workspaceId: target.workspaceId, model: { provider: assistant.provider, model: assistant.model } };
+    }
+    const v = baseSchema.extend({
+      title: z.string().trim().min(2).max(120),
+      detail: z.string().trim().min(2).max(4000),
+      action: z.enum(['investigate', 'test', 'change']).default('investigate'),
+      acceptance: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
+    }).strict().parse(raw);
+    return w.serial(async () => {
+      ensureSameProject();
+      const dup = w.s.todos.find(
+        t => t.projectId === project.id && (t.gamePath ?? '.') === rel && t.title === v.title && (t.state === 'pending' || t.state === 'running'),
+      );
+      if (dup) {
+        return { todoId: dup.id, created: false, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
+      }
+      const todo: import('./types.js').Todo = {
+        id: randomUUID(),
+        title: v.title,
+        detail: v.detail,
+        gamePath: rel,
+        acceptance: v.acceptance,
+        action: v.action,
+        messageIds: [],
+        chatId: `game-studio:${project.id}`,
+        senderId: owner.username,
+        senderName: '游戏工坊',
+        state: 'pending',
+        autoAdvance: false,
+        createdAt: Date.now(),
+        projectId: project.id,
+        target: structuredClone(project.target),
+      };
+      w.s.todos.push(todo);
+      await w.store.save();
+      return { todoId: todo.id, created: true, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
+    });
   }
 
   const eng = await loadStudioEngine(packageRoot);
@@ -408,39 +466,6 @@ export async function studioOperation(w: Workbench, packageRoot: string, route: 
       source: 'wechat-cli',
     });
     return { ...preview, ...(preflight ? { preflight } : {}), state };
-  }
-  if (route === 'game-studio/create-todo') {
-    const v = baseSchema.extend({
-      title: z.string().trim().min(2).max(120),
-      detail: z.string().trim().min(2).max(4000),
-    }).strict().parse(raw);
-    return w.serial(async () => {
-      ensureSameProject();
-      const dup = w.s.todos.find(
-        t => t.projectId === project.id && t.title === v.title && (t.state === 'pending' || t.state === 'running'),
-      );
-      if (dup) {
-        return { todoId: dup.id, created: false, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
-      }
-      const todo: import('./types.js').Todo = {
-        id: randomUUID(),
-        title: v.title,
-        detail: v.detail,
-        action: 'investigate',
-        messageIds: [],
-        chatId: `game-studio:${project.id}`,
-        senderId: owner.username,
-        senderName: '游戏工坊',
-        state: 'pending',
-        autoAdvance: false,
-        createdAt: Date.now(),
-        projectId: project.id,
-        target: structuredClone(project.target),
-      };
-      w.s.todos.push(todo);
-      await w.store.save();
-      return { todoId: todo.id, created: true, todosCount: w.s.todos.filter(t => t.projectId === project.id).length };
-    });
   }
   if (route === 'game-studio/upload-wechat') {
     const v = baseSchema.extend({

@@ -58,68 +58,65 @@ export function codexUserMessage(message: any): boolean {
   return hasEffectiveUserContent(message.content);
 }
 
-/** Supply visible dialogue since this CLI last completed a turn, only at an explicit switch. */
-export function switchHistory(session: any, harness: "codex", resume: boolean): string | undefined {
-  const log = session.snapshotEvents();
-  const boundary = log.findLastIndex((e: any) => e.type === "plugin:amr-codex/selection" && e.data?.inheritHistory);
-  if (boundary < (session.inheritedEventCount ?? 0) || log[boundary].data.harness !== harness) return;
-  const threadEvent = "plugin:amr-" + harness + "/thread";
-  let nativeTurn: number | undefined, lastCompleted = -1;
-  for (let i = 0; resume && i < log.length; i++) {
-    const { type, data } = log[i];
-    if (type === threadEvent) nativeTurn = data.turn;
-    if (type === "turn/end" && nativeTurn !== undefined && nativeTurn === data.turn && data.reason?.kind === "completed")
-      lastCompleted = i;
-  }
-  if (lastCompleted >= boundary) return;
-  // Prefer recent messages within a bounded transfer. Files and tool results are never reopened.
-  const messages: { role: string; text: string }[] = [];
-  let remaining = 24000;
-  for (let i = boundary - 1; i > lastCompleted && remaining > 0; i--) {
-    const event = log[i];
-    const message = event.type === "user/message" && codexUserMessage(event.data) ? event.data :
-      event.type === "assistant/message" && event.data.message?.role === "assistant" ? event.data.message : undefined;
-    if (!message) continue;
-    const text = message.content
-      ?.filter((b: any) => b.type === "text")
-      .map((b: any) => (message.role === "user" ? stripDshInjectedText(String(b.text ?? "")) : String(b.text ?? "")))
-      .filter(Boolean)
-      .join("\n");
-    if (!text) continue;
-    const excerpt = text.length > remaining ? "…" + text.slice(text.length - remaining + 1) : text;
-    messages.push({ role: message.role, text: excerpt });
-    remaining -= excerpt.length + 32;
-  }
-  // An empty transfer still marks the first turn after an explicit switch.
-  return messages.length ? "以下是当前对话切换 CLI 前的历史摘录，仅作上下文。当前请求和工具授权以本轮为准。\n" + JSON.stringify(messages.reverse()) : "";
+type ReferenceInput = {
+  agent: any;
+  parse: CodexInputSdk["parseSessionReferenceText"];
+};
+
+// The SDK exposes its bounded projection as a tag-safe JSON line inside an instructional
+// envelope. Keep the quoted data and optional omission records, never the SDK prose.
+function codexReferenceData(context: any) {
+  const invalid = () => Error("无法解析 DSH 对话引用数据，请检查 SDK 版本");
+  const [block] = context.content ?? [];
+  if (context.source?.kind !== "session-reference" || context.content?.length !== 1 ||
+      block?.type !== "text" || typeof block.text !== "string") throw invalid();
+  const lines = block.text.trimEnd().split(/\r?\n/);
+  const start = lines.indexOf("<referenced-sessions>");
+  if (start < 0 || lines[start + 2] !== "</referenced-sessions>") throw invalid();
+  const array = (line: string) => {
+    let value: unknown;
+    try { value = JSON.parse(line); } catch { throw invalid(); }
+    if (!Array.isArray(value) || !value.length) throw invalid();
+    return value;
+  };
+  const untrustedSessionReferences = array(lines[start + 1]);
+  const omissions = lines.length > start + 3 ? array(lines.at(-1)) : undefined;
+  return { type: "text", text: JSON.stringify({ untrustedSessionReferences, omissions }).replaceAll("<", "\\u003c") };
 }
 
-// The Codex port bypasses DSH pre-step. Expand only mentions in this direct user message
-// through the same resolver, including its snapshot budget and untrusted-context framing.
-async function referencedContent(ctx: any, agent: any, blocks: any[], route: { provider: string; model: string },
-  signal: AbortSignal, parse?: CodexInputSdk["parseSessionReferenceText"]) {
-  if (!blocks.some(b => b.type === "text" && typeof b.text === "string" && b.text.includes("dsh-session:"))) return blocks;
+// Only canonical mentions from the direct message may load a reference snapshot.
+async function referencedContent(ctx: any, blocks: any[], route: { provider: string; model: string },
+  signal: AbortSignal, reference?: ReferenceInput) {
+  if (!reference || !blocks.some(b => b.type === "text" && b.text.includes("dsh-session:"))) return blocks;
+  const { parse, agent } = reference;
   if (!parse) throw Error("当前 DSH SDK 缺少对话引用解析能力");
   const references: { sessionId: string; label?: string }[] = [];
   const content = blocks.map(block => {
     if (block.type !== "text") return block;
-    const parsed = parse(block.text);
+    // A recovery draft keeps a navigable native chip in DSH. Reading that history here
+    // could exceed the same gateway limit that interrupted the original conversation.
+    const text = block.text.replace(/^原对话（仅定位） (@\[原对话\]\(dsh-session:[A-Za-z0-9_-]+\))$/gm,
+      (line:string, mention:string) => {
+        const [source] = parse(mention).references;
+        return source ? "原对话 ID "+source.sessionId : line;
+      });
+    const parsed = parse(text);
     references.push(...parsed.references);
     return { ...block, text: parsed.text };
   });
-  if (!references.length) return blocks;
+  if (!references.length) return content;
   const resolver = ctx.get("sessionReferenceResolver");
   if (!resolver || !agent) throw Error("当前 DSH 无法读取引用的对话");
   const prepared = await resolver.prepare(agent, content, references, route, signal);
   if (!prepared.additionalContext) throw Error("引用的对话内容未加载");
-  return [...prepared.content, ...prepared.additionalContext.content];
+  return [...content, codexReferenceData(prepared.additionalContext)];
 }
 
 /** Convert only newly admitted DSH inputs; Codex retains and compacts its own history. */
 export async function codexInput(
   ctx: any, messages: any[],
   route: { provider: string; model: string }, signal: AbortSignal,
-  reference?: { agent: any; parse: CodexInputSdk["parseSessionReferenceText"] },
+  reference?: ReferenceInput,
 ) {
   const images: WorkerImage[] = [], submitted: string[] = [];
   const attachments: { index: number; path: string; name: string }[] = [];
@@ -131,7 +128,7 @@ export async function codexInput(
       const cleaned = stripDshInjectedText(String(block.text ?? ""));
       return cleaned === "" ? [] : [{ ...block, text: cleaned }];
     });
-    for (const block of await referencedContent(ctx, reference?.agent, cleanedBlocks, route, signal, reference?.parse)) {
+    for (const block of await referencedContent(ctx, cleanedBlocks, route, signal, reference)) {
       signal.throwIfAborted();
       if (block.type === "image" && !block.offloaded) {
         const ref = block.attachment;

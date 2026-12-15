@@ -4,7 +4,8 @@ const count = z.number().finite().nonnegative();
 const usageSchema = z.object({ inputTokens: count, outputTokens: count, cacheReadTokens: count, reasoningTokens: count, totalTokens: count });
 const statsSchema = z.object({ steps: count, llmMs: count, toolMs: count, ttftMs: count, ttftSteps: count, decodeMs: count, decodeTokens: count });
 const contextSchema = z.object({ pressureTokens: count, contextWindow: count.positive() }).nullable();
-export const codexMetricsSchema = statsSchema.extend({ usage: usageSchema.nullable(), context: contextSchema });
+const timingSchema = z.object({ firstTextMs:count.optional(), firstToolMs:count.optional(), finalAnswerMs:count.optional() });
+export const codexMetricsSchema = statsSchema.extend({ timing:timingSchema.optional(), usage: usageSchema.nullable(), context: contextSchema });
 export type CodexMetrics = z.infer<typeof codexMetricsSchema>;
 export const emptyCodexMetrics = (): CodexMetrics => ({ steps: 0, llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0, usage: null, context: null });
 const emptyUsage = () => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, reasoningTokens: 0, totalTokens: 0 });
@@ -56,11 +57,34 @@ export class CodexRunMetrics {
   private nativeUsage = emptyUsage();
   private relayUsage = emptyUsage();
   private nativeSteps = 0;
+  private started?: number;
   private tools = new Map<string, number>();
   private completedTools = new Set<string>();
   constructor(private parent: () => string | undefined, private now = () => Date.now()) {}
   accept(event: { method: string; params?: any }): CodexMetrics | undefined {
     const p = event.params ?? {}, thread = p.threadId ?? this.parent() ?? "parent";
+    let changed = false;
+    if (thread === this.parent()) {
+      if (event.method === "turn/started") this.started ??= this.now();
+      if (this.started !== undefined) {
+        const timing = this.value.timing ??= {};
+        const item = p.item;
+        if (timing.firstTextMs == null && ((event.method === "item/agentMessage/delta" && p.delta?.trim()) ||
+            (event.method === "item/completed" && item?.type === "agentMessage" && item.text?.trim()))) {
+          timing.firstTextMs = Math.max(0, this.now() - this.started);
+          changed = true;
+        }
+        if (timing.firstToolMs == null && event.method === "item/started" &&
+            ["mcpToolCall","commandExecution","fileChange","webSearch","imageView","imageGeneration"].includes(item?.type)) {
+          timing.firstToolMs = Math.max(0, this.now() - this.started);
+          changed = true;
+        }
+        if (event.method === "item/completed" && item?.type === "agentMessage" && item.phase === "final_answer" && item.delivery !== "async") {
+          timing.finalAnswerMs = Math.max(0, this.now() - this.started);
+          changed = true;
+        }
+      }
+    }
     if (event.method === "amr/responseMetric") {
       const metric: ResponseMetric = p.metric;
       const key = thread + ":" + metric.id;
@@ -89,7 +113,7 @@ export class CodexRunMetrics {
         this.value.toolMs += Math.max(0, this.now() - this.tools.get(id)!);
         this.tools.delete(id); this.completedTools.add(id);
       } else return;
-    } else return;
+    } else if (!changed) return;
     this.value.steps = Math.max(this.receipts.size, this.nativeSteps);
     // Native app-server totals include retries/compaction and are authoritative when available.
     this.value.usage = this.native.size ? { ...this.nativeUsage } : this.receipts.size ? { ...this.relayUsage } : null;
@@ -97,7 +121,7 @@ export class CodexRunMetrics {
   }
 }
 
-const viewSchema = z.object({ enabled: z.boolean(), stats: statsSchema.extend({ turns: count }), usage: usageSchema.nullable(), context: contextSchema });
+const viewSchema = z.object({ timing:timingSchema.optional(), enabled: z.boolean(), stats: statsSchema.extend({ turns: count }), usage: usageSchema.nullable(), context: contextSchema });
 const stateSchema = z.object({ view: viewSchema, runId: z.string().nullable(), runs: z.record(z.string(), codexMetricsSchema), turns: z.array(z.number()) });
 type State = z.infer<typeof stateSchema>;
 /** Durable server projection; the client never rescans a paged chat window for totals. */
@@ -110,7 +134,7 @@ export const codexMetricsProjection = {
       return enabled === state.view.enabled ? state : { ...state, view: { ...state.view, enabled } };
     }
     if (event.type === "request/header" || event.type === "turn/start") return state.view.enabled ? { ...state, view: { ...state.view, enabled: false } } : state;
-    if (event.type === "plugin:amr-codex/start") return { ...state, view: { ...state.view, enabled: true, context: null }, runId: event.data.runId, runs: { ...state.runs, [event.data.runId]: emptyCodexMetrics() } };
+    if (event.type === "plugin:amr-codex/start") return { ...state, view: { ...state.view, enabled: true, context: null, timing: undefined }, runId: event.data.runId, runs: { ...state.runs, [event.data.runId]: emptyCodexMetrics() } };
     if (event.type !== "plugin:amr-codex/metrics" || !Object.hasOwn(state.runs, event.data.runId)) return state;
     const parsed = codexMetricsSchema.safeParse(event.data.metrics);
     if (!parsed.success) return state;
@@ -125,7 +149,7 @@ export const codexMetricsProjection = {
       total = { ...(total ?? emptyUsage()) };
       for (const key of Object.keys(total) as (keyof Usage)[]) total[key] += metrics.usage[key] - (last.usage?.[key] ?? 0);
     }
-    return { ...state, view: { ...state.view, stats, usage: total, context: event.data.runId === state.runId ? metrics.context ?? state.view.context : state.view.context }, runs: { ...state.runs, [event.data.runId]: metrics }, turns };
+    return { ...state, view: { ...state.view, stats, usage: total, timing:event.data.runId === state.runId ? metrics.timing : state.view.timing, context: event.data.runId === state.runId ? metrics.context ?? state.view.context : state.view.context }, runs: { ...state.runs, [event.data.runId]: metrics }, turns };
   },
   wire: { viewSchema, view: (state: State) => state.view, summary: false },
 };

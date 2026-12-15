@@ -147,7 +147,7 @@ try{
  assert.equal(live.length, 1, "the native header lists the actual surviving PTY");
  assert.equal(live[0].processId, terminalSession);
  assert.equal(await roster.stop("codex:missing"), false);
- const beforeRejected=requests.length;await assert.rejects(run("尝试热切换到较小容量",{model:{...model,contextWindow:32768}}),/上下文容量/);assert.equal(requests.length,beforeRejected);
+ const beforeRejected=requests.length;await assert.rejects(run("尝试热切换到较小容量",{model:{...model,contextWindow:32768}}),/后台任务/);assert.equal(requests.length,beforeRejected);
  await assert.rejects(run("使用尚未加载目录的新模型",{model:{...model,model:"new-custom-model"}}),/后台任务/);
  const second=await run("继续读取后台终端",{model:{...model,model:"fixture-native-peer",effort:"high"}});assert.equal(second.threadId,first.threadId);
  const ended = (await roster.list(live[0].id)).rows.find(row => row.id === live[0].id);

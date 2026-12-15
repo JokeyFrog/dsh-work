@@ -1,3 +1,4 @@
+import { Bot, ClipboardCheck, SlidersHorizontal, Cloud } from "lucide-react";
 import { CloudSettings, HabitText } from "./controller-memory.js";
 import { controllerConcurrency, MAX_CONTROLLER_CONCURRENCY } from "../src/controller-concurrency.js";
 import { useModelChoice } from "./model-choice.js";
@@ -33,6 +34,7 @@ function HistorySegments({owner,projectId,activeSessionId,total,checkpoint}:{own
   </details>;
 }
 
+const icons = [Bot, ClipboardCheck, SlidersHorizontal, Cloud];
 const sections = ["主控对话", "事项回顾", "通用设置", "云端设置"] as const;
 
 export function ControllerPanel({ s, catalog, run }: { s: Snapshot; catalog: Catalog; run: RunAction }) {
@@ -99,7 +101,7 @@ export function ControllerPanel({ s, catalog, run }: { s: Snapshot; catalog: Cat
       {!cloudPage && invalidField && <p className="inline-error" role="alert">{invalidField.section}的{invalidField.name}须为 {invalidField.min} 至 {invalidField.max} 的整数。</p>}
       <div className="project-preferences controller-settings">
         <nav className="project-preference-nav" aria-label="主控配置分类">
-          {sections.map(name => <button key={name} aria-current={section === name ? "page" : undefined} onClick={() => setSection(name)}>{name}</button>)}
+          {sections.map((name,i) => { const Icon = icons[i]; return <button key={name} aria-current={section === name ? "page" : undefined} onClick={() => setSection(name)}><Icon size={16} aria-hidden="true"/>{name}</button>; })}
         </nav>
         <div className="project-preference-panel" onChange={cloudPage ? undefined : () => setSaved(false)}>
           <section hidden={!cloudPage} className="cloud-settings" aria-label="云端设置">

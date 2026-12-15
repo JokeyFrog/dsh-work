@@ -53,3 +53,16 @@ export function codexErrorMessage(error: unknown): string {
   }
   return message.length > 400 ? message.slice(0, 399) + "…" : message;
 }
+
+export function formatCodexWaitSeconds(seconds: number): string {
+  const total = Math.max(1, Math.ceil(seconds));
+  if (total < 60) return total + " 秒";
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.ceil((total % 3600) / 60);
+  if (hours > 0) {
+    if (minutes === 60) return (hours + 1) + " 小时";
+    return hours + " 小时" + (minutes > 0 ? " " + minutes + " 分钟" : "");
+  }
+  const exactMinutes = Math.floor(total / 60), remSeconds = total % 60;
+  return exactMinutes + " 分钟" + (remSeconds > 0 ? " " + remSeconds + " 秒" : "");
+}

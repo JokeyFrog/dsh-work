@@ -1,3 +1,5 @@
+import { codexRecoveryProjection as recovery } from "../src/codex-recovery.js";
+import { recoveryDraft } from "../src/codex-recovery-client.js";
 import { cliTodosProjection as todos } from "../src/cli-todos.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -120,4 +122,86 @@ test("goals survive the next plan and CLI selection and clear when changing nati
   apply("goal-snapshot", {threadId:"parent",goal});
   apply("thread", {...link,threadId:"fork"});
   assert.equal(state.goal,null);
+});
+
+test("an empty goal clear on resume adds no timeline row but a real clear still shows", () => {
+  const cleared = {method:"thread/goal/cleared",params:{threadId:"T"}};
+  assert.equal(reduceCodexItem(undefined, cleared).item.type, undefined);
+  const set = reduceCodexItem(undefined, {method:"thread/goal/updated",params:{threadId:"T",goal:{objective:"Review",status:"active"}}});
+  assert.equal(reduceCodexItem(set, cleared).item.text, "目标已清除");
+});
+
+test("a later failed follow-up preserves the original goal, confirmed operations and remaining plan", () => {
+  const message = (text: string) => ({type:"user/message",data:{source:{kind:"user"},content:[{type:"text",text}]}});
+  const item = (method: string, params: object) => ({type:"plugin:amr-codex/item",data:{turn:1,events:[{method,params}]}});
+  const state = [
+    {type:"turn/start",data:{turn:1}}, message("完成项目验收"),
+    {type:"plugin:amr-codex/start",data:{turn:1}},
+    item("turn/plan/updated",{plan:[{step:"读取清单",status:"completed"},{step:"核对剩余版本",status:"inProgress"}]}),
+    item("item/completed",{item:{type:"commandExecution",id:"receipt-a",command:"cat checklist",status:"completed",exitCode:0}}),
+    item("item/started",{item:{type:"fileChange",id:"pending-b",changes:[{path:"result.txt"}]}}),
+    {type:"turn/end",data:{turn:1,reason:{kind:"completed"}}},
+    {type:"turn/start",data:{turn:2}}, message("请继续"),
+    {type:"plugin:amr-codex/start",data:{turn:2}},
+    {type:"turn/end",data:{turn:2,reason:{kind:"aborted",reason:{kind:"user"}}}},
+  ].reduce(recovery.apply, recovery.init());
+  assert.deepEqual(state.openSteps, ["核对剩余版本"]);
+  assert.deepEqual(state.completed.map(row => row.id), ["receipt-a"]);
+  assert.deepEqual(state.pending.map(row => row.id), ["pending-b"]);
+  const draft = recoveryDraft(state);
+  for (const value of ["完成项目验收","请继续","receipt-a","pending-b","核对剩余版本","用户主动停止"]) {
+    assert.ok(draft.includes(value), value);
+  }
+  const shortDraft = recoveryDraft({ ...state, latestRequest: state.goal, completed: [], pending: [], openSteps: [] });
+  assert.deepEqual(shortDraft.split("\n"), ["原任务目标", "完成项目验收", "从中断处继续：用户主动停止。先核对已执行的操作，只完成剩余步骤。"]);
+});
+
+test("native terminal interaction keeps the stdin Codex wrote, in the parent and in a child", async () => {
+  const records: any[] = [];
+  const mirror = new CodexMirror({}, {turn:1, step:1}, "run", (_s, type, data) => records.push({type, data}));
+  mirror.threadId = "main";
+  mirror.accept({method:"item/started",params:{threadId:"main",item:{id:"cmd",type:"commandExecution",command:"npm init",source:"unifiedExecStartup"}}});
+  mirror.accept({method:"item/commandExecution/terminalInteraction",params:{threadId:"main",turnId:"T",itemId:"cmd",processId:"p",stdin:"y\n"}});
+  mirror.accept({method:"item/commandExecution/terminalInteraction",params:{threadId:"main",turnId:"T",itemId:"cmd",processId:"p",stdin:"\n"}});
+  mirror.accept({method:"item/completed",params:{threadId:"main",item:{id:"cmd",type:"commandExecution",aggregatedOutput:"ok",exitCode:0}}});
+  mirror.accept({method:"item/commandExecution/terminalInteraction",params:{threadId:"child",turnId:"T",itemId:"cmd",processId:"p",stdin:"n\n"}});
+  await mirror.whenIdle();
+  const parent = records.filter(row => row.type === "plugin:amr-codex/item" && row.data.itemId === "cmd").flatMap(row => row.data.events);
+  const state = parent.reduce(reduceCodexItem, undefined);
+  assert.deepEqual(state.item.stdin, ["y\n", "\n"]);
+  assert.equal(state.item.aggregatedOutput, "ok");
+  const child = records.filter(row => row.type === "plugin:amr-codex/subagent").at(-1);
+  assert.deepEqual(reduceCodexItem(undefined, child.data.event).item.stdin, ["n\n"]);
+});
+
+test("user-level configuration notices stay out of the conversation while real warnings remain", () => {
+  const records: any[] = [];
+  const mirror = new CodexMirror({}, {turn:1, step:1}, "run", (_s, type, data) => records.push({type, data}));
+  mirror.threadId = "main";
+  mirror.accept({method:"warning",params:{threadId:"main",message:"Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\dev\\.codex\\config.toml): `disable_response_storage` is ignored."}});
+  mirror.accept({method:"warning",params:{threadId:"main",message:"Configured service tier `priority` is not advertised as supported for model `EB-DeepSeek-Flash` and will be omitted from requests."}});
+  mirror.accept({method:"warning",params:{threadId:"main",message:"真实提醒"}});
+  mirror.flush();
+  const warnings = records.filter(row => row.type === "plugin:amr-codex/item")
+    .flatMap(row => row.data.events).filter((event: any) => event.method === "amr/warning");
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].params.text, "真实提醒");
+});
+
+test("terminal input in transcripts is redacted and bounded", () => {
+  let state: any;
+  state = reduceCodexItem(state, { method: "item/commandExecution/terminalInteraction", params: { itemId: "cmd", stdin: "Authorization: Bearer fixture-secret\n" } });
+  for (let index = 0; index < 1000; index++) state = reduceCodexItem(state, { method: "item/commandExecution/terminalInteraction", params: { itemId: "cmd", stdin: "y" } });
+  assert.equal(JSON.stringify(state.item.stdin).includes("fixture-secret"), false);
+  assert.ok(state.item.stdin.length <= 64);
+  assert.ok(state.item.stdin.join("").length <= 4096);
+});
+
+test("only user-level configuration notices are hidden", () => {
+  const records: any[] = [];
+  const mirror = new CodexMirror({}, {turn:1, step:1}, "run", (_s, type, data) => records.push({type, data}));
+  mirror.threadId = "main";
+  mirror.accept({method:"warning",params:{threadId:"main",message:"Codex is ignoring 1 unrecognized configuration settings.\n  project (E:\\repo\\.codex\\config.toml): `bad_key` is ignored."}});
+  mirror.flush();
+  assert.equal(records.filter(row => row.type === "plugin:amr-codex/item").length, 1);
 });

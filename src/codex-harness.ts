@@ -1,4 +1,5 @@
 import { executeCodexDirectCommand } from "./codex-rpc-reports.js";
+import { IdleClients } from "./idle-clients.js";
 import type { ReviewStartParams, ThreadCompactStartParams } from "./codex-protocol.generated.js";
 import type { CodexSessionCommand } from "./codex-session-command.js";
 import { UnsupportedCodexRequest } from "./codex-client-request.js";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 import { codexLaunch, findCodex } from "./host-platform.js";
 import type { CodexModel } from "./dsh-codex-model.js";
 import { codexDiagnostic, codexDiagnosticValue } from "./codex-diagnostics.js";
+import { formatCodexWaitSeconds } from "./codex-error-message.js";
 import { codexContextWindow, writeCodexModelCatalog } from "./codex-model-catalog.js";
 import { codexRelay } from "./codex-relay.js";
 import { codexThreadPolicy, codexTurnPolicy, type CodexPolicy } from "./codex-policy.js";
@@ -20,7 +22,7 @@ import packageInfo from "../package.json" with { type: "json" };
 
 export type CodexNotification = { method: string; params?: any };
 export type CodexRun = (() => void) & {
-  steer(prompt: string, images?: WorkerImage[], nativeInputs?: Record<string, unknown>[]): Promise<void>;
+  steer(prompt: string, images?: WorkerImage[], orderedInputs?: Record<string, unknown>[]): Promise<void>;
   threadId: string;
   settled: Promise<void>;
 };
@@ -72,8 +74,8 @@ export interface CodexHarnessInput {
   prompt: string;
   images: WorkerImage[];
   nativeInputs?: Record<string, unknown>[];
+  resolveSkills?: boolean;
   orderedInputs?: Record<string, unknown>[];
-  resumeAfterSwitch?: boolean;
   message(text: string): void;
   finished(outcome: Outcome, nativeTurn?: { id: string; status: string }): Promise<void>;
   delta?: (text: string) => void;
@@ -93,7 +95,6 @@ interface LiveClient {
   shell?: CodexShellLaunch;
   contextWindow: number;
   supportsModel(model: CodexModel): boolean;
-  model(): string;
   hasBackgroundWork(): boolean;
   idle(): boolean;
   archive(): Promise<void>;
@@ -102,12 +103,14 @@ interface LiveClient {
 
 /** A persistent, unmodified app-server per DSH conversation; Codex owns its live harness. */
 export class CodexHarness {
+  private idleClients = new IdleClients();
   private clients = new Map<string, LiveClient>();
   private starting = new Map<string, AbortController>();
   private disposers = new Set<() => void>();
   constructor(private options: { home?: string; runtime?: CodexRuntime } = {}) {}
   dispose() { for (const dispose of this.disposers) dispose(); }
   release(sessionId: string) {
+    this.idleClients.forget(sessionId);
     this.starting.get(sessionId)?.abort();
     const client=this.clients.get(sessionId);
     this.clients.delete(sessionId);
@@ -162,18 +165,12 @@ export class CodexHarness {
     const runtime = await this.options.runtime?.launch(cached?.shell, initial.signal);
     initial.signal?.throwIfAborted();
     const preference = this.options.runtime?.cliPreference ?? [process.env.AMR_CODEX_BIN];
-    const fingerprint = JSON.stringify([preference, runtime?.fingerprint, initial.memory?.map(s => [s.name, s.binding])]);
+    const fingerprint = JSON.stringify([preference, runtime?.fingerprint, initial.cwd, initial.memory?.map(s => [s.name, s.binding])]);
     const sameRuntime = cached?.fingerprint === fingerprint;
     const contextWindow = codexContextWindow(initial.model);
-    if (cached && sameRuntime) {
-      const sameWindow = cached.contextWindow === contextWindow;
-      if (sameWindow && cached.supportsModel(initial.model)) {
-        cached.shell = runtime;
-        return cached.begin(initial, runtime);
-      }
-      const expandingCurrentModel = cached.model() === initial.model.model && contextWindow > cached.contextWindow;
-      if (!initial.resumeAfterSwitch && !sameWindow && !expandingCurrentModel)
-        throw Error("当前 Codex 会话无法热切换上下文容量，请新建对话后使用所选模型；原生线程与终端已保留");
+    if (cached && sameRuntime && cached.contextWindow === contextWindow && cached.supportsModel(initial.model)) {
+      cached.shell = runtime;
+      return cached.begin(initial, runtime);
     }
     const launch = await (this.options.runtime?.cliLaunch() ?? codexLaunch({ managedRoot: initial.root }));
     initial.signal?.throwIfAborted();
@@ -182,6 +179,9 @@ export class CodexHarness {
       initial = { ...initial, thread: initial.thread ?? cached.thread() };
     }
     const childTurns = new Map<string, string>();
+    const rateLimits = new Map<string, { stage: "responses" | "compact"; retryAfterSeconds?: number; waitedSeconds: number }>();
+    const rateLimitInterrupted = new Set<string>();
+    const maxRateLimitWaitSeconds = 60;
     const lifetime = new AbortController();
     const relay = await codexRelay(initial.model, lifetime.signal, (thread, turn, metric) => {
       const observer = turn ? observers.get(turn) ?? input.notification : input.notification;
@@ -209,11 +209,31 @@ export class CodexHarness {
           try { observer?.({ method: "amr/retry503", params: { threadId: thread, turnId: nativeTurn, waiting, waitId, ...details } }); } catch {}
         },
       };
-    }, initial.memory);
+    }, initial.memory, (thread,turn,receipt)=>{
+      const resolvedThread = thread ?? threadId;
+      const resolvedTurn = turn ?? (resolvedThread === threadId ? turnId : (resolvedThread && childTurns.get(resolvedThread)));
+      const stage = input.command?.name === "compact" ? "compact" : receipt.stage;
+      if (resolvedThread) {
+        const limitKey = resolvedThread + ":" + (resolvedTurn ?? "");
+        if (receipt.status < 400) {
+          rateLimits.delete(limitKey);
+          rateLimitInterrupted.delete(limitKey);
+        } else if (receipt.status === 429) {
+          const previous = rateLimits.get(limitKey);
+          const waitedSeconds = (previous?.waitedSeconds ?? 0) + (receipt.retryAfterSeconds ?? 0);
+          rateLimits.set(limitKey, { stage, retryAfterSeconds: receipt.retryAfterSeconds, waitedSeconds });
+          if (rateLimits.size > 32) rateLimits.delete(rateLimits.keys().next().value!);
+        }
+      }
+      const observer = turn ? observers.get(turn) ?? input.notification : input.notification;
+      observer?.({method:"amr/requestError", params:{threadId:resolvedThread,turnId:turn,
+        request:{...receipt,stage}}});
+    });
     const config: Record<string, unknown> = {
       model_provider: "amr_dsh", model: initial.model.model, model_context_window: contextWindow,
       developer_instructions: "",
       project_doc_fallback_filenames: [],
+      tool_output_token_limit: 10_000,
       "model_providers.amr_dsh": {
         name: "DSH Responses", base_url: relay.url, wire_api: "responses",
         env_key: "AMR_CODEX_RELAY_TOKEN", requires_openai_auth: false,
@@ -242,8 +262,8 @@ export class CodexHarness {
       const args = Object.entries(config).flatMap(([k, v]) => ["-c", k + "=" + toml(v)]);
       if (cached) {
         if (!cached.idle()) throw Error("Codex CLI 上一轮尚未结束");
-        if (sameRuntime && !initial.resumeAfterSwitch && cached.hasBackgroundWork())
-          throw Error("应用上下文容量需要重新加载 Codex 模型目录，请等后台任务结束后再发送，或新建对话");
+        if (cached.hasBackgroundWork())
+          throw Error("切换上下文窗口需要重启 Codex，请等后台任务结束后再发送，或新建对话");
         cached.dispose();
       }
       child = spawn(launch.command, [...launch.args, "app-server", "--listen", "stdio://", ...args], {
@@ -257,7 +277,9 @@ export class CodexHarness {
       throw error;
     }
     let input = initial, abort = new AbortController();
-    let terminal = false, submitted = false, closed = false, disposing = false;
+    let terminal = false, submitted = false, closed = false, disposing = false, goalActive = false;
+    const nativeTurns = new Set<string>();
+    let recoverable = false;
     let nextId = 1, buffer = "", threadId = "", turnId = "", lastNativeTurnId = initial.thread?.lastTurnId;
     let cancelling = false, interruptSent = false, result: string | undefined;
     let threadSettings: any, defaultEffort: string | null = null, currentEffort: string | null = null;
@@ -266,6 +288,8 @@ export class CodexHarness {
     let resolveSettled = () => {};
     let settled = new Promise<void>(resolve => { resolveSettled = resolve; });
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
+    let rateLimitError: string | undefined;
     let disposeTimer: ReturnType<typeof setTimeout> | undefined;
     let reviewStart: Promise<{ turn: { id: string } }> | undefined;
     const pending = new Map<number, Pending>();
@@ -273,6 +297,7 @@ export class CodexHarness {
     const observers = new Map<string, NonNullable<CodexHarnessInput["notification"]>>();
     const skillCache = new Map<string, Map<string, string>>();
     const resolveSlashSkills = async (cwd: string, items: Record<string, unknown>[]) => {
+      if (input.resolveSkills === false) return items;
       const candidates = extractDshSlashSkillNames(items);
       if (!candidates.length) return items;
       let known = skillCache.get(cwd);
@@ -305,6 +330,16 @@ export class CodexHarness {
       }
       return additions.length ? [...items, ...additions] : items;
     };
+    // Allow trailing notifications without retaining a whole mirror for every completed turn.
+    const recentTurns = new Set<string>();
+    function retireObserver(id: string) {
+      recentTurns.add(id);
+      if (recentTurns.size > 4) {
+        const oldest = recentTurns.values().next().value!;
+        recentTurns.delete(oldest);
+        observers.delete(oldest);
+      }
+    }
     const send = (value: unknown) => { if (!closed) child.stdin.write(JSON.stringify(value) + "\n"); };
     const request = (method: string, params: unknown, timeoutMs = 30_000) => new Promise<any>((resolve, reject) => {
       if (closed) { reject(Error("Codex CLI 已退出")); return; }
@@ -314,10 +349,11 @@ export class CodexHarness {
       send({id, method, params});
     });
     const rosters = this.options.runtime?.terminals, owner = initial.dshSessionId;
-    const terminals = new CodexTerminals(request);
+    const terminals = new CodexTerminals(request, Object.values(input.model.headers));
     const stop = () => {
       if (closed) return;
       closed = true;
+      clearTimeout(rateLimitTimer);
       if (owner && rosters?.get(owner) === terminals) {
         rosters.delete(owner);
         try { input.notification?.({ method: "amr/disconnected", params: { threadId } }); } catch {}
@@ -328,25 +364,36 @@ export class CodexHarness {
       clearTimeout(cancelTimer); clearTimeout(disposeTimer);
       lifetime.abort(); abort.abort(); relay.close();
       for (const p of pending.values()) { clearTimeout(p.timer); p.reject(Error("Codex CLI 已退出")); }
+      observers.clear();
+      recentTurns.clear();
       pending.clear();
       for (const controller of interactions.values()) controller.abort();
       interactions.clear();
       input.signal?.removeEventListener("abort", cancel);
       stopCodexProcess(child);
-      if (key && this.clients.get(key)?.dispose === dispose) this.clients.delete(key);
+      if (key && this.clients.get(key)?.dispose === dispose) { this.clients.delete(key); this.idleClients.forget(key); }
       this.disposers.delete(dispose);
     };
     const finish = (outcome: Outcome, nativeTurn?: { id: string; status: string }): Promise<void> => {
       if (finishing) return finishing;
       terminal = true;
       clearTimeout(cancelTimer);
+      clearTimeout(rateLimitTimer);
       input.signal?.removeEventListener("abort", cancel);
       abort.abort();
       const completing = input;
       if (nativeTurn?.id) lastNativeTurnId = nativeTurn.id;
       finishing = (async () => {
         try { await completing.finished(outcome, nativeTurn); }
-        finally { resolveSettled(); if (!key || disposing || outcome.state === "unknown" || closed) stop(); }
+        finally {
+          resolveSettled();
+          if (!key || disposing || outcome.state === "unknown" || closed) stop();
+          else if (recoverable) {
+            this.idleClients.retain(key, () => terminal && !this.starting.has(key) && !goalActive &&
+              !nativeTurns.size && !childTurns.size && !terminals.watching && !interactions.size && !pending.size && !relay.busy,
+              dispose, () => relay.retireWhenIdle);
+          }
+        }
       })();
       return finishing;
     };
@@ -422,6 +469,12 @@ export class CodexHarness {
         currentEffort=threadSettings?.effort ?? threadSettings?.collaborationMode?.settings?.reasoning_effort ?? null;
       }
       const parentThread = !message.params?.threadId || message.params.threadId === threadId;
+      if (parentThread && message.method === "thread/goal/updated") goalActive = message.params.goal?.status === "active";
+      if (parentThread && message.method === "thread/goal/cleared") goalActive = false;
+      if (parentThread && message.params?.turn?.id) {
+        if (message.method === "turn/started") nativeTurns.add(message.params.turn.id);
+        if (message.method === "turn/completed") nativeTurns.delete(message.params.turn.id);
+      }
       if (!parentThread && message.method === "turn/started" && message.params.turn?.id) childTurns.set(message.params.threadId, message.params.turn.id);
       if (!parentThread && message.method === "turn/completed" && childTurns.get(message.params.threadId) === message.params.turn?.id) childTurns.delete(message.params.threadId);
       if (message.method === "turn/started" && parentThread) {
@@ -437,7 +490,38 @@ export class CodexHarness {
         if (message.params.turn?.id !== receipt.turn?.id) return;
         turnId = receipt.turn.id;
       }
-      const observer = observers.get(message.params?.turnId ?? message.params?.turn?.id) ?? input.notification;
+      const notificationTurn = message.params?.turnId ?? message.params?.turn?.id;
+      const observer = observers.get(notificationTurn) ??
+        (notificationTurn && (parentThread ? turnId && notificationTurn !== turnId :
+          childTurns.has(message.params?.threadId) && notificationTurn !== childTurns.get(message.params.threadId))
+          ? undefined : input.notification);
+      if (message.method === "turn/completed" && notificationTurn) retireObserver(notificationTurn);
+      if (message.method === "error" && message.params?.willRetry) {
+        const eventThread = message.params?.threadId ?? threadId;
+        const eventTurn = message.params?.turnId ?? (parentThread ? turnId : childTurns.get(eventThread));
+        const limitKey = eventThread ? eventThread + ":" + (eventTurn ?? "") : "";
+        const limit = limitKey ? (rateLimits.get(limitKey) ?? rateLimits.get(eventThread + ":")) : undefined;
+        const waitSeconds = limit ? Math.max(limit.retryAfterSeconds ?? 0, limit.waitedSeconds) : 0;
+        if (limit && waitSeconds > maxRateLimitWaitSeconds) {
+          const stageLabel = limit.stage === "compact" ? "压缩上下文" : "请求模型";
+          const reason = `${stageLabel}触发限流（HTTP 429，需等待 ${formatCodexWaitSeconds(waitSeconds)}），已结束本轮等待，请切换模型或稍后重试`;
+          if (parentThread) {
+            if (!rateLimitError && !cancelling && !terminal) {
+              rateLimitError = reason;
+              if (eventThread && eventTurn) void request("turn/interrupt", { threadId: eventThread, turnId: eventTurn }).catch(() => {});
+              rateLimitTimer = setTimeout(() => { void finish({ state: "failed", error: rateLimitError }).then(stop, stop); }, 2000);
+            }
+            return;
+          }
+          if (eventThread && eventTurn && !rateLimitInterrupted.has(limitKey)) {
+            rateLimitInterrupted.add(limitKey);
+            if (rateLimitInterrupted.size > 32) rateLimitInterrupted.delete(rateLimitInterrupted.values().next().value!);
+            void request("turn/interrupt", { threadId: eventThread, turnId: eventTurn }).catch(() => {});
+            try { observer?.({ method: "error", params: { threadId: eventThread, turnId: eventTurn, willRetry: false, error: { message: reason } } }); } catch {}
+          }
+          return;
+        }
+      }
       // Resume/start may publish the previous thread sample before a new turn exists.
       if (message.method !== "thread/tokenUsage/updated" || (parentThread
         ? submitted && !terminal && !!turnId && (!message.params?.turnId || message.params.turnId === turnId)
@@ -453,7 +537,9 @@ export class CodexHarness {
             }
           }
           const params = message.params;
+          const completedRateLimit = parentThread && rateLimitError && message.method === "turn/completed" && params?.turn;
           observer?.(message.method === "error" ? { ...message, params: { ...params, error: codexDiagnosticValue(params.error, Object.values(input.model.headers)) } }
+            : completedRateLimit ? { ...message, params: { ...params, turn: { ...params.turn, status: "failed", error: { message: rateLimitError } } } }
             : message.method === "turn/completed" && params.turn?.error ? { ...message, params: { ...params, turn: { ...params.turn, error: codexDiagnosticValue(params.turn.error, Object.values(input.model.headers)) } } } : message);
         } catch {} // Presentation subscribers cannot stop the native harness.
       }
@@ -469,6 +555,10 @@ export class CodexHarness {
       if (message.method === "turn/completed") {
         const status = message.params?.turn?.status;
         if (turnId && message.params?.turn?.id && message.params.turn.id !== turnId) return;
+        if (rateLimitError && !cancelling) {
+          await finish({ state: "failed", result, error: rateLimitError }, { ...message.params?.turn, status: "failed" });
+          return;
+        }
         if (input.command?.name === "compact" && status === "completed") result = "Codex 已压缩当前线程的上下文。";
         await finish({state: status === "completed" && !cancelling ? "done" : "failed",result,
           ...(status === "completed" && !cancelling ? {} : {error: status === "interrupted" || cancelling ? "Codex CLI 任务已中断" : codexDiagnostic(message.params?.turn?.error ?? "Codex CLI 本轮执行失败，请核对模型连接与工具回执", Object.values(input.model.headers))})}, message.params.turn);
@@ -500,19 +590,27 @@ export class CodexHarness {
       if (closed || disposing) throw Error("Codex CLI 会话已关闭");
       if (!terminal) throw Error("Codex CLI 上一轮尚未结束");
       next.signal?.throwIfAborted();
+      if (key) this.idleClients.forget(key);
       input = next; abort = new AbortController();
-      reviewStart=undefined; terminal=false; submitted=false; cancelling=false; interruptSent=false; result=undefined; turnId=""; finishing=undefined;
+      clearTimeout(rateLimitTimer); rateLimitTimer=undefined; rateLimitError=undefined;
+      reviewStart=undefined; terminal=false; submitted=false; cancelling=false; result=undefined; turnId=""; finishing=undefined;
+      interruptSent=false;
       settled = new Promise<void>(resolve => { resolveSettled = resolve; });
       relay.updateModel(input.model, threadId, input.memory);
       input.signal?.addEventListener("abort",cancel,{once:true});
       try {
-        await input.threadReady?.(threadId,defaultEffort);
+        if (input.threadReady) {
+          await input.threadReady(threadId, defaultEffort);
+          recoverable = true;
+        }
         if (next === initial && initial.thread && input.notification && !abort.signal.aborted) {
           // Reconcile persisted goals on resume/fork before the new turn can change them.
           try {
             const snapshot = await request("thread/goal/get", { threadId }, 2000);
-            if (snapshot && Object.hasOwn(snapshot, "goal"))
+            if (snapshot && Object.hasOwn(snapshot, "goal")) {
+              goalActive = snapshot.goal?.status === "active";
               input.notification({ method: "amr/goal-snapshot", params: { threadId, goal: snapshot.goal } });
+            }
           } catch { /* A missing goal snapshot or display subscriber cannot block native work. */ }
         }
         abort.signal.throwIfAborted();
@@ -574,13 +672,13 @@ export class CodexHarness {
           const started = await request("turn/start", { ...settings, input: items });
           turnId = started.turn?.id ?? turnId;
         }
-        if (input.notification && turnId) observers.set(turnId,input.notification);
+        if (input.notification && turnId && !terminal) observers.set(turnId,input.notification);
         if (input.signal?.aborted) cancel();
         interrupt();
         const owner=input;
-        return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[],nativeInputs?:Record<string, unknown>[])=>{
+        return Object.assign(()=>{if(input===owner)cancel();},{threadId,settled,steer:async(prompt:string,images:WorkerImage[]=[],orderedInputs?:Record<string, unknown>[])=>{
           if(input!==owner || terminal || !turnId || cancelling)throw Object.assign(Error("Codex CLI 本轮已结束，追加输入保留在 DSH 队列"),{code:"CODEX_TURN_ENDED"});
-          const steerItems = await resolveSlashSkills(input.cwd, nativeInputs ?? textAndImages(prompt, images));
+          const steerItems = await resolveSlashSkills(input.cwd, orderedInputs ?? textAndImages(prompt, images));
           await request("turn/steer",{threadId,expectedTurnId:turnId,input: steerItems});
         }});
       } catch(error) {
@@ -612,9 +710,9 @@ export class CodexHarness {
       currentEffort=created.reasoningEffort ?? null;
       terminal=true;
       if (key) this.clients.set(key, {
-        begin, dispose, fingerprint, shell: runtime, contextWindow,
-        supportsModel: catalog.supports, model: () => input.model.model,
-        hasBackgroundWork: () => childTurns.size > 0 || terminals.watching, idle: () => terminal && !disposing,
+        begin, dispose, fingerprint, shell: runtime,
+        contextWindow, supportsModel: catalog.supports,
+        hasBackgroundWork: () => childTurns.size > 0 || terminals.watching || interactions.size > 0, idle: () => terminal && !disposing,
         archive: () => setThreadArchived(request, threadId, true),
         thread: () => ({ id: threadId, defaultEffort, lastTurnId: lastNativeTurnId || turnId || undefined }),
       });

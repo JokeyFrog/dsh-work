@@ -81,3 +81,13 @@ test("command launch preserves Unicode paths and argv metacharacters without a s
   const result=await promisify(execFile)(launch.command,[...launch.args,...args],{env:launch.env,encoding:"utf8"});
   assert.equal(launch.executable,file);assert.deepEqual(JSON.parse(result.stdout),args);
 });
+
+test("macOS prefers a healthy desktop CLI, falls through a broken app and respects a configured CLI", async () => {
+  const desktop = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+  const lookup = {platform:"darwin", arch:"arm64", home:"/Users/fixture", env:{PATH:"/bin"},
+    exists: async (file:string)=>[desktop,"/bin/codex","/opt/pinned"].includes(file),
+    probeVersion: async ()=>"0.177.4"};
+  assert.equal(await findCodex(lookup), desktop);
+  assert.equal(await findCodex({...lookup, probeVersion:async()=>undefined}), "/bin/codex");
+  assert.equal(await findCodex({...lookup, env:{...lookup.env, AMR_CODEX_BIN:"/opt/pinned"}}), "/opt/pinned");
+});

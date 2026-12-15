@@ -386,7 +386,7 @@ with sync_playwright() as p:
         snapshot['todos'] = [owner, ready, source, failed, running, merged]
         snapshot['seenTodoIds'] = [item['id'] for item in snapshot['todos']]
         page.route('**/amr-test-work/api/state', lambda route: route.fulfill(json=snapshot))
-        def visit(query=''):
+        def visit(query='?view=todos'):
             snapshot['seenTodoIds'] = [item['id'] for item in snapshot['todos']]
             page.goto(base + '/amr-test-work/' + query)
             page.wait_for_load_state('networkidle')
@@ -401,6 +401,9 @@ with sync_playwright() as p:
         expect(page.locator('.todo-filters').get_by_text('事项时间', exact=True)).to_have_count(0)
         expect(titles).to_have_text(['需确认验收版本', '核对失败结果', '审查并确认合入'])
         page.screenshot(path=str(out / 'attention-desktop.png'), full_page=True)
+        page.get_by_label('搜索开发待办').fill('需确认验收版本')
+        expect(titles).to_have_text(['需确认验收版本'])
+        page.get_by_label('搜索开发待办').fill('')
         original = snapshot['todos'][:]
         snapshot['todos'] += [todo('未复核缺信息-'+str(i), questions=['需要补充上下文'], needsClarification=True) for i in range(69)]
         snapshot['todos'] += [dict(todo('未复核项目-'+str(i)), projectId=controller['id']) for i in range(38)]
@@ -419,14 +422,14 @@ with sync_playwright() as p:
         filters.get_by_role('button', name=re.compile(r'^待处理（\d+）$'), exact=True).click()
         expect(titles).to_have_count(5)
         # Opening the same nav item resets a manual filter.
-        page.locator('nav').get_by_role('button', name='待办事项', exact=True).click()
+        page.locator('nav').get_by_role('button', name='开发待办', exact=True).click()
         active('需我处理')
         page.get_by_label('按事项时间筛选').select_option('recent')
         expect(titles).to_have_count(0)
         expect(filters.get_by_role('button', name='待处理（5）', exact=True)).to_be_visible()
         expect(filters.get_by_role('button', name='执行中（1）', exact=True)).to_be_visible()
-        page.locator('nav').get_by_role('button', name='小游戏工作台', exact=True).click()
-        page.locator('nav').get_by_role('button', name='待办事项', exact=True).click()
+        page.locator('nav').get_by_role('button', name='游戏工坊', exact=True).click()
+        page.locator('nav').get_by_role('button', name='开发待办', exact=True).click()
         active('需我处理')
         expect(page.get_by_label('按事项时间筛选')).to_have_value('all')
         visit('?view=todos&todoFilter=pending')
@@ -461,10 +464,10 @@ with sync_playwright() as p:
         active('待处理'); expect(titles).to_have_text(['另项目待处理'])
         expect(filters.get_by_role('button', name='待处理（1）', exact=True)).to_be_visible()
         expect(filters.get_by_role('button', name='执行中（0）', exact=True)).to_be_visible()
-        for name in ['待办事项', '执行记录', '项目设置']:
+        for name in ['开发待办', '执行记录', '项目设置']:
             page.get_by_role('navigation', name='项目页面').get_by_role('button', name=name, exact=True).click()
-            expect(page.locator('.project-page-bar')).to_have_text('待办事项执行记录项目设置')
-        page.get_by_role('navigation', name='项目页面').get_by_role('button', name='待办事项', exact=True).click()
+            expect(page.locator('.project-page-bar')).to_have_text('游戏工坊游戏中心开发待办发行与运营执行记录项目设置')
+        page.get_by_role('navigation', name='项目页面').get_by_role('button', name='开发待办', exact=True).click()
         page.screenshot(path=str(out / 'project-tabs-counts-desktop.png'), full_page=True)
         page.emulate_media(color_scheme='dark')
         page.screenshot(path=str(out / 'project-tabs-counts-dark.png'), full_page=True)

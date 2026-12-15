@@ -1,10 +1,14 @@
 ---
 status: current
-updated: 2026-12-02
+updated: 2026-12-15
 ---
 # 从一条参考到手机上的第一关
 
-DSH 的 **Work** 模式即为**小游戏工作台**，顶层主菜单去冗余精简为三个核心入口：**游戏工坊**（默认入口，内聚「① 立项与灵感 · ② 制作与打磨 · ③ 预览与发布」三步分段，兼容旧 `?view=messages`/`?view=research`/`?view=publish` 及 `&tab=design|craft|publish&game=<path>` 直达）、**游戏中心**（全生命周期与微信同步总览，见[游戏中心规范](game-center.md)）与**开发待办**；**主控配置**、**执行记录**与**设置**收纳在次级菜单中。可以先试内置样例，不必开通微信账号；要留下资料、生成待办、构建、分享或发布游戏，再关联**自己的游戏目录**。不要把工作台插件仓库当作游戏项目。
+DSH 的 **Work** 默认进入**游戏工坊**。工作台还提供**游戏中心**、**开发待办**与**发行与运营**。主控配置、执行记录和设置在次级菜单。可以先试内置样例，保存资料或构建时再关联自己的游戏目录。不要把插件仓库当作游戏项目。
+
+工坊分为「立项与灵感」「制作与打磨」「预览与发布」。可用 `?view=studio&project=<项目 ID>&tab=craft&game=<工程相对路径>` 定位游戏，`tab` 支持 `design`、`craft`、`publish`，旧 `?view=messages`、`?view=research`、`?view=publish` 入口继续可用。选中工程后可跳转至对应待办或[发行与运营](game-center.md#发行与运营)。
+
+**交给 Codex 前先核对任务。** 从工坊或发行页打开任务，核对游戏名、工程路径、目标和验收条件。可以修改后复制，或确认加入开发待办。待办默认暂停自动推进，项目内不同工程可以使用相同的任务标题。在 DSH 嵌入页面还可选择「打开 Codex 草稿」，核实目标工程与内容后手动发送。切换游戏后请重新生成对应任务。
 
 ## 1. 把参考变成可验证的工作
 
@@ -43,7 +47,7 @@ node cli.mjs export-wall ..
 node cli.mjs publish-wall ..
 ```
 
-微信配置默认游客 AppID；上传体验版须在参数或工程配置中换成自己的正式小游戏 AppID。构建不等于上传，不会开广告或使用他人账号。网页试玩与 `playtest` 只用于提前发现启动、画面和输入问题，不能代替微信真机验收。
+微信配置默认游客 AppID；上传开发版须在参数或工程配置中换成自己的正式小游戏 AppID。构建不等于上传，不会开广告或使用他人账号。网页试玩与 `playtest` 只用于提前发现启动、画面和输入问题，不能代替微信真机验收。
 
 > **与游戏中心的同步说明**：直接执行 `node cli.mjs` 只操作本地工程文件，不会实时推送 DSH 事件；将工程建在 DSH 已打开的本地工作区或已绑定 Work 项目中（而非 `dsh-work` 插件仓本身），并在完成构建或 `playtest` 后打开「游戏中心」或调用 `game-center/scan`、`game_center_register`，即可自动同步游戏记录与八阶段进度。
 
@@ -54,7 +58,7 @@ node cli.mjs publish-wall ..
 - **素材槽位与 AI 生图**：支持查看槽位缩略图、通过 `OPENAI_API_KEY`、DSH 配置的 Gemini 凭据，或工作台配置的 DSH Responses 模型与 Codex CLI 为指定槽位生成候选图，选中应用后自动保留历史以便一键退回。
 - **局域网 / 公网临时预览**：启动只读临时 HTTP 服务并生成二维码（默认局域网）；配合本机 `cloudflared` 可开通临时 `trycloudflare.com` 公网试玩链接，支持随时停止。
 - **一键发布到 GitHub Pages**：使用本机已登录的 GitHub CLI（`gh`）将单款游戏或整面游戏墙一键发布到公开 GitHub Pages 仓库（默认 `dsh-games`，带 `.dsh-game-studio.json` 标记；已有非标记仓库拒绝写入），支持更新与下架。
-- **微信真机扫码预览与体验版上传**：支持一键调用本机微信开发者工具 CLI（`wechatide` 或 `cli`）生成真机预览二维码（`.studio/preview-qr.png`，约 25 分钟有效，直接在工坊页面或 Codex 对话流内展示扫码）；也可上传为长期体验版用于多人分享与提审前验证。导出包内建 `weapp-adapter.js` 自动兼容 iOS 静音键（`obeyMuteSwitch: false`）、WebAudio 链式 `.connect()` 与前后台音频恢复。
+- **微信真机扫码预览与开发版上传**：支持一键调用本机微信开发者工具 CLI（`wechatide` 或 `cli`）生成真机预览二维码（`.studio/preview-qr.png`，约 25 分钟有效，直接在工坊页面或 Codex 对话流内展示扫码）；上传开发版成功后，仍需在微信侧单独设置体验版并确认体验资格。导出包内建 `weapp-adapter.js` 自动兼容 iOS 静音键（`obeyMuteSwitch: false`）、WebAudio 链式 `.connect()` 与前后台音频恢复。
 - **微信真机验收与提交**：在开发者工具确认首屏、方向、胶囊留白、触控坐标，并在 iOS / Android 微信实机复测冷启动、重开与后台恢复；后台提审文案、素材许可与隐私说明逐条核对。详见[经验来源与首款实施计划](game-studio-sources.md)。
 
 ## 开发与安全边界

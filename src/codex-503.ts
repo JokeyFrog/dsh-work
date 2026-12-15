@@ -9,10 +9,10 @@ import { captureRequestBody } from "./codex-request-body.js";
 export type WaitDetails = { since: number; nextAt: number; attempt: number; phase: "delay" | "capacity" | "request" };
 export type WorkerWait = { park(): boolean; acquire(signal: AbortSignal, onQueued?: () => void): Promise<void>; close(): void };
 export interface Retry503Context {
+  send?: (url: string, init: RequestInit & { duplex?: "half" }) => Promise<Response>;
   disabled: AbortSignal;
   turnSignal?: AbortSignal;
   bodyRoot?: string;
-  send?: (url: string, init: RequestInit & { duplex?: "half" }) => Promise<Response>;
   idempotent?: boolean;
   worker?: WorkerWait;
   onWait?(stop: () => void): () => void;
@@ -31,7 +31,7 @@ export function retryAt(header: string | null, seconds: number, attempt: number,
 }
 
 /** Only replay a model POST that returned HTTP 503 before any output reached Codex. */
-export async function fetchWith503Wait(url: string, options: RequestInit & { duplex?: "half" }, req: IncomingMessage, ctx: Retry503Context) {
+export async function fetchWith503Wait(url: string, options: RequestInit & { duplex?: "half" }, req: IncomingMessage, ctx: Retry503Context, captured?: (bytes:number)=>void) {
   const signal = AbortSignal.any([options.signal!, ...(ctx.turnSignal ? [ctx.turnSignal] : [])]);
   const stopRequest = new AbortController();
   const stopWaiting = () => { if (!stopRequest.signal.aborted) { stopRequest.abort(); ctx.stop(); } };
@@ -40,6 +40,7 @@ export async function fetchWith503Wait(url: string, options: RequestInit & { dup
   try {
     await ctx.worker?.acquire(signal);
     body = await captureRequestBody(req, ctx.bodyRoot ?? join(tmpdir(), "amr-codex-requests"), signal);
+    captured?.(body.size);
     let attemptSignal = signal;
     for (;;) {
       attemptSignal.throwIfAborted();

@@ -10,6 +10,8 @@ import type {
   GameLifecycleStage,
   WechatAuditStatus,
 } from "../src/game-center-types.js";
+import { GameOperations } from "./game-operations.js";
+import { auditLabels as AUDIT_LABEL, releaseLabels, uploadLabels } from "../src/game-release.js";
 import { Modal } from "./modal.js";
 import { BindLocalProjectModal, formatBytes, type StudioNavigateOptions, type StudioSection } from "./studio-shared.js";
 import { api } from "./ui.js";
@@ -24,7 +26,7 @@ type GamesResponse = {
   env: CenterEnv;
 };
 
-let cachedGamesResponse: GamesResponse | undefined;
+
 
 const STAGES: Array<{ id: GameLifecycleStage; label: string; hint: string }> = [
   { id: "ideation", label: "立项调研", hint: "灵感来源与变现评估" },
@@ -46,15 +48,6 @@ const STAGE_LABEL: Record<GameLifecycleStage, string> = {
   released: "发布上线",
   iterating: "运营迭代",
   archived: "下架归档",
-};
-
-const AUDIT_LABEL: Record<WechatAuditStatus, string> = {
-  none: "未提审",
-  pending: "审核中",
-  approved: "审核通过",
-  rejected: "审核被驳回",
-  withdrawn: "已撤回",
-  delayed: "审核延后",
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -89,17 +82,19 @@ function syncStatusText(game: GameCenterViewEntry) {
 }
 
 export function GameCenterPage({
-  projectId,
+  projectId, initialGamePath, operations,
   onSelectProject,
   onNavigate,
 }: {
   projectId?: string;
+  initialGamePath?: string;
+  operations?: boolean;
   onSelectProject: (id: string | undefined) => void;
   onNavigate: (view: StudioSection, projectId?: string, opts?: StudioNavigateOptions) => void;
   onOpenController?: () => void;
 }) {
-  const [data, setData] = useState<GamesResponse | undefined>(() => cachedGamesResponse);
-  const [loading, setLoading] = useState(() => !cachedGamesResponse);
+  const [data, setData] = useState<GamesResponse>();
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -107,7 +102,8 @@ export function GameCenterPage({
   const [stageFilter, setStageFilter] = useState<"all" | GameLifecycleStage>("all");
   const [projectFilter, setProjectFilter] = useState<string>(projectId ?? "all");
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string>("");
+  const [selectedId, setSelectedId] = useState<string>();
+  const [retested, setRetested] = useState(false);
   const [focusedStage, setFocusedStage] = useState<GameLifecycleStage>("design");
 
   const [binding, setBinding] = useState(false);
@@ -137,6 +133,11 @@ export function GameCenterPage({
   const [wxSyncEnabled, setWxSyncEnabled] = useState(true);
   const [wxInterval, setWxInterval] = useState(15);
   const [wxClearSecret, setWxClearSecret] = useState(false);
+  const [clearAuthorizerToken, setClearAuthorizerToken] = useState(false);
+  const [clearCustomToken, setClearCustomToken] = useState(false);
+  const closeWechatModal = () => {
+    setWechatModalOpen(false); setWxSecret(""); setWxAuthToken(""); setWxCustomToken("");
+  };
 
   // Global sync settings form
   const [globalSyncEnabled, setGlobalSyncEnabled] = useState(true);
@@ -177,46 +178,43 @@ export function GameCenterPage({
     if (projectId) setProjectFilter(projectId);
   }, [projectId]);
 
-  const applyResponse = useCallback((res: Partial<GamesResponse> & { games: GameCenterViewEntry[]; sync: GameCenterSyncConfig }) => {
-    setData(prev => {
-      const merged: GamesResponse = {
-        games: res.games,
-        sync: res.sync,
-        projects: res.projects ?? prev?.projects ?? [],
-        env: res.env ?? prev?.env ?? { wechatCli: false, gh: false, ghLogin: null },
-      };
-      cachedGamesResponse = merged;
-      setGlobalSyncEnabled(merged.sync.enabled);
-      setGlobalSyncInterval(merged.sync.intervalMinutes);
-      setCreateProjectId(cur => (cur && merged.projects.some(p => p.id === cur)) ? cur : (merged.projects[0]?.id ?? ""));
-      setSelectedId(cur => (cur && merged.games.some(g => g.id === cur)) ? cur : (merged.games[0]?.id ?? ""));
-      return merged;
-    });
-  }, []);
+  const readGeneration = useRef(0);
+  const applyResponse = useCallback((res: Partial<GamesResponse> & Pick<GamesResponse, "games" | "sync">) => {
+    setData(prev => ({
+      games: res.games,
+      sync: res.sync,
+      projects: res.projects ?? prev?.projects ?? [],
+      env: res.env ?? prev?.env ?? { wechatCli: false, gh: false, ghLogin: null },
+    }));
+    if (res.projects) {
+      const options = res.projects;
+      setCreateProjectId(cur => [cur,projectId].find(id=>options.some(p=>p.id===id)) ?? options[0]?.id ?? "");
+    }
+  }, [projectId]);
 
   const loadGames = useCallback(async (silent = false) => {
-    if (!silent && !cachedGamesResponse) setLoading(true);
+    const revision = ++readGeneration.current;
+    if (!silent) setLoading(true);
     try {
       const res = await api<GamesResponse>("game-center/games");
-      if (!alive.current) return;
+      if (!alive.current || revision !== readGeneration.current) return;
       applyResponse(res);
-      setError("");
+      if (!silent) setError("");
     } catch (e) {
-      if (alive.current && (!silent || !cachedGamesResponse)) {
-        setError(e instanceof Error ? e.message : "无法读取游戏中心数据");
-      }
+      if (alive.current && revision === readGeneration.current) setError(e instanceof Error ? e.message : "无法读取游戏中心数据");
     } finally {
-      if (alive.current) setLoading(false);
+      if (alive.current && revision === readGeneration.current) setLoading(false);
     }
   }, [applyResponse]);
 
+  useEffect(() => { void loadGames(); return () => { readGeneration.current++; }; }, [loadGames]);
   useEffect(() => {
-    void loadGames(Boolean(cachedGamesResponse));
+    if (busy || loading || syncModalOpen || wechatModalOpen || manualStatusOpen || createOpen || removeTarget) return;
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void loadGames(true);
+      if (document.visibilityState !== "hidden" && !document.querySelector("dialog[open]")) void loadGames(true);
     }, 30_000);
     return () => clearInterval(timer);
-  }, [loadGames]);
+  }, [loadGames, busy, loading, createOpen, syncModalOpen, wechatModalOpen, manualStatusOpen, removeTarget]);
 
   const games = data?.games ?? [];
   const projects = data?.projects ?? [];
@@ -232,13 +230,24 @@ export function GameCenterPage({
     });
   }, [games, stageFilter, projectFilter, query]);
 
-  const selected = useMemo(
-    () => filteredGames.find(g => g.id === selectedId) ?? filteredGames[0] ?? games.find(g => g.id === selectedId) ?? games[0],
-    [filteredGames, games, selectedId],
-  );
+  const requested = selectedId === undefined && initialGamePath;
+  const selected = requested
+    ? filteredGames.find(g => g.gamePath === requested && (!projectId || projectId === g.projectId))
+    : filteredGames.find(g => g.id === selectedId) ?? filteredGames[0];
+  useEffect(() => {
+    if (selected && !requested && selected.id !== selectedId) setSelectedId(selected.id);
+  }, [selected?.id, requested, selectedId]);
+  const chooseGame = (id: string) => {
+    setSelectedId(id); setStatus(""); setError("");
+  };
+  const openSchedule = () => {
+    setGlobalSyncEnabled(data?.sync.enabled ?? true);
+    setGlobalSyncInterval(data?.sync.intervalMinutes ?? 15);
+    setSyncModalOpen(true);
+  };
 
   useEffect(() => {
-    setPlayingLive(false);
+    setNoteDraft(""); setPlayingLive(false);
     setLiveUrl("");
     setLiveError("");
   }, [selected?.id]);
@@ -259,10 +268,11 @@ export function GameCenterPage({
     if (!selected) return;
     setBriefDraft(selected.designBrief ?? "");
     setFocusedStage(selected.stage);
-  }, [selected?.id, selected?.stage, selected?.designBrief]);
+  }, [selected?.id]);
 
   const runAction = async (tag: string, fn: () => Promise<void>) => {
     if (busy) return;
+    readGeneration.current++; setLoading(false);
     setBusy(tag);
     setError("");
     setStatus("");
@@ -296,15 +306,17 @@ export function GameCenterPage({
     setWxCustomToken("");
     setWxSyncEnabled(game.wechat.syncEnabled);
     setWxInterval(game.wechat.syncIntervalMinutes || 15);
-    setWxClearSecret(false);
+    setWxClearSecret(false); setClearAuthorizerToken(false); setClearCustomToken(false);
     setWechatModalOpen(true);
   };
 
   const openManualStatusModal = (game: GameCenterViewEntry) => {
-    setQaIos(Boolean(game.qa?.iosTested));
-    setQaAndroid(Boolean(game.qa?.androidTested));
-    setQaColdStart(Boolean(game.qa?.coldStartOk));
-    setQaCapsule(Boolean(game.qa?.capsuleSafeOk));
+    setRetested(false);
+    const current = (game.qa?.testedAt ?? 0) >= (Date.parse(game.local.builtAt ?? "") || 0);
+    setQaIos(current && Boolean(game.qa?.iosTested));
+    setQaAndroid(current && Boolean(game.qa?.androidTested));
+    setQaColdStart(current && Boolean(game.qa?.coldStartOk));
+    setQaCapsule(current && Boolean(game.qa?.capsuleSafeOk));
     setCompIcp(game.compliance?.icpNumber ?? "");
     setCompPrivacy(Boolean(game.compliance?.privacyChecked));
     setCompCopyright(Boolean(game.compliance?.copyrightChecked));
@@ -312,11 +324,11 @@ export function GameCenterPage({
     setCompAge(game.compliance?.ageRating ?? "none");
     setCompMonetization(game.compliance?.monetization ?? "free");
     setManualAuditStatus(game.wechat.audit?.status ?? "none");
-    setManualAuditVersion(game.wechat.audit?.version ?? game.currentVersion ?? game.wechat.devUpload?.version ?? "1.0.0");
+    setManualAuditVersion(game.wechat.audit?.version ?? "");
     setManualAuditId(game.wechat.audit?.auditId ?? "");
     setManualAuditReason(game.wechat.audit?.reason ?? "");
     setManualReleaseStatus(game.wechat.release?.status ?? "unreleased");
-    setManualReleaseVersion(game.wechat.release?.version ?? game.currentVersion ?? "1.0.0");
+    setManualReleaseVersion(game.wechat.release?.version ?? "");
     setManualStatusOpen(true);
   };
 
@@ -350,6 +362,17 @@ export function GameCenterPage({
     });
   };
 
+  const syncResult = (res: GamesResponse, game: GameCenterViewEntry) => {
+    const latest = res?.games?.find(g => g.id === game.id);
+    return `《${game.title}》${latest ? syncStatusText(latest) : "未取得最新状态"}。`;
+  };
+  const syncGame = (game: GameCenterViewEntry) => void runAction("sync-one", async () => {
+    const res = await api<GamesResponse>("game-center/sync", {gameId: game.id});
+    if (!alive.current) return;
+    if (res?.games) applyResponse(res);
+    else await loadGames(true);
+    setStatus(syncResult(res,game));
+  });
   const renderQuickStageAction = (stage: GameLifecycleStage, game: GameCenterViewEntry) => {
     if (stage === "testing") {
       return <>
@@ -383,25 +406,24 @@ export function GameCenterPage({
       return <button disabled={!!busy} onClick={() => openGameInStudio(game, "publish")}>前往预览发布</button>;
     }
     if (stage === "iterating") {
-      return <button disabled={!!busy} onClick={() => void runAction("sync-one", async () => {
-        const res = await api<GamesResponse>("game-center/sync", { gameId: game.id });
-        if (alive.current) {
-          if (res?.games) applyResponse(res);
-          else await loadGames(true);
-          setStatus(`已同步《${game.title}》最新数据。`);
-        }
-      })}>刷新运营数据</button>;
+      return <button disabled={!!busy} onClick={() => syncGame(game)}>刷新运营数据</button>;
     }
     return null;
   };
 
   return <div className="game-studio gc-page">
+    {error && <div className="studio-warning" role="alert"><strong>操作未完成</strong><p>{error}</p>
+      <button disabled={!!busy} onClick={()=>void loadGames()}>重新读取</button></div>}
+    {status && <p className="studio-feedback" role="status">{status}</p>}
+    {operations ? <GameOperations key={selected?.id} games={filteredGames} game={selected} busy={!!busy} loading={loading}
+      select={chooseGame} navigate={onNavigate} configure={openWechatModal} sync={syncGame}
+      record={openManualStatusModal} schedule={openSchedule} refresh={()=>void loadGames()} edit={openGameInStudio} /> : <>
     <header className="studio-top gc-top">
       <div className="studio-identity">
         <span className="studio-mark"><LayoutGrid size={22} strokeWidth={1.6} aria-hidden="true" /></span>
         <div>
           <h2>游戏中心</h2>
-          <p>从立项到线上运营的全生命周期总览，自动同步工程构建与微信小游戏状态</p>
+          <p>查看工程进度、阶段清单和版本动态</p>
         </div>
       </div>
       <div className="studio-buttons gc-top-actions">
@@ -422,13 +444,14 @@ export function GameCenterPage({
           const res = await api<GamesResponse & { synced: number; errors: number }>("game-center/sync", {});
           if (alive.current) {
             applyResponse(res);
-            setStatus(`已同步 ${res.synced} 款游戏${res.errors ? `（${res.errors} 款存在提示或异常）` : ""}。`);
+            const results = res.games.filter(g => !g.archived);
+            setStatus(`已检查 ${res.synced} 款 · 已同步 ${results.filter(g=>g.wechat.lastSyncStatus==="ok").length} · 部分同步 ${results.filter(g=>g.wechat.lastSyncStatus==="partial").length} · 异常 ${res.errors}。`);
           }
         })}>
           <Activity size={14} className={busy === "sync-all" ? "gc-spin" : undefined} aria-hidden="true" />
           {busy === "sync-all" ? "同步中…" : "立即同步微信"}
         </button>
-        <button className="icon" title={data?.sync.enabled ? `定时同步设置（每 ${data.sync.intervalMinutes} 分钟）` : "定时同步已暂停（点击设置）"} aria-label="定时同步设置" disabled={!!busy} onClick={() => setSyncModalOpen(true)}>
+        <button className="icon" title={data?.sync.enabled ? `定时同步设置（每 ${data.sync.intervalMinutes} 分钟）` : "定时同步已暂停（点击设置）"} aria-label="定时同步设置" disabled={!!busy} onClick={openSchedule}>
           <Clock size={15} aria-hidden="true" />
         </button>
         {!projects.length && (
@@ -439,8 +462,9 @@ export function GameCenterPage({
       </div>
     </header>
 
-    {error && <div className="studio-warning" role="alert"><strong>操作未完成</strong><p>{error}</p></div>}
-    {status && <p className="studio-feedback" role="status">{status}</p>}
+    {!loading && requested && !selected && <div className="studio-warning" role="status">
+      <p>未找到对应的游戏，请重新选择或扫描工作区。</p><button onClick={()=>chooseGame("")}>查看可选游戏</button>
+    </div>}
 
     <section className="gc-kpis" aria-label="游戏中心概览">
       <article className="gc-kpi">
@@ -459,7 +483,7 @@ export function GameCenterPage({
         <small className="studio-muted">提审 {stageCounts.review} · 上线 {stageCounts.released} · 迭代 {stageCounts.iterating}</small>
       </article>
       <article className="gc-kpi">
-        <span>微信小游戏打通</span>
+        <span>已配置微信接入</span>
         <b>{wechatConnectedCount}<small>/ {games.length} 款</small></b>
         <small className="studio-muted">最近同步 {formatTime(data?.sync.lastRunAt)}</small>
       </article>
@@ -468,14 +492,14 @@ export function GameCenterPage({
     {(games.length > 1 || stageFilter !== "all" || projectFilter !== "all" || query.trim() !== "") && (
       <section className="gc-toolbar" aria-label="筛选与搜索">
         <div className="gc-toolbar-filters">
-          <select aria-label="按阶段筛选" value={stageFilter} onChange={e => setStageFilter(e.target.value as "all" | GameLifecycleStage)}>
+          <select aria-label="按阶段筛选" value={stageFilter} disabled={!!busy} onChange={e => { setStageFilter(e.target.value as "all" | GameLifecycleStage); chooseGame(""); }}>
             <option value="all">全部阶段 ({games.length})</option>
             {STAGES.map(st => (
               <option key={st.id} value={st.id}>{st.label} ({stageCounts[st.id]})</option>
             ))}
           </select>
           {projects.length > 0 && (
-            <select aria-label="按项目筛选" value={projectFilter} onChange={e => setProjectFilter(e.target.value)}>
+            <select aria-label="按项目筛选" value={projectFilter} disabled={!!busy} onChange={e => { setProjectFilter(e.target.value); chooseGame(""); }}>
               <option value="all">全部项目</option>
               {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
@@ -487,7 +511,7 @@ export function GameCenterPage({
             <input
               aria-label="搜索游戏"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              disabled={!!busy} onChange={e => { setQuery(e.target.value); chooseGame(""); }}
               placeholder="搜索游戏名、AppID 或路径…"
             />
           </label>
@@ -528,7 +552,7 @@ export function GameCenterPage({
               <div className="studio-blank">
                 <h3>没有匹配的游戏</h3>
                 <p>调整生命周期筛选或搜索关键词。</p>
-                <button onClick={() => { setStageFilter("all"); setProjectFilter("all"); setQuery(""); }}>清除筛选</button>
+                <button onClick={() => { setStageFilter("all"); setProjectFilter("all"); setQuery(""); chooseGame(""); }}>清除筛选</button>
               </div>
             ) : filteredGames.map(g => {
               const isSelected = selected?.id === g.id;
@@ -540,7 +564,7 @@ export function GameCenterPage({
                     type="button"
                     className="gc-card-trigger"
                     aria-current={isSelected ? "true" : undefined}
-                    onClick={() => setSelectedId(g.id)}
+                    disabled={!!busy} onClick={() => chooseGame(g.id)}
                   >
                     <div className="gc-card-head">
                       <div className="gc-thumb">
@@ -640,15 +664,9 @@ export function GameCenterPage({
                     <button disabled={!!busy} onClick={() => openGameInStudio(selected, "publish")}>预览发布</button>
                   </>
                 )}
-                <button onClick={() => openManualStatusModal(selected)}>真机与合规登记</button>
-                <button disabled={!!busy} onClick={() => void runAction("sync-one", async () => {
-                  const res = await api<GamesResponse>("game-center/sync", { gameId: selected.id });
-                  if (alive.current) {
-                    if (res?.games) applyResponse(res);
-                    else await loadGames(true);
-                    setStatus(`已同步《${selected.title}》最新状态。`);
-                  }
-                })}>
+                <button disabled={!!busy} onClick={() => openManualStatusModal(selected)}>真机与合规登记</button>
+                <button disabled={!!busy} onClick={() => onNavigate("operations", selected.projectId, {gamePath:selected.gamePath})}>发行与运营<ExternalLink size={14}/></button>
+                <button disabled={!!busy} onClick={() => syncGame(selected)}>
                   <RefreshCw size={14} className={busy === "sync-one" ? "gc-spin" : undefined} aria-hidden="true" />
                   {busy === "sync-one" ? "同步中…" : "同步微信"}
                 </button>
@@ -825,16 +843,20 @@ export function GameCenterPage({
                     <dd>{selected.local.wxExported ? `${formatBytes(selected.local.wxPackageBytes ?? 0)} · ${selected.local.preflightSummary ?? "已导出"}` : "未导出"}</dd>
                   </div>
                   <div>
+                    <dt>开发版</dt>
+                    <dd>{selected.wechat.devUpload ? `v${selected.wechat.devUpload.version} · ${uploadLabels[selected.wechat.devUpload.status]}` : "暂无记录"}</dd>
+                  </div>
+                  <div>
                     <dt>体验版</dt>
-                    <dd>{selected.wechat.experience?.version ? `v${selected.wechat.experience.version}` : selected.wechat.devUpload ? `v${selected.wechat.devUpload.version} (${selected.wechat.devUpload.status === "uploaded" ? "已上传" : "待确认"})` : "暂无"}</dd>
+                    <dd>{selected.wechat.experience?.version ? `v${selected.wechat.experience.version}` : "暂无记录"}</dd>
                   </div>
                   <div>
                     <dt>审核状态</dt>
-                    <dd>{AUDIT_LABEL[selected.wechat.audit?.status ?? "none"]}{selected.wechat.audit?.version ? ` · v${selected.wechat.audit.version}` : ""}</dd>
+                    <dd>{selected.wechat.audit ? AUDIT_LABEL[selected.wechat.audit.status] : "暂无记录"}{selected.wechat.audit?.version ? ` · v${selected.wechat.audit.version}` : ""}</dd>
                   </div>
                   <div>
                     <dt>线上版本</dt>
-                    <dd>{selected.wechat.release?.version ? `v${selected.wechat.release.version}` : "未发布"}</dd>
+                    <dd>{selected.wechat.release ? [releaseLabels[selected.wechat.release.status],selected.wechat.release.version && "v" + selected.wechat.release.version].filter(Boolean).join(" · ") : "暂无记录"}</dd>
                   </div>
                   <div>
                     <dt>公开试玩</dt>
@@ -860,14 +882,14 @@ export function GameCenterPage({
                   <div className="gc-analytics">
                     <strong>微信运营与留存概况（{selected.wechat.analytics.refDate ?? "最近"}）</strong>
                     <div className="gc-analytics-row">
-                      <span>累计访问 {selected.wechat.analytics.visitTotal ?? 0}</span>
+                      <span>累计访问 {selected.wechat.analytics.visitTotal ?? "—"}</span>
                       {selected.wechat.analytics.sessionCnt !== undefined && <span>打开次数 {selected.wechat.analytics.sessionCnt}</span>}
-                      <span>访问人数 {selected.wechat.analytics.visitUv ?? 0}</span>
-                      <span>新增用户 {selected.wechat.analytics.visitUvNew ?? 0}</span>
+                      <span>访问人数 {selected.wechat.analytics.visitUv ?? "—"}</span>
+                      <span>新增用户 {selected.wechat.analytics.visitUvNew ?? "—"}</span>
                       {selected.wechat.analytics.retainD1 !== undefined && <span>次日留存 {selected.wechat.analytics.retainD1}%</span>}
                       {selected.wechat.analytics.retainD7 !== undefined && <span>7日留存 {selected.wechat.analytics.retainD7}%</span>}
-                      <span>人均停留 {selected.wechat.analytics.stayTimeUv ?? 0}s</span>
-                      <span>分享人数 {selected.wechat.analytics.shareUv ?? 0}</span>
+                      <span>人均停留 {selected.wechat.analytics.stayTimeUv === undefined ? "—" : selected.wechat.analytics.stayTimeUv + "s"}</span>
+                      <span>分享人数 {selected.wechat.analytics.shareUv ?? "—"}</span>
                     </div>
                   </div>
                 )}
@@ -956,6 +978,7 @@ export function GameCenterPage({
       </div>
     )}
 
+    </>}
     {createOpen && (
       <Modal title="新建游戏" onClose={() => setCreateOpen(false)}>
         <form className="modal-body gc-modal-form" onSubmit={e => {
@@ -1068,9 +1091,11 @@ export function GameCenterPage({
     )}
 
     {wechatModalOpen && selected && (
-      <Modal title={`微信小游戏接入 · ${selected.title}`} onClose={() => setWechatModalOpen(false)}>
+      <Modal title={`微信小游戏接入 · ${selected.title}`} onClose={closeWechatModal}>
         <form className="modal-body gc-modal-form" onSubmit={e => {
           e.preventDefault();
+          if (selected.wechat.appid && selected.wechat.appid !== wxAppId.trim() &&
+              !window.confirm("更换 AppID 会重置这款游戏的微信版本、审核与运营快照。确认继续？")) return;
           void runAction("save-wechat", async () => {
             await api("game-center/wechat-config", {
               gameId: selected.id,
@@ -1082,6 +1107,8 @@ export function GameCenterPage({
               syncEnabled: wxSyncEnabled,
               syncIntervalMinutes: wxInterval,
               ...(wxClearSecret ? { clearSecret: true } : {}),
+              ...(clearAuthorizerToken ? {clearAuthorizerToken} : {}),
+              ...(clearCustomToken ? {clearCustomToken} : {}),
             });
             const synced = await api<GamesResponse>("game-center/sync", { gameId: selected.id });
             if (alive.current) {
@@ -1089,11 +1116,12 @@ export function GameCenterPage({
               else await loadGames(true);
             }
             if (alive.current) {
-              setWechatModalOpen(false);
-              setStatus(`已保存《${selected.title}》微信配置并完成同步。`);
+              closeWechatModal();
+              setStatus("已保存微信配置。" + syncResult(synced, selected));
             }
           });
         }}>
+          {error && <p role="alert" className="inline-error">{error}</p>}
           <label>
             <span>微信小游戏 AppID</span>
             <input value={wxAppId} onChange={e => setWxAppId(e.target.value)} placeholder="wx0123456789abcdef" />
@@ -1103,7 +1131,7 @@ export function GameCenterPage({
             <input
               type="password"
               autoComplete="off"
-              value={wxSecret}
+              disabled={wxClearSecret} value={wxSecret}
               onChange={e => setWxSecret(e.target.value)}
               placeholder={selected.hasSecret ? "已保存密钥（留空保持不变）" : "输入微信公众平台 AppSecret"}
             />
@@ -1119,11 +1147,12 @@ export function GameCenterPage({
             <input
               type="password"
               autoComplete="off"
-              value={wxAuthToken}
+              disabled={clearAuthorizerToken} value={wxAuthToken}
               onChange={e => setWxAuthToken(e.target.value)}
               placeholder={selected.hasAuthorizerToken ? "已保存授权令牌（留空保持不变）" : "authorizer_access_token（可选）"}
             />
           </label>
+          {selected.hasAuthorizerToken && <label className="gc-checkbox"><input type="checkbox" checked={clearAuthorizerToken} onChange={e=>setClearAuthorizerToken(e.target.checked)}/>清除已保存的第三方授权令牌</label>}
           <label>
             <span>自定义状态网关 URL（可选，HTTPS 或本机 localhost）</span>
             <input value={wxCustomUrl} onChange={e => setWxCustomUrl(e.target.value)} placeholder="https://example.com/wechat-status" />
@@ -1133,11 +1162,12 @@ export function GameCenterPage({
             <input
               type="password"
               autoComplete="off"
-              value={wxCustomToken}
+              disabled={clearCustomToken} value={wxCustomToken}
               onChange={e => setWxCustomToken(e.target.value)}
               placeholder={selected.hasCustomToken ? "已保存网关令牌（留空保持不变）" : "Bearer Token（可选）"}
             />
           </label>
+          {selected.hasCustomToken && <label className="gc-checkbox"><input type="checkbox" checked={clearCustomToken} onChange={e=>setClearCustomToken(e.target.checked)}/>清除已保存的网关令牌</label>}
           <div className="gc-form-row">
             <label className="gc-checkbox">
               <input type="checkbox" checked={wxSyncEnabled} onChange={e => setWxSyncEnabled(e.target.checked)} />
@@ -1151,7 +1181,7 @@ export function GameCenterPage({
             </label>
           </div>
           <div className="modal-actions">
-            <button type="button" onClick={() => setWechatModalOpen(false)}>取消</button>
+            <button type="button" onClick={closeWechatModal}>取消</button>
             <button type="submit" className="primary" disabled={!!busy}>
               {busy === "save-wechat" ? "同步中…" : "保存并立即同步"}
             </button>
@@ -1172,7 +1202,6 @@ export function GameCenterPage({
             if (alive.current) {
               setData(prev => {
                 const next = prev ? { ...prev, sync: res.sync } : prev;
-                if (next) cachedGamesResponse = next;
                 return next;
               });
               setSyncModalOpen(false);
@@ -1206,44 +1235,47 @@ export function GameCenterPage({
         <form className="modal-body gc-modal-form" onSubmit={e => {
           e.preventDefault();
           void runAction("save-manual-status", async () => {
+            const {qa, compliance, wechat:{audit,release}} = selected;
+            const currentQa = (qa?.testedAt ?? 0) >= (Date.parse(selected.local.builtAt ?? "") || 0);
+            const changedQa = retested || qaIos !== (currentQa && !!qa?.iosTested) || qaAndroid !== (currentQa && !!qa?.androidTested) ||
+              qaColdStart !== (currentQa && !!qa?.coldStartOk) || qaCapsule !== (currentQa && !!qa?.capsuleSafeOk);
+            const changedAudit = manualAuditStatus !== (audit?.status ?? "none") || manualAuditVersion.trim() !== (audit?.version ?? "") ||
+              manualAuditId.trim() !== (audit?.auditId ?? "") || manualAuditReason.trim() !== (audit?.reason ?? "");
+            const changedRelease = manualReleaseStatus !== (release?.status ?? "unreleased") || manualReleaseVersion.trim() !== (release?.version ?? "");
+            const nextCompliance = {
+              icpNumber: compIcp.trim(), privacyChecked: compPrivacy, copyrightChecked: compCopyright,
+              antiAddictionChecked: compAntiAddiction, ageRating: compAge, monetization: compMonetization,
+            };
+            const changedCompliance = compIcp.trim() !== (compliance?.icpNumber ?? "") || compPrivacy !== !!compliance?.privacyChecked ||
+              compCopyright !== !!compliance?.copyrightChecked || compAntiAddiction !== !!compliance?.antiAddictionChecked ||
+              compAge !== (compliance?.ageRating ?? "none") || compMonetization !== (compliance?.monetization ?? "free");
+            if (!changedQa && !changedCompliance && !changedAudit && !changedRelease) { setManualStatusOpen(false); return; }
             const res = await api<GamesResponse>("game-center/update", {
               gameId: selected.id,
-              qa: {
-                iosTested: qaIos,
-                androidTested: qaAndroid,
-                coldStartOk: qaColdStart,
-                capsuleSafeOk: qaCapsule,
-              },
-              compliance: {
-                icpNumber: compIcp.trim(),
-                privacyChecked: compPrivacy,
-                copyrightChecked: compCopyright,
-                antiAddictionChecked: compAntiAddiction,
-                ageRating: compAge,
-                monetization: compMonetization,
-              },
-              audit: {
+              ...(changedQa && {qa: {iosTested: qaIos, androidTested: qaAndroid, coldStartOk: qaColdStart, capsuleSafeOk: qaCapsule}}),
+              ...(changedCompliance && {compliance: nextCompliance}),
+              ...(changedAudit && {audit: {
                 status: manualAuditStatus,
                 ...(manualAuditVersion.trim() ? { version: manualAuditVersion.trim() } : {}),
                 ...(manualAuditId.trim() ? { auditId: manualAuditId.trim() } : {}),
                 ...(manualAuditReason.trim() ? { reason: manualAuditReason.trim() } : {}),
-              },
-              release: {
+              }}),
+              ...(changedRelease && {release: {
                 status: manualReleaseStatus,
                 ...(manualReleaseVersion.trim() ? { version: manualReleaseVersion.trim() } : {}),
-              },
-              archived: manualReleaseStatus === "offline",
-              stageMode: "auto",
+              }}),
             });
             if (alive.current) {
               applyResponse(res);
               setManualStatusOpen(false);
-              setStatus(`已更新《${selected.title}》真机验收、合规与提审发布状态。`);
+              setStatus(`已保存《${selected.title}》的本地登记。`);
             }
           });
         }}>
           <div className="gc-form-section">
             <strong>真机测试验收</strong>
+            <p className="studio-muted">仅登记本地记录。修改审核或线上版本会标记为人工登记。</p>
+            <label className="gc-checkbox"><input type="checkbox" checked={retested} onChange={e=>setRetested(e.target.checked)}/>已复测当前构建，更新验收时间</label>
             <div className="gc-form-row">
               <label className="gc-checkbox"><input type="checkbox" checked={qaIos} onChange={e => setQaIos(e.target.checked)} /><span>iOS 真机通过</span></label>
               <label className="gc-checkbox"><input type="checkbox" checked={qaAndroid} onChange={e => setQaAndroid(e.target.checked)} /><span>Android 真机通过</span></label>

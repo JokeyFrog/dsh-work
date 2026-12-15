@@ -76,9 +76,10 @@ export function TodoRow({ todo: t, sourceTime, s, run, busy, selected, disabled,
     <details className={"todo-details" + (t.controllerId ? " controller-turn" : "")}>
       <TodoSummary title={t.title} status={attention ? { ...status, reason: attention } : status} showDelegation={active || (t.state === "failed" && !!t.controllerId)}
         showReason={!!attention || !!t.coordinationReceipt || t.feedbackOnly || t.state === "closed" || !!status.question || status.tone === "amber"}
-        source={t.gameLibraryOrigin ? `小游戏工作台 · ${t.gameLibraryOrigin.sources.length} 个来源` : `${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
+        source={t.gamePath ? `${status.project?.name || "游戏工程"} · ${t.gamePath}` : t.gameLibraryOrigin ? `小游戏工作台 · ${t.gameLibraryOrigin.sources.length} 个来源` : `${s.chats.find(c => c.id === t.chatId)?.name ?? t.chatId} · ${t.senderName}`} sourceTime={sourceTime}/>
       <div className="todo-body">
         <p>{t.detail}</p>
+        {t.gamePath && !!t.acceptance?.length && <section className="game-criteria"><b>验收条件</b><ol>{t.acceptance.map((a,i)=><li key={i}>{a}</li>)}</ol></section>}
         {t.consolidatedInto && <p>已归入「{s.todos.find(item=>item.id===t.consolidatedInto)?.title ?? t.consolidatedInto}」</p>}
         {t.coordinationUpdates?.map(entry=><p key={entry.chatId+entry.messageIds.join(",")}>{entry.summary}</p>)}
         {!!t.transitions?.length && <details className="todo-guidance"><summary>关闭与重开记录</summary>
