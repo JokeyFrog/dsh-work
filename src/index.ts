@@ -23,6 +23,24 @@ import { PluginUpdates } from "./plugin-updates.js";
 import { CodexRuntime } from "./codex-runtime.js";
 import { codexMetricsProjection, conversationHarnessProjection } from "./codex-metrics.js";
 export const name = "amr-test-work";
+
+export async function handleDshRouteRequest(ctx: any, req: any, res: any, peer: any, handler: any) {
+  // New hosts authenticate required routes before dispatch. Only older hosts
+  // need the legacy raw-request admission fallback.
+  const admission = peer ? { peer } : ctx.connection.admit(req);
+  if (admission.rejection) {
+    res.writeHead(admission.rejection);
+    res.end(admission.rejection === 401 ? "unauthorized" : "forbidden");
+    return;
+  }
+  if (admission.peer.principal.kind !== "owner") {
+    res.writeHead(403);
+    res.end("forbidden");
+    return;
+  }
+  return handler(req, res);
+}
+
 export const inject = [
   "webServer",
   "connection",
@@ -132,12 +150,12 @@ export async function apply(ctx: any, config: { dataDir?: string } = {}) {
   await workbench.init();
   await host.ready();
   if (disposed) return;
-  const handler = createHandler(workbench, packageRoot, req => {
-    const admission = ctx.connection.admit(req);
-    return "rejection" in admission ? admission.rejection : admission.peer.principal.kind === "owner" ? undefined : 403;
-  }, updates, codexRuntime);
+  const handler = createHandler(workbench, packageRoot, () => undefined, updates, codexRuntime);
   ctx.effect(() =>
-    ctx.webServer.register({ kind: "prefix", path: "/amr-test-work", handler }),
+    ctx.webServer.register({
+      kind: "prefix", path: "/amr-test-work", auth: "required",
+      handler: async (req: any, res: any, peer: any) => handleDshRouteRequest(ctx, req, res, peer, handler),
+    }),
   );
   workbench.start();
 }

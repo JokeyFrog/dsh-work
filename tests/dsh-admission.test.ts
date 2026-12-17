@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DshHost } from "../src/dsh.js";
+import { handleDshRouteRequest } from "../src/index.js";
 
 async function fixture(t: TestContext, prompt: () => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "prompt-admission-"));
@@ -97,4 +98,39 @@ test("delivery starts a fresh session under its project with an isolated working
     {provider:"test",model:"test",name:"Project",workspaceId:"original-project",path:"/project"},
     "implement","delivery-request",async()=>{},false,false,"standard",[],{path:root,branch:"codex/work-example"},"amr-result");
   assert.equal(submitted,true);
+});
+
+test("current DSH route uses the admitted owner peer without repeating legacy authentication", async () => {
+  let legacyCalls = 0, handled = 0;
+  const req = {}, res = { writeHead() { assert.fail("owner peer must be accepted"); }, end() {} };
+  const ctx = { connection: { admit() { legacyCalls++; throw Error("legacy admission must not run"); } } };
+  await handleDshRouteRequest(ctx, req, res, { principal: { kind: "owner" } }, async (actualReq: unknown, actualRes: unknown) => {
+    assert.equal(actualReq, req);
+    assert.equal(actualRes, res);
+    handled++;
+  });
+  assert.equal(legacyCalls, 0);
+  assert.equal(handled, 1);
+});
+
+test("DSH route rejects non-owner peers and retains legacy admission for older hosts", async () => {
+  let handled = 0;
+  const response = () => ({ status: 0, body: "", writeHead(status: number) { this.status = status; }, end(body = "") { this.body = body; } });
+  const nonOwner = response();
+  await handleDshRouteRequest({ connection: { admit() { assert.fail("host peer must not be reauthenticated"); } } }, {}, nonOwner,
+    { principal: { kind: "guest" } }, async () => { handled++; });
+  assert.equal(nonOwner.status, 403);
+  assert.equal(handled, 0);
+
+  const rejected = response();
+  await handleDshRouteRequest({ connection: { admit: () => ({ rejection: 401 }) } }, {}, rejected, undefined,
+    async () => { handled++; });
+  assert.equal(rejected.status, 401);
+  assert.equal(rejected.body, "unauthorized");
+
+  const accepted = response();
+  await handleDshRouteRequest({ connection: { admit: () => ({ peer: { principal: { kind: "owner" } } }) } }, {}, accepted, undefined,
+    async () => { handled++; });
+  assert.equal(accepted.status, 0);
+  assert.equal(handled, 1);
 });

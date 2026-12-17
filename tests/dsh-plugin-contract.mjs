@@ -44,7 +44,7 @@ function run(script) {
 run("install.mjs");
 const context = Object.create(PluginManager.prototype);
 context.profile = { dir: profile, home: join(home, ".dsh"), patchPath: join(profile, "cordis.patch.yml"),
-  overlays: [], installAnchor: join(dirname(sdk), "package.json") };
+  overlays: [], overlayPaths: [], installAnchor: join(dirname(sdk), "package.json") };
 context.managementBundles = new Set();
 context.ctx = { loader: { entries: () => [] }, get: () => undefined };
 const listed = (await context.listBundles()).find(item => item.name === name);
