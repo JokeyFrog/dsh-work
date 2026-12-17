@@ -24,7 +24,7 @@ import { generateStudioWithCodex, type StudioCodexInput } from "./codex-studio-g
 import type { CodexRuntime } from "./codex-runtime.js";
 import { DshConversations } from "./dsh-conversations.js";
 import type { CodexInputSdk } from "./codex-input.js";
-import { codexProfile, cliModelCatalog } from "./dsh-codex-model.js";
+import { codexProfile, cliModelCatalog, sessionPromptMode } from "./dsh-codex-model.js";
 import { resolveStudioImageConfig } from "./studio-image-config.js";
 import type { Harness } from "./types.js";
 type Result = { state: Run["state"]; result?: string; error?: string };
@@ -458,7 +458,7 @@ export class DshHost implements Host {
         {
           sessionId,
           requestId,
-          mode: "followup",
+          mode: sessionPromptMode(this.ctx),
           clientTimeZone: "Asia/Shanghai",
           content: [{ type: "text", text }, ...images.flatMap((image, index) => [
             ...(rawImages ? [] : [{ type: "text", text: `本条消息上方的第 ${index + 1} 张图片对应来源消息 ${image.sourceId}。点击缩略图可查看原图。` }]),
@@ -1090,7 +1090,7 @@ export class DshHost implements Host {
     await this.memoryTools.bind(agent, signal, true, "installation");
     // Admission is asynchronous. Completion is observed via native session events, never model prose.
     await this.ctx.sessionController.prompt({ sessionId, requestId: 'memory-install:' + requestId + ':' + project.id,
-      mode: 'followup', clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text }] }, signal);
+      mode: sessionPromptMode(this.ctx), clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text }] }, signal);
   }
   async controllerChat(assistant: Assistant, id: string, text: string, signal: AbortSignal, generation?: string, hikbot?: import("./types.js").HikBotInput) {
     const requestId = `amr-hikbot:${generation ?? "legacy"}:${hikbot?.messageId

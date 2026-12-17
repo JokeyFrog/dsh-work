@@ -249,17 +249,47 @@ export function resolveCodexModel(ctx: any, assistant: Assistant) {
   return resolveCliModel(ctx, assistant, "openai-responses");
 }
 
+export function supportsCliModelCatalog(ctx: any) {
+  return typeof ctx.sessionController?.modelCatalog === "function" ||
+    typeof ctx.llm?.listProviders === "function" && typeof ctx.llm?.listModels === "function";
+}
+
+// `followup` was renamed to `queue` when the Session prompt contract moved to
+// the LLM registry. Keep the legacy spelling only on hosts exposing the old
+// SessionController model catalog.
+export function sessionPromptMode(ctx: any): "followup" | "queue" {
+  return typeof ctx.sessionController?.modelCatalog === "function" ? "followup" : "queue";
+}
+
 export async function cliModelCatalog(ctx: any, builtins?: BuiltinModels): Promise<Model[]> {
-  const { groups, default: defaultModel } = await ctx.sessionController.modelCatalog();
+  let groups: { id: string; name?: string; models: Pick<Model, "id" | "name" | "reasoning">[] }[];
+  let defaultModel: { provider: string; model: string; reasoningEffort?: string } | undefined;
+  if (typeof ctx.sessionController?.modelCatalog === "function") {
+    const catalog = await ctx.sessionController.modelCatalog();
+    groups = catalog.groups;
+    defaultModel = catalog.default;
+  } else {
+    defaultModel = ctx.get?.("agentDefaultModel")?.currentSelection?.();
+    const providers = ctx.llm?.listProviders?.() ?? [];
+    groups = await Promise.all(providers.map(async (provider: any) => ({
+      id: provider.id,
+      name: provider.name,
+      models: await Promise.all((await ctx.llm.listModels(provider.id)).map(async (model: any) => {
+        let info = model;
+        try { info = await ctx.llm.resolveModelInfo(provider.id, model.id); } catch { /* Selection reports unresolved model details. */ }
+        return { id: model.id, name: model.name || info.name || model.id, reasoning: info.reasoning };
+      })),
+    })));
+  }
   const profile = cliProfiles(ctx, builtins);
-  return groups.flatMap((group: { id: string; name?: string; models: Pick<Model, "id" | "name" | "reasoning">[] }) =>
+  return groups.flatMap((group) =>
     group.models.map(({ id, name, reasoning }) => {
       const api = profile(group.id, id)?.api;
       const harnesses: Harness[] = ["dsh"];
       if (api === "openai-responses") harnesses.push("codex");
       const isDefault = defaultModel?.provider === group.id && defaultModel.model === id;
       return { provider: group.id, providerName: group.name?.trim() || group.id, id, name, reasoning, harnesses,
-        ...(isDefault ? { deploymentDefault: { reasoningEffort: defaultModel.reasoningEffort } } : {}) };
+        ...(isDefault ? { deploymentDefault: { reasoningEffort: defaultModel?.reasoningEffort } } : {}) };
     }),
   );
 }

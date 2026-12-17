@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Host, Harness, ConversationHarness, ConversationModelMenu } from "./types.js";
 import { CodexHarness, codexExecutable, type CodexRun } from "./codex-harness.js";
-import { cliModelCatalog, cliProfiles, modelMenuProviders, resolveCodexModel } from "./dsh-codex-model.js";
+import { cliModelCatalog, cliProfiles, modelMenuProviders, resolveCodexModel, supportsCliModelCatalog } from "./dsh-codex-model.js";
 import { codexInput, codexUserMessage, type CodexInputSdk } from "./codex-input.js";
 import { codexDiagnostic } from "./codex-diagnostics.js";
 import { codexInteraction } from "./codex-interactions.js";
@@ -246,7 +246,7 @@ export class DshCodexBridge {
     if (!context) return;
     const { harness, source } = context;
     if (!externalHarness(harness) || source === "task" || !this.sdk?.emitAgentEvent ||
-        !this.sdk?.appendRecord || !this.ctx.sessionController?.modelCatalog) return { harness };
+        !this.sdk?.appendRecord || !supportsCliModelCatalog(this.ctx)) return { harness };
     return { harness, providers: modelMenuProviders(this.ctx, harness, this.sdk.builtinModels) };
   }
   async conversation(id: string, forHarness?: Harness | "current" | "selection"): Promise<ConversationHarness | undefined> {
@@ -268,7 +268,7 @@ export class DshCodexBridge {
       const profile = cliProfiles(this.ctx, this.sdk?.builtinModels)(provider, model);
       const candidates = (["codex"] as const).map(candidate => ({
         candidate, compatible: profile?.api === "openai-responses",
-      })).filter(({ compatible }) => compatible || (this.ctx.sessionController?.modelCatalog && !running));
+      })).filter(({ compatible }) => compatible || (supportsCliModelCatalog(this.ctx) && !running));
       const probes = await Promise.allSettled(candidates.map(() => this.requireCli()));
       for (const [index, probe] of probes.entries()) {
         const { candidate, compatible } = candidates[index]!;
@@ -276,7 +276,7 @@ export class DshCodexBridge {
         else (compatible ? available : requiresModel).push(candidate);
       }
       const target = forHarness === "current" ? harness : forHarness;
-      if (externalHarness(target) && this.ctx.sessionController?.modelCatalog &&
+      if (externalHarness(target) && supportsCliModelCatalog(this.ctx) &&
           (forHarness === "current" || requiresModel.includes(target))) {
         const catalog = await cliModelCatalog(this.ctx, this.sdk?.builtinModels);
         modelChoices[target] = catalog.filter(m => m.harnesses?.includes(target))
@@ -327,7 +327,7 @@ export class DshCodexBridge {
       }
       if (externalHarness(harness)) {
         if (!this.sdk?.emitAgentEvent || !this.sdk?.appendRecord) throw Error("当前 DSH SDK 不支持 " + harnessNames[harness]);
-        if (model || !this.ctx.sessionController?.modelCatalog) this.checkModelProtocol(harness, model ?? this.model(id, project));
+        if (model || !supportsCliModelCatalog(this.ctx)) this.checkModelProtocol(harness, model ?? this.model(id, project));
         await this.requireCli();
       }
       if (running()) throw Error("对话正在运行，请结束当前回合后切换 CLI");

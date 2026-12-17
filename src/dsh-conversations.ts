@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { sessionPromptMode } from "./dsh-codex-model.js";
 import type { Host, Target } from "./types.js";
 
 type LocalTarget = Extract<Target, { kind: "local" }>;
@@ -94,7 +95,7 @@ export class DshConversations {
     void completion.catch(() => {});
     try {
       bounded.throwIfAborted();
-      const submitted = previous ? Promise.resolve() : this.ctx.sessionController.prompt({ sessionId, requestId, mode: "followup", clientTimeZone: "Asia/Shanghai", content: [{ type: "text", text }] }, bounded);
+      const submitted = previous ? Promise.resolve() : this.ctx.sessionController.prompt({ sessionId, requestId, mode: sessionPromptMode(this.ctx), clientTimeZone: "Asia/Shanghai", content: [{ type: "text", text }] }, bounded);
       return await Promise.race([completion, submitted.then(() => {
         this.pending.get(sessionId)?.check();
         return completion;

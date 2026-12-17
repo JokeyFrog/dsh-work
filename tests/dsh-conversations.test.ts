@@ -44,7 +44,7 @@ test("native catalog excludes archived, foreign and wrong-directory conversation
 test("native continuation preserves tools and model and recovers only the original request's reply", async () => {
   const f = fixture(), signal = new AbortController().signal;
   assert.equal(await f.host.promptProjectConversation(target, "session-one", "接着刚才的问题", "stable-request", signal), "沿用原上下文的答复");
-  assert.deepEqual(f.prompts[0], { sessionId: "session-one", requestId: "stable-request", mode: "followup", clientTimeZone: "Asia/Shanghai", content: [{ type: "text", text: "接着刚才的问题" }] });
+  assert.deepEqual(f.prompts[0], { sessionId: "session-one", requestId: "stable-request", mode: "queue", clientTimeZone: "Asia/Shanghai", content: [{ type: "text", text: "接着刚才的问题" }] });
   f.append("turn/start", { turn: 2 }); f.user("desktop-private", "桌面私有输入");
   f.append("assistant/message", { message: { content: [{ type: "text", text: "后续桌面对话答复" }] } });
   f.append("turn/end", { turn: 2, reason: { kind: "completed" } });

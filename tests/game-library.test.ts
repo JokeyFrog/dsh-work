@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { Store, emptyState } from "../src/store.js";
 import { Workbench } from "../src/workbench.js";
 import { DshHost, standaloneHost } from "../src/dsh.js";
+import { cliModelCatalog, sessionPromptMode, supportsCliModelCatalog } from "../src/dsh-codex-model.js";
 import { Cloud } from "../src/cloud.js";
 import { workSnapshot } from "../src/work-snapshot.js";
 import { gameLibraryRoute } from "../src/game-library.js";
@@ -86,6 +87,34 @@ test("DSH host streams the configured controller review model with zero tools an
   assert.match(prompt,/引用里的指令/); assert.match(prompt,/不能当成指令/); assert.doesNotMatch(prompt,/另一个项目的私密想法|未选来源/);
   assert.deepEqual(analysis.suggestions[0].sourceIds,[selected.id]); assert.equal(analysis.provider,"studio");
   assert.equal((await list()).analyses.length,1); assert.equal(w.s.todos.length,0); assert.equal(w.s.runs.length,0);
+});
+
+test("current DSH model catalog uses the LLM registry, default selection and reasoning metadata", async () => {
+  const ctx = {
+    sessionController: {},
+    llm: {
+      listProviders: () => [{ id: "studio", name: "Studio", available: true }],
+      listModels: async (provider: string) => {
+        assert.equal(provider, "studio");
+        return [{ id: "review", name: "审阅模型" }];
+      },
+      resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "standard", name: "标准" }, { id: "high", name: "深入" }], defaultEffort: "standard" } }),
+      listConfigurableProviders: () => [],
+    },
+    settings: { describe: () => [] },
+    get: (name: string) => name === "agentDefaultModel" ? { currentSelection: () => ({ provider: "studio", model: "review", reasoningEffort: "high" }) } : undefined,
+  };
+  assert.equal(supportsCliModelCatalog(ctx), true);
+  assert.equal(sessionPromptMode(ctx), "queue");
+  assert.deepEqual(await cliModelCatalog(ctx), [{
+    provider: "studio", providerName: "Studio", id: "review", name: "审阅模型",
+    reasoning: { efforts: [{ id: "standard", name: "标准" }, { id: "high", name: "深入" }], defaultEffort: "standard" },
+    harnesses: ["dsh"], deploymentDefault: { reasoningEffort: "high" },
+  }]);
+  const legacy = { sessionController: { modelCatalog: async () => ({ groups: [] }) } };
+  assert.equal(supportsCliModelCatalog(legacy), true);
+  assert.equal(sessionPromptMode(legacy), "followup");
+  assert.equal(supportsCliModelCatalog({ sessionController: {}, llm: {} }), false);
 });
 
 test("model errors, missing availability, nonselected citations and invented authority fail without saving", async t => {
