@@ -208,6 +208,36 @@ test("wrong package identity cannot be installed even with a valid archive check
   await f.updates.check(true);f.updates.begin("0.3.0");assert.equal((await settled(f.updates)).phase,"error");
   assert.equal(await realpath(join(f.profile,"node_modules",PLUGIN_NAME)),await realpath(f.old));
 });
+test("switchPlugin heals a profile manifest BOM and keeps the original bytes as a backup", async t => {
+  const f = await fixture(t), fresh = join(f.root, "fresh");
+  await mkdir(fresh);
+  const manifest = join(f.profile, "package.json");
+  const original = await readFile(manifest);
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  await writeFile(manifest, Buffer.concat([bom, original]));
+  const backup = join(f.root, "backup-bom");
+  await switchPlugin(f.profile, f.old, fresh, backup);
+  const written = await readFile(manifest);
+  assert.equal(written.subarray(0, 3).equals(bom), false);
+  assert.equal(JSON.parse(written.toString("utf8")).dependencies[PLUGIN_NAME], "link:" + await realpath(fresh));
+  assert.deepEqual(await readFile(join(backup, "package.json")), Buffer.concat([bom, original]));
+});
+test("switchPlugin reports broken profile JSON and keeps a backup without changing the file", async t => {
+  const f = await fixture(t), fresh = join(f.root, "fresh");
+  await mkdir(fresh);
+  const manifest = join(f.profile, "package.json");
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  for (const [bytes, message, name] of [
+    [Buffer.from("{broken"), /不是合法 JSON/, "backup-broken"],
+    [Buffer.concat([bom, Buffer.from("{broken")]), /含 UTF-8 BOM 且不是合法 JSON/, "backup-bom-broken"],
+  ] as const) {
+    await writeFile(manifest, bytes);
+    const backup = join(f.root, name);
+    await assert.rejects(switchPlugin(f.profile, f.old, fresh, backup), message);
+    assert.deepEqual(await readFile(manifest), bytes);
+    assert.deepEqual(await readFile(join(backup, "package.json")), bytes);
+  }
+});
 test("a failed final install record rolls the link and profile back together",async t=>{
   const f=await fixture(t),fresh=join(f.root,"fresh");await mkdir(fresh);
   await assert.rejects(switchPlugin(f.profile,f.old,fresh,join(f.root,"backup"),async()=>{throw Error("record failure");}),/record failure/);

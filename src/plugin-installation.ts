@@ -5,15 +5,34 @@ import { hostPlatform } from "./host-platform.js";
 import { PLUGIN_NAME } from "./plugin-release.js";
 import { UpdateError } from "./github-release-client.js";
 
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** Parse a profile manifest; a leading UTF-8 BOM is tolerated because the switch writes a BOM-free manifest. */
+export function parseProfileManifest(original: Buffer) {
+  const bom = original.length >= 3 && original.subarray(0, 3).equals(BOM);
+  let pkg: any;
+  try {
+    pkg = JSON.parse((bom ? original.subarray(3) : original).toString("utf8"));
+  } catch {
+    throw new UpdateError("UPDATE_INSTALLATION", bom
+      ? "DSH profile package.json 含 UTF-8 BOM 且不是合法 JSON，请核对备份后修复。"
+      : "DSH profile package.json 不是合法 JSON，请核对备份后修复。");
+  }
+  if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg))
+    throw new UpdateError("UPDATE_INSTALLATION", "DSH profile package.json 必须是 JSON 对象，请核对备份后修复。");
+  return pkg;
+}
+
 export async function switchPlugin(profile: string, currentRoot: string, nextRoot: string, backup: string, record?: () => Promise<void>) {
   const link = join(profile, "node_modules", PLUGIN_NAME), manifest = join(profile, "package.json");
   if (!(await lstat(link)).isSymbolicLink() || await realpath(link) !== await realpath(currentRoot))
     throw new UpdateError("UPDATE_INSTALLATION", "插件安装位置已变化，请重启 DSH 后重新检查更新。");
-  const original = await readFile(manifest), pkg = JSON.parse(original.toString());
-  if (!pkg.dsh?.profile?.bundles?.includes(PLUGIN_NAME) || !pkg.dependencies?.[PLUGIN_NAME])
-    throw new UpdateError("UPDATE_INSTALLATION", "未识别到当前插件安装，请先按项目说明安装工作台。");
+  const original = await readFile(manifest);
   await mkdir(backup, { recursive: true, mode: 0o700 });
   await writeFile(join(backup, "package.json"), original, { mode: 0o600, flag: "wx" });
+  const pkg = parseProfileManifest(original);
+  if (!pkg.dsh?.profile?.bundles?.includes(PLUGIN_NAME) || !pkg.dependencies?.[PLUGIN_NAME])
+    throw new UpdateError("UPDATE_INSTALLATION", "未识别到当前插件安装，请先按项目说明安装工作台。");
   await writeFile(join(backup, "installation.json"), JSON.stringify({ profile, previous: await realpath(link), next: nextRoot }), { mode: 0o600, flag: "wx" });
   const id = randomUUID(), temporary = link + ".new-" + id, previous = link + ".previous-" + id, nextManifest = manifest + ".new-" + id;
   const target = await realpath(nextRoot);

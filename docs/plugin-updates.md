@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-20
+updated: 2026-12-28
 ---
 # 插件安装识别与更新发布
 
@@ -97,6 +97,8 @@ Release 必须带两个已上传资产：`dsh-amr-test-work-<版本>.zip` 和 `d
 
 更新为单飞，并使用独占锁。安装配置并发变化时停止；提交失败恢复原链接和配置清单，保留备份。下载或校验失败可从原按钮重试。
 
+profile 清单与锁文件：更新切换和本机安装脚本只把 UTF-8 BOM 视为可自动修复项（先备份原始字节，再去掉首 3 字节），其他 JSON 损坏保留备份并报错。`switchPlugin` 写回无 BOM 的 profile 清单；本机安装与卸载脚本同步或移除 `pnpm-lock.yaml` 中本插件的 `link:` 条目，避免下一次 pnpm 重装回旧版本。禁止用 Windows PowerShell 5.1 写 profile 的 `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`。
+
 ## 接口
 
 沿用工作台的 owner Peer 准入、客户端标识和 POST 边界。
@@ -115,8 +117,8 @@ phase 为 idle、checking、available、downloading、installing、ready 或 err
 调用项目专属 [release-dsh-workbench](../.agents/skills/release-dsh-workbench/SKILL.md)，或直接要求 AI“发布工作台插件”。也可在当前项目执行：
 
 ```sh
-pnpm run release:prepare
-pnpm run release:publish
+npm run release:prepare
+npm run release:publish
 ```
 
 发布机需要 Node.js 22.16+、npm、Git、GitHub CLI 和 Python 3（Mac 命令 python3，Windows 命令 python）。先更新并提交 package.json 和锁文件版本，按项目约定通过检查、推送及合入 develop。prepare 要求干净源码，运行测试、构建和文案检查，将生产依赖装入包。清单声明 macOS/Windows 两个平台的 x64 与 ARM64，包不带宿主专用登录组件。
